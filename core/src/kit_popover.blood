@@ -116,6 +116,8 @@ fn Ui.start_float(mut ui: Ui, move s: Style, arrow: bool = false) -> bool {
     let anchor = s.anchor
     let near = if at_point { rect(s.left, s.top, 0.0, 0.0) } else { ui.rect_of(anchor) ?? Rect {} }
     let hidden = !at_point && ui.is_out_of_view(anchor)
+    if arrow { s.offset += ARROW }
+    let radius = s.radius
     if hidden {
         s.opacity = 0.0
         s.ghost = true
@@ -127,8 +129,33 @@ fn Ui.start_float(mut ui: Ui, move s: Style, arrow: bool = false) -> bool {
         let from = nearest_in(r, near.center())
         ui.nodes[n].style.enter = ui.nodes[n].style.enter.grown_from(r, from)
         ui.nodes[n].style.exit = ui.nodes[n].style.exit.grown_from(r, from)
+        if arrow { ui.nodes[n].style.outline = ui.arrow_outline(r, near, radius) }
     }
     ui.appears()
+}
+
+/// How far an arrow sticks out, and half of how wide it is
+const ARROW: f32 = 7.0
+
+/// A rounded box at `r` with an arrow to the middle of `near`, or to where that's closest.
+priv fn Ui.arrow_outline(mut ui: Ui, r: Rect, near: Rect, radius: f32) -> OutlineId {
+    let to = near.center()
+    let edge = radius + ARROW
+    let x = (to.x - r.x).min(r.w - edge).max(edge)
+    let y = (to.y - r.y).min(r.h - edge).max(edge)
+    ui.outline { s =>
+        s.fill(radius)
+        // It starts inside the box, so there's no border between the two
+        if near.bottom() <= r.y {
+            s.triangle(vec2(x - ARROW - 1.0, 1.0), vec2(x + ARROW + 1.0, 1.0), vec2(x, -ARROW))
+        } else if near.y >= r.bottom() {
+            s.from(.BottomLeft) { s => s.triangle(vec2(x - ARROW - 1.0, -1.0), vec2(x + ARROW + 1.0, -1.0), vec2(x, ARROW)) }
+        } else if near.right() <= r.x {
+            s.triangle(vec2(1.0, y - ARROW - 1.0), vec2(1.0, y + ARROW + 1.0), vec2(-ARROW, y))
+        } else if near.x >= r.right() {
+            s.from(.TopRight) { s => s.triangle(vec2(-1.0, y - ARROW - 1.0), vec2(-1.0, y + ARROW + 1.0), vec2(ARROW, y)) }
+        }
+    }
 }
 
 /// The point of `r` that's nearest to `p`.

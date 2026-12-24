@@ -156,3 +156,30 @@ test "typing finds names" {
     assert find_typed(names, 0, "x") == 5
     assert find_typed([], 0, "x") == 0
 }
+
+test "an arrow points at the middle of the anchor from any side" {
+    provide { Fonts.Mono } {
+        for side in [Place.Below, .Above, .LeftOf, .RightOf] {
+            let ui = Ui.new()
+            let now: f64 = 0.0
+            float_go(mut ui, [], mut now) { ui =>
+                ui.block(key: "anchor", place: .Absolute, left: 300.0, top: 300.0, w: .Px(40.0), h: .Px(40.0))
+                let _ = ui.popover(true, anchor: ui.last_id(), place: side, arrow: true) { ui => ui.block(w: .Px(100.0), h: .Px(60.0)) }
+            }
+            let n = float_node(ui, "popover")
+            let r = float_box(ui, "popover")
+            // Between the two are the offset of 4 and the arrow of 7
+            let tip = match side {
+                .Below => vec2(320.0, r.y - 5.0)
+                .Above => vec2(320.0, r.bottom() + 5.0)
+                .LeftOf => vec2(r.right() + 5.0, 320.0)
+                _ => vec2(r.x - 5.0, 320.0)
+            }
+            assert ui.inside_outline(n, tip) && ui.inside_outline(n, r.center())
+            assert !ui.inside_outline(n, tip.add(vec2(6.0, 6.0))) || !ui.inside_outline(n, tip.sub(vec2(6.0, 6.0)))
+            let gap = if side == .Below { r.y - 340.0 } else if side == .Above { 300.0 - r.bottom() }
+                else if side == .LeftOf { 300.0 - r.right() } else { r.x - 340.0 }
+            assert gap == 11.0
+        }
+    }
+}

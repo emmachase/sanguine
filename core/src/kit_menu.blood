@@ -58,8 +58,8 @@ struct Bar {
     id: u64 = 0
     seen: u64 = 0
     at: Vec2 = .{}
-    /// What had the focus before Alt
-    back: u64 = 0
+    /// What had the focus before Alt or F10 took it, 0 when nothing did
+    back: Option<u64> = .None
     items: Vec<u64> = []
     /// The letters that are taken with Alt
     letters: str = ""
@@ -96,6 +96,7 @@ pub fn Ui.menu(mut ui: Ui, open: bool, move how: Popover = .{}, body: (mut Ui) -
         return false
     }
     let by_keyboard = ui.input.by_keyboard
+    how.style.modal = true
     ui.menu_panel(move how, true, by_keyboard, body) == .Stays
 }
 
@@ -117,10 +118,10 @@ pub fn Ui.menu_button(mut ui: Ui, label: str, move style: Style = .{}, body: (mu
     let open = ui.is_open_for(id)
     ui.describe(expanded: if open { .Open } else { .Closed })
     if !label.is_empty() { ui.text(label, nowrap: true) }
-    ui.menu_mark(CHEVRON_DOWN, 12.0)
+    ui.menu_mark(DOWN_ICON, 12.0)
     if open {
         let by_keyboard = ui.floats.opened.by_keyboard
-        let end = ui.menu_panel(.{ style: .{ label: label.clone() } }, true, by_keyboard, body)
+        let end = ui.menu_panel(.{ style: .{ label: label.clone(), modal: true } }, true, by_keyboard, body)
         if end != .Stays { ui.close_for(id) }
     } else if ui.focus_within() { ui.listen_for_keys(id, body) }
     ui.shut()
@@ -150,6 +151,7 @@ pub fn Ui.context_menu(mut ui: Ui, move how: Popover = .{}, body: (mut Ui) -> ()
     let Opened { at, by_keyboard, .. } = ui.floats.opened
     how.style.left = at.x
     how.style.top = at.y
+    how.style.modal = true
     let end = ui.menu_panel(move how, true, by_keyboard, body)
     if end != .Stays { ui.close_for(owner) }
 }
@@ -292,15 +294,15 @@ priv fn Ui.start_item(mut ui: Ui, label: str, move how: MenuItem, has_sub: bool)
     if level != NIL && ui.floats.menus[level].has_marks {
         ui.row(w: .Px(16.0), h: .Px(16.0)) { ui =>
             if checked == .On {
-                ui.menu_mark(CHECK_MARK, 16.0)
+                ui.menu_mark(TICK_ICON, 16.0)
             } else if checked == .Mixed {
-                ui.menu_mark(MIXED_MARK, 16.0)
+                ui.menu_mark(DASH_ICON, 16.0)
             } else if !icon.is_empty() { ui.menu_mark(icon, 16.0) }
         }
     }
     ui.text(label, nowrap: true, lines: 1, w: .Fill)
     if !keys.is_empty() { ui.text(keys, fg: t.muted, size: size - 1.0, nowrap: true, pad_l: 16.0) }
-    if has_sub { ui.menu_mark(CHEVRON_RIGHT, 12.0) }
+    if has_sub { ui.menu_mark(RIGHT_ICON, 12.0) }
 }
 
 /// Declares the menu itself with what's in it, and moves the focus and submenus by pointer and keyboard.
@@ -308,14 +310,17 @@ priv fn Ui.menu_panel(mut ui: Ui, move how: Popover, root: bool, by_keyboard: bo
     let Popover { place, align, anchor, arrow, style } = move how
     let base = Style {
         key: "menu", role: .Menu, place, anchor, self_align: .Some(align), min_w: 140.0, max_w: 420.0, pad: 4.0,
-        scroll_y: true, focusable: true, arrows: .Y, modal: root, ..ui.panel_style()
+        scroll_y: true, focusable: true, arrows: .Y, ..ui.panel_style()
     }
     let s = ui.dress(move base, move style)
     let appears = ui.start_float(move s, arrow)
     let id = ui.id()
     let level = ui.menu_level(id)
     ui.floats.in_menus.push(MenuSpot { level, owner: id })
-    if appears && (root || by_keyboard) { ui.set_focus(id) }
+    if appears {
+        ui.floats.typed.text = ""
+        if root || by_keyboard { ui.set_focus(id) }
+    }
     body(mut ui)
     let done = ui.take_close()
     if ui.floats.in_menus.try_pop() is .Some(spot) { done = done || spot.done }
@@ -494,12 +499,12 @@ fn free_letter(label: str, taken: str) -> u64 {
 }
 
 /// A small picture in a menu, in the color of the text.
-fn Ui.menu_mark(mut ui: Ui, svg: str, size: f32) { ui.block(w: .Px(size), h: .Px(size)) }
+fn Ui.menu_mark(mut ui: Ui, svg: str, size: f32) { ui.icon(svg, w: .Px(size), h: .Px(size)) }
 
-const CHECK_MARK: str = "M5 12.5l4.5 4.5L19 7.5"
-const MIXED_MARK: str = "M6 12h12"
-const CHEVRON_RIGHT: str = "M9 5l7 7-7 7"
-const CHEVRON_DOWN: str = "M5 9l7 7 7-7"
+const TICK_ICON: str = "M4.6 12.9L6 11.5l3.5 3.5L18 6.5l1.4 1.4-9.9 9.9z"
+const DASH_ICON: str = "M6 11h12v2H6z"
+const RIGHT_ICON: str = "M9.4 5.6L15.8 12l-6.4 6.4L8 17l5-5-5-5z"
+const DOWN_ICON: str = "M5.6 9.4L7 8l5 5 5-5 1.4 1.4L12 15.8z"
 
 // The bar
 
@@ -545,16 +550,14 @@ priv fn Ui.bar_keys(mut ui: Ui) {
         if inside {
             leaves = true
         } else {
-            ui.floats.bar.back = ui.focus
+            ui.floats.bar.back = .Some(ui.focus)
             let first = ui.floats.bar.items[0]
             ui.set_focus(first)
         }
     }
-    if leaves && inside {
-        let back = ui.floats.bar.back
-        ui.set_focus(back)
-        ui.floats.bar.back = 0
-    }
+    if !leaves { return }
+    if ui.floats.bar.back is .Some(back) { if inside { ui.set_focus(back) } }
+    ui.floats.bar.back = .None
 }
 
 /// A menu in a bar.

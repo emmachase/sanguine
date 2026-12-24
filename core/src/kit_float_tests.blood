@@ -22,8 +22,12 @@ fn float_go(mut ui: Ui, move events: Vec<Event>, mut now: f64, view: (mut Ui) ->
 
 /// One frame, `secs` after the last.
 fn float_after(mut ui: Ui, secs: f64, mut now: f64, view: (mut Ui) -> ()) needs { Fonts } {
+    float_step(mut ui, [], secs, mut now, view)
+}
+
+fn float_step(mut ui: Ui, move events: Vec<Event>, secs: f64, mut now: f64, view: (mut Ui) -> ()) needs { Fonts } {
     now += secs
-    ui.begin([], now)
+    ui.begin(move events, now)
     view(mut ui)
     while ui.finish() == .Again {
         ui.begin([], now)
