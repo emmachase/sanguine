@@ -1,0 +1,19 @@
+namespace sg.wayland
+
+test "where the program is, also with a new file in its place" {
+    assert without_deleted("/opt/an app (deleted)") == "/opt/an app" && without_deleted("/opt/app") == "/opt/app"
+    if std.os.target() is .Linux { provide { Sys } { assert program_file().starts_with("/") } }
+}
+
+test "a program gets its arguments as they are, and one that doesn't exist isn't started" {
+    if std.os.target() is .Linux {
+        provide { std.Unsafe } { provide { Native } {
+            // It ends with 7 when they are what they should be
+            let check = "[ \"$1\" = 'two words' ] && [ \"$2\" = '' ] && [ \"$3\" = 'a\"b\\' ] && exit 7"
+            let pid = start_program("/bin/sh", ["-c", check, "sh", "two words", "", "a\"b\\"])
+            let status: i32 = 0
+            assert pid > 0 && Sys.waitpid(pid, mut status, 0) == pid && status >> 8 == 7
+            assert start_program("/no/such program", []) == 0
+        } }
+    }
+}

@@ -1,0 +1,83 @@
+namespace sg.win
+
+@target(os: "windows")
+shareable extern service RelaunchTestSys {
+    fn GetThreadDesktop(thread: u32) -> u64 = "GetThreadDesktop"
+}
+
+test "arguments come back as they were" {
+    provide { std.Unsafe } { provide { Sys } {
+        let all = [
+            "plain", "", "two words", "C:\\folder\\", "C:\\my folder\\", "\"", "say \"hi\"", "\\\"", "a\\\\\"b", "tab\there", "ends \\\\",
+            "--x=\"C:\\a b\\\"", "größe 😀", "\\", "%PATH%", "a&b|c^d", "'one'",
+        ]
+        let n: i32 = 0
+        // The first word of a line has rules of its own, so there's one before
+        let line = rec_with(Rec {}, "app.exe ${command_line(all)}")
+        let list = Desk.CommandLineToArgvW(line.text, mut n)
+        let got: Vec<str> = []
+        for i in 1..n.to_u64() {
+            let at = peek<u64>(list + i * 8)
+            got.push(narrow(read_units(at, wide_len(at))))
+        }
+        let _ = Desk.LocalFree(list)
+        free_text(line)
+        assert got == all
+    } }
+    // As Microsoft writes them in the documentation of CommandLineToArgvW
+    assert command_line(["a b", "c\\", "d e\\", "f\"g"]) == r#""a b" c\ "d e\\" "f\"g""#
+    assert command_line([]) == ""
+}
+
+test "what Windows says about a start" {
+    assert launched(true, 1223) == .Started && launched(false, 1223) == .Refused && launched(false, 2) == .Failed
+}
+
+test "starting a program that exists and one that doesn't" {
+    provide { std.Unsafe } { provide { Sys } {
+        // Hidden, and it ends at once
+        assert launch("C:\\Windows\\System32\\cmd.exe", "/c exit", "C:\\Windows", "open", 0) == .Started
+        assert launch("C:\\Windows\\no such.exe", "", "C:\\Windows", "open", 0) == .Failed
+        assert program_file().ends_with(".exe")
+        let _ = is_elevated()
+    } }
+}
+
+test "a new instance waits for the one that started it, others hand over" {
+    provide { std.Unsafe } { provide { TestAll, RelaunchTestSys } { provide { std.tasks.PoolTasks } {
+        let usual = RelaunchTestSys.GetThreadDesktop(Kernel.GetCurrentThreadId())
+        let desktop = hidden_desktop()
+        // Windows are only found on the desktop of the thread that looks
+        assert User.SetThreadDesktop(desktop) != 0
+        let name = "relaunch-test"
+        let mark = wide("sanguine:$name")
+        let old = open_hidden(desktop, .{})?
+        let mutex = Desk.CreateMutexW(0, 0, mark)
+        let _ = Desk.SetPropW(old.handle(), mark, 1)
+        assert !is_leaving(old.handle())
+        let new = open_hidden(desktop, .{})?
+        assert !new.single(name)
+        assert events_until(old, { e => e is .Answer { .. } }).len() > 0
+
+        // This one goes 300 ms later
+        mark_leaving(true)
+        assert is_leaving(old.handle())
+        let start = seconds()
+        scope {
+            let task = fork {
+                Kernel.Sleep(300)
+                let _ = Kernel.CloseHandle(mutex)
+            }
+            assert new.single(name)
+            let _ = task.join_ok()
+        }
+        assert seconds() - start > 0.25 && seconds() - start < 3.0
+        assert !old.events().any({ e => e is .Answer { .. } })
+        mark_leaving(false)
+        assert !is_leaving(old.handle()) && !is_leaving(new.handle())
+        old.close()
+        new.close()
+        let _ = User.SetThreadDesktop(usual)
+        let _ = TestSys.CloseDesktop(desktop)
+    } } }
+}

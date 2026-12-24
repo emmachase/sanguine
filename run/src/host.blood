@@ -1,4 +1,5 @@
-/// The platform under the loop. This file, fonts.blood and screen.blood are the only ones that know which there are.
+/// The platform under the loop. This file, host_app.blood, fonts.blood and screen.blood are the only ones that know
+/// which there are.
 ///
 /// Blood has no files or bundles for only one system. What it has are `@target` on a foreign function, which makes it an
 /// error to reach that elsewhere, and `std.os.target()`, whose branches for other systems are left out of the program. So

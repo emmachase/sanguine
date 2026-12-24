@@ -150,7 +150,7 @@ All of them use `namespace sg` or one below it (`sg.win`, `sg.d3d12`, ..).
 
 ## Platforms
 
-An app has the same source everywhere. `run/src/{host,wayland,fonts,screen}.blood` know the systems, nothing else in `run`
+An app has the same source everywhere. `run/src/{host,host_app,wayland,fonts,screen}.blood` know the systems, nothing else in `run`
 does. Blood has no files or bundles for one system only, so `sg.Native` names the services of all of them, and a function
 that calls one branches on `std.os.target()` directly. Blood cuts the other branches out of each function, but still
 compiles every function that any system's code calls. So:

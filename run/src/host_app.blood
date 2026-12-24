@@ -1,0 +1,15 @@
+/// What the platforms do for a program as a whole, like host.blood does for its windows.
+namespace sg
+
+fn host_relaunch(arguments: [str], elevated: bool) -> Relaunch needs { Native, std.Unsafe } {
+    match std.os.target() {
+        .Windows => match sg.win.relaunch(arguments, elevated) { .Started => .Started, .Refused => .Refused, .Failed => .Failed },
+        // A Wayland session doesn't let programs of other users in, root's too
+        .Linux => if !elevated && sg.wayland.relaunch(arguments) { .Started } else { .Failed },
+        _ => .Failed,
+    }
+}
+
+fn host_is_elevated() -> bool needs { Native } {
+    match std.os.target() { .Windows => sg.win.is_elevated(), .Linux => sg.wayland.is_root(), _ => false }
+}

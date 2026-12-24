@@ -1,0 +1,154 @@
+/// Starting the program again: after it replaced its own file, or with the rights of an administrator.
+namespace sg.win
+
+pub shareable extern service Launch {
+    fn ShellExecuteExW(mut info: ShellRun) -> i32 = "ShellExecuteExW"
+    fn RemovePropW(w: u64, @ptr name: [u16]) -> u64 = "RemovePropW"
+    fn GetCurrentProcessId() -> u32 = "GetCurrentProcessId"
+    fn OpenProcessToken(process: u64, access: u32, mut token: u64) -> i32 = "OpenProcessToken"
+    fn GetTokenInformation(token: u64, what: u32, mut out: u32, size: u32, mut needed: u32) -> i32 = "GetTokenInformation"
+}
+
+/// `SHELLEXECUTEINFOW`
+@derive(Copy)
+@repr(C)
+pub struct ShellRun {
+    pub size: u32 = 112
+    pub flags: u32 = 0
+    pub window: u64 = 0
+    pub verb: u64 = 0
+    pub file: u64 = 0
+    pub arguments: u64 = 0
+    pub folder: u64 = 0
+    pub show: i32 = 1
+    pub module: u64 = 0
+    pub list: u64 = 0
+    pub class: u64 = 0
+    pub key: u64 = 0
+    pub hot_key: u32 = 0
+    pub monitor: u64 = 0
+    pub process: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub enum Launched {
+    Started
+    /// The user said no to the question for an administrator
+    Refused
+    Failed
+}
+
+/// Starts this program's file once more, in the same folder. With `elevated` Windows asks the user for the rights of an
+/// administrator, and this waits for the answer. When it started, this program should end: until then a new one that calls
+/// [[Window.single]] waits for it.
+pub fn relaunch(arguments: [str], elevated: bool) -> Launched needs { Sys, std.Unsafe } {
+    let folder = Vec.filled<u16>(32768, 0)
+    let n = Desk.GetCurrentDirectoryW(32768, mut folder.view_of_mut()).to_u64()
+    let file = program_file()
+    if file == "" || n >= 32768 { return .Failed }
+    // First, because the new one may look before this goes on
+    mark_leaving(true)
+    let got = launch(file, command_line(arguments), narrow(folder.view_of()[..n]), if elevated { "runas" } else { "open" }, 1)
+    if got != .Started { mark_leaving(false) }
+    got
+}
+
+/// Where this program's file is, or was when it started: a new one in its place counts.
+fn program_file() -> str needs { Desk } {
+    let path = Vec.filled<u16>(32768, 0)
+    let n = Desk.GetModuleFileNameW(0, mut path.view_of_mut(), 32768).to_u64()
+    narrow(path.view_of()[..n])
+}
+
+fn launch(file: str, arguments: str, folder: str, verb: str, show: i32) -> Launched needs { Kernel, Desk, Launch, std.Unsafe } {
+    let texts = [rec_with(Rec {}, verb), rec_with(Rec {}, file), rec_with(Rec {}, arguments), rec_with(Rec {}, folder)]
+    // It's done when this returns, Windows shows no message of its own when it fails, and doesn't ask about a file that
+    // was downloaded, since the user has started the program already
+    let info = ShellRun {
+        flags: 0x100 | 0x400 | 0x80_0000, window: a_window(), verb: texts[0].text, file: texts[1].text, arguments: texts[2].text,
+        folder: texts[3].text, show,
+    }
+    let ok = Launch.ShellExecuteExW(mut info) != 0
+    let code = Kernel.GetLastError()
+    for t in texts { free_text(t) }
+    launched(ok, code)
+}
+
+/// 1223 is `ERROR_CANCELLED`.
+fn launched(ok: bool, code: u32) -> Launched { if ok { .Started } else if code == 1223 { .Refused } else { .Failed } }
+
+/// Arguments as one text, from which [[arguments]] and the C library of every program get the same ones back.
+fn command_line(arguments: [str]) -> str {
+    let out: str = ""
+    for a in arguments {
+        if !out.is_empty() { out.push(" ") }
+        push_quoted(mut out, a)
+    }
+    out
+}
+
+/// Backslashes only mean themselves twice when a quote follows, also the one that ends the argument.
+fn push_quoted(mut out: str, a: str) {
+    if !a.is_empty() && !a.contains(" ") && !a.contains("\t") && !a.contains("\n") && !a.contains("\"") {
+        out.push(a)
+        return
+    }
+    out.push("\"")
+    let slashes: u64 = 0
+    let from: u64 = 0
+    for i in 0..a.len() {
+        if a.byte(i) == '\\' {
+            slashes += 1
+            continue
+        }
+        if a.byte(i) == '"' {
+            out.push(a[from..i])
+            for _ in 0..=slashes { out.push("\\") }
+            from = i
+        }
+        slashes = 0
+    }
+    out.push(a[from..])
+    for _ in 0..slashes { out.push("\\") }
+    out.push("\"")
+}
+
+/// A name for windows of programs that are about to end because they started themselves again.
+const LEAVING: str = "sanguine:leaving"
+
+/// This program's next window after `at`, 0 when there's none.
+fn next_own(at: u64) -> u64 needs { Desk, Launch } {
+    let own = Launch.GetCurrentProcessId()
+    let next = at
+    loop {
+        next = Desk.FindWindowExW(0, next, wide("Sanguine"), 0)
+        let process: u32 = 0
+        if next == 0 { return 0 }
+        let _ = Desk.GetWindowThreadProcessId(next, mut process)
+        if process == own { return next }
+    }
+}
+
+/// Windows asks its question in front of this one.
+fn a_window() -> u64 needs { Desk, Launch } { next_own(0) }
+
+fn mark_leaving(on: bool) needs { Desk, Launch } {
+    let at = next_own(0)
+    while at != 0 {
+        if on { let _ = Desk.SetPropW(at, wide(LEAVING), 1) } else { let _ = Launch.RemovePropW(at, wide(LEAVING)) }
+        at = next_own(at)
+    }
+}
+
+fn is_leaving(window: u64) -> bool needs { Desk } { Desk.GetPropW(window, wide(LEAVING)) != 0 }
+
+/// Whether this program has the rights of an administrator.
+pub fn is_elevated() -> bool needs { Kernel, Launch } {
+    let token: u64 = 0
+    let (on, needed): (u32, u32) = (0, 0)
+    // This process, TOKEN_QUERY and TokenElevation
+    if Launch.OpenProcessToken(u64.MAX, 8, mut token) == 0 { return false }
+    let ok = Launch.GetTokenInformation(token, 20, mut on, 4, mut needed) != 0
+    let _ = Kernel.CloseHandle(token)
+    ok && on != 0
+}
