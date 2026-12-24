@@ -50,6 +50,7 @@ pub shareable extern service Call {
     @indirect fn with_text(f: u64, a: u64, @ptr text: [u8], b: u64, c: u64) -> u64
     @indirect fn into_bytes(f: u64, a: u64, mut into: [u8]) -> i32
     @indirect fn into_bytes_of(f: u64, a: u64, b: u64, mut into: [u8]) -> i32
+    @indirect fn copy(f: u64, to: u64, from: [u8]) -> u64
     @indirect fn level(f: u64, keymap: u64, key: u32, layout: u32, level: u32, @ptr mut out: [u64]) -> i32
 }
 

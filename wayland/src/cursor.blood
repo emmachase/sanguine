@@ -1,6 +1,7 @@
 /// The pointer's picture: by name where the compositor draws it, otherwise from the user's cursor theme.
 namespace sg.wayland
 
+@derive(Copy)
 struct CursorState {
     /// wp_cursor_shape_manager_v1, 0 when themes have to do
     manager: u64 = 0
@@ -35,7 +36,9 @@ fn Window.set_cursor(mut w: Window, want: sg.Cursor) needs { Native, std.Unsafe 
 fn Window.show_cursor(mut w: Window) needs { Native, std.Unsafe } fails { Failed } {
     if w.mouse.at == 0 || w.mouse.enter_serial == 0 { return }
     let now = (w.cursor.want, w.mouse.edge)
-    if w.cursor.shown is .Some(s) && s.0 == now.0 && s.1 == now.1 { return }
+    if w.cursor.shown is .Some(s) {
+        if s.0 == now.0 && s.1 == now.1 { return }
+    }
     w.cursor.shown = .Some(now)
     let serial = w.mouse.enter_serial.to_u64()
     if w.cursor.want == .Hidden && w.mouse.edge == 0 {

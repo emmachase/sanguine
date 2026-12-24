@@ -37,6 +37,12 @@ wp_cursor_shape_manager_v1 1
 wp_cursor_shape_device_v1 1
 >destroy,set_shape uu
 <
+zwp_pointer_gestures_v1 1
+>get_swipe_gesture no,get_pinch_gesture no
+<
+zwp_pointer_gesture_pinch_v1 1
+>destroy
+<begin uuou,update uffff,end uui
 zwp_text_input_manager_v3 1
 >destroy,get_text_input no
 <

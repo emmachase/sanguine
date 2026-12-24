@@ -29,6 +29,7 @@ pub struct Options {
     pub see_through: bool = false
 }
 
+@derive(Copy)
 struct Output { name: u32, at: u64, scale: u32 = 1, shows: bool = false }
 
 pub struct Window {
@@ -63,6 +64,7 @@ pub struct Window {
     viewporter: u64 = 0
     scales: u64 = 0
     decorations: u64 = 0
+    gestures: u64 = 0
     outputs: Vec<Output> = []
 
     // This window's objects
@@ -81,6 +83,8 @@ pub struct Window {
     /// To answer with the next frame, 0 for none
     serial: u32 = 0
     configured: bool = false
+    /// Said with [[sg.Event.Visible]]
+    hidden: bool = false
     /// Tiled or otherwise not free to be resized at the edges
     stuck: bool = false
     /// The size isn't told to the compositor yet
@@ -91,6 +95,8 @@ pub struct Window {
     events: Vec<sg.Event> = []
     /// Another thread writes here to wake this one
     wake_fd: i32 = -1
+    /// Buffers the compositor is done with, for [[Canvas]]
+    released: Vec<u64> = []
     woken: bool = false
 
     mouse: Mouse = .{}
@@ -257,6 +263,8 @@ pub fn Window.apply(mut w: Window, move requests: Vec<sg.Request>) needs { Nativ
             .Ime(caret) => w.set_caret(caret),
             .OpenUrl(url) => open_url(url),
             .Title(title) => w.set_title(title),
+            // Files are asked for through the desktop's portal, which speaks D-Bus: a package of its own, later
+            .Ask { key, .. } => w.events.push(.Answer { key: move key, answer: .Cancelled }),
         }
     }
     let _ = w.wire.flush()
@@ -335,18 +343,23 @@ fn Window.handle(mut w: Window, e: Incoming) needs { Native, std.Unsafe } fails 
         if e.op == 0 { w.seat_has(e.uint(0))? }
     } else if from == w.mouse.at {
         w.mouse_event(e)?
+    } else if from == w.mouse.pinch {
+        w.pinch_event(e)
     } else if from == w.keys.at {
         w.key_event(e)?
     } else if from == w.typing.at {
         w.typing_event(e)
-    } else if w.clip_event(e)? {
+    } else if w.clip_event(e) {
         // It was one of the clipboard's
-    } else {
+    } else if w.outputs.any({ o => o.at == from }) {
         for o in mut w.outputs {
-            // wl_output.scale
+            // scale
             if o.at == from && e.op == 3 { o.scale = e.uint(0) }
         }
         w.guess_scale()
+    } else {
+        // Only pictures are left, which say one thing. A closed page's isn't found by anyone.
+        w.released.push(from)
     }
 }
 
@@ -368,6 +381,7 @@ priv fn Window.global(mut w: Window, name: u32, interface: str, version: u32) ne
         "wp_fractional_scale_manager_v1" => w.scales = w.wire.bind(name, interface, version, 1)?,
         "zxdg_decoration_manager_v1" => w.decorations = w.wire.bind(name, interface, version, 1)?,
         "wp_cursor_shape_manager_v1" => w.cursor.manager = w.wire.bind(name, interface, version, 1)?,
+        "zwp_pointer_gestures_v1" => w.gestures = w.wire.bind(name, interface, version, 1)?,
         "zwp_text_input_manager_v3" => w.typing.manager = w.wire.bind(name, interface, version, 1)?,
         _ => {},
     }
@@ -375,17 +389,15 @@ priv fn Window.global(mut w: Window, name: u32, interface: str, version: u32) ne
 
 /// Only screens come and go while a program runs.
 priv fn Window.global_gone(mut w: Window, name: u32) needs { Native, std.Unsafe } {
-    for i in 0..w.outputs.len() {
-        if w.outputs[i].name == name {
-            w.wire.forget(mut w.outputs[i].at)
-            let _ = try w.outputs.swap_remove(i)
-            break
-        }
+    for o in w.outputs {
+        let at = o.at
+        if o.name == name { w.wire.forget(mut at) }
     }
+    w.outputs.retain({ o => o.name != name })
     w.guess_scale()
 }
 
-priv fn Window.surface_event(mut w: Window, e: Incoming) {
+priv fn Window.surface_event(mut w: Window, e: Incoming) needs { Call } {
     if e.op == 2 {
         // preferred_buffer_scale
         if w.exact_scale == 0 { w.set_scale(e.uint(0).to_f32()) }
@@ -396,6 +408,8 @@ priv fn Window.surface_event(mut w: Window, e: Incoming) {
     for o in mut w.outputs {
         if o.at == e.args[0] { o.shows = e.op == 0 }
     }
+    // Before version 6 nobody says that a window can't be seen, but then it's on no screen
+    if w.wire.version_of(w.shell) < 6 { w.set_hidden(!w.outputs.any({ o => o.shows })) }
     w.guess_scale()
 }
 
@@ -415,7 +429,13 @@ priv fn Window.set_scale(mut w: Window, scale: f32) {
     if w.configured { w.measure() }
 }
 
-priv fn Window.toplevel_event(mut w: Window, e: Incoming) {
+priv fn Window.set_hidden(mut w: Window, hidden: bool) {
+    if w.hidden == hidden { return }
+    w.hidden = hidden
+    w.events.push(.Visible(!hidden))
+}
+
+priv fn Window.toplevel_event(mut w: Window, e: Incoming) needs { Call } {
     match e.op {
         0 => {
             w.next_w = e.int(0)
@@ -423,14 +443,17 @@ priv fn Window.toplevel_event(mut w: Window, e: Incoming) {
             w.maximized = false
             w.fullscreen = false
             w.stuck = false
+            let hidden = false
             for i in 0..(e.data.len() / 4) {
                 match e.data[i * 4] {
                     1 => w.maximized = true,
                     2 => w.fullscreen = true,
                     5 | 6 | 7 | 8 => w.stuck = true,
+                    9 => hidden = true,
                     _ => {},
                 }
             }
+            if w.wire.version_of(w.shell) >= 6 { w.set_hidden(hidden) }
         },
         1 => w.events.push(.Close),
         2 => {

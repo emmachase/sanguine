@@ -9,6 +9,9 @@ const DOUBLE_CLICK: f64 = 0.4
 
 struct Mouse {
     at: u64 = 0
+    /// zwp_pointer_gesture_pinch_v1, and how far apart the fingers were the last time
+    pinch: u64 = 0
+    pinched: f32 = 1.0
     pos: sg.Vec2 = .{}
     /// The serial of the last `enter`, for cursors, and of the last press, for dragging windows
     enter_serial: u32 = 0
@@ -68,8 +71,12 @@ fn Window.seat_has(mut w: Window, what: u32) needs { Native, std.Unsafe } fails 
     if (what & 1) != 0 && w.mouse.at == 0 {
         w.mouse.at = w.wire.make(w.seat, 0, "wl_pointer", w.seat_version, [0])?
         w.cursor_for(w.mouse.at)?
+        if w.gestures != 0 {
+            w.mouse.pinch = w.wire.make(w.gestures, 1, "zwp_pointer_gesture_pinch_v1", 1, [0, w.mouse.at])?
+        }
     } else if (what & 1) == 0 && w.mouse.at != 0 {
         w.cursor_gone()
+        w.wire.end(mut w.mouse.pinch, 0)
         w.wire.end(mut w.mouse.at, 1)
     }
     if (what & 2) != 0 && w.keys.at == 0 {
@@ -159,11 +166,11 @@ priv fn button_of(code: u32) -> sg.MouseButton {
 
 priv fn Window.button(mut w: Window, serial: u32, code: u32, down: bool) needs { Native, std.Unsafe } {
     w.clip.serial = serial
-    w.mouse.glide_at = FOREVER
+    w.stop_glide()
     let button = button_of(code)
     if !down {
-        if (w.mouse.held.find_index { c => c == code }) is .Some(i) {
-            let _ = try w.mouse.held.swap_remove(i)
+        if w.mouse.held.any({ c => c == code }) {
+            w.mouse.held.retain({ c => c != code })
             w.events.push(.Up { at: w.mouse.pos, button, mods: w.keys.mods })
         }
         return
@@ -191,24 +198,58 @@ priv fn Window.scrolled(mut w: Window) needs { Sys } {
     let stopped = std.mem.replace(mut w.mouse.stopped, false)
     let now = seconds()
     if notches.x != 0.0 || notches.y != 0.0 {
-        w.mouse.glide_at = FOREVER
-        w.wheel(notches.scale(NOTCH), false)
-    } else if by.x != 0.0 || by.y != 0.0 {
-        w.mouse.glide_at = FOREVER
+        w.stop_glide()
+        w.wheel(notches.scale(NOTCH), false, .Notch)
+        return
+    }
+    if by.x != 0.0 || by.y != 0.0 {
+        w.stop_glide()
         if w.mouse.finger {
             w.mouse.speed = speed_after(w.mouse.speed, by, now - w.mouse.scroll_time)
             w.mouse.scroll_time = now
         }
-        w.wheel(by, w.mouse.finger)
+        w.wheel(by, w.mouse.finger, if w.mouse.finger { .Moving } else { .Notch })
     }
-    if stopped && w.mouse.finger && now - w.mouse.scroll_time < 0.05 && w.mouse.speed.length() > GLIDE_LEAST {
+    if !stopped || !w.mouse.finger { return }
+    if now - w.mouse.scroll_time < 0.05 && w.mouse.speed.length() > GLIDE_LEAST {
         w.mouse.glide_from = now
         w.mouse.glide_at = now + GLIDE_STEP
+    } else {
+        w.wheel(.{}, true, .Ended)
     }
 }
 
-priv fn Window.wheel(mut w: Window, by: sg.Vec2, precise: bool) {
-    w.events.push(.Wheel { at: w.mouse.pos, dx: by.x, dy: by.y, precise, mods: w.keys.mods })
+/// With Ctrl it zooms, a notch by a tenth.
+priv fn Window.wheel(mut w: Window, by: sg.Vec2, precise: bool, phase: sg.Phase) {
+    let (at, mods) = (w.mouse.pos, w.keys.mods)
+    if mods.ctrl {
+        w.events.push(.Pinch { at, scale: zoom_of(by.y), phase })
+    } else {
+        w.events.push(.Wheel { at, dx: by.x, dy: by.y, precise, mods, phase })
+    }
+}
+
+/// How much scrolling down by `dy` with Ctrl zooms.
+pub fn zoom_of(dy: f32) -> f32 { std.f32.pow(1.1, 0.0 - dy / NOTCH) }
+
+fn Window.pinch_event(mut w: Window, e: Incoming) {
+    // begin, update, end
+    if e.op == 0 {
+        w.mouse.pinched = 1.0
+        return
+    }
+    // Since the fingers came down, but the tree wants it since the last time
+    let now = if e.op == 1 { e.fixed(3) } else { w.mouse.pinched }
+    if now <= 0.0 { return }
+    w.events.push(.Pinch { at: w.mouse.pos, scale: now / w.mouse.pinched, phase: if e.op == 1 { .Moving } else { .Ended } })
+    w.mouse.pinched = now
+}
+
+/// Something else happened while a touchpad's scrolling ran out.
+fn Window.stop_glide(mut w: Window) {
+    if w.mouse.glide_at == FOREVER { return }
+    w.mouse.glide_at = FOREVER
+    w.wheel(.{}, true, .Ended)
 }
 
 const GLIDE_STEP: f64 = 0.008
@@ -236,8 +277,9 @@ fn Window.glide(mut w: Window, now: f64) {
     let (by, speed) = glide_step(w.mouse.speed, (now - w.mouse.glide_from).to_f32())
     w.mouse.speed = speed
     w.mouse.glide_from = now
-    w.mouse.glide_at = if speed.length() > GLIDE_LEAST { now + GLIDE_STEP } else { FOREVER }
-    w.wheel(by, true)
+    w.mouse.glide_at = now + GLIDE_STEP
+    w.wheel(by, true, .Coasting)
+    if speed.length() <= GLIDE_LEAST { w.stop_glide() }
 }
 
 // The keyboard
@@ -356,7 +398,7 @@ priv fn Window.key(mut w: Window, code: u32, down: bool) needs { Native, std.Uns
         w.events.push(.KeyUp { key, mods: w.keys.mods })
         return
     }
-    w.mouse.glide_at = FOREVER
+    w.stop_glide()
     w.events.push(.KeyDown { key, mods: w.keys.mods, repeat: false })
     w.typed(xkb, sym)
     if w.keys.rate > 0.0 && Call.i2(w.keys.f_repeats, w.keys.keymap, xkb) == 1 {

@@ -66,7 +66,7 @@ priv fn Window.receive(mut w: Window, offer: u64, kind: str, drop: u64) needs { 
 }
 
 /// Whether the event was for one of the clipboard's objects.
-fn Window.clip_event(mut w: Window, e: Incoming) -> bool needs { Native, std.Unsafe } fails { Failed } {
+fn Window.clip_event(mut w: Window, e: Incoming) -> bool needs { Native, std.Unsafe } {
     if e.from == w.clip.device {
         w.device_event(e)
         return true
