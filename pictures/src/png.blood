@@ -1,0 +1,29 @@
+/// Writing pictures.
+namespace sg.pictures
+
+/// A PNG file of `w` by `h` pixels.
+pub fn png(w: u64, h: u64, rgba: Vec<u8>) -> Vec<u8> {
+    let rows: Vec<u8> = []
+    for y in 0..h {
+        rows.push(0)
+        rows.push_bytes(rgba.view_range(y * w * 4, (y + 1) * w * 4))
+    }
+    let out: Vec<u8> = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+    let head: Vec<u8> = []
+    head.push_u32_be(w.to_u32())
+    head.push_u32_be(h.to_u32())
+    head.push_bytes([8, 6, 0, 0, 0])
+    png_part(mut out, "IHDR", head)
+    png_part(mut out, "IDAT", std.compress.deflate.deflate_zlib(rows.view_of()))
+    png_part(mut out, "IEND", [])
+    out
+}
+
+fn png_part(mut out: Vec<u8>, name: str, data: Vec<u8>) {
+    out.push_u32_be(data.len().to_u32())
+    let start = out.len()
+    out.push_str(name)
+    out.push_bytes(data.view_of())
+    let sum = std.hash.crc32(out.view_range(start, out.len()))
+    out.push_u32_be(sum)
+}

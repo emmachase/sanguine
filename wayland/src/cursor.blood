@@ -97,7 +97,7 @@ priv fn Window.show_theme_cursor(mut w: Window, serial: u64, names: (str, str)) 
     if w.shm == 0 { return }
     if w.cursor.lib == 0 {
         // Without it the pointer keeps the picture it had, which is no reason to stop
-        w.cursor.lib = Sys.dlopen(c_text("libwayland-cursor.so.0").view_of(), 2)
+        w.cursor.lib = load("libwayland-cursor.so.0")
         if w.cursor.lib == 0 { return }
     }
     let scale = w.scale.ceil().to_u32()

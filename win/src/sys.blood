@@ -3,7 +3,6 @@ namespace sg.win
 
 pub bundle Sys = { Kernel, User, Shell, Calls, Desk, Dialogs, sg.com.Unknown }
 
-@target(os: "windows")
 pub shareable extern service Kernel {
     fn VirtualAlloc(at: u64, size: u64, kind: u32, protect: u32) -> u64 = "VirtualAlloc"
     fn VirtualFree(at: u64, size: u64, kind: u32) -> i32 = "VirtualFree"
@@ -38,7 +37,6 @@ pub shareable extern service Kernel {
     fn QueryPerformanceFrequency(mut n: i64) -> i32 = "QueryPerformanceFrequency"
 }
 
-@target(os: "windows")
 pub shareable extern service User {
     @c_symbol("sg_win_thread") fn thread_address() -> std.ffi.CFn<fn(u64) -> u32>
     @c_symbol("sg_win_proc") fn proc_address() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>
@@ -102,7 +100,6 @@ pub shareable extern service User {
     fn SetClipboardData(format: u32, h: u64) -> u64 = "SetClipboardData"
 }
 
-@target(os: "windows")
 pub shareable extern service Shell {
     fn DwmSetWindowAttribute(w: u64, n: u32, mut value: i32, size: u32) -> i32 = "DwmSetWindowAttribute"
     fn DwmExtendFrameIntoClientArea(w: u64, margins: Box32) -> i32 = "DwmExtendFrameIntoClientArea"
@@ -122,7 +119,6 @@ pub shareable extern service Shell {
 
 /// Functions of the window's thread that are only in the program when the app uses what starts them: nothing here names
 /// them, their address comes with the command. They get the shared memory, the window, UTF-16 with its length and a number.
-@target(os: "windows")
 pub shareable extern service Calls {
     @indirect fn call(f: u64, mem: u64, window: u64, text: u64, len: u64, n: u64)
 }

@@ -92,7 +92,7 @@ pub struct Engine {
     failure: str = ""
 }
 
-fn open_engine() -> Engine needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+pub fn open_engine() -> Engine needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
     let e = Engine { known: Map.new<KnownFace, u32>() }
     sg.com.check(Dw.create_factory(0, IID_FACTORY5, mut e.factory), "DWriteCreateFactory")?
     let f = e.factory
@@ -103,7 +103,7 @@ fn open_engine() -> Engine needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fail
     e
 }
 
-fn close_engine(move e: Engine) needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } {
+pub fn close_engine(move e: Engine) needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } {
     e.known.for_each { key, _ =>
         let face = key.face
         sg.com.release(mut face)

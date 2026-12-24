@@ -1,26 +1,6 @@
 /// How long frames take, on the CPU and on the card.
 namespace sg.d3d12.pictures
 
-/// Like a window full of rows of text: mostly glyphs, some boxes with corners, borders and shadows.
-fn busy(w: u32, h: u32, count: u32, move glyphs: sg.Scene) -> sg.Scene {
-    let s = blank(w, h, 0x202428)
-    s.atlas = move glyphs.atlas
-    let e = round_ext(mut s, even(6.0), even(1.0), sg.rgb(0x556677))
-    let texts = glyphs.quads.len().to_u32()
-    let across = w / 12
-    for i in 0..count {
-        let x = ((i % across) * 12).to_f32()
-        let y = ((i / across) * 20 % (h - 20)).to_f32()
-        if i % 10 == 0 {
-            let _ = draw(mut s, sg.Quad { rect: sg.rect(x, y, 60.0, 18.0), color: hex(0x303840), a: e })
-        } else {
-            let g = glyphs.quads[i % texts]
-            let _ = draw(mut s, sg.Quad { rect: sg.rect(x + 1.0, y + 2.0, g.rect.w, g.rect.h), ..g })
-        }
-    }
-    s
-}
-
 @derive(Copy)
 struct Times { cpu: f32, least: f32, card: f32 }
 
@@ -52,14 +32,12 @@ fn measure(warp: bool) needs { sg.d3d12.Native, std.Unsafe, sg.Fonts, std.sys.St
     let gpu = sg.d3d12.open_headless(3840, 2160, .{ card, timing: true })?
     gpu.use_blur()
     for count in [1000u32, 10000, 100000] {
-        let s = busy(3840, 2160, count, text())
+        let s = sg.pictures.busy(3840, 2160, count)
         let t = frames(mut gpu, mut s, if warp { 20 } else { 200 })?
         std.sys.Stdio.eprintln("$count quads: CPU ${t.cpu} ms (least ${t.least}), card ${t.card} ms")
     }
     for sigma in [2.0f32, 8.0, 20.0, 60.0] {
-        let s = busy(3840, 2160, 1000, text())
-        let q = aside(mut s, sg.Quad { rect: sg.rect(0.0, 0.0, 3840.0, 2160.0), color: hex(0xffffff) })
-        s.steps.push(.Backdrop { quad: q, blur: sigma })
+        let s = sg.pictures.busy(3840, 2160, 1000, sigma)
         let t = frames(mut gpu, mut s, if warp { 5 } else { 100 })?
         std.sys.Stdio.eprintln("blur of $sigma behind everything: CPU ${t.cpu} ms, card ${t.card} ms")
     }

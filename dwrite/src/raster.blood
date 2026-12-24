@@ -16,7 +16,7 @@ struct ColorLayer { analysis: u64, bounds: Rect, bgra: [u32; 4] }
 /// boxes that turn out a little larger than the font says.
 const MOST_PIXELS: f32 = 510000.0
 
-fn raster_glyph(mut e: Engine, font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage)
+pub fn raster_glyph(mut e: Engine, font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage)
     needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
     reserve_glyphs(mut e, 1)
     let part: f32 = 1.0

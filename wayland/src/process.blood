@@ -1,0 +1,84 @@
+/// The program itself: what it was started with, its input and output, and its end.
+namespace sg.wayland
+
+/// The program's file and its arguments.
+priv fn command_line() -> Vec<str> needs { Sys } {
+    let bytes: Vec<u8> = []
+    if std.os.target() is .Linux {
+        let fd = Sys.open(c_text("/proc/self/cmdline").view_of(), 0, 0)
+        if fd >= 0 {
+            while read_from(fd, mut bytes) {}
+            let _ = Sys.close(fd)
+        }
+    }
+    words_of(bytes.view_of())
+}
+
+/// Each word ends with a zero.
+fn words_of(bytes: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..bytes.len() {
+        if bytes[i] != 0 { continue }
+        out.push(std.text.from_utf8_lossy(bytes[start..i]))
+        start = i + 1
+    }
+    out
+}
+
+/// Whether the program was started with this word.
+pub fn started_with(word: str) -> bool needs { Sys } {
+    let words = command_line()
+    for i in 1..words.len() { if words[i] == word { return true } }
+    false
+}
+
+/// The name of the program's file, which its `.desktop` file should have too.
+pub fn program_name() -> str needs { Sys } {
+    let words = command_line()
+    if words.is_empty() { return "sanguine" }
+    let start = (words[0].rfind("/") ?? u64.MAX).wrapping_add(1)
+    words[0][start..].clone()
+}
+
+/// Adds what's there, at least a byte. False at the end.
+priv fn read_from(fd: i32, mut to: Vec<u8>) -> bool needs { Sys } {
+    let room: Vec<u8> = Vec.filled(4096, 0)
+    let n = Sys.read(fd, mut room.view_of_mut())
+    if n <= 0 { return false }
+    to.push_bytes(room.view_range(0, n.to_u64()))
+    true
+}
+
+/// Waits for something on the standard input and adds it. False at its end.
+pub fn read_input(mut to: Vec<u8>) -> bool needs { Sys } { read_from(0, mut to) }
+
+/// Writes to the standard output.
+pub fn write_output(text: str) -> bool needs { Sys } { write_to(1, text) }
+
+/// Writes a line where the program was started.
+pub fn complain(text: str) -> bool needs { Sys } { write_to(2, "$text\n") }
+
+/// A pipe may take less than all of it at once.
+priv fn write_to(fd: i32, text: str) -> bool needs { Sys } {
+    let bytes: [u8] = text
+    let at: u64 = 0
+    while at < bytes.len {
+        let n = Sys.write(fd, bytes[at..])
+        if n <= 0 { return false }
+        at += n.to_u64()
+    }
+    true
+}
+
+/// Says why the program can't go on and ends it.
+pub fn give_reason(title: str, text: str) needs { Sys } {
+    let _ = complain("$title: $text")
+    if std.os.target() is .Linux { Sys.leave(1) }
+}
+
+/// Sleeps, whatever happens.
+pub fn pause(secs: f64) needs { Sys } {
+    let none: Vec<PollFd> = []
+    poll_for(mut none.view_of_mut(), (secs.max(0.0) * 1000.0).ceil().to_i32())
+}

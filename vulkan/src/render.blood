@@ -1,0 +1,523 @@
+/// Turns a [[sg.Scene]] into one list of commands. The arrays are copied as they are, then the steps are walked in order.
+namespace sg.vulkan
+
+/// What came of a frame.
+@derive(Copy)
+pub struct Drawn {
+    /// The card was lost, and its textures with it. Nothing was shown. Call `Ui.resend` and render again, which makes the
+    /// device again.
+    /// When it wasn't lost, what's in `scene.atlas` and `scene.images` is done, see `Ui.sent`.
+    pub lost: bool = false
+    /// The compositor still has all of the window's images, or the window changed. This frame wasn't shown, so the scene
+    /// has to be rendered once more, also when it stays the same.
+    pub hidden: bool = false
+    /// Steps that weren't drawn as asked because the app hasn't turned on what they need
+    pub needs_blur: u32 = 0
+    pub needs_shader: u32 = 0
+    /// Pictures that came without [[Gpu.use_images]] and look rough when they're shown smaller
+    pub needs_images: u32 = 0
+    pub draws: u32 = 0
+    /// Layers of the last frame that were used again
+    pub reused: u32 = 0
+}
+
+/// A layer that is being painted into, or the target of the frame at the bottom.
+@derive(Copy)
+struct Layer {
+    /// Index in [[Gpu.layers]], or NO_POOL for the frame's target
+    pool: u32 = NO_POOL
+    /// The part of the scene it shows
+    x: i32 = 0
+    y: i32 = 0
+    w: i32 = 0
+    h: i32 = 0
+    opacity: f32 = 1.0
+    blur: f32 = 0.0
+    clip: u32 = 0
+    keep: u64 = 0
+    kind: LayerKind = .Own
+}
+
+@derive(Copy, Eq)
+enum LayerKind {
+    Own
+    /// Paints straight into what's below
+    Through
+    /// Finished in an earlier frame
+    Kept
+    /// Nothing of it can be seen
+    Unseen
+}
+
+const NO_POOL: u32 = 0xffffffff
+
+/// What is only needed while a frame is recorded.
+struct Recording {
+    drawn: Drawn = .{}
+    layers: Vec<Layer> = []
+    /// Where the CPU sees the records
+    cpu_quads: u64 = 0
+    cpu_data: u64 = 0
+    /// The next free place for records of the renderer's own
+    next_quad: u32 = 0
+    next_data: u32 = 0
+    scale: f32 = 1.0
+    /// The pixels of the frame's new pictures, and how much of it is used
+    pictures: Buffer = .{}
+    pictures_used: u64 = 0
+}
+
+/// How many quads and entries of data a step may add
+const STEP_QUADS: u64 = 1
+const STEP_DATA: u64 = 6
+
+/// Draws a scene and shows it. A scene of another size than the window's resizes first. After a failure that isn't a
+/// lost device nothing was drawn, and trying again with the same scene is fine.
+pub fn Gpu.render(mut gpu: Gpu, scene: sg.Scene) -> Drawn needs { Native, std.Unsafe } fails { Failed } {
+    if gpu.device == 0 { gpu.come_back()? }
+    let result = try gpu.draw_frame(scene)
+    if result is .Ok(d) { return d }
+    let .Err(e) = result else { return .{} }
+    // What was recorded still runs, so that every texture is in the state it's noted to be in
+    let sent = if gpu.recording { (try gpu.submit()).is_ok() } else { true }
+    if sent && !is_lost(e.code) { fail Failed { code: e.code, what: e.what.clone() } }
+    gpu.lose()
+    Drawn { lost: true }
+}
+
+fn is_lost(code: i32) -> bool { code == DEVICE_LOST || code == SURFACE_LOST }
+
+/// Lets go of a lost device. The next frame makes a new one. The second loss within ten seconds goes on without the card.
+fn Gpu.lose(mut gpu: Gpu) needs { Native, std.Unsafe } {
+    let now = std.perf.now_ns()
+    if gpu.losses > 0 && now - gpu.lost_at < 10_000_000_000 { gpu.options.card = .Software }
+    gpu.losses += 1
+    gpu.lost_at = now
+    gpu.let_go()
+}
+
+/// Makes the device again after a loss, on the CPU if the card doesn't come back.
+priv fn Gpu.come_back(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
+    if (try gpu.build()).is_ok() { return }
+    gpu.let_go()
+    gpu.options.card = .Software
+    let without = try gpu.build()
+    if without is .Err(e) {
+        gpu.let_go()
+        fail e
+    }
+}
+
+priv fn Gpu.draw_frame(mut gpu: Gpu, scene: sg.Scene) -> Drawn needs { Native, std.Unsafe } fails { Failed } {
+    if scene.w == 0 || scene.h == 0 { return .{} }
+    gpu.resize(scene.w, scene.h)?
+    gpu.begin_commands()?
+    gpu.trim_pool()
+    gpu.fill_buffer(scene)?
+    gpu.change_images(scene.images)?
+
+    let image: Option<u32> = if gpu.swap.chain == 0 { .Some(0) } else { gpu.take_image()? }
+    let target = image ?? {
+        // The glyphs and pictures are there, and the rest comes when there's room for it
+        gpu.submit()?
+        return Drawn { hidden: true, ..gpu.frame.drawn }
+    }
+    gpu.drawn = target.to_u64()
+    gpu.barrier(gpu.targets[target], .Target)
+    gpu.targets[target].state = .Target
+
+    gpu.frame.scale = scene.scale
+    gpu.frame.layers.clear()
+    gpu.frame.layers.push(Layer { w: gpu.w.to_i32(), h: gpu.h.to_i32() })
+    gpu.bind_layer()
+    let c = scene.clear
+    gpu.clear_target(sg.Color { r: c.r * c.a, g: c.g * c.a, b: c.b * c.a, a: c.a }, gpu.w, gpu.h)
+    for step in scene.steps { gpu.draw_step(scene, step)? }
+    // Layers that were never ended still show
+    while gpu.frame.layers.len() > 1 { gpu.end_layer()? }
+
+    if gpu.swap.chain == 0 {
+        gpu.submit()?
+        return gpu.frame.drawn
+    }
+    gpu.barrier(gpu.targets[target], .Present)
+    gpu.targets[target].state = .Present
+    gpu.submit_painted(gpu.swap.painted[target])?
+    if !gpu.show_image(target)? { gpu.frame.drawn.hidden = true }
+    gpu.frame.drawn
+}
+
+/// Changes the size. Do this before rendering a scene of another size, or let [[Gpu.render]] do it.
+pub fn Gpu.resize(mut gpu: Gpu, w: u32, h: u32) needs { Native, std.Unsafe } fails { Failed } {
+    if w == 0 || h == 0 || (w == gpu.w && h == gpu.h) { return }
+    if w > gpu.most_pixels || h > gpu.most_pixels { fail Failed { code: 0, what: "making a picture of $w x $h pixels" } }
+    if gpu.swap.chain != 0 {
+        gpu.w = w
+        gpu.h = h
+        // With the next frame, which waits for the old images
+        gpu.swap.stale = true
+        gpu.swap.held = .None
+        return
+    }
+    let t = gpu.make_texture(w, h, 1, gpu.format, true)?
+    for old in std.mem.take(mut gpu.targets) { gpu.retire(Retired { texture: old }) }
+    gpu.targets.push(t)
+    gpu.w = w
+    gpu.h = h
+}
+
+/// Whether the window can't be drawn into. Vulkan can't say, so the answer is always no. On Wayland the compositor says
+/// so by not asking for frames.
+pub fn Gpu.is_hidden(gpu: Gpu) -> bool { false }
+
+/// Waits for the memory of the oldest frame and starts recording into it.
+fn Gpu.begin_commands(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
+    gpu.flight = (gpu.flight + 1) % IN_FLIGHT
+    let f = gpu.flights[gpu.flight]
+    gpu.wait_for(f.fence)?
+    if f.timed { gpu.gpu_ms = gpu.read_times() }
+    gpu.collect()
+    check(Calls.reset(gpu.vk.reset_list_pool, gpu.device, f.pool, 0), "vkResetCommandPool")?
+    gpu.scratch.clear()
+    let info = gpu.scratch.put(BeginInfo {})
+    check(Calls.begin(gpu.vk.begin, f.list, info), "vkBeginCommandBuffer")?
+    gpu.list = f.list
+    gpu.recording = true
+    gpu.in_pass = false
+    if gpu.queries != 0 {
+        let first = gpu.flight.to_u32() * 2
+        Calls.reset_queries(gpu.vk.reset_queries, gpu.list, gpu.queries, first, 2)
+        Calls.write_time(gpu.vk.write_time, gpu.list, 1, gpu.queries, first)
+    }
+    gpu.frame.drawn = .{}
+}
+
+/// Sends what was recorded to the card.
+fn Gpu.submit(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } { gpu.submit_painted(0)? }
+
+/// The same, and signals the semaphore `painted` if it isn't 0.
+priv fn Gpu.submit_painted(mut gpu: Gpu, painted: u64) needs { Native, std.Unsafe } fails { Failed } {
+    gpu.recording = false
+    gpu.leave_pass()
+    if gpu.queries != 0 {
+        Calls.write_time(gpu.vk.write_time, gpu.list, STAGE_END, gpu.queries, gpu.flight.to_u32() * 2 + 1)
+        gpu.flights[gpu.flight].timed = true
+    }
+    check(Calls.end(gpu.vk.end, gpu.list), "vkEndCommandBuffer")?
+    let value = gpu.fence_value + 1
+    gpu.scratch.clear()
+    // Only the semaphore that counts looks at its value
+    let numbers = gpu.scratch.put_all<u64>([value, 0])
+    let signals = gpu.scratch.put_all<u64>([gpu.fence, painted])
+    let signal_count: u32 = if painted == 0 { 1 } else { 2 }
+    let next = gpu.scratch.put(TimelineSubmit { signal_count, signals: numbers })
+    let waits = gpu.scratch.put(gpu.flights[gpu.flight].acquired)
+    let wait_stages = gpu.scratch.put(STAGE_TARGET)
+    let lists = gpu.scratch.put(gpu.list)
+    let info = gpu.scratch.put(SubmitInfo {
+        next, wait_count: if gpu.swap.fresh { 1 } else { 0 }, waits, wait_stages, lists, signal_count, signals,
+    })
+    check(Calls.submit(gpu.vk.submit, gpu.queue, 1, info, 0), "vkQueueSubmit")?
+    gpu.swap.fresh = false
+    gpu.fence_value = value
+    gpu.flights[gpu.flight].fence = value
+}
+
+priv fn Gpu.read_times(gpu: Gpu) -> f32 needs { Native, std.Unsafe } {
+    let out: [u64; 2] = [0; 2]
+    // 1 is VK_QUERY_RESULT_64_BIT
+    let got = Calls.times(gpu.vk.query_results, gpu.device, gpu.queries, gpu.flight.to_u32() * 2, 2, 16, mut out, 8, 1)
+    if got != 0 { return 0.0 }
+    out[1].wrapping_sub(out[0]).to_f32() * gpu.ns_per_tick / 1e6
+}
+
+// ---- The records ----
+
+/// What the offsets of storage buffers are always a multiple of
+const PLACE: u64 = 256
+
+/// Copies the scene's arrays into the frame's memory, and the new glyphs into the atlas.
+priv fn Gpu.fill_buffer(mut gpu: Gpu, scene: sg.Scene) needs { Native, std.Unsafe } fails { Failed } {
+    let added: u64 = 0
+    for step in scene.steps { if step is .Begin { .. } | .Backdrop { .. } { added += 1 } }
+    let quads = scene.quads.len() * 48
+    let clips = scene.clips.len() * 48
+    let xforms = scene.xforms.len() * 48
+    let data = scene.data.len() * 16
+    // None of the four may be empty
+    let xforms_at = round_up(clips + 1, PLACE)
+    let quads_at = xforms_at + round_up(xforms + 1, PLACE)
+    let data_at = quads_at + round_up(quads + added * STEP_QUADS * 48 + 1, PLACE)
+    let glyphs_at = data_at + round_up(data + added * STEP_DATA * 16 + 1, PLACE)
+    gpu.reserve(glyphs_at + patch_bytes(scene.atlas))?
+
+    let f = gpu.flights[gpu.flight]
+    let base = f.buffer.mapped
+    if clips > 0 { let _ = Sys.copy_clips(base, scene.clips, clips) }
+    if xforms > 0 { let _ = Sys.copy_affines(base + xforms_at, scene.xforms, xforms) }
+    if quads > 0 { let _ = Sys.copy_quads(base + quads_at, scene.quads, quads) }
+    if data > 0 { let _ = Sys.copy_data(base + data_at, scene.data, data) }
+
+    // The card is done with this frame's descriptors too
+    let b = f.buffer.object
+    gpu.scratch.clear()
+    let buffers = gpu.scratch.put_all<BufferPlace>([
+        BufferPlace { buffer: b, at: quads_at, size: data_at - quads_at },
+        BufferPlace { buffer: b, at: data_at, size: glyphs_at - data_at },
+        BufferPlace { buffer: b, at: 0, size: xforms_at },
+        BufferPlace { buffer: b, at: xforms_at, size: quads_at - xforms_at },
+    ])
+    let write = gpu.scratch.put(Write { set: f.set, count: 1, what: D_BUFFER, buffers })
+    let size = std.mem.size_of<BufferPlace>()
+    for i in 1u64..4 {
+        let _ = gpu.scratch.put(Write { set: f.set, binding: i.to_u32(), what: D_BUFFER, buffers: buffers + i * size })
+    }
+    Calls.update_sets(gpu.vk.update_sets, gpu.device, 4, write, 0, 0)
+    Calls.use_sets(gpu.vk.use_sets, gpu.list, 0, gpu.layout, 0, 2, [f.set, gpu.table], 0, 0)
+    gpu.put_glyphs(scene.atlas, f.buffer, glyphs_at)?
+
+    gpu.frame.cpu_quads = base + quads_at
+    gpu.frame.cpu_data = base + data_at
+    gpu.frame.next_quad = scene.quads.len().to_u32()
+    gpu.frame.next_data = scene.data.len().to_u32()
+}
+
+/// Makes the frame's memory big enough.
+priv fn Gpu.reserve(mut gpu: Gpu, size: u64) needs { Native, std.Unsafe } fails { Failed } {
+    let i = gpu.flight
+    if gpu.flights[i].buffer.size >= size { return }
+    let room = round_up(std.num.max(size * 3 / 2, 1u64 << 18), 1u64 << 16)
+    // The card is done with this frame's old memory
+    gpu.drop_buffer(gpu.flights[i].buffer)
+    gpu.flights[i].buffer = .{}
+    gpu.flights[i].buffer = gpu.make_buffer(room, 0x21, false)?
+}
+
+/// Adds a quad of the renderer's own and returns its index.
+fn Gpu.add_quad(mut gpu: Gpu, q: sg.Quad) -> u32 needs { std.Unsafe } {
+    let i = gpu.frame.next_quad
+    std.ffi.MutPtr.from_raw<sg.Quad>(gpu.frame.cpu_quads).write_at(i.to_u64(), q)
+    gpu.frame.next_quad += 1
+    i
+}
+
+fn Gpu.add_data(mut gpu: Gpu, x: [f32; 4]) -> u32 needs { std.Unsafe } {
+    let i = gpu.frame.next_data
+    std.ffi.MutPtr.from_raw<[f32; 4]>(gpu.frame.cpu_data).write_at(i.to_u64(), x)
+    gpu.frame.next_data += 1
+    i
+}
+
+// ---- Commands ----
+
+/// Layout, stage and what's done there, for a texture in this state.
+priv fn State.means(s: State) -> (u32, u32, u32) {
+    match s {
+        // The stage is the one that waits for the window's image
+        .New => (0u32, STAGE_TARGET, 0u32),
+        .Target => (LAYOUT_TARGET, STAGE_TARGET, 0x180u32),
+        .Read => (LAYOUT_READ, STAGE_FRAGMENT, 0x20u32),
+        .CopyDest => (LAYOUT_COPY_DEST, STAGE_COPY, 0x1000u32),
+        .CopySource => (LAYOUT_COPY_SOURCE, STAGE_COPY, 0x800u32),
+        .Present => (LAYOUT_PRESENT, STAGE_END, 0u32),
+    }
+}
+
+/// Gets a texture from its state into another. The caller notes the new one.
+fn Gpu.barrier(mut gpu: Gpu, t: Texture, after: State) needs { Native, std.Unsafe } {
+    if t.state != after { gpu.change_part(t.image, .{}, t.state, after) }
+}
+
+fn Gpu.change_part(mut gpu: Gpu, image: u64, part: Part, before: State, after: State) needs { Native, std.Unsafe } {
+    gpu.leave_pass()
+    let (from, from_stage, from_access) = before.means()
+    let (to, to_stage, to_access) = after.means()
+    gpu.scratch.clear()
+    let one = gpu.scratch.put(ImageBarrier { from_access, to_access, from, to, image, part })
+    Calls.barrier(gpu.vk.barrier, gpu.list, from_stage, to_stage, 0, 0, 0, 0, 0, 1, one)
+}
+
+/// New textures have anything in them. This makes them transparent and ready to be read.
+fn Gpu.clear_new(mut gpu: Gpu, mut t: Texture) needs { Native, std.Unsafe } {
+    gpu.barrier(t, .CopyDest)
+    t.state = .CopyDest
+    gpu.scratch.clear()
+    let color = gpu.scratch.put([0u64, 0])
+    let parts = gpu.scratch.put(Part {})
+    Calls.clear_image(gpu.vk.clear_image, gpu.list, t.image, LAYOUT_COPY_DEST, color, 1, parts)
+    gpu.barrier(t, .Read)
+    t.state = .Read
+}
+
+/// Nothing but painting may happen between the beginning of a pass and its end.
+fn Gpu.leave_pass(mut gpu: Gpu) needs { Native } {
+    if gpu.in_pass { Calls.end_pass(gpu.vk.end_pass, gpu.list) }
+    gpu.in_pass = false
+}
+
+/// Draws into `w` by `h` pixels of a texture from now on, which has to be in the state for it.
+fn Gpu.set_target(mut gpu: Gpu, framebuffer: u64, format: u32, w: u32, h: u32) needs { Native, std.Unsafe } {
+    gpu.leave_pass()
+    gpu.scratch.clear()
+    let area = gpu.scratch.put(Area { w, h })
+    let view = gpu.scratch.put(Viewport { w: w.to_f32(), h: h.to_f32() })
+    let begin = gpu.scratch.put(PassBegin { pass: gpu.pass_for(format), framebuffer, area: Area { w, h } })
+    Calls.begin_pass(gpu.vk.begin_pass, gpu.list, begin, 0)
+    Calls.set_area(gpu.vk.set_viewport, gpu.list, 0, 1, view)
+    Calls.set_area(gpu.vk.set_scissor, gpu.list, 0, 1, area)
+    gpu.in_pass = true
+}
+
+/// Fills the first `w` by `h` pixels of the target.
+fn Gpu.clear_target(mut gpu: Gpu, color: sg.Color, w: u32, h: u32) needs { Native, std.Unsafe } {
+    gpu.scratch.clear()
+    let what = gpu.scratch.put(ClearWhat { color })
+    let at = gpu.scratch.put(ClearWhere { area: Area { w, h } })
+    Calls.clear_parts(gpu.vk.clear_parts, gpu.list, 1, what, 1, at)
+}
+
+fn Gpu.set_constants(mut gpu: Gpu, c: Constants) needs { Native, std.Unsafe } {
+    gpu.scratch.clear()
+    let at = gpu.scratch.put(c)
+    Calls.push(gpu.vk.push, gpu.list, gpu.layout, STAGES_DRAW, 0, 64, at)
+}
+
+fn Gpu.set_pipeline(gpu: Gpu, pipeline: u64) needs { Native } {
+    Calls.use_pipeline(gpu.vk.use_pipeline, gpu.list, 0, pipeline)
+}
+
+/// `vertices` is 4 for quads and 3 for the triangle over everything. The first quad is in the constants.
+fn Gpu.draw(mut gpu: Gpu, vertices: u32, count: u32) needs { Native } {
+    Calls.draw(gpu.vk.draw, gpu.list, vertices, count, 0, 0)
+    gpu.frame.drawn.draws += 1
+}
+
+fn Gpu.top_layer(gpu: Gpu) -> Layer { gpu.frame.layers[gpu.frame.layers.len() - 1] }
+
+/// Nothing is painted into the innermost layer.
+fn Gpu.is_unseen(gpu: Gpu) -> bool {
+    let kind = gpu.top_layer().kind
+    kind == .Unseen || kind == .Kept
+}
+
+/// The texture of the innermost layer.
+fn Gpu.layer_texture(gpu: Gpu) -> Texture {
+    let l = gpu.top_layer()
+    if l.pool == NO_POOL { gpu.targets[gpu.drawn] } else { gpu.layers[l.pool].texture }
+}
+
+/// Goes on painting into the innermost layer with the main pipeline.
+fn Gpu.bind_layer(mut gpu: Gpu) needs { Native, std.Unsafe } {
+    if gpu.is_unseen() { return }
+    let l = gpu.top_layer()
+    let t = gpu.layer_texture()
+    gpu.set_target(t.framebuffer, t.format, l.w.to_u32(), l.h.to_u32())
+    gpu.set_pipeline(gpu.main)
+    gpu.set_constants(gpu.constants(0, 0))
+}
+
+fn Gpu.constants(gpu: Gpu, first: u32, numbers: u32) -> Constants {
+    let l = gpu.top_layer()
+    Constants {
+        origin_x: l.x.to_f32(), origin_y: l.y.to_f32(), scale_x: 2.0 / l.w.to_f32(), scale_y: -2.0 / l.h.to_f32(),
+        first, numbers, px: gpu.frame.scale, contrast: gpu.contrast, gamma: gpu.gamma,
+    }
+}
+
+fn Gpu.draw_quads(mut gpu: Gpu, first: u32, count: u32) needs { Native, std.Unsafe } {
+    if count == 0 || gpu.is_unseen() { return }
+    // Only `first`, the fifth number, changes
+    gpu.scratch.clear()
+    let at = gpu.scratch.put(first)
+    Calls.push(gpu.vk.push, gpu.list, gpu.layout, STAGES_DRAW, 16, 4, at)
+    gpu.draw(4, count)
+}
+
+priv fn Gpu.draw_step(mut gpu: Gpu, scene: sg.Scene, step: sg.Step) needs { Native, std.Unsafe } fails { Failed } {
+    match step {
+        .Quads { first, count } => gpu.draw_quads(first, count),
+        .Custom { quad, shader, data } => gpu.draw_custom(quad, shader, data)?,
+        .Begin { bounds, opacity, blur, clip, keep } => gpu.begin_layer(bounds, opacity, blur, clip, keep)?,
+        .End => gpu.end_layer()?,
+        .Backdrop { quad, blur } => gpu.blur_behind(scene, quad, blur)?,
+    }
+}
+
+/// Waits until the card has drawn everything.
+pub fn Gpu.finish(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } { gpu.wait_idle()? }
+
+// ---- Reading back ----
+
+/// The last frame drawn as RGBA, 4 bytes a pixel from the top left, premultiplied. Waits for the card. Fails for a
+/// window, whose images belong to the compositor once they're shown.
+pub fn Gpu.read_back(mut gpu: Gpu) -> Vec<u8> needs { Native, std.Unsafe } fails { Failed } {
+    if gpu.swap.chain != 0 || gpu.targets.is_empty() { fail Failed { code: 0, what: "reading what's in a window" } }
+    let t = gpu.targets[0]
+    let size = t.w.to_u64() * t.h.to_u64() * 4
+    let buffer = gpu.make_buffer(size, 2, true)?
+    let read = try gpu.copy_to(buffer, t)
+    let out: Vec<u8> = Vec.filled(size, 0)
+    if read.is_ok() { let _ = Sys.copy_out(mut out.view_of_mut(), buffer.mapped, size) }
+    gpu.drop_buffer(buffer)
+    read?
+    if t.format == FMT_BGRA8 {
+        let i: u64 = 0
+        while i + 3 < out.len() {
+            let b = out[i]
+            out[i] = out[i + 2]
+            out[i + 2] = b
+            i += 4
+        }
+    }
+    out
+}
+
+/// Copies a texture into a buffer and waits for it.
+priv fn Gpu.copy_to(mut gpu: Gpu, buffer: Buffer, t: Texture) needs { Native, std.Unsafe } fails { Failed } {
+    gpu.begin_commands()?
+    gpu.barrier(t, .CopySource)
+    gpu.scratch.clear()
+    let parts = gpu.scratch.put(Copying { at: 0, w: t.w, h: t.h })
+    Calls.to_buffer(gpu.vk.to_buffer, gpu.list, t.image, LAYOUT_COPY_SOURCE, buffer.object, 1, parts)
+    // For the CPU to see it
+    let seen = gpu.scratch.put(MemoryBarrier { from_access: 0x1000, to_access: 0x2000 })
+    Calls.barrier(gpu.vk.barrier, gpu.list, STAGE_COPY, STAGE_HOST, 0, 1, seen, 0, 0, 0, 0)
+    gpu.barrier(Texture { state: .CopySource, ..t }, t.state)
+    gpu.submit()?
+    gpu.wait_idle()?
+}
+
+// ---- Text ----
+
+/// DirectWrite's correction for gray text: `gamma` from 1 to 2.2 and `contrast` from 0 to 1. Until it's called it's 1.8
+/// and 1, the usual ones on Windows.
+pub fn Gpu.set_text(mut gpu: Gpu, gamma: f32, contrast: f32) {
+    gpu.gamma = gamma_numbers(gamma)
+    gpu.contrast = contrast
+}
+
+/// From Windows Terminal's dwrite_helpers.cpp, MIT License, Microsoft. For gamma 1.0, 1.1 and so on to 2.2.
+const GAMMAS: [[f32; 4]; 13] = [
+    [0.0, 0.0, 0.0, 0.0],
+    [0.0166, -0.0807, 0.2227, -0.0751],
+    [0.0350, -0.1760, 0.4325, -0.1370],
+    [0.0543, -0.2821, 0.6302, -0.1876],
+    [0.0739, -0.3963, 0.8167, -0.2287],
+    [0.0933, -0.5161, 0.9926, -0.2616],
+    [0.1121, -0.6395, 1.1588, -0.2877],
+    [0.1300, -0.7649, 1.3159, -0.3080],
+    [0.1469, -0.8911, 1.4644, -0.3234],
+    [0.1627, -1.0170, 1.6051, -0.3347],
+    [0.1773, -1.1420, 1.7385, -0.3426],
+    [0.1908, -1.2652, 1.8650, -0.3476],
+    [0.2031, -1.3864, 1.9851, -0.3501],
+]
+
+fn gamma_numbers(gamma: f32) -> [f32; 4] {
+    let i = std.num.min(((gamma.clamp(1.0, 2.2) - 1.0) * 10.0 + 0.5).to_u64(), 12)
+    let g = GAMMAS[i]
+    // The table is for bytes divided by 256 instead of 255, once and squared
+    let odd: f32 = 65536.0 / 65025.0
+    let even: f32 = 256.0 / 255.0
+    [g[0] * odd, g[1] * even, g[2] * odd, g[3] * even]
+}

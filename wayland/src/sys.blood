@@ -9,27 +9,31 @@ pub struct PollFd { pub fd: i32, pub events: i16, pub revents: i16 = 0 }
 @repr(C)
 pub struct TimeSpec { pub secs: i64 = 0, pub nanos: i64 = 0 }
 
+/// Those with a `@target` don't exist on Windows. An app for both systems has them in its Windows build too, as far as the
+/// linker sees, unless the function that calls one asks `std.os.target()` itself.
 pub shareable extern service Sys {
-    fn dlopen(@ptr name: [u8], flags: i32) -> u64 = "dlopen"
-    fn dlsym(lib: u64, @ptr name: [u8]) -> u64 = "dlsym"
+    @target(os: "linux") fn dlopen(@ptr name: [u8], flags: i32) -> u64 = "dlopen"
+    @target(os: "linux") fn dlsym(lib: u64, @ptr name: [u8]) -> u64 = "dlsym"
     fn malloc(size: u64) -> u64 = "malloc"
     fn realloc(at: u64, size: u64) -> u64 = "realloc"
     fn free(at: u64) = "free"
-    fn poll(mut fds: [PollFd], ms: i32) -> i32 = "poll"
-    fn eventfd(first: u32, flags: i32) -> i32 = "eventfd"
+    @target(os: "linux") fn poll(mut fds: [PollFd], ms: i32) -> i32 = "poll"
+    @target(os: "linux") fn eventfd(first: u32, flags: i32) -> i32 = "eventfd"
+    @target(os: "linux") fn open(@ptr path: [u8], flags: i32, mode: u32) -> i32 = "open"
+    @target(os: "linux") fn leave(code: i32) = "_exit"
     fn read(fd: i32, mut into: [u8]) -> i64 = "read"
     fn write(fd: i32, from: [u8]) -> i64 = "write"
     fn close(fd: i32) -> i32 = "close"
-    fn pipe2(@ptr mut ends: [i32], flags: i32) -> i32 = "pipe2"
-    fn mmap(at: u64, size: u64, protect: i32, flags: i32, fd: i32, offset: i64) -> u64 = "mmap"
-    fn munmap(at: u64, size: u64) -> i32 = "munmap"
-    fn memfd_create(@ptr name: [u8], flags: u32) -> i32 = "memfd_create"
-    fn ftruncate(fd: i32, size: i64) -> i32 = "ftruncate"
-    fn clock_gettime(clock: i32, mut now: TimeSpec) -> i32 = "clock_gettime"
+    @target(os: "linux") fn pipe2(@ptr mut ends: [i32], flags: i32) -> i32 = "pipe2"
+    @target(os: "linux") fn mmap(at: u64, size: u64, protect: i32, flags: i32, fd: i32, offset: i64) -> u64 = "mmap"
+    @target(os: "linux") fn munmap(at: u64, size: u64) -> i32 = "munmap"
+    @target(os: "linux") fn memfd_create(@ptr name: [u8], flags: u32) -> i32 = "memfd_create"
+    @target(os: "linux") fn ftruncate(fd: i32, size: i64) -> i32 = "ftruncate"
+    @target(os: "linux") fn clock_gettime(clock: i32, mut now: TimeSpec) -> i32 = "clock_gettime"
     fn signal(number: i32, handler: u64) -> u64 = "signal"
     fn getenv(@ptr name: [u8]) -> u64 = "getenv"
-    fn posix_spawnp(mut pid: i32, @ptr file: [u8], actions: u64, attributes: u64, @ptr args: [u64], env: u64) -> i32 = "posix_spawnp"
-    fn waitpid(pid: i32, mut status: i32, options: i32) -> i32 = "waitpid"
+    @target(os: "linux") fn posix_spawnp(mut pid: i32, @ptr file: [u8], actions: u64, attributes: u64, @ptr args: [u64], env: u64) -> i32 = "posix_spawnp"
+    @target(os: "linux") fn waitpid(pid: i32, mut status: i32, options: i32) -> i32 = "waitpid"
     @c_symbol("sg_wayland_event") fn event_addr() -> std.ffi.CFn<fn(u64, u64, u32, u64, u64) -> i32>
 }
 
@@ -67,15 +71,26 @@ pub fn c_text(text: str) -> Vec<u8> {
     out
 }
 
+/// 0 without it
+fn load(name: str) -> u64 needs { Sys } { if std.os.target() is .Linux { Sys.dlopen(c_text(name).view_of(), 2) } else { 0 } }
+
+/// 0 without it. The library 0 is the program with all it has loaded.
+fn look_up(lib: u64, name: str) -> u64 needs { Sys } {
+    if std.os.target() is .Linux { Sys.dlsym(lib, c_text(name).view_of()) } else { 0 }
+}
+
+/// Waits until one of them has something, or that many milliseconds, or forever with -1.
+fn poll_for(mut fds: [PollFd], ms: i32) needs { Sys } { if std.os.target() is .Linux { let _ = Sys.poll(mut fds, ms) } }
+
 /// A library that's there on every desktop with Wayland, or why it isn't.
 pub fn library(name: str) -> u64 needs { Sys } fails { Failed } {
-    let lib = Sys.dlopen(c_text(name).view_of(), 2)
+    let lib = load(name)
     if lib == 0 { fail Failed { why: "$name isn't installed, and windows need it" } }
     lib
 }
 
 pub fn symbol(lib: u64, name: str) -> u64 needs { Sys } fails { Failed } {
-    let at = Sys.dlsym(lib, c_text(name).view_of())
+    let at = look_up(lib, name)
     if at == 0 { fail Failed { why: "The installed libraries are too old, $name is missing" } }
     at
 }
@@ -96,7 +111,7 @@ pub fn text_at(at: u64) -> str needs { std.Unsafe } {
 /// Seconds, only for differences.
 pub fn seconds() -> f64 needs { Sys } {
     let now = TimeSpec {}
-    let _ = Sys.clock_gettime(1, mut now)
+    if std.os.target() is .Linux { let _ = Sys.clock_gettime(1, mut now) }
     now.secs.to_f64() + now.nanos.to_f64() / 1e9
 }
 
@@ -105,14 +120,16 @@ pub fn seconds() -> f64 needs { Sys } {
 pub fn open_url(url: str) needs { Native, std.Unsafe } {
     // Not an option for xdg-open
     if url.is_empty() || url.starts_with("-") { return }
-    let environ = Sys.dlsym(0, c_text("environ").view_of())
+    let environ = look_up(0, "environ")
     provide { std.mem.Arena } {
         let name = std.ffi.CStr.from_str(url) ?? { return }
         let args = [c"sh".as_ptr(), c"-c".as_ptr(), c"xdg-open \"$0\" > /dev/null 2>&1 &".as_ptr(), name.as_ptr(), 0]
         let (pid, status) = (0i32, 0i32)
         let env = if environ == 0 { 0 } else { std.ffi.Ptr.from_raw<u64>(environ).read() }
-        if Sys.posix_spawnp(mut pid, c_text("sh").view_of(), 0, 0, args, env) == 0 {
-            let _ = Sys.waitpid(pid, mut status, 0)
+        if std.os.target() is .Linux {
+            if Sys.posix_spawnp(mut pid, c_text("sh").view_of(), 0, 0, args, env) == 0 {
+                let _ = Sys.waitpid(pid, mut status, 0)
+            }
         }
     }
 }

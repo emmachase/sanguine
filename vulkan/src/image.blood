@@ -1,0 +1,216 @@
+/// Pictures with their smaller versions, and the pages of the glyph atlas.
+namespace sg.vulkan
+
+/// Turns on smaller versions of pictures, so that they look good when they're shown smaller than they are. An app that
+/// shows pictures calls this once. Only this names the shader, so others don't contain it.
+pub fn Gpu.use_images(mut gpu: Gpu) {
+    if gpu.mips_ps.is_empty() { gpu.mips_ps.push_bytes(MIPS_PS) }
+    if gpu.pass_vs.is_empty() { gpu.pass_vs.push_bytes(BLUR_VS) }
+}
+
+/// Whether it can be shown: the size, the number of bytes and the id.
+priv fn Gpu.is_fine(gpu: Gpu, id: sg.ImageId, w: u32, h: u32, bytes: u64) -> bool {
+    w > 0 && h > 0 && w <= gpu.most_pixels && h <= gpu.most_pixels && bytes >= w.to_u64() * h.to_u64() * 4
+        && id.n != 0 && id.n < TABLE_SIZE - FIRST_IMAGE
+}
+
+/// The frame's new, changed and dropped pictures. All their pixels go through one buffer.
+fn Gpu.change_images(mut gpu: Gpu, changes: Vec<sg.ImageChange>) needs { Native, std.Unsafe } fails { Failed } {
+    let size: u64 = 0
+    for c in changes {
+        if c is .Add { id, w, h, rgba } {
+            if gpu.is_fine(id, w, h, rgba.len()) { size += w.to_u64() * h.to_u64() * 4 }
+        }
+    }
+    gpu.frame.pictures_used = 0
+    if size > 0 {
+        gpu.frame.pictures = gpu.make_buffer(size, 1, false)?
+        gpu.retire(Retired { buffer: gpu.frame.pictures })
+    }
+    for c in changes { gpu.change_image(c)? }
+}
+
+priv fn Gpu.change_image(mut gpu: Gpu, change: sg.ImageChange) needs { Native, std.Unsafe } fails { Failed } {
+    match change {
+        .Add { id, w, h, rgba } => {
+            if !gpu.is_fine(id, w, h, rgba.len()) { return }
+            gpu.place_image(id.n, w, h)?
+            gpu.upload_image(id.n, rgba)?
+        }
+        .Drop(id) => {
+            if id.n.to_u64() < gpu.images.len() && gpu.images[id.n].image != 0 {
+                gpu.retire(Retired { texture: gpu.images[id.n] })
+                gpu.images[id.n] = .{}
+            }
+        }
+    }
+}
+
+/// An empty texture for a picture, or the one it has if that fits.
+priv fn Gpu.place_image(mut gpu: Gpu, n: u32, w: u32, h: u32) needs { Native, std.Unsafe } fails { Failed } {
+    while gpu.images.len() <= n.to_u64() { gpu.images.push(.{}) }
+    if gpu.images[n].image != 0 && gpu.images[n].w == w && gpu.images[n].h == h { return }
+    // An app that changes a picture drops it and gets the same id again, so its texture often fits
+    for i in 0..gpu.retired.len() {
+        let r = gpu.retired[i]
+        if r.texture.slot != FIRST_IMAGE + n || r.texture.w != w || r.texture.h != h { continue }
+        if r.fence <= gpu.fence_value { continue }
+        gpu.images[n] = r.texture
+        let _ = try gpu.retired.swap_remove(i)
+        return
+    }
+    let used = gpu.images[n].image != 0
+    if used {
+        gpu.retire(Retired { texture: gpu.images[n] })
+        gpu.images[n] = .{}
+    }
+    for r in gpu.retired { if r.texture.slot == FIRST_IMAGE + n { used = true } }
+    if used {
+        // The table mustn't change while the last frame reads it. This is rare, so waiting is fine.
+        gpu.wait_for(gpu.fence_value)?
+        for i in 0..gpu.retired.len() { if gpu.retired[i].texture.slot == FIRST_IMAGE + n { gpu.retired[i].texture.slot = 0 } }
+    }
+    let mips: u32 = 1
+    while !gpu.mips_ps.is_empty() && (std.num.max(w, h) >> mips) > 0 { mips += 1 }
+    if gpu.mips_ps.is_empty() { gpu.frame.drawn.needs_images += 1 }
+    let t = gpu.make_image(w, h, mips, FMT_RGBA8, false)?
+    t.slot = FIRST_IMAGE + n
+    gpu.describe(t.view, t.slot)
+    gpu.images[n] = t
+}
+
+/// Copies pixels into a picture, premultiplied, and makes its smaller versions.
+priv fn Gpu.upload_image(mut gpu: Gpu, n: u32, rgba: [u8]) needs { Native, std.Unsafe } fails { Failed } {
+    let t = gpu.images[n]
+    let row = t.w.to_u64() * 4
+    let at = gpu.frame.pictures_used
+    gpu.frame.pictures_used += row * t.h.to_u64()
+    let line: Vec<u8> = Vec.filled(row, 0)
+    for y in 0..t.h.to_u64() {
+        premultiply(rgba[y * row..(y + 1) * row], mut line)
+        let _ = Sys.copy_bytes(gpu.frame.pictures.mapped + at + y * row, line, row)
+    }
+    gpu.barrier(t, .CopyDest)
+    gpu.copy_pixels(gpu.frame.pictures, t, Copying { at, w: t.w, h: t.h })
+    gpu.barrier(Texture { state: .CopyDest, ..t }, .Read)
+    gpu.images[n].state = .Read
+    if t.mips > 1 { gpu.make_mips(t)? }
+}
+
+priv fn Gpu.copy_pixels(mut gpu: Gpu, from: Buffer, to: Texture, what: Copying) needs { Native, std.Unsafe } {
+    gpu.scratch.clear()
+    let parts = gpu.scratch.put(what)
+    Calls.to_image(gpu.vk.to_image, gpu.list, from.object, to.image, LAYOUT_COPY_DEST, 1, parts)
+}
+
+@overflow(wrap)
+fn premultiply(from: [u8], mut to: [u8]) {
+    let i: u64 = 0
+    while i + 3 < from.len() && i + 3 < to.len() {
+        let a = from[i + 3].to_u32()
+        if a == 255 {
+            to[i] = from[i]
+            to[i + 1] = from[i + 1]
+            to[i + 2] = from[i + 2]
+        } else {
+            to[i] = ((from[i].to_u32() * a + 127) / 255).to_u8()
+            to[i + 1] = ((from[i + 1].to_u32() * a + 127) / 255).to_u8()
+            to[i + 2] = ((from[i + 2].to_u32() * a + 127) / 255).to_u8()
+        }
+        to[i + 3] = from[i + 3]
+        i += 4
+    }
+}
+
+/// Fills every level from the one above it. All levels can be read before and after.
+priv fn Gpu.make_mips(mut gpu: Gpu, t: Texture) needs { Native, std.Unsafe } fails { Failed } {
+    if gpu.mips_pipeline == 0 {
+        gpu.mips_pipeline = gpu.make_pipeline(gpu.pass_vs, gpu.mips_ps, FMT_RGBA8, REPLACE)?
+    }
+    for level in 1..t.mips {
+        let above = Part { first_mip: level - 1, mips: 1 }
+        let this = Part { first_mip: level, mips: 1 }
+        let sw = std.num.max(t.w >> (level - 1), 1)
+        let sh = std.num.max(t.h >> (level - 1), 1)
+        let w = std.num.max(t.w >> level, 1)
+        let h = std.num.max(t.h >> level, 1)
+        // Only for this frame. What's made is retired at once, so that a failure loses nothing.
+        let from = gpu.make_view(t, above)?
+        gpu.retire(Retired { texture: Texture { view: from } })
+        let slot = gpu.take_slot()?
+        gpu.retire(Retired { texture: Texture { slot } })
+        gpu.describe(from, slot)
+        let to = gpu.make_view(t, this)?
+        gpu.retire(Retired { texture: Texture { view: to } })
+        let framebuffer = gpu.make_framebuffer(to, FMT_RGBA8, w, h)?
+        gpu.retire(Retired { texture: Texture { framebuffer } })
+
+        gpu.change_part(t.image, this, .Read, .Target)
+        gpu.set_target(framebuffer, FMT_RGBA8, w, h)
+        gpu.set_pipeline(gpu.mips_pipeline)
+        gpu.set_constants(Constants {
+            first: slot,
+            gamma: [sw.to_f32(), sh.to_f32(), sw.to_f32() / w.to_f32(), sh.to_f32() / h.to_f32()],
+        })
+        Calls.draw(gpu.vk.draw, gpu.list, 3, 1, 0, 0)
+        gpu.change_part(t.image, this, .Target, .Read)
+    }
+}
+
+// ---- The glyph atlas ----
+
+const PAGE: u32 = 2048
+
+/// Copies out of a buffer begin at a multiple of a texel, and 16 is quick everywhere
+priv fn patch_size(p: sg.AtlasPatch) -> u64 {
+    let texel: u64 = if p.color { 4 } else { 1 }
+    round_up(p.w.to_u64() * texel * p.h.to_u64(), 16)
+}
+
+fn patch_bytes(patches: Vec<sg.AtlasPatch>) -> u64 {
+    let sum: u64 = 0
+    for p in patches { sum += patch_size(p) }
+    sum
+}
+
+/// Copies new glyphs into their pages. `at` is where in `buffer` is room.
+fn Gpu.put_glyphs(mut gpu: Gpu, patches: Vec<sg.AtlasPatch>, buffer: Buffer, at: u64)
+needs { Native, std.Unsafe } fails { Failed } {
+    if patches.is_empty() { return }
+    for p in patches { gpu.need_page(p.color, p.page)? }
+    gpu.pages_state(.CopyDest)
+    let place = at
+    for p in patches {
+        let bytes = p.w.to_u64() * p.h.to_u64() * (if p.color { 4u64 } else { 1u64 })
+        let fits = p.x + p.w <= PAGE && p.y + p.h <= PAGE && p.page < MAX_PAGES && p.pixels.len() >= bytes
+        if p.w == 0 || p.h == 0 || !fits { continue }
+        let _ = Sys.copy_bytes(buffer.mapped + place, p.pixels, bytes)
+        let t = if p.color { gpu.color[p.page] } else { gpu.gray[p.page] }
+        gpu.copy_pixels(buffer, t, Copying { at: place, x: p.x.to_i32(), y: p.y.to_i32(), w: p.w, h: p.h })
+        place += patch_size(p)
+    }
+    gpu.pages_state(.Read)
+}
+
+/// Pages are empty at first.
+priv fn Gpu.need_page(mut gpu: Gpu, color: bool, page: u32) needs { Native, std.Unsafe } fails { Failed } {
+    if page >= MAX_PAGES { return }
+    while (if color { gpu.color.len() } else { gpu.gray.len() }) <= page.to_u64() {
+        let t = gpu.make_image(PAGE, PAGE, 1, if color { FMT_BGRA8 } else { FMT_R8 }, false)?
+        gpu.clear_new(mut t)
+        t.slot = if color { COLOR_PAGES + gpu.color.len().to_u32() } else { GRAY_PAGES + gpu.gray.len().to_u32() }
+        gpu.describe(t.view, t.slot)
+        if color { gpu.color.push(t) } else { gpu.gray.push(t) }
+    }
+}
+
+priv fn Gpu.pages_state(mut gpu: Gpu, state: State) needs { Native, std.Unsafe } {
+    for i in 0..gpu.gray.len() {
+        gpu.barrier(gpu.gray[i], state)
+        gpu.gray[i].state = state
+    }
+    for i in 0..gpu.color.len() {
+        gpu.barrier(gpu.color[i], state)
+        gpu.color[i].state = state
+    }
+}

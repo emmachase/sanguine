@@ -1,0 +1,16 @@
+/// Draws the scenes of `pictures` with Vulkan into PNG files, measures, and compares with Direct3D on Windows.
+Package {
+    name: "sanguine.vulkan.pictures"
+    src: "src"
+    entry: "sg.vulkan.pictures.main"
+    deps: [
+        Dep { name: "sanguine" },
+        Dep { name: "sanguine.pictures" },
+        Dep { name: "sanguine.com", allow_ffi: true },
+        Dep { name: "sanguine.dwrite", allow_ffi: true },
+        Dep { name: "sanguine.freetype", allow_ffi: true },
+        Dep { name: "sanguine.d3d12", allow_ffi: true },
+        Dep { name: "sanguine.vulkan", allow_ffi: true },
+    ]
+    ffi: Ffi {}
+}

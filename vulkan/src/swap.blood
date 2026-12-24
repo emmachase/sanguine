@@ -1,0 +1,177 @@
+/// The images of a window on Wayland. The window decides when to draw, by the compositor's frame callbacks, so nothing
+/// here may block: a window nobody sees gets its images back late or never.
+namespace sg.vulkan
+
+struct Swap {
+    surface: u64 = 0
+    chain: u64 = 0
+    /// It doesn't fit the window anymore
+    stale: bool = false
+    /// The image to paint next is ours already, because the last frame failed
+    held: Option<u32> = .None
+    /// The next submission has to wait for that image
+    fresh: bool = false
+    /// By image: signaled when it's painted
+    painted: Vec<u64> = []
+    /// Shaders can read the images, for [[sg.Step.Backdrop]]
+    readable: bool = true
+}
+
+const IMMEDIATE: u32 = 0
+const MAILBOX: u32 = 1
+const FIFO: u32 = 2
+
+/// Mailbox never waits for a frame to be seen. With FIFO, which is the only one that always exists, some drivers do so
+/// when presenting, and then forever if the window is hidden.
+fn choose_mode(offered: [u32]) -> u32 {
+    for wanted in [MAILBOX, IMMEDIATE] {
+        for m in offered { if m == wanted { return m } }
+    }
+    FIFO
+}
+
+/// `offered` has pairs of format and color space. BGRA, or RGBA, never one that ends in _SRGB, as colors are blended the
+/// way they are.
+fn choose_surface_format(offered: [[u32; 2]]) -> Option<u32> {
+    for wanted in [FMT_BGRA8, FMT_RGBA8] {
+        for f in offered { if (f[0] == wanted || f[0] == 0) && f[1] == 0 { return .Some(wanted) } }
+    }
+    .None
+}
+
+/// Premultiplied, opaque, or whatever the system does
+fn choose_alpha(offered: u32) -> u32 {
+    for wanted in [2u32, 1, 8] { if offered & wanted != 0 { return wanted } }
+    4
+}
+
+fn Gpu.make_surface(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
+    gpu.scratch.clear()
+    let info = gpu.scratch.put(WaylandInfo { display: gpu.display, surface: gpu.window })
+    check(Calls.make(gpu.vk.make_surface, gpu.instance, info, 0, mut gpu.swap.surface), "vkCreateWaylandSurfaceKHR")?
+}
+
+fn Gpu.choose_format(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
+    let count: u32 = 0
+    let _ = Calls.list_for(gpu.vk.surface_formats, gpu.card, gpu.swap.surface, mut count, 0)
+    let list = Sys.calloc(count.to_u64() + 1, 8)
+    let _ = Calls.list_for(gpu.vk.surface_formats, gpu.card, gpu.swap.surface, mut count, list)
+    let offered: Vec<[u32; 2]> = [std.ffi.Ptr.from_raw<[u32; 2]>(list).read_at(i) for i in 0..count.to_u64()]
+    Sys.free(list)
+    gpu.format = choose_surface_format(offered) ?? { fail Failed { code: 0, what: "finding a format for the window" } }
+}
+
+/// Makes the images in the renderer's size. Nothing may be on its way to the old ones.
+fn Gpu.make_swapchain(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
+    let limits = SurfaceLimits {}
+    let surface = gpu.swap.surface
+    check(Calls.surface_limits(gpu.vk.surface_limits, gpu.card, surface, mut limits), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")?
+    let count: u32 = 0
+    let _ = Calls.list_for(gpu.vk.surface_modes, gpu.card, surface, mut count, 0)
+    let list = Sys.calloc(count.to_u64() + 1, 4)
+    let _ = Calls.list_for(gpu.vk.surface_modes, gpu.card, surface, mut count, list)
+    let modes: Vec<u32> = [std.ffi.Ptr.from_raw<u32>(list).read_at(i) for i in 0..count.to_u64()]
+    Sys.free(list)
+    // One is shown, one waits, one is painted
+    let images = std.num.max(limits.least_images, 3)
+    if limits.most_images != 0 { images = std.num.min(images, limits.most_images) }
+    // Painted into, and for backdrops read by shaders
+    gpu.swap.readable = limits.usages & 4 != 0
+    let old = gpu.swap.chain
+    gpu.scratch.clear()
+    let info = gpu.scratch.put(SwapInfo {
+        surface, images, format: gpu.format, usage: if gpu.swap.readable { 0x14 } else { 0x10 }, transform: limits.transform,
+        w: std.num.clamp(gpu.w, limits.least[0], limits.most[0]), h: std.num.clamp(gpu.h, limits.least[1], limits.most[1]),
+        alpha: choose_alpha(limits.alphas), mode: choose_mode(modes), old,
+    })
+    let made: u64 = 0
+    let result = Calls.make(gpu.vk.make_swapchain, gpu.device, info, 0, mut made)
+    gpu.drop_swapchain()
+    check(result, "vkCreateSwapchainKHR")?
+    gpu.swap.chain = made
+    gpu.swap.stale = false
+
+    let count: u32 = 0
+    let _ = Calls.list_for(gpu.vk.swapchain_images, gpu.device, made, mut count, 0)
+    let list = Sys.calloc(count.to_u64() + 1, 8)
+    let got = Calls.list_for(gpu.vk.swapchain_images, gpu.device, made, mut count, list)
+    let objects: Vec<u64> = [std.ffi.Ptr.from_raw<u64>(list).read_at(i) for i in 0..count.to_u64()]
+    Sys.free(list)
+    check(got, "vkGetSwapchainImagesKHR")?
+    for image in objects {
+        let t = Texture { image, w: gpu.w, h: gpu.h, format: gpu.format, borrowed: true }
+        t.view = gpu.make_view(t, .{})?
+        gpu.targets.push(t)
+        let i = gpu.targets.len() - 1
+        gpu.targets[i].framebuffer = gpu.make_framebuffer(t.view, t.format, t.w, t.h)?
+        if gpu.swap.readable {
+            gpu.targets[i].slot = gpu.take_slot()?
+            gpu.describe(t.view, gpu.targets[i].slot)
+        }
+        gpu.swap.painted.push(gpu.make_semaphore(.None)?)
+    }
+}
+
+/// The window's images and what belongs to them. The card has to be done with them.
+fn Gpu.drop_swapchain(mut gpu: Gpu) needs { Native, std.Unsafe } {
+    if gpu.swap.chain == 0 { return }
+    for t in std.mem.take(mut gpu.targets) {
+        gpu.free_texture(t)
+        if t.slot != 0 && gpu.table != 0 {
+            gpu.describe(gpu.nothing.view, t.slot)
+            gpu.free_slots.push(t.slot)
+        }
+    }
+    for s in std.mem.take(mut gpu.swap.painted) { Calls.drop(gpu.vk.drop_semaphore, gpu.device, s, 0) }
+    Calls.drop(gpu.vk.drop_swapchain, gpu.device, gpu.swap.chain, 0)
+    gpu.swap.chain = 0
+    gpu.swap.held = .None
+    gpu.swap.fresh = false
+}
+
+fn Gpu.remake_swapchain(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
+    // Presenting isn't counted by any fence
+    check(Calls.wait_all(gpu.vk.device_idle, gpu.device), "vkDeviceWaitIdle")?
+    gpu.make_swapchain()?
+}
+
+/// A tenth of a second, for a compositor that's busy
+const PATIENCE: u64 = 100_000_000
+
+/// The image to paint next, `.None` while the compositor has all of them.
+fn Gpu.take_image(mut gpu: Gpu) -> Option<u32> needs { Native, std.Unsafe } fails { Failed } {
+    if gpu.swap.held is .Some(i) { return .Some(i) }
+    if gpu.swap.stale { gpu.remake_swapchain()? }
+    for again in [true, false] {
+        let i: u32 = 0
+        let result = Calls.acquire(gpu.vk.acquire, gpu.device, gpu.swap.chain, PATIENCE, gpu.flights[gpu.flight].acquired, 0, mut i)
+        if result == OUT_OF_DATE && again {
+            gpu.remake_swapchain()?
+            continue
+        }
+        // 1 is VK_NOT_READY
+        if result == TIMED_OUT || result == 1 { return .None }
+        check(result, "vkAcquireNextImageKHR")?
+        if result == SUBOPTIMAL { gpu.swap.stale = true }
+        gpu.swap.held = .Some(i)
+        gpu.swap.fresh = true
+        gpu.targets[i].state = .New
+        return .Some(i)
+    }
+    .None
+}
+
+/// Shows the image that was painted. False when the window changed in the meantime and didn't take it.
+fn Gpu.show_image(mut gpu: Gpu, i: u32) -> bool needs { Native, std.Unsafe } fails { Failed } {
+    gpu.swap.held = .None
+    gpu.scratch.clear()
+    let waits = gpu.scratch.put(gpu.swap.painted[i])
+    let swapchains = gpu.scratch.put(gpu.swap.chain)
+    let images = gpu.scratch.put(i)
+    let info = gpu.scratch.put(PresentInfo { waits, swapchains, images })
+    let result = Calls.present(gpu.vk.present, gpu.queue, info)
+    if result == SUBOPTIMAL || result == OUT_OF_DATE { gpu.swap.stale = true }
+    if result == OUT_OF_DATE { return false }
+    check(result, "vkQueuePresentKHR")?
+    true
+}

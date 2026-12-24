@@ -1,0 +1,46 @@
+/// How long frames take, on the CPU and on the card.
+namespace sg.vulkan.pictures
+
+@derive(Copy)
+struct Times { cpu: f32, least: f32, card: f32 }
+
+/// The middle of many frames
+fn frames(mut gpu: sg.vulkan.Gpu, mut s: sg.Scene, n: u64) -> Times
+needs { sg.vulkan.Native, std.Unsafe } fails { sg.vulkan.Failed } {
+    let cpu: Vec<f32> = []
+    let card: Vec<f32> = []
+    for i in 0..n + 4 {
+        // Never more than a frame ahead, or the wait for the card would be measured too
+        gpu.finish()?
+        let start = std.perf.now_ns()
+        let _ = gpu.render(s)?
+        let took = (std.perf.now_ns() - start).to_f32() / 1e6
+        s.atlas.clear()
+        s.images.clear()
+        if i >= 4 {
+            cpu.push(took)
+            card.push(gpu.gpu_ms)
+        }
+    }
+    std.slice.sort_f32(mut cpu.view_of_mut())
+    std.slice.sort_f32(mut card.view_of_mut())
+    Times { cpu: cpu[n / 2], least: cpu[0], card: card[n / 2] }
+}
+
+fn measure(card: sg.vulkan.Card)
+needs { sg.vulkan.Native, std.Unsafe, sg.Fonts, std.sys.Stdio } fails { sg.vulkan.Failed } {
+    let gpu = sg.vulkan.open_headless(3840, 2160, .{ card, timing: true })?
+    gpu.use_blur()
+    let slow = gpu.options.card == .Software
+    for count in [1000u32, 10000, 100000] {
+        let s = sg.pictures.busy(3840, 2160, count)
+        let t = frames(mut gpu, mut s, if slow { 20 } else { 200 })?
+        std.sys.Stdio.eprintln("$count quads: CPU ${t.cpu} ms (least ${t.least}), card ${t.card} ms")
+    }
+    for sigma in [2.0f32, 8.0, 20.0, 60.0] {
+        let s = sg.pictures.busy(3840, 2160, 1000, sigma)
+        let t = frames(mut gpu, mut s, if slow { 5 } else { 100 })?
+        std.sys.Stdio.eprintln("blur of $sigma behind everything: CPU ${t.cpu} ms, card ${t.card} ms")
+    }
+    gpu.close()
+}

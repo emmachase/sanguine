@@ -13,14 +13,28 @@ if [ -n "$compile" ]; then
     for a in "$@"; do
         case "$a" in
             /tmp/* | /home/* | /mnt/* | /usr/*) a=$(wslpath -w "$a" 2>/dev/null || echo "$a") ;;
+            # Only lld understands the table. GNU ld takes what is named there and nowhere else for a wrong symbol.
+            -faddrsig) a=-fno-addrsig ;;
         esac
         args+=("$a")
     done
     exec "$clang" --target=x86_64-unknown-linux-gnu "${args[@]}"
 fi
+# Blood's own library was compiled with that table. This makes a copy without it, once, and a list of files that names it.
+without_table() {
+    local list=$1 lib kept
+    lib=$(grep -o '[^" ]*/libblood_std-[^" ]*\.a' "$list" | head -1)
+    [ -z "$lib" ] && return
+    kept=$HOME/.cache/sanguine/$(basename "$lib")
+    if [ ! -f "$kept" ]; then
+        objcopy --remove-section=.llvm_addrsig --strip-unneeded "$lib" "$kept.$$" && mv "$kept.$$" "$kept"
+    fi
+    sed -i "s|$lib|$kept|" "$list"
+}
 args=()
 for a in "$@"; do
     case "$a" in
+        @*) without_table "${a#@}"; args+=("$a") ;;
         --target=* | -fuse-ld=* | -Wno-override-module) ;;
         *) args+=("$a") ;;
     esac

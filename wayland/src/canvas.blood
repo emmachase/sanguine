@@ -22,7 +22,7 @@ pub fn Canvas.show(mut c: Canvas, mut w: Window, pixels: [u8]) -> bool needs { N
         c.pages[i] = make_page(w)?
     }
     let page = c.pages[i]
-    let _ = Call.copy(Sys.dlsym(0, c_text("memcpy").view_of()), page.at, pixels)
+    let _ = Call.copy(look_up(0, "memcpy"), page.at, pixels)
     c.pages[i].free = false
     w.wire.send(w.surface, 1, [page.buffer, 0, 0])
     // Everything, in versions that count in points too
@@ -43,6 +43,7 @@ pub fn Canvas.close(mut c: Canvas, w: Window) needs { Native, std.Unsafe } {
 priv fn make_page(w: Window) -> Page needs { Native, std.Unsafe } fails { Failed } {
     let stride = w.px_w.to_u64() * 4
     let size = stride * w.px_h.to_u64()
+    if !(std.os.target() is .Linux) { fail Failed { why: "Wayland is only on Linux" } }
     let fd = Sys.memfd_create(c_text("sanguine").view_of(), 1)
     if fd < 0 || Sys.ftruncate(fd, size.to_i64()) < 0 { fail Failed { why: "There's no memory for the window's picture" } }
     // Read and write, shared
@@ -61,5 +62,5 @@ priv fn drop_page(w: Window, page: Page) needs { Native, std.Unsafe } {
     if page.buffer == 0 { return }
     let buffer = page.buffer
     w.wire.end(mut buffer, 0)
-    let _ = Sys.munmap(page.at, page.size)
+    if std.os.target() is .Linux { let _ = Sys.munmap(page.at, page.size) }
 }

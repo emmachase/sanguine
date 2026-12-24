@@ -2,7 +2,6 @@
 /// Each is only in the program when the app calls it.
 namespace sg.win
 
-@target(os: "windows")
 pub shareable extern service Desk {
     @c_symbol("sg_win_menu") fn menu_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
     @c_symbol("sg_win_tray") fn tray_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>

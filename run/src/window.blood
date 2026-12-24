@@ -52,6 +52,8 @@ pub struct Window {
     priv begun: bool = false
     /// The last frame couldn't be painted, or the renderer lost it
     priv owed: bool = false
+    /// How many of the frame's requests were carried out, as they stay there while the app declares again
+    priv asked: u64 = 0
     /// It was drawn, so the screen says when the next one may begin
     priv drew: bool = false
     /// To be shown once a frame is drawn, so nobody sees an empty window
@@ -75,8 +77,8 @@ pub struct Window {
     priv rested: bool = false
     priv options: WindowOptions
     priv areas: Vec<BarArea> = []
-    /// `.None` without a window on the screen
-    priv host: Option<Host> = .None
+    /// Not open without a window on the screen
+    priv host: Host = .{}
     priv screen: Screen = .{}
     priv driver: Driver = .{}
     /// The theme follows the system when that changes
@@ -100,13 +102,13 @@ pub fn try_open(move options: WindowOptions = .{}) -> Window needs { Native, std
         return win
     }
     let host = host_open(options)?
-    let screen = try { screen_open(host_handle(host))? } catch { CantOpen { why } => {
+    let screen = try { screen_open(host)? } catch { CantOpen { why } => {
         host_close(mut host)
         fail CantOpen { why: why.clone() }
     } }
     if options.dark is .Some(dark) { host_dark(host, dark) }
     let seen = !options.hidden
-    let win = Window { ui: Ui.new(), last: host_now(), host: .Some(host), screen: move screen, showing: seen, there: seen,
+    let win = Window { ui: Ui.new(), last: host_now(), host: move host, screen: move screen, showing: seen, there: seen,
         options: move options }
     win.tell_visible()
     win
@@ -129,8 +131,11 @@ pub fn Window.frame(mut win: Window) -> bool needs { Native, std.Unsafe } {
     let again = win.end_frame()
     if win.ended { return false }
     if !again {
-        if win.host is .Some(host) && win.may_rest() {
-            host_wait([host], win.rest_for())
+        if win.may_rest() {
+            let secs = win.rest_for()
+            let hosts: Vec<Host> = [std.mem.take(mut win.host)]
+            host_wait(mut hosts, secs)
+            win.host = std.mem.take(mut hosts[0])
             win.rested = true
         }
         win.next_turn()
@@ -143,20 +148,23 @@ pub fn Window.frame(mut win: Window) -> bool needs { Native, std.Unsafe } {
 /// `while sg.frames(mut windows) { for win in mut windows { .. } }`
 pub fn frames(mut windows: Vec<Window>) -> bool needs { Native, std.Unsafe } {
     let again = false
-    let hosts: Vec<Host> = []
     let rest = true
     let secs = NEVER
     for win in mut windows {
         if win.end_frame() { again = true }
         if !win.ended {
-            if win.host is .Some(host) { hosts.push(host) }
             if !win.may_rest() { rest = false }
             secs = secs.min(win.rest_for())
         }
     }
     windows.retain({ win => !win.ended })
     if windows.len() == 0 { return false }
-    if !again && rest && hosts.len() > 0 { host_wait(hosts, secs) }
+    if !again && rest {
+        let hosts: Vec<Host> = []
+        for win in mut windows { hosts.push(std.mem.take(mut win.host)) }
+        host_wait(mut hosts, secs)
+        for i in 0..windows.len() { windows[i].host = std.mem.take(mut hosts[i]) }
+    }
     for win in mut windows {
         if !again {
             win.rested = rest
@@ -183,12 +191,13 @@ const LOOK_AGAIN: f64 = 0.5
 /// How long nothing has to happen, in seconds.
 fn Window.rest_for(win: Window) -> f64 needs { Native } {
     let secs = if win.ui.wake_at >= NEVER { NEVER } else { win.ui.wake_at - win.clock - (host_now() - win.last) }
-    if win.covered { secs.min(LOOK_AGAIN) } else { secs }
+    // On Wayland the compositor says so by itself
+    if win.covered && !(std.os.target() is .Linux) { secs.min(LOOK_AGAIN) } else { secs }
 }
 
 /// Nothing moves, or nobody can see it.
 fn Window.may_rest(win: Window) -> bool needs { Native, std.Unsafe } {
-    if win.host is .None { return false }
+    if !win.host.is_open() { return false }
     win.begun && win.queue.len() == 0 && !win.showing && (!win.seen() || !(win.ui.awake || win.owed))
 }
 
@@ -221,8 +230,14 @@ fn Window.end_frame(mut win: Window) -> bool needs { Native, std.Unsafe } {
 
 /// Puts the painted scene on the screen, and the window too when it's the first.
 fn Window.show_frame(mut win: Window) needs { Native, std.Unsafe } {
-    let .Some(host) = win.host else { return }
-    if !win.seen() && !win.showing { return }
+    if !win.host.is_open() || (!win.seen() && !win.showing) { return }
+    if !win.ui.scene.same {
+        if !host_ready(win.host) {
+            win.owed = true
+            return
+        }
+        host_begin_frame(mut win.host)
+    }
     let w = (win.ui.size.x * win.ui.scale).round().to_u32()
     let h = (win.ui.size.y * win.ui.scale).round().to_u32()
     match screen_draw(mut win.screen, win.ui.scene) {
@@ -235,23 +250,31 @@ fn Window.show_frame(mut win: Window) needs { Native, std.Unsafe } {
             win.ui.sent()
             win.covered = true
         },
+        .Later => {
+            host_skip_frame(mut win.host)
+            win.ui.sent()
+            win.ui.scene.same = false
+            win.owed = true
+            return
+        },
         .Lost => {
+            host_skip_frame(mut win.host)
             win.ui.resend()
             win.owed = true
             return
         },
     }
-    host_presented(host, w, h)
+    host_presented(win.host, w, h)
     if win.options.own_bar {
         let areas = bar_areas(win.ui)
         if areas != win.areas {
-            host_bar(host, areas)
+            host_bar(mut win.host, areas)
             win.areas = move areas
         }
     }
     if win.showing {
         let large = !win.shown && win.options.placement is .Some(p) && p.maximized
-        host_show(host, win.options.quiet && !win.shown, large)
+        host_show(win.host, win.options.quiet && !win.shown, large)
         // Nobody tells that a window didn't get the keyboard
         if win.options.quiet && !win.shown { win.ui.active = false }
         win.showing = false
@@ -261,7 +284,7 @@ fn Window.show_frame(mut win: Window) needs { Native, std.Unsafe } {
 
 /// Collects what happened and moves the clock.
 fn Window.next_turn(mut win: Window) needs { Native, std.Unsafe } {
-    let .Some(host) = win.host else {
+    if !win.host.is_open() {
         if !win.begun { return }
         let turn = driver_next(mut win.driver, mut win.screen, mut win.ui)
         win.clock += turn.secs
@@ -270,11 +293,16 @@ fn Window.next_turn(mut win: Window) needs { Native, std.Unsafe } {
         win.settle_queue()
         return
     }
-    let step = 1.0 / host_refresh_rate(host).to_f64()
-    if win.drew { screen_wait(mut win.screen) } else if !win.rested { host_sleep(step) }
+    let step = 1.0 / host_refresh_rate(win.host).to_f64()
+    if win.drew || (!win.rested && !host_ready(win.host)) {
+        screen_wait(mut win.screen)
+        host_pace(mut win.host)
+    } else if !win.rested { host_sleep(step) }
     win.drew = false
-    for e in host_events(host) { win.queue.push(e.clone()) }
+    for e in host_events(mut win.host) { win.queue.push(e.clone()) }
+    if host_gone(win.host) { win.close() }
     if win.covered { win.covered = screen_covered(win.screen) }
+    if host_covered(mut win.host) { win.covered = true }
     win.settle_queue()
     let now = host_now()
     win.clock += now - win.last
@@ -296,6 +324,7 @@ fn Window.settle_queue(mut win: Window) {
 fn Window.begin_frame(mut win: Window) {
     let events = std.mem.take(mut win.queue)
     for e in events { if e is .Close { win.closing = true } }
+    if !win.ui.again { win.asked = 0 }
     win.ui.begin(move events, win.clock)
     if win.ui.dark != win.was_dark {
         win.was_dark = win.ui.dark
@@ -308,8 +337,7 @@ fn Window.shut(mut win: Window) needs { Native, std.Unsafe } {
     win.ended = true
     // The swapchain has to go before its window
     screen_close(mut win.screen)
-    if win.host is .Some(host) { host_close(mut host) }
-    win.host = .None
+    if win.host.is_open() { host_close(mut win.host) }
 }
 
 /// Closes the window after this frame.
@@ -327,30 +355,34 @@ pub fn Window.is_open(win: Window) -> bool { !win.ended }
 fn Window.do_requests(mut win: Window) needs { Native, std.Unsafe } {
     // The driver tells and answers them itself
     if win.driver.drive is .Some(_) { return }
-    for i in 0..win.ui.requests.len() {
+    let from = win.asked
+    win.asked = win.ui.requests.len()
+    for i in from..win.asked {
         let request = win.ui.requests[i].clone()
-        match win.host {
-            .Some(host) => match request {
-                .Ask { key, question } => if !Asking.ask(host, key, question) {
-                    host_complain("Nobody can answer \"$key\": provide { sg.Dialogs } around the loop")
+        if win.host.is_open() {
+            match request {
+                .Ask { key, question } => if !Asking.ask(win.host, key, question) {
+                    host_complain("Nobody can answer \"$key\": provide { sg.Dialogs } around the loop, and not on Linux yet")
                     win.queue.push(.Answer { key: key.clone(), answer: .Cancelled })
                 },
-                _ => host_request(host, request),
-            },
-            .None => match request {
+                _ => host_request(mut win.host, request),
+            }
+        } else {
+            match request {
                 .Copy(text) => win.clipboard = text.clone(),
                 .Paste => win.queue.push(.Paste(win.clipboard.clone())),
                 _ => {},
-            },
+            }
         }
     }
 }
 
 /// A shader for `p.shader(..)` in a canvas, from the bytes that `shaders custom` made of an HLSL file.
+/// Direct3D and Vulkan each want their own: `if std.os.target() is .Linux { name_spirv() } else { name() }`.
 pub fn Window.add_shader(mut win: Window, move code: Vec<u8>) -> ShaderId needs { Native, std.Unsafe } {
     // A driven one otherwise only gets a renderer when somebody wants a picture
-    if win.screen.gpu.is_empty() && win.driver.drive is .Some(_) {
-        win.screen = (try screen_open(0)).ok() ?? return ShaderId { n: 0 }
+    if !win.screen.is_open() && win.driver.drive is .Some(_) {
+        win.screen = (try screen_open(.{})).ok() ?? return ShaderId { n: 0 }
     }
     screen_shader(mut win.screen, move code)
 }
@@ -366,21 +398,21 @@ pub fn Window.pass(mut win: Window, secs: f64) { win.driver.secs += secs }
 pub struct Waker { priv host: Option<HostWaker> }
 
 pub fn Window.waker(win: Window) -> Waker needs { Native, std.Unsafe } {
-    Waker { host: if win.host is .Some(host) { .Some(host_waker(host)) } else { .None } }
+    Waker { host: if win.host.is_open() { .Some(host_waker(win.host)) } else { .None } }
 }
 
 pub fn Waker.wake(waker: Waker) needs { Waking } { if waker.host is .Some(host) { host_wake(host) } }
 
-pub fn Window.minimize(win: Window) needs { Native, std.Unsafe } { if win.host is .Some(host) { host_minimize(host) } }
+pub fn Window.minimize(win: Window) needs { Native, std.Unsafe } { host_minimize(win.host) }
 /// Or back to the size before.
-pub fn Window.maximize(win: Window) needs { Native, std.Unsafe } { if win.host is .Some(host) { host_maximize(host) } }
+pub fn Window.maximize(win: Window) needs { Native, std.Unsafe } { host_maximize(win.host) }
 pub fn Window.is_maximized(win: Window) -> bool needs { Native, std.Unsafe } {
-    win.host is .Some(host) && host_maximized(host)
+    host_maximized(win.host)
 }
 
 /// Gives the inside another size, in points.
 pub fn Window.resize(mut win: Window, w: f32, h: f32) needs { Native, std.Unsafe } {
-    if win.host is .Some(host) { host_resize(host, w, h) } else { win.queue.push(.Resize { w, h, scale: win.ui.scale }) }
+    if win.host.is_open() { host_resize(mut win.host, w, h) } else { win.queue.push(.Resize { w, h, scale: win.ui.scale }) }
 }
 
 @derive(Copy, Eq)

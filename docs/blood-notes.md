@@ -32,6 +32,8 @@ Packages and programs
 - "cannot be verified against repository ... run blood pkg fetch" on a project that just worked: the
   package cache is in AppData, and packaged apps (Claude's desktop app, Python from the Microsoft
   Store) each see their own copy. Run `blood pkg fetch` from the same program first. A clone needs it too.
+- A layer whose `let` or `defer` needs a foreign service is accepted or refused ("this call needs ..") by its name's
+  hash: `provide` doesn't sort it behind foreign services. Open such things with the first call, see `run/src/fonts.blood`.
 - No embedding of files: generate source with raw strings `r#"..."#`. 320 KB of it compiles fine.
 - Loading a DLL at run time: an `extern service` for `LoadLibraryExA`/`GetProcAddress`, another with
   `@indirect` functions that take the address first, `ffi: Ffi { symbols: [.., "@indirect"] }`, and

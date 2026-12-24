@@ -1,7 +1,10 @@
 """A Wayland compositor without a screen that plays input to wayland/sample and checks what it answers. It has the newer
 protocols that WSLg lacks, or with --old less than WSLg, and nothing shows up on the desktop. Run in Linux:
-    python3 tools/linux/fake_compositor.py [--old] out/sample [picture.png]"""
-import ctypes, mmap, os, pathlib, select, socket, struct, subprocess, sys, tempfile, time, zlib
+    python3 tools/linux/fake_compositor.py [--old] out/sample [picture.png]
+With --counter it's examples/counter that has to draw with Vulkan, react, rest, resize and close:
+    python3 tools/linux/fake_compositor.py --counter out/counter [picture.png]
+and with --bar it's run/sample, for its own title bar, movement, a task and a dialog."""
+import ctypes, mmap, os, pathlib, select, socket, struct, subprocess, sys, tempfile, threading, time, zlib
 
 # Requests of the core protocol: name signature [interface it makes]
 CORE = {
@@ -65,7 +68,9 @@ class Compositor:
         self.sock, self.data, self.fds = sock, b"", []
         self.objects, self.tables, self.log = {1: "wl_display"}, requests(), []
         self.pools, self.buffers, self.mimes, self.next, self.serial = {}, {}, {}, 0xfeffffff, 100
-        self.attached, self.shown = None, (0, 0, b"")
+        self.attached, self.shown, self.frames = None, (0, 0, b""), 0
+        # Like a compositor whose window is behind others: takes frames, but doesn't ask for more
+        self.covered = False
 
     def id(self, interface, first=False):
         """The newest object with this interface, or the oldest."""
@@ -119,6 +124,12 @@ class Compositor:
                 body, self.data = self.data[8:word >> 16], self.data[word >> 16:]
                 self.request(to, word & 0xffff, body)
 
+    def pump_for(self, secs):
+        """The same, but for all of the time, whatever comes."""
+        end = time.monotonic() + secs
+        while (left := end - time.monotonic()) > 0:
+            self.pump(left)
+
     def request(self, to, op, body):
         interface = self.objects[to]
         name, signature, makes = self.tables[interface][op]
@@ -150,6 +161,9 @@ class Compositor:
                 self.send(args[0], 0, "usu", i + 1, n, v)
         elif name == "bind" and args[1] == "wl_seat":
             self.send(args[3], 0, "u", 3)
+        elif name == "bind" and args[1] == "wl_shm":
+            for f in (0, 1):
+                self.send(args[3], 0, "u", f)
         elif name == "bind" and args[1] == "wl_output":
             self.send(args[3], 3, "i", 2)
         elif name == "create_pool":
@@ -177,8 +191,13 @@ class Compositor:
         """Takes the frame that was committed and asks for the next one."""
         pool, offset, w, h, stride, _ = self.buffers[self.attached]
         self.shown = w, h, pool[offset:offset + stride * h]
+        self.frames += 1
         self.send(self.attached, 0)
         self.attached = None
+        if not self.covered:
+            self.ask()
+
+    def ask(self):
         for i in [i for i, n in self.objects.items() if n == "wl_callback"]:
             self.send(i, 0, "u", 0)
             del self.objects[i]
@@ -361,8 +380,151 @@ def play_old(c, check, picture):
         pass
 
 
+def ticks(pid):
+    """How much CPU time the program has used, in hundredths of a second."""
+    return sum(map(int, pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[11:13]))
+
+
+def play_counter(c, check, picture, pid):
+    c.pump(0.5)
+    check("asked the system for its title bar", c.calls("set_mode") == [[2]])
+    check("named itself", c.calls("set_title")[:1] == [["Counter"]])
+    c.send("zxdg_toplevel_decoration_v1", 0, "u", 2)
+    first = c.configure(0, 0, [4])
+    c.pump(1.5)
+    check("answered configure", [first] in c.calls("ack_configure"))
+    check("drew", c.shown[:2] == (420, 280))
+    start = c.shown[2]
+    check("text and buttons are there", len({start[i:i + 4] for i in range(0, len(start), 4)}) > 20)
+
+    def rests(what):
+        used, frames = ticks(pid), c.frames
+        c.pump_for(3)
+        used, frames = ticks(pid) - used, c.frames - frames
+        check(f"{what}: {used} hundredths of a second and {frames} frames in 3 s", used <= 1 and frames == 0)
+    rests("rests")
+
+    surface, pointer = c.id("wl_surface", first=True), "wl_pointer"
+    def click(x, y):
+        c.together((pointer, 0, "uoff", c.tick(), surface, x, y), (pointer, 5))
+        c.pump_for(0.3)
+        for down in (1, 0):
+            c.together((pointer, 3, "uuuu", c.tick(), 0, 0x110, down), (pointer, 5))
+            c.pump_for(0.05)
+        c.together((pointer, 1, "uo", c.tick(), surface), (pointer, 5))
+        c.pump_for(1.0)
+    def number():
+        w, h, pixels = c.shown
+        return b"".join(pixels[(y * w + 150) * 4:][:120 * 4] for y in range(90, 140))
+    zero = number()
+    click(243, 176)
+    one = number()
+    check("a click on More changes the number", zero != one)
+    click(174, 176)
+    check("a click on Less changes it back", number() == zero)
+    rests("rests again")
+
+    # Behind another window
+    c.covered = True
+    click(243, 176)
+    c.pump_for(1.0)
+    rests("rests while it's covered")
+    c.send("xdg_wm_base", 0, "u", 77)
+    c.pump_for(0.2)
+    check("answers a ping there", c.calls("pong") == [[77]])
+    c.covered = False
+    c.ask()
+    c.pump_for(1.0)
+    check("shows what happened when it's seen again", number() == one)
+
+    c.configure(600, 400, [1, 4])
+    c.pump_for(1.0)
+    check("drew the new size", c.shown[:2] == (600, 400) and c.calls("set_window_geometry")[-1] == [0, 0, 600, 400])
+    for w in range(601, 641):
+        c.configure(w, 400, [3, 4])
+        c.pump_for(0.01)
+    c.configure(640, 420, [4])
+    c.pump_for(1.0)
+    check("and the last of many", c.shown[:2] == (640, 420))
+    c.send("wp_fractional_scale_v1", 0, "u", 180)
+    c.pump_for(1.0)
+    check("one and a half pixels per point", c.shown[:2] == (960, 630) and c.calls("set_destination")[-1] == [640, 420])
+    rests("rests after that")
+    if picture:
+        png(picture, *c.shown)
+    c.send("xdg_toplevel", 1)
+    try:
+        c.pump_for(2.0)
+    except (EOFError, ConnectionError):
+        pass
+
+
+def play_bar(c, check, picture, pid):
+    c.pump(0.5)
+    check("wants its own title bar", c.calls("set_mode") == [[1]])
+    c.send("zxdg_toplevel_decoration_v1", 0, "u", 1)
+    # A screen that shows 50 frames a second
+    c.covered = True
+    c.configure(0, 0, [4])
+    for _ in range(100):
+        c.pump_for(0.02)
+        c.ask()
+    c.covered = False
+    c.ask()
+    c.pump_for(0.5)
+    used = ticks(pid)
+    c.pump_for(2)
+    check("rests when it's done", ticks(pid) - used <= 1)
+
+    surface, pointer = c.id("wl_surface", first=True), "wl_pointer"
+    def press(x, y, button=0x110, times=1):
+        c.together((pointer, 0, "uoff", c.tick(), surface, x, y), (pointer, 5))
+        c.pump_for(0.2)
+        for down in (1, 0) * times:
+            c.together((pointer, 3, "uuuu", c.tick(), 0, button, down), (pointer, 5))
+            c.pump_for(0.05)
+        c.pump_for(0.3)
+        c.together((pointer, 1, "uo", c.tick(), surface), (pointer, 5))
+        c.pump_for(0.1)
+    press(100, 15)
+    check("the bar moves the window", len(c.calls("move")) == 1)
+    press(100, 15, button=0x111)
+    check("and has the system's menu", len(c.calls("show_window_menu")) == 1)
+    press(100, 15, times=2)
+    check("two clicks make it large", len(c.calls("set_maximized")) == 1)
+    press(340, 15)
+    check("so does its button", len(c.calls("set_maximized")) == 2 and len(c.calls("move")) == 2)
+    press(20, 95)
+    if picture:
+        png(picture, *c.shown)
+    try:
+        press(380, 15)
+        c.pump_for(1)
+    except (EOFError, ConnectionError):
+        pass
+
+
+def serve_others(listener):
+    """Mesa connects once more by itself to ask which card the compositor uses."""
+    def serve(sock):
+        try:
+            Compositor(sock, GLOBALS).pump_for(60)
+        except (EOFError, OSError):
+            sock.close()
+    while True:
+        try:
+            threading.Thread(target=serve, args=(listener.accept()[0],), daemon=True).start()
+        except OSError:
+            return
+
+
 def main():
-    old = "--old" in sys.argv
+    old, counter = "--old" in sys.argv, "--counter" in sys.argv
+    bar = "--bar" in sys.argv
+    if counter:
+        sys.argv.remove("--counter")
+    if bar:
+        sys.argv.remove("--bar")
     if old:
         sys.argv.remove("--old")
     said = {}
@@ -374,11 +536,19 @@ def main():
         listener.bind(folder + "/wayland-fake")
         listener.listen(1)
         env = dict(os.environ, XDG_RUNTIME_DIR=folder, WAYLAND_DISPLAY="wayland-fake", LC_ALL="en_US.UTF-8")
-        client = subprocess.Popen([sys.argv[1], "20"], env=env, stderr=subprocess.PIPE, text=True)
+        client = subprocess.Popen([sys.argv[1]] + ([] if counter or bar else ["20"]), env=env, stderr=subprocess.PIPE, text=True)
         listener.settimeout(5)
         c = Compositor(listener.accept()[0], OLD if old else GLOBALS)
+        listener.settimeout(None)
+        threading.Thread(target=serve_others, args=(listener,), daemon=True).start()
         try:
-            (play_old if old else play)(c, check, sys.argv[2] if len(sys.argv) > 2 else None)
+            picture = sys.argv[2] if len(sys.argv) > 2 else None
+            if counter:
+                play_counter(c, check, picture, client.pid)
+            elif bar:
+                play_bar(c, check, picture, client.pid)
+            else:
+                (play_old if old else play)(c, check, picture)
         except (EOFError, ConnectionError):
             check("stayed until the end", False)
         finally:
@@ -390,6 +560,14 @@ def main():
                 output = client.communicate()[0] or client.stderr.read()
                 check("ended by itself", False)
     print(output)
+    if bar:
+        frames = [int(l.split()[0]) for l in output.splitlines() if l.endswith(" frames")]
+        check("about 50 frames in the second it moved", len(frames) == 1 and 40 <= frames[0] <= 60)
+        check("a task woke it", "heard from a task" in output)
+        check("there are no dialogs yet, and it says so", output.count("cancelled true") == 1)
+    if counter or bar:
+        check("ended by itself", client.returncode == 0)
+        sys.exit(not all(said.values()))
     lines = output.splitlines()
     has = lambda *want: all(w in lines for w in want)
     # In this order, others may be in between

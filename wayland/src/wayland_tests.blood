@@ -83,3 +83,8 @@ test "another thread wakes a wait" {
         let _ = Sys.close(fd)
     } } }
 }
+
+test "a command line is words that end with a zero" {
+    assert words_of(b"./app\0--drive\0\0two words\0") == ["./app", "--drive", "", "two words"]
+    assert words_of([]).is_empty()
+}

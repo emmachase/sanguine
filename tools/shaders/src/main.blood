@@ -49,6 +49,8 @@ needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { DxcFailed, BadParams,
     out.push("/// Hand this to the renderer once for a [[sg.ShaderId]].\npub fn ${upper.lower()}_shader() -> Vec<u8> {\n")
     out.push("    let out: Vec<u8> = []\n    if std.os.target() is .Windows { out.push_bytes(${upper}_DXIL) }")
     out.push(" else { out.push_bytes(${upper}_SPIRV) }\n    out\n}\n\n")
+    out.push("/// For `sanguine.vulkan`, also on Windows.\npub fn ${upper.lower()}_spirv() -> Vec<u8> {\n")
+    out.push("    let out: Vec<u8> = []\n    out.push_bytes(${upper}_SPIRV)\n    out\n}\n\n")
     let dxil = compile(temp, "$root/shaders", "ps", .Dxil)?
     let spirv = compile(temp, "$root/shaders", "ps", .Spirv)?
     std.sys.Fs.remove(temp)?
