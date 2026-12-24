@@ -12,7 +12,7 @@ CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configurat
 
 PORTAL = """<node>
 <interface name="org.freedesktop.portal.Settings">
-  <method name="ReadAll"><arg type="as" direction="in"/><arg type="a{sa{sv}}" direction="out"/></method>
+  <method name="Read"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
   <signal name="SettingChanged"><arg type="s"/><arg type="s"/><arg type="v"/></signal>
 </interface>
 <interface name="org.freedesktop.portal.FileChooser">
@@ -50,11 +50,8 @@ class Desktop:
             time.sleep(0.01)
         self.address = f"unix:path={folder}/bus"
         self.calls, self.links = queue.Queue(), {}
-        self.settings = {"org.freedesktop.appearance": {"color-scheme": GLib.Variant("u", 1), "contrast": GLib.Variant("u", 0),
-                                                        "accent-color": GLib.Variant("(ddd)", (0.1, 0.2, 0.3))},
-                         "org.gnome.desktop.interface": {"enable-animations": GLib.Variant("b", True),
-                                                         "font-name": GLib.Variant("s", "Cantarell 11"),
-                                                         "deep": GLib.Variant("a{s(uv)}", {"a": (1, GLib.Variant("as", ["x"]))})}}
+        self.settings = {"org.freedesktop.appearance": {"color-scheme": GLib.Variant("u", 1)},
+                         "org.gnome.desktop.interface": {"enable-animations": GLib.Variant("b", True)}}
         self.loop = GLib.MainLoop()
         threading.Thread(target=self.loop.run, daemon=True).start()
 
@@ -78,8 +75,14 @@ class Desktop:
     def call(self, link, sender, path, interface, member, args, invocation):
         values = args.unpack()
         reply = None
-        if member == "ReadAll":
-            reply = GLib.Variant("(a{sa{sv}})", ({k: v for k, v in self.settings.items() if k in values[0]},))
+        if member == "Read":
+            found = self.settings[values[0]].get(values[1])
+            if not found:
+                invocation.return_dbus_error("org.freedesktop.portal.Error.NotFound", "Requested setting not found")
+                return
+            # In one more than needed, like the real one
+            invocation.return_value(GLib.Variant("(v)", (GLib.Variant("v", found),)))
+            return
         elif member in ("OpenFile", "SaveFile"):
             token = values[2]["handle_token"]
             handle = f"/org/freedesktop/portal/desktop/request/{sender[1:].replace('.', '_')}/{token}"
@@ -87,8 +90,9 @@ class Desktop:
             values = (*values, handle, sender)
         elif member == "Notify":
             reply = GLib.Variant("(u)", (41 + self.calls.qsize(),))
-        self.calls.put((member, *values))
+        # First the answer, because whoever waits for the call may end this program
         invocation.return_value(reply)
+        self.calls.put((member, *values))
 
     def signal(self, name, path, interface, member, signature, *values, to=None):
         self.links[name].emit_signal(to, path, interface, member, GLib.Variant(signature, values))
@@ -160,7 +164,6 @@ def try_settings(program, d):
     app = App(program, d)
     check("connects", app.says(), "open True".replace("True", "true"))
     check("hears that it's dark", app.says(), "dark true")
-    d.next()
     d.setting("org.freedesktop.appearance", "color-scheme", GLib.Variant("u", 0))
     check("and when that changes", app.says(), "dark false")
     d.setting("org.freedesktop.appearance", "contrast", GLib.Variant("u", 1))
@@ -201,7 +204,7 @@ def try_files(program, d):
     app.end()
     d.portal()
     app = App(program, d)
-    app.says(), app.says(), d.next()
+    app.says(), app.says()
     app.do("open a")
     call = d.next()
     options = {k: v for k, v in call[3].items() if k != "handle_token"}
@@ -252,7 +255,7 @@ def try_notes(program, d):
     d.unlink("org.freedesktop.Notifications")
     d.portal()
     app = App(program, d)
-    app.says(), app.says(), d.next()
+    app.says(), app.says()
     app.do("notify n Undo")
     call = d.next()
     check("uses the portal when there's no service", (call[0], call[2]), ("AddNotification", {
@@ -385,7 +388,7 @@ def try_loss(program, d):
     """The bus goes away. The last one, since nothing works after it."""
     d.portal()
     app = App(program, d)
-    app.says(), app.says(), d.next()
+    app.says(), app.says()
     app.do("open a")
     d.next()
     d.daemon.kill()

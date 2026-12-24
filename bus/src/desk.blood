@@ -23,6 +23,8 @@ const PARTS: u64 = 6
 const M_MESSAGE: u32 = 0
 const M_LOST: u32 = 1
 const M_TIME: u32 = 2
+/// A call that no part knows. One that others call answers with [[refuse]].
+const M_STRANGE: u32 = 3
 
 @derive(Copy)
 @repr(C)
@@ -88,7 +90,11 @@ pub fn open() -> u64 needs { Native, std.Unsafe } {
 /// "I'm the user with this number", in hexadecimal digits of its decimal ones, and that what follows are messages.
 fn greeting(user: u32) -> Vec<u8> {
     let out = b"\x00AUTH EXTERNAL ".to_vec()
-    for d in std.bytes.of_str("$user") { out.push_hex(d.to_u64(), 2, .Lower) }
+    for digit in std.bytes.of_str("$user") {
+        // 0 is 30 and 9 is 39
+        out.push('3')
+        out.push(digit)
+    }
     out.push_bytes("\r\nBEGIN\r\n")
     out
 }
@@ -242,13 +248,9 @@ fn next_message(desk: u64) -> Option<Vec<u8>> needs { Native, std.Unsafe } {
 fn spread(desk: u64, bytes: [u8]) needs { Native, std.Unsafe } {
     let at = Blob {}
     at.add(bytes)
-    let heard = hear_all(desk, M_MESSAGE, at.at, bytes.len)
-    at.free()
     // Whoever calls something that isn't there would wait for the answer
-    if !heard && bytes[1] == CALL {
-        let m = read_message(bytes)
-        refuse(desk, m)
-    }
+    if !hear_all(desk, M_MESSAGE, at.at, bytes.len) && bytes[1] == CALL { let _ = hear_all(desk, M_STRANGE, at.at, bytes.len) }
+    at.free()
 }
 
 /// True when a part says it was for it.
@@ -269,7 +271,7 @@ fn wait_for(desk: u64, serial: u32, secs: f64) -> Option<Message> needs { Native
         loop {
             let bytes = next_message(desk) ?? break
             let m = read_message(bytes.view_of())
-            if m.head.reply_to == serial { return .Some(move m) }
+            if m.reply_to == serial { return .Some(move m) }
             spread(desk, bytes.view_of())
         }
         let left = end - sg.wayland.seconds()
@@ -312,23 +314,33 @@ fn next_count(desk: u64) -> u32 needs { std.Unsafe } {
     o.count
 }
 
-/// Sends a message as soon as the bus takes it, and returns its number.
-fn send(desk: u64, move head: Head, body: Writer) -> u32 needs { Native, std.Unsafe } {
+/// Sends a message as soon as the bus takes it, and returns its number. For the route see [[write_message]].
+priv fn send_to(desk: u64, kind: u8, reply_to: u32, route: Vec<str>, signature: str, body: Writer) -> u32
+needs { Native, std.Unsafe } {
     let o = own(desk)
     if o.stage == .Closed { return 0 }
     o.serial += 1
-    o.out.add(write_message(move head, o.serial, body).view_of())
+    o.out.add(write_message(kind, o.serial, reply_to, route, signature, body).view_of())
     put_own(desk, o)
     write_out(desk)
     o.serial
 }
 
+/// Calls something: `"a.name /an/object an.Interface Member"`.
+fn call(desk: u64, what: str, signature: str, body: Writer) -> u32 needs { Native, std.Unsafe } {
+    let words = std.text.split(what, " ")
+    let route: Vec<str> = [words[1].clone(), words[2].clone(), words[3].clone(), "", words[0].clone()]
+    send_to(desk, CALL, 0, route, signature, body)
+}
+
+/// Sends a signal to whoever listens: `"/an/object an.Interface Member"`.
+fn signal(desk: u64, what: str, signature: str, body: Writer) needs { Native, std.Unsafe } {
+    let _ = send_to(desk, SIGNAL, 0, std.text.split(what, " "), signature, body)
+}
+
 /// Calls the bus itself.
 fn bus_call(desk: u64, member: str, signature: str, body: Writer) -> u32 needs { Native, std.Unsafe } {
-    send(desk, .{
-        to: "org.freedesktop.DBus", path: "/org/freedesktop/DBus", interface: "org.freedesktop.DBus",
-        member: member.clone(), signature: signature.clone(),
-    }, body)
+    call(desk, "org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus $member", signature, body)
 }
 
 /// Asks for the signals that fit a rule, or no longer.
@@ -345,7 +357,7 @@ fn owner_rule(name: str) -> str {
 
 /// Whether a message says that a name has a new owner, or none, and whether there's one.
 fn owner_changed(m: Message, name: str) -> Option<bool> {
-    if m.head.kind != SIGNAL || m.head.member != "NameOwnerChanged" || m.from != "org.freedesktop.DBus" { return .None }
+    if !m.is_signal("NameOwnerChanged") || m.field(F_FROM) != "org.freedesktop.DBus" { return .None }
     let r = m.body.clone()
     if r.text() != name { return .None }
     let _ = r.text()
@@ -354,17 +366,17 @@ fn owner_changed(m: Message, name: str) -> Option<bool> {
 
 /// Answers a call.
 fn answer(desk: u64, to: Message, signature: str = "", body: Writer = .{}) needs { Native, std.Unsafe } {
-    if to.silent { return }
-    let _ = send(desk, .{ kind: RETURN, reply_to: to.serial, to: to.from.clone(), signature: signature.clone() }, body)
+    if to.is_silent() { return }
+    let _ = send_to(desk, RETURN, to.serial, ["", "", "", "", to.field(F_FROM)], signature, body)
 }
 
-fn refuse(desk: u64, m: Message) needs { Native, std.Unsafe } {
-    if m.silent { return }
+/// Says that there's nothing to call. For [[M_STRANGE]].
+fn refuse(desk: u64, at: u64, len: u64) needs { Native, std.Unsafe } {
+    let m = read_message(sg.wayland.bytes_at(at, len).view_of())
+    if m.is_silent() { return }
     let w = Writer {}
-    w.text("There's no ${m.head.member} here")
-    let _ = send(desk, .{
-        kind: ERROR, reply_to: m.serial, to: m.from.clone(), error: "org.freedesktop.DBus.Error.UnknownMethod", signature: "s",
-    }, w)
+    w.text("There's no ${m.field(F_MEMBER)} here")
+    let _ = send_to(desk, ERROR, m.serial, ["", "", "", "org.freedesktop.DBus.Error.UnknownMethod", m.field(F_FROM)], "s", w)
 }
 
 /// What the app is told. The numbers mean something else for each kind.

@@ -1,14 +1,14 @@
 namespace sg.bus
 
 test "a call is written as the specification says" {
-    let bytes = write_message(Head {
-        to: "org.freedesktop.DBus", path: "/org/freedesktop/DBus", interface: "org.freedesktop.DBus", member: "Hello",
-    }, 1, .{})
+    let bus = "org.freedesktop.DBus"
+    let bytes = write_message(CALL, 1, 0, ["/org/freedesktop/DBus", bus.clone(), "Hello", "", bus.clone()], "", .{})
     // Fields of 30 + 2, 29 + 3, 14 + 2 and 29 bytes, filled up to 112
     assert bytes.len() == 128
     assert bytes.view_of()[0..16] == b"l\x01\x00\x01\x00\x00\x00\x00\x01\x00\x00\x00\x6d\x00\x00\x00"
     assert bytes.view_of()[16..48] == b"\x01\x01o\x00\x15\x00\x00\x00/org/freedesktop/DBus\x00\x00\x00"
     assert bytes.view_of()[80..96] == b"\x03\x01s\x00\x05\x00\x00\x00Hello\x00\x00\x00"
+    assert bytes.view_of()[96..104] == b"\x06\x01s\x00\x14\x00\x00\x00"
     assert message_size(bytes.view_of()[0..16]) == 128
 }
 
@@ -16,10 +16,10 @@ test "a message comes back as it was" {
     let w = Writer {}
     w.text("gr\u{fc}n")
     w.int(-7)
-    let bytes = write_message(Head { kind: ERROR, reply_to: 77, error: "a.b.C", signature: "si" }, 5, w)
+    let bytes = write_message(ERROR, 5, 77, ["", "", "", "a.b.C", ":1.2"], "si", w)
     let m = read_message(bytes.view_of())
-    assert m.head.kind == ERROR && m.head.reply_to == 77 && m.head.error == "a.b.C" && m.serial == 5 && m.silent
-    assert m.head.signature == "si" && m.head.path.is_empty()
+    assert m.kind == ERROR && m.reply_to == 77 && m.field(F_ERROR) == "a.b.C" && m.serial == 5 && m.is_silent()
+    assert m.field(F_SIGNATURE) == "si" && m.field(F_PATH).is_empty() && m.field(F_TO) == ":1.2"
     assert m.body.text() == "gr\u{fc}n" && m.body.int() == -7 && !m.body.broken
     // Nothing is left
     assert m.body.byte() == 0 && m.body.broken
@@ -84,7 +84,7 @@ test "what's cut off or wrong ends in nothing instead of a crash" {
     assert !unknown.holds("s") && unknown.broken
     assert message_size(b"B\x01\x00\x01") == 0 && message_size(b"l\x01\x00\x01\xff\xff\xff\xff\x01\x00\x00\x00\x00\x00\x00\x00") == 0
     let m = read_message(b"l\x01\x00\x01\x00\x00\x00\x00\x01\x00\x00\x00\xff\x00\x00\x00\x01")
-    assert m.head.path.is_empty() && m.body.broken
+    assert m.field(F_PATH).is_empty() && m.body.broken
     // A v in a v in a v ..
     let deep = Reader { bytes: [if i % 3 == 0 { 1 } else if i % 3 == 1 { 'v' } else { 0 } for i in 0u64..3000] }
     deep.skip("v")

@@ -29,9 +29,7 @@ pub fn ask_file(desk: u64, key: str, question: sg.Question, parent: str) -> bool
     listen(desk, owner_rule(PORTAL))
     let w = file_call(question, parent, "sanguine${next_count(desk)}")
     let member = if question is .SaveFile { .. } { "SaveFile" } else { "OpenFile" }
-    let serial = send(desk, .{
-        to: PORTAL, path: PORTAL_PATH, interface: "org.freedesktop.portal.FileChooser", member, signature: "ssa{sv}",
-    }, w)
+    let serial = call(desk, "$PORTAL_AT.FileChooser $member", "ssa{sv}", w)
     remember_file(desk, .{ key: key.clone(), serial })
     wake_at(desk, sg.wayland.seconds() + PORTAL_STARTS)
     true
@@ -145,11 +143,11 @@ pub fn sg_bus_files(desk: u64, what: u32, at: u64, len: u64) -> u32 {
 }
 
 priv fn hear_files(desk: u64, move ask: FileAsk, m: Message) -> bool needs { Native, std.Unsafe } {
-    if ask.serial != 0 && m.head.reply_to == ask.serial {
+    if ask.serial != 0 && m.reply_to == ask.serial {
         let body = m.body.clone()
         let said = body.text()
-        if m.head.kind == ERROR {
-            no_dialog(desk, ask, "$said (${m.head.error})")
+        if m.kind == ERROR {
+            no_dialog(desk, ask, "$said (${m.field(F_ERROR)})")
         } else {
             // From now on it takes as long as the user does
             wake_at(desk, sg.wayland.FOREVER)
@@ -162,7 +160,7 @@ priv fn hear_files(desk: u64, move ask: FileAsk, m: Message) -> bool needs { Nat
         no_dialog(desk, ask, "the desktop's portal ended")
         return false
     }
-    if m.head.kind != SIGNAL || m.head.member != "Response" || ask.handle.is_empty() || m.head.path != ask.handle { return false }
+    if !m.is_signal("Response") || ask.handle.is_empty() || m.field(F_PATH) != ask.handle { return false }
     end_file(desk)
     let paths = chosen_files(m.body)
     if paths.is_empty() {

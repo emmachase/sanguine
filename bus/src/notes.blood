@@ -3,7 +3,6 @@
 namespace sg.bus
 
 const NOTES_NAME: str = "org.freedesktop.Notifications"
-const NOTES_PATH: str = "/org/freedesktop/Notifications"
 const NOTES_PORTAL: str = "org.freedesktop.portal.Notification"
 
 /// One that was sent. Those that nobody can press aren't kept.
@@ -38,9 +37,8 @@ pub fn notify(desk: u64, key: str, title: str, text: str, actions: [str]) needs 
             listen(desk, "type='signal',sender='$from',interface='$interface'")
         }
     }
-    let serial = send(desk, .{
-        to: NOTES_NAME, path: NOTES_PATH, interface: NOTES_NAME, member: "Notify", signature: "susssasa{sv}i",
-    }, note_call(sg.wayland.program_name(), title, text, actions))
+    let serial = call(desk, "$NOTES_NAME /org/freedesktop/Notifications $NOTES_NAME Notify", "susssasa{sv}i", note_call(sg.wayland.program_name(), title, text, actions,
+    ))
     notes.list.push(Note { key: key.clone(), title: title.clone(), text: text.clone(), actions: actions.to_vec(), serial })
     if notes.list.len() > MOST_NOTES { notes.list.drop_front(1) }
     keep_notes(desk, notes)
@@ -116,19 +114,18 @@ pub fn sg_bus_notes(desk: u64, what: u32, at: u64, len: u64) -> u32 {
 priv fn hear_notes(desk: u64, m: Message) -> bool needs { Native, std.Unsafe } {
     let r = m.body.clone()
     let notes = kept_notes(desk)
-    if m.head.kind != SIGNAL {
-        if m.head.reply_to == 0 { return false }
-        let i = notes.list.find_index { n => n.serial == m.head.reply_to } ?? return false
-        if m.head.kind == RETURN {
+    if m.kind != SIGNAL {
+        if m.reply_to == 0 { return false }
+        let i = notes.list.find_index { n => n.serial == m.reply_to } ?? return false
+        if m.kind == RETURN {
             notes.list[i].serial = 0
             // The portal has no number, and it's known by the name we gave it
-            if m.head.signature == "u" { notes.list[i].id = "${r.uint()}" }
+            if m.field(F_SIGNATURE) == "u" { notes.list[i].id = "${r.uint()}" }
         } else if notes.list[i].id.is_empty() {
             let id = "sanguine${next_count(desk)}"
             let n = notes.list[i].clone()
-            notes.list[i].serial = send(desk, .{
-                to: PORTAL, path: PORTAL_PATH, interface: NOTES_PORTAL, member: "AddNotification", signature: "sa{sv}",
-            }, portal_note(id, n.title, n.text, n.actions.view_of()))
+            let given = portal_note(id, n.title, n.text, n.actions.view_of())
+            notes.list[i].serial = call(desk, "$PORTAL_AT.Notification AddNotification", "sa{sv}", given)
             notes.list[i].id = move id
         } else {
             let _ = notes.list.try_remove(i)
@@ -136,11 +133,12 @@ priv fn hear_notes(desk: u64, m: Message) -> bool needs { Native, std.Unsafe } {
         keep_notes(desk, notes)
         return true
     }
-    let portal = m.head.interface == NOTES_PORTAL
-    if !portal && m.head.interface != NOTES_NAME { return false }
+    let interface = m.field(F_INTERFACE)
+    let portal = interface == NOTES_PORTAL
+    if !portal && interface != NOTES_NAME { return false }
     let id = if portal { r.text() } else { "${r.uint()}" }
     let i = notes.list.find_index { n => n.id == id } ?? return false
-    match m.head.member {
+    match m.field(F_MEMBER) {
         "ActivationToken" => notes.list[i].token = r.text(),
         "ActionInvoked" => {
             let action = r.text()

@@ -12,10 +12,8 @@ pub fn reveal(desk: u64, path: str) needs { Native, std.Unsafe } {
     let w = Writer {}
     w.texts([file_address(path)])
     w.text("")
-    let serial = send(desk, .{
-        to: "org.freedesktop.FileManager1", path: "/org/freedesktop/FileManager1", interface: "org.freedesktop.FileManager1",
-        member: "ShowItems", signature: "ass",
-    }, w)
+    let what = "org.freedesktop.FileManager1 /org/freedesktop/FileManager1 org.freedesktop.FileManager1 ShowItems"
+    let serial = call(desk, what, "ass", w)
     // Of several at once only the last one gets another chance
     let kept = Writer {}
     kept.uint(serial)
@@ -37,8 +35,8 @@ pub fn sg_bus_reveal(desk: u64, what: u32, at: u64, len: u64) -> u32 {
         let serial = r.uint()
         if what != M_MESSAGE { return 0 }
         let m = read_message(sg.wayland.bytes_at(at, len).view_of())
-        if m.head.reply_to != serial { return 0 }
-        if m.head.kind == ERROR { sg.wayland.open_url(r.text()) }
+        if m.reply_to != serial { return 0 }
+        if m.kind == ERROR { sg.wayland.open_url(r.text()) }
         forget(desk, REVEAL)
     } }
     1

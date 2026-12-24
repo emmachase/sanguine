@@ -7,7 +7,6 @@ const WATCHER: str = "org.kde.StatusNotifierWatcher"
 const ITEM_PATH: str = "/StatusNotifierItem"
 const ITEM_INTERFACE: str = "org.kde.StatusNotifierItem"
 const MENU_PATH: str = "/MenuBar"
-const MENU_INTERFACE: str = "com.canonical.dbusmenu"
 
 /// Straight RGBA, 4 bytes for each pixel.
 pub struct Icon { pub w: u32 = 0, pub h: u32 = 0, pub rgba: Vec<u8> = [] }
@@ -44,15 +43,13 @@ pub fn tray(desk: u64, key: str, tip: str, items: [str], icon: Icon) needs { Nat
     t.revision = kept_tray(desk).revision + 1
     keep_tray(desk, t)
     for change in ["NewIcon", "NewToolTip", "NewTitle"] {
-        let _ = send(desk, .{ kind: SIGNAL, path: ITEM_PATH, interface: ITEM_INTERFACE, member: change.clone() }, .{})
+        signal(desk, "$ITEM_PATH $ITEM_INTERFACE $change", "", .{})
     }
     let w = Writer {}
     w.uint(t.revision)
     // All of it
     w.int(0)
-    let _ = send(desk, .{
-        kind: SIGNAL, path: MENU_PATH, interface: MENU_INTERFACE, member: "LayoutUpdated", signature: "ui",
-    }, w)
+    signal(desk, "$MENU_PATH com.canonical.dbusmenu LayoutUpdated", "ui", w)
 }
 
 /// Takes the icon away. That also happens when the window closes.
@@ -76,9 +73,7 @@ priv fn tray_name(desk: u64) -> str needs { Libc } {
 priv fn show_tray(desk: u64) needs { Native, std.Unsafe } {
     let w = Writer {}
     w.text(tray_name(desk))
-    let _ = send(desk, .{
-        to: WATCHER, path: "/StatusNotifierWatcher", interface: WATCHER, member: "RegisterStatusNotifierItem", signature: "s",
-    }, w)
+    let _ = call(desk, "$WATCHER /StatusNotifierWatcher $WATCHER RegisterStatusNotifierItem", "s", w)
 }
 
 priv fn kept_tray(desk: u64) -> Tray needs { std.Unsafe } {
@@ -92,6 +87,10 @@ priv fn keep_tray(desk: u64, t: Tray) needs { Native, std.Unsafe } {
 @c_fn("sg_bus_tray")
 pub fn sg_bus_tray(desk: u64, what: u32, at: u64, len: u64) -> u32 {
     provide { std.Unsafe } { provide { Native } {
+        if what == M_STRANGE {
+            refuse(desk, at, len)
+            return 1
+        }
         if what == M_MESSAGE && hear_tray(desk, read_message(sg.wayland.bytes_at(at, len).view_of())) { 1 } else { 0 }
     } }
 }
@@ -99,12 +98,13 @@ pub fn sg_bus_tray(desk: u64, what: u32, at: u64, len: u64) -> u32 {
 priv fn hear_tray(desk: u64, m: Message) -> bool needs { Native, std.Unsafe } {
     // The list starts, or starts again
     if owner_changed(m, WATCHER) == .Some(true) { show_tray(desk) }
-    if m.head.kind != CALL || (m.head.path != ITEM_PATH && m.head.path != MENU_PATH) { return false }
+    let path = m.field(F_PATH)
+    if m.kind != CALL || (path != ITEM_PATH && path != MENU_PATH) { return false }
     let t = kept_tray(desk)
     let r = m.body.clone()
-    let menu = m.head.path == MENU_PATH
+    let menu = path == MENU_PATH
     let w = Writer {}
-    let signature = match m.head.member {
+    let signature = match m.field(F_MEMBER) {
         // Both have properties
         "GetAll" => {
             let all = w.open(8)

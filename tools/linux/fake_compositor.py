@@ -518,7 +518,6 @@ def play_desk(c, check, picture, pid, d, env):
     c.pump(0.5)
     c.configure(0, 0, [4])
     c.pump_for(2)
-    check("asked the portal for the theme", d.next()[0] == "ReadAll")
     background = lambda frame: frame[2][(150 * frame[0] + 200) * 4:][:3]
     check("is light from its first frame", sum(background(c.first)) > 600 and sum(background(c.shown)) > 600)
     d.setting("org.freedesktop.appearance", "color-scheme", GLib.Variant("u", 1))

@@ -363,8 +363,9 @@ fn Window.do_requests(mut win: Window) needs { Native, std.Unsafe } {
         if win.host.is_open() {
             match request {
                 .Ask { key, question } => if !Asking.ask(mut win.host, key, question) {
-                    let more = if std.os.target() is .Linux { ". That needs a session bus" } else { "" }
-                    host_complain("Nobody can answer \"$key\": provide { sg.Dialogs } around the loop$more")
+                    if std.os.target() is .Linux {
+                        host_complain("Nobody can answer \"$key\": it takes provide { sg.Dialogs } around the loop and a session bus")
+                    } else { host_complain("Nobody can answer \"$key\": provide { sg.Dialogs } around the loop") }
                     win.queue.push(.Answer { key: key.clone(), answer: .Cancelled })
                 },
                 _ => host_request(mut win.host, request),

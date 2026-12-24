@@ -21,18 +21,19 @@ pub fn Writer.int(mut w: Writer, v: i32) { w.uint(v.to_u32()) }
 /// `b`
 pub fn Writer.flag(mut w: Writer, v: bool) { w.uint(if v { 1 } else { 0 }) }
 
-/// `s`, and `o` for the path of an object. The bus throws out who sends a zero inside of one.
+/// `s`, and `o` for the path of an object. The bus throws out who sends a zero inside of one, so those are left out.
 pub fn Writer.text(mut w: Writer, text: str) {
-    let clean = if text.contains("\0") { text.replace("\0", "") } else { text.clone() }
-    w.uint(clean.len().to_u32())
-    w.bytes.push_bytes(clean)
+    w.uint(0)
+    let from = w.bytes.len()
+    for c in std.bytes.of_str(text) { if c != 0 { w.bytes.push(c) } }
+    w.bytes.put_u32_le(from - 4, (w.bytes.len() - from).to_u32())
     w.bytes.push(0)
 }
 
 /// `g`, which also starts a `v`: the value follows it.
 pub fn Writer.kind(mut w: Writer, signature: str) {
     w.bytes.push(signature.len().to_u8())
-    w.bytes.push_bytes(signature)
+    for c in std.bytes.of_str(signature) { w.bytes.push(c) }
     w.bytes.push(0)
 }
 

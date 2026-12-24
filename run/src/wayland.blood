@@ -22,8 +22,10 @@ pub struct WaylandHost {
     settled: bool = false
     /// Lets the window come to the front once, see [[sg.wayland.Window.activate]]
     token: str = ""
-    /// Open since a [[Question.Menu]]
-    menu: Option<DrawnMenu> = .None
+    /// The open [[Question.Menu]], if there's one: its key and its items
+    menu: Vec<str> = []
+    /// Where the pointer was when it opened
+    menu_at: Option<Vec2> = .None
 }
 
 fn way_open(o: WindowOptions) -> WaylandHost needs { Native, std.Unsafe } fails { CantOpen } {
@@ -68,7 +70,7 @@ priv fn WaylandHost.look(mut w: WaylandHost) -> bool needs { Native, std.Unsafe 
     sg.bus.turn(w.desk)
     // Usually nothing has to be done when the compositor is ready for the next frame, but a covered window is seen again
     w.gone || w.win.has_events() || !w.got.is_empty() || w.win.take_wake() || (w.covered && w.win.frame_due)
-        || sg.bus.has_events(w.desk) || (w.menu is .Some(m) && m.at is .None)
+        || sg.bus.has_events(w.desk) || (!w.menu.is_empty() && w.menu_at is .None)
 }
 
 fn way_wait(mut hosts: Vec<Host>, secs: f64) needs { Native, std.Unsafe } {
@@ -220,8 +222,10 @@ fn WaylandHost.come_forward(mut w: WaylandHost, quiet: bool) needs { Native, std
 fn WaylandHost.ask(mut w: WaylandHost, key: str, question: Question) -> bool
 needs { sg.wayland.Native, sg.bus.Libc, std.Unsafe } {
     if question is .Menu { items } {
-        if w.menu is .Some(before) { w.got.push(.Answer { key: before.key.clone(), answer: .Cancelled }) }
-        w.menu = .Some(DrawnMenu { key: key.clone(), items: items.clone() })
+        if !w.menu.is_empty() { w.got.push(.Answer { key: w.menu[0].clone(), answer: .Cancelled }) }
+        w.menu = [key.clone()]
+        w.menu.append_cloned(items)
+        w.menu_at = .None
         return true
     }
     // What breaks here the next look at the compositor finds out too
@@ -230,8 +234,10 @@ needs { sg.wayland.Native, sg.bus.Libc, std.Unsafe } {
 }
 
 fn WaylandHost.declare_menu(mut w: WaylandHost, mut ui: Ui) {
-    let menu = std.mem.take(mut w.menu) ?? return
-    if menu.declare(mut ui) is .Some(answer) {
-        w.got.push(.Answer { key: menu.key.clone(), answer: move answer })
-    } else { w.menu = .Some(move menu) }
+    if w.menu.is_empty() { return }
+    let at = w.menu_at ?? ui.pointer()
+    w.menu_at = .Some(at)
+    let answer = drawn_menu(mut ui, w.menu.view_of()[1..], at) ?? return
+    w.got.push(.Answer { key: w.menu[0].clone(), answer: move answer })
+    w.menu.clear()
 }

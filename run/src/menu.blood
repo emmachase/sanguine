@@ -2,24 +2,14 @@
 /// be bigger than the window. Only in the program when the app provides [[Dialogs]].
 namespace sg
 
-struct DrawnMenu {
-    key: str
-    /// An empty one is a line
-    items: Vec<str>
-    /// Where the pointer was when it was first declared
-    at: Option<Vec2> = .None
-}
-
-/// Declares it at the end of the window. The answer once it's closed.
-fn DrawnMenu.declare(mut m: DrawnMenu, mut ui: Ui) -> Option<Answer> {
-    let at = m.at ?? ui.pointer()
-    m.at = .Some(at)
+/// Declares it at `at`, after everything else in the window. The answer comes when it closes.
+fn drawn_menu(mut ui: Ui, items: [str], at: Vec2) -> Option<Answer> {
     let chosen: Option<u32> = .None
     // A box of its own, so nothing of the app's has the same name
     let _ = ui.start(.{ key: "system menu", place: .Absolute, left: 0.0, top: 0.0, w: .Px(0.0), h: .Px(0.0) })
     let open = ui.menu(true, .{ style: .{ left: at.x, top: at.y } }) { ui =>
-        for i in 0..m.items.len() {
-            if m.items[i].is_empty() { ui.menu_line() } else if ui.menu_item(item_label(m.items[i])) { chosen = .Some(i.to_u32()) }
+        for i in 0..items.len {
+            if items[i].is_empty() { ui.menu_line() } else if ui.menu_item(item_label(items[i])) { chosen = .Some(i.to_u32()) }
         }
     }
     ui.shut()

@@ -3,7 +3,6 @@
 namespace sg.bus
 
 const SINGLE_PATH: str = "/sanguine/Single"
-const SINGLE_INTERFACE: str = "sanguine.Single"
 /// How long the first one may take to answer, in seconds
 const HAND_OVER: f64 = 3.0
 
@@ -20,7 +19,7 @@ pub fn single(desk: u64, name: str) -> bool needs { Native, std.Unsafe } {
     let asked = bus_call(desk, "RequestName", "su", w)
     let m = wait_for(desk, asked, HAND_OVER) ?? return true
     // In a sandbox it may not be allowed
-    if m.head.kind != RETURN { return true }
+    if m.kind != RETURN { return true }
     let kept = Writer {}
     kept.text(name)
     if m.body.uint() != 3 {
@@ -32,12 +31,10 @@ pub fn single(desk: u64, name: str) -> bool needs { Native, std.Unsafe } {
     let given = Writer {}
     given.texts(words.view_of())
     given.text(start_token())
-    let called = send(desk, .{
-        to: known, path: SINGLE_PATH, interface: SINGLE_INTERFACE, member: "Open", signature: "ass",
-    }, given)
+    let called = call(desk, "$known $SINGLE_PATH sanguine.Single Open", "ass", given)
     let answered = wait_for(desk, called, HAND_OVER) ?? return true
     // One that doesn't answer is no use: better two than none
-    answered.head.kind != RETURN
+    answered.kind != RETURN
 }
 
 /// What whoever started this program gave it for bringing its window to the front.
@@ -58,9 +55,13 @@ fn single_name(name: str) -> str {
 @c_fn("sg_bus_single")
 pub fn sg_bus_single(desk: u64, what: u32, at: u64, len: u64) -> u32 {
     provide { std.Unsafe } { provide { Native } {
+        if what == M_STRANGE {
+            refuse(desk, at, len)
+            return 1
+        }
         if what != M_MESSAGE { return 0 }
         let m = read_message(sg.wayland.bytes_at(at, len).view_of())
-        if m.head.kind != CALL || m.head.path != SINGLE_PATH || m.head.member != "Open" || m.head.signature != "ass" { return 0 }
+        if m.kind != CALL || m.field(F_PATH) != SINGLE_PATH || m.field(F_SIGNATURE) != "ass" { return 0 }
         let kept = Reader { bytes: memory(desk, SINGLE) }
         let body = m.body.clone()
         let paths = body.texts()
