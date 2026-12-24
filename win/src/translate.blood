@@ -142,7 +142,8 @@ fn event_of(rec: Rec, units: [u16]) -> Option<sg.Event> {
         E_LEAVE => .Some(.Leave),
         E_DOWN => .Some(.Down { at, button: BUTTONS[rec.n], clicks: rec.m, mods }),
         E_UP => .Some(.Up { at, button: BUTTONS[rec.n], mods }),
-        E_WHEEL => .Some(.Wheel { at, dx: rec.w, dy: rec.h, precise: on, mods }),
+        E_WHEEL => .Some(.Wheel { at, dx: rec.w, dy: rec.h, precise: on, mods, phase: phase_of(on) }),
+        E_PINCH => .Some(.Pinch { at, scale: rec.w, phase: phase_of(on) }),
         E_KEY_DOWN => .Some(.KeyDown { key: key_of(rec.n, rec.m & 0xff), mods, repeat: rec.m & 0x100 != 0 }),
         E_KEY_UP => .Some(.KeyUp { key: key_of(rec.n, rec.m & 0xff), mods }),
         E_TEXT => .Some(.Text(if units.len() > 0 { narrow(units) } else { char_text(rec.n) })),
@@ -154,13 +155,45 @@ fn event_of(rec: Rec, units: [u16]) -> Option<sg.Event> {
         E_DARK => .Some(.Dark(on)),
         E_REDUCED => .Some(.ReducedMotion(on)),
         E_CLOSE => .Some(.Close),
+        E_VISIBLE => .Some(.Visible(on)),
+        E_ANSWER => .Some(answer_of(rec, units)),
         _ => .None,
     }
+}
+
+/// Wheel messages don't say when the fingers leave a touchpad, so nothing ever ends here.
+fn phase_of(fine: bool) -> sg.Phase { if fine { .Moving } else { .Notch } }
+
+/// A notch away from the hand makes things a tenth larger.
+fn pinch_scale(turn: i32) -> f32 { std.f32.pow(1.1, turn.to_f32() / 120.0) }
+
+fn answer_of(rec: Rec, units: [u16]) -> sg.Event {
+    let end = units.len()
+    for i in 0..units.len() { if units[i] == 0 {
+        end = i
+        break
+    } }
+    let rest = units[std.num.min(end + 1, units.len())..]
+    let answer: sg.Answer = match rec.n {
+        1 => .Paths(split_paths(rest)),
+        2 => .Item(rec.m),
+        _ => .Cancelled,
+    }
+    .Answer { key: narrow(units[..end]), answer: move answer }
 }
 
 fn char_text(c: u32) -> str {
     if c < 0x10000 { return narrow([c.to_u16()]) }
     narrow([(0xd800 + ((c - 0x10000) >> 10)).to_u16(), (0xdc00 + ((c - 0x10000) & 0x3ff)).to_u16()])
+}
+
+/// `r` moved into `room`, and made smaller if it has to be.
+fn fit_into(r: Box32, room: Box32) -> Box32 {
+    let w = std.num.min(r.r - r.l, room.r - room.l)
+    let h = std.num.min(r.b - r.t, room.b - room.t)
+    let l = std.num.max(room.l, std.num.min(r.l, room.r - w))
+    let t = std.num.max(room.t, std.num.min(r.t, room.b - h))
+    Box32 { l, t, r: l + w, b: t + h }
 }
 
 /// Which part of a window with its own title bar `x`, `y` is in, in points from the window's top left. `edge` is

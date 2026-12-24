@@ -1,0 +1,262 @@
+/// Dialogs for files and folders. Each runs on a thread of its own, so neither the app nor its window waits. Only in the
+/// program when the app calls [[Window.ask_file]].
+namespace sg.win
+
+@target(os: "windows")
+pub shareable extern service Dialogs {
+    @c_symbol("sg_win_dialog") fn dialog_address() -> std.ffi.CFn<fn(u64) -> u32>
+    @c_symbol("sg_win_end_dialog") fn end_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
+    @c_symbol("sg_win_end_one") fn end_one_address() -> std.ffi.CFn<fn(u64, i64) -> i32>
+    fn EnumThreadWindows(thread: u32, each: u64, data: i64) -> i32 = "EnumThreadWindows"
+    fn IsWindowEnabled(w: u64) -> i32 = "IsWindowEnabled"
+    fn CoInitializeEx(reserved: u64, how: u32) -> i32 = "CoInitializeEx"
+    fn CoUninitialize() = "CoUninitialize"
+    fn CoCreateInstance(class: sg.com.Guid, outer: u64, context: u32, iid: sg.com.Guid, mut out: u64) -> i32 = "CoCreateInstance"
+    fn CoTaskMemFree(at: u64) = "CoTaskMemFree"
+    fn SHCreateItemFromParsingName(path: u64, context: u64, iid: sg.com.Guid, mut out: u64) -> i32 = "SHCreateItemFromParsingName"
+    @indirect fn with_address(f: u64, this: u64, a: u64) -> i32
+    @indirect fn with_number(f: u64, this: u64, n: u32) -> i32
+    @indirect fn with_kinds(f: u64, this: u64, n: u32, kinds: u64) -> i32
+    @indirect fn get_object(f: u64, this: u64, mut out: u64) -> i32
+    @indirect fn get_number(f: u64, this: u64, mut out: u32) -> i32
+    @indirect fn get_item(f: u64, this: u64, n: u32, mut out: u64) -> i32
+}
+
+const CLASS_OPEN: sg.com.Guid = .{ a: 0xdc1c5a9c, b: 0xe88a, c: 0x4dde, d: [0xa5, 0xa1, 0x60, 0xf8, 0x2a, 0x20, 0xae, 0xf7] }
+const CLASS_SAVE: sg.com.Guid = .{ a: 0xc0b4e2f3, b: 0xba21, c: 0x4773, d: [0x8d, 0xba, 0x33, 0x5e, 0xc9, 0x46, 0xeb, 0x8b] }
+const IID_OPEN: sg.com.Guid = .{ a: 0xd57c7288, b: 0xd4ad, c: 0x4768, d: [0xbe, 0x02, 0x9d, 0x96, 0x95, 0x32, 0xd9, 0x60] }
+const IID_SAVE: sg.com.Guid = .{ a: 0x84bccd23, b: 0x5fde, c: 0x4cdb, d: [0xae, 0xa4, 0xaf, 0x64, 0xb8, 0x3d, 0x78, 0xab] }
+const IID_ITEM: sg.com.Guid = .{ a: 0x43826d1e, b: 0xe718, c: 0x42ee, d: [0xbc, 0x55, 0xa1, 0xe2, 0x61, 0xc3, 0x7b, 0xfe] }
+
+/// What to ask, as the dialog's thread gets it: one piece of memory, followed by the kinds, with a text beside it.
+@derive(Copy)
+@repr(C)
+struct DialogAsk {
+    mem: u64
+    /// All texts, each with a 0 behind it. The rest are addresses inside, 0 for none.
+    texts: u64
+    key: u64
+    key_len: u64
+    title: u64
+    folder: u64
+    name: u64
+    /// The ending to add when the user types none
+    ending: u64
+    kinds: u32
+    /// `FOS_` bits
+    flags: u32
+    save: bool
+}
+
+/// Texts behind each other, before they have an address.
+struct TextPool { units: Vec<u16> = [], starts: Vec<u64> = [] }
+
+/// Its place in `starts`.
+fn TextPool.add(mut p: TextPool, text: str) -> u64 {
+    p.starts.push(p.units.len())
+    p.units.append_copy(wide(text))
+    p.starts.len() - 1
+}
+
+/// `*.png;*.jpg`
+fn pattern_of(kind: sg.FileKind) -> str {
+    if kind.endings.len() == 0 { return "*.*" }
+    let out = ""
+    for e in kind.endings {
+        if out.len() > 0 { out.push(";") }
+        out.push("*.$e")
+    }
+    out
+}
+
+/// Answers later with an [[sg.Event.Answer]] with this key. A window has one dialog at a time, a second is cancelled at
+/// once. Menus are for [[Window.ask_menu]].
+pub fn Window.ask_file(w: Window, key: str, question: sg.Question) needs { Sys, std.Unsafe } {
+    match question {
+        .OpenFile { title, kinds, many, folder } => w.dialog(key, title, folder, "", kinds, 0x1040 | (if many { 0x200u32 } else { 0 }), false),
+        .SaveFile { title, kinds, name, folder } => w.dialog(key, title, folder, name, kinds, 0x42, true),
+        .PickFolder { title, folder } => w.dialog(key, title, folder, "", [], 0x60, false),
+        .Menu { .. } => {},
+    }
+}
+
+fn Window.dialog(w: Window, key: str, title: str, folder: str, name: str, kinds: [sg.FileKind], flags: u32, save: bool)
+    needs { Sys, std.Unsafe } {
+    if w.mem == 0 { return }
+    let pool = TextPool {}
+    let _ = pool.add(key)
+    let _ = pool.add(title)
+    // Slashes would make it a web address
+    let _ = pool.add(folder.replace("/", "\\"))
+    let _ = pool.add(name)
+    let _ = pool.add(if kinds.len() > 0 && kinds[0].endings.len() > 0 { kinds[0].endings[0].clone() } else { "" })
+    for k in kinds {
+        let _ = pool.add(k.name)
+        let _ = pool.add(pattern_of(k))
+    }
+    let units = wide(key)
+    if shared(w.mem).guest != 0 {
+        let own_key = new_text(units.len())
+        if own_key == 0 { return }
+        write_units(own_key, units)
+        give_answer(w.mem, own_key, wide_len(own_key), 0, 0)
+        let _ = Kernel.HeapFree(Kernel.GetProcessHeap(), 0, own_key)
+        return
+    }
+    let heap = Kernel.GetProcessHeap()
+    let texts = new_text(pool.units.len())
+    let at = Kernel.HeapAlloc(heap, 0, ASK_SIZE + kinds.len() * 16)
+    if texts == 0 || at == 0 { return }
+    write_units(texts, pool.units)
+    for i in 0..kinds.len() * 2 { poke(at + ASK_SIZE + i * 8, texts + pool.starts[5 + i] * 2) }
+    poke(at, DialogAsk {
+        mem: w.mem, texts, key: texts, key_len: pool.starts[1] - 1,
+        title: pool.address(1, texts), folder: pool.address(2, texts), name: pool.address(3, texts),
+        ending: pool.address(4, texts), kinds: kinds.len().to_u32(), flags, save,
+    })
+    let end = Dialogs.end_address().raw()
+    // Its thread puts the real number
+    with(w.mem) { mut s =>
+        s.guest = 1
+        s.guests += 1
+        s.end_guest = end
+    }
+    let id: u32 = 0
+    let thread = Kernel.CreateThread(0, 0, Dialogs.dialog_address().raw(), at, 0, mut id)
+    if thread == 0 {
+        dialog_over(w.mem)
+        give_answer(w.mem, texts, pool.starts[1] - 1, 0, 0)
+        end_dialog(at)
+        return
+    }
+    let _ = Kernel.CloseHandle(thread)
+}
+
+const ASK_SIZE: u64 = 80
+
+/// 0 when the text is empty.
+fn TextPool.address(p: TextPool, n: u64, base: u64) -> u64 {
+    if p.units[p.starts[n]] == 0 { 0 } else { base + p.starts[n] * 2 }
+}
+
+/// Sends an answer without paths: `n` and `m` as for [[E_ANSWER]].
+fn give_answer(mem: u64, key: u64, key_len: u64, n: u32, m: u32) needs { Kernel, std.Unsafe } {
+    let text = new_text(key_len + 1)
+    if text == 0 { return }
+    copy_units(key, text, key_len)
+    poke(text + key_len * 2, 0u16)
+    send_event(mem, Rec { kind: E_ANSWER, n, m, text, len: key_len + 1 })
+}
+
+/// Before the answer, so the app can ask the next thing as soon as it has it.
+fn dialog_over(mem: u64) needs { Kernel, std.Unsafe } { with(mem) { mut s => s.guest = 0 } }
+
+fn end_dialog(at: u64) needs { Kernel, std.Unsafe } {
+    let ask = peek<DialogAsk>(at)
+    let heap = Kernel.GetProcessHeap()
+    let _ = Kernel.HeapFree(heap, 0, ask.texts)
+    let _ = Kernel.HeapFree(heap, 0, at)
+    // The window may be gone right after this
+    with(ask.mem) { mut s => s.guests -= 1 }
+}
+
+@target(os: "windows")
+@c_fn("sg_win_dialog")
+pub fn sg_win_dialog(at: u64) -> u32 {
+    provide { std.Unsafe } { provide { Sys } {
+        let ask = peek<DialogAsk>(at)
+        let me = Kernel.GetCurrentThreadId()
+        with(ask.mem) { mut s => s.guest = me }
+        let desktop = shared(ask.mem).desktop
+        if desktop != 0 { let _ = User.SetThreadDesktop(desktop) }
+        let _ = User.SetThreadDpiAwarenessContext(-4)
+        // An apartment of its own, as dialogs want it
+        let ready = Dialogs.CoInitializeEx(0, 6)
+        if !run_dialog(at, ask) {
+            dialog_over(ask.mem)
+            give_answer(ask.mem, ask.key, ask.key_len, 0, 0)
+        }
+        if ready >= 0 { Dialogs.CoUninitialize() }
+        end_dialog(at)
+    } }
+    0
+}
+
+@target(os: "windows")
+@c_fn("sg_win_end_dialog")
+pub fn sg_win_end_dialog(mem: u64, window: u64, text: u64, len: u64, thread: u64) {
+    provide { std.Unsafe } { provide { Sys } {
+        let _ = Dialogs.EnumThreadWindows(thread.to_u32(), Dialogs.end_one_address().raw(), 0)
+    } }
+}
+
+/// The one that can be used, which may be a question on top of the dialog.
+@target(os: "windows")
+@c_fn("sg_win_end_one")
+pub fn sg_win_end_one(window: u64, data: i64) -> i32 {
+    provide { std.Unsafe } { provide { Sys } {
+        if User.IsWindowVisible(window) != 0 && Dialogs.IsWindowEnabled(window) != 0 {
+            let _ = User.PostMessageW(window, WM_CLOSE, 0, 0)
+        }
+    } }
+    1
+}
+
+/// False when there's nothing chosen, for whatever reason.
+fn run_dialog(at: u64, ask: DialogAsk) -> bool needs { Sys, std.Unsafe } {
+    let d: u64 = 0
+    let class = if ask.save { CLASS_SAVE } else { CLASS_OPEN }
+    if Dialogs.CoCreateInstance(class, 0, 1, if ask.save { IID_SAVE } else { IID_OPEN }, mut d) < 0 { return false }
+    defer sg.com.release(mut d)
+    let _ = Dialogs.with_number(sg.com.slot(d, 9), d, ask.flags)
+    if ask.kinds > 0 { let _ = Dialogs.with_kinds(sg.com.slot(d, 4), d, ask.kinds, at + ASK_SIZE) }
+    if ask.title != 0 { let _ = Dialogs.with_address(sg.com.slot(d, 17), d, ask.title) }
+    if ask.name != 0 { let _ = Dialogs.with_address(sg.com.slot(d, 15), d, ask.name) }
+    if ask.ending != 0 { let _ = Dialogs.with_address(sg.com.slot(d, 22), d, ask.ending) }
+    if ask.folder != 0 {
+        let folder: u64 = 0
+        if Dialogs.SHCreateItemFromParsingName(ask.folder, 0, IID_ITEM, mut folder) >= 0 {
+            let _ = Dialogs.with_address(sg.com.slot(d, 12), d, folder)
+            sg.com.release(mut folder)
+        }
+    }
+    let s = shared(ask.mem)
+    // Over the window, which can't be used meanwhile
+    if Dialogs.with_address(sg.com.slot(d, 3), d, if s.visible { s.window } else { 0 }) < 0 { return false }
+    let result: u64 = 0
+    if Dialogs.get_object(sg.com.slot(d, if ask.save { 20 } else { 27 }), d, mut result) < 0 { return false }
+    defer sg.com.release(mut result)
+    send_paths(ask, result)
+}
+
+/// `result` is a list of items, or a single one from a dialog that saves.
+fn send_paths(ask: DialogAsk, result: u64) -> bool needs { Sys, std.Unsafe } {
+    let count: u32 = 1
+    if !ask.save { let _ = Dialogs.get_number(sg.com.slot(result, 7), result, mut count) }
+    let units = ask.key_len + 1
+    for i in 0..count { units += copy_path(ask, result, i, 0) }
+    let text = new_text(units)
+    if text == 0 || count == 0 { return false }
+    copy_units(ask.key, text, ask.key_len)
+    poke(text + ask.key_len * 2, 0u16)
+    let used = ask.key_len + 1
+    for i in 0..count { used += copy_path(ask, result, i, text + used * 2) }
+    dialog_over(ask.mem)
+    send_event(ask.mem, Rec { kind: E_ANSWER, n: 1, text, len: used })
+    true
+}
+
+/// Writes the path with its 0 to `to`, unless that's 0. Returns how many units it has.
+fn copy_path(ask: DialogAsk, result: u64, i: u32, to: u64) -> u64 needs { Sys, std.Unsafe } {
+    let item = result
+    if !ask.save && Dialogs.get_item(sg.com.slot(result, 8), result, i, mut item) < 0 { return 0 }
+    let path: u64 = 0
+    // SIGDN_FILESYSPATH
+    let got = Dialogs.get_item(sg.com.slot(item, 5), item, 0x8005_8000, mut path) >= 0
+    if !ask.save { sg.com.release(mut item) }
+    if !got { return 0 }
+    let n = wide_len(path) + 1
+    if to != 0 { copy_units(path, to, n) }
+    Dialogs.CoTaskMemFree(path)
+    n
+}

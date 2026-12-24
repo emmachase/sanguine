@@ -1,7 +1,7 @@
 /// The Win32 functions, structs and numbers this package uses. Handles and addresses are `u64`.
 namespace sg.win
 
-pub bundle Sys = { Kernel, User, Shell }
+pub bundle Sys = { Kernel, User, Shell, Calls, Desk, Dialogs, sg.com.Unknown }
 
 @target(os: "windows")
 pub shareable extern service Kernel {
@@ -23,6 +23,7 @@ pub shareable extern service Kernel {
     fn CloseHandle(h: u64) -> i32 = "CloseHandle"
     fn WaitForSingleObject(h: u64, ms: u32) -> u32 = "WaitForSingleObject"
     fn WaitForMultipleObjects(n: u32, @ptr handles: [u64], all: i32, ms: u32) -> u32 = "WaitForMultipleObjects"
+    fn GetCurrentThreadId() -> u32 = "GetCurrentThreadId"
     fn Sleep(ms: u32) = "Sleep"
     fn GetLastError() -> u32 = "GetLastError"
     fn GetModuleHandleW(name: u64) -> u64 = "GetModuleHandleW"
@@ -71,6 +72,9 @@ pub shareable extern service User {
     fn GetWindowRect(w: u64, mut r: Box32) -> i32 = "GetWindowRect"
     fn GetClientRect(w: u64, mut r: Box32) -> i32 = "GetClientRect"
     fn ScreenToClient(w: u64, mut p: Point32) -> i32 = "ScreenToClient"
+    fn GetWindowPlacement(w: u64, mut p: Placed) -> i32 = "GetWindowPlacement"
+    fn SetForegroundWindow(w: u64) -> i32 = "SetForegroundWindow"
+    fn MonitorFromRect(r: Box32, flags: u32) -> u64 = "MonitorFromRect"
     fn SetWindowTextW(w: u64, text: u64) -> i32 = "SetWindowTextW"
     fn ValidateRect(w: u64, r: u64) -> i32 = "ValidateRect"
     fn MonitorFromWindow(w: u64, flags: u32) -> u64 = "MonitorFromWindow"
@@ -113,6 +117,13 @@ pub shareable extern service Shell {
     fn ImmSetCompositionWindow(imc: u64, form: CompositionForm) -> i32 = "ImmSetCompositionWindow"
 }
 
+/// Functions of the window's thread that are only in the program when the app uses what starts them: nothing here names
+/// them, their address comes with the command. They get the shared memory, the window, UTF-16 with its length and a number.
+@target(os: "windows")
+pub shareable extern service Calls {
+    @indirect fn call(f: u64, mem: u64, window: u64, text: u64, len: u64, n: u64)
+}
+
 @derive(Copy, Eq)
 @repr(C)
 pub struct Point32 { pub x: i32 = 0, pub y: i32 = 0 }
@@ -153,6 +164,18 @@ pub struct Message {
 @derive(Copy)
 @repr(C)
 pub struct MonitorInfo { pub size: u32 = 40, pub all: Box32 = .{}, pub work: Box32 = .{}, pub flags: u32 = 0 }
+
+/// `WINDOWPLACEMENT`
+@derive(Copy)
+@repr(C)
+pub struct Placed {
+    pub size: u32 = 44
+    pub flags: u32 = 0
+    pub show: u32 = 0
+    pub min_at: Point32 = .{}
+    pub max_at: Point32 = .{}
+    pub usual: Box32 = .{}
+}
 
 /// `MINMAXINFO`
 @derive(Copy)
@@ -223,12 +246,15 @@ const WM_XBUTTONDBLCLK: u32 = 0x20d
 const WM_MOUSEHWHEEL: u32 = 0x20e
 const WM_CAPTURECHANGED: u32 = 0x215
 const WM_DROPFILES: u32 = 0x233
+const WM_COPYDATA: u32 = 0x4a
 const WM_IME_SETCONTEXT: u32 = 0x281
 const WM_NCMOUSELEAVE: u32 = 0x2a2
 const WM_MOUSELEAVE: u32 = 0x2a3
 const WM_DPICHANGED: u32 = 0x2e0
 /// Ours: there are commands
 const WM_COMMANDS: u32 = 0x8000
+/// Ours: something about the tray icon
+const WM_TRAY: u32 = 0x8001
 
 const HTCLIENT: i64 = 1
 const HTCAPTION: i64 = 2

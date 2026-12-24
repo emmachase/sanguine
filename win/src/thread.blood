@@ -44,6 +44,16 @@ struct Own {
     theme: u32 = 2
     dark: bool = false
     reduced: bool = false
+    /// What the app was told last about being visible
+    seen: bool = false
+    /// Where to open in pixels of the desktop, when `placed`
+    place: Box32 = .{}
+    placed: bool = false
+    /// Gets the messages of the tray icon, see [[Calls]]
+    tray_call: u64 = 0
+    tray: u64 = 0
+    /// The number of `TaskbarCreated`, when the icon has to be made again
+    taskbar_made: u32 = 0
     /// The caret in pixels, for the input method
     caret: Box32 = .{}
 }
@@ -121,6 +131,7 @@ fn make(mem: u64) -> u64 needs { Sys, std.Unsafe } {
     let _ = User.ReleaseDC(window, dc)
     with(mem) { mut s => s.hz = if hz > 1 { hz.to_u32() } else { 60 } }
     resize_inside(mem, window, o.w, o.h, o.own_bar)
+    if o.placed { open_at(window, o.place) }
     window
 }
 
@@ -265,8 +276,17 @@ fn on_message(mem: u64, window: u64, msg: u32, a: u64, b: i64) -> i64 needs { Sy
         WM_SETTINGCHANGE => read_settings(mem, window, false),
         WM_DROPFILES => on_drop(mem, a),
         WM_CLOSE => send_event(mem, Rec { kind: E_CLOSE }),
-        WM_DESTROY => User.PostQuitMessage(0),
-        _ => return User.DefWindowProcW(window, msg, a, b),
+        WM_DESTROY => {
+            call_tray(mem, window, TRAY_GONE)
+            User.PostQuitMessage(0)
+        },
+        WM_TRAY => call_tray(mem, window, b.to_u64()),
+        WM_COPYDATA => return on_handed(mem, a, b),
+        _ => {
+            let o = own(mem)
+            if o.taskbar_made != 0 && msg == o.taskbar_made { call_tray(mem, window, TRAY_AGAIN) }
+            return User.DefWindowProcW(window, msg, a, b)
+        },
     }
     0
 }
@@ -278,15 +298,21 @@ fn on_size(mem: u64, window: u64, a: u64, b: i64) needs { Sys, std.Unsafe } {
         s.minimized = minimized
         s.maximized = a == 2
     }
-    if minimized {
-        // Wakes the app, which finds out by itself
-        let _ = Kernel.SetEvent(shared(mem).poke)
-        return
-    }
+    tell_visible(mem)
+    if minimized { return }
     let w = b.to_u16().to_u32()
     let h = (b >> 16).to_u16().to_u32()
     send_size(mem, w, h)
     wait_for_frame(mem, w, h)
+}
+
+/// Says when the window appears or goes, once each.
+fn tell_visible(mem: u64) needs { Kernel, std.Unsafe } {
+    let s = shared(mem)
+    let seen = s.visible && !s.minimized
+    if seen == own(mem).seen { return }
+    with_own(mem) { mut o => o.seen = seen }
+    send_event(mem, Rec { kind: E_VISIBLE, n: if seen { 1 } else { 0 } })
 }
 
 fn send_size(mem: u64, w: u32, h: u32) needs { Kernel, std.Unsafe } {
@@ -485,8 +511,14 @@ fn on_wheel(mem: u64, window: u64, a: u64, b: i64, sideways: bool) needs { Sys, 
     if fine { with_own(mem) { mut o => o.fine_at = std.num.max(time, 1) } }
     let c = Box32 {}
     let _ = User.GetClientRect(window, mut c)
-    let mods = mods_now()
+    // A touchpad's pinch comes with a Ctrl that's only in the message
+    let mods = mods_now() & 12 | (if a & 4 != 0 { 1 } else { 0 }) | (if a & 8 != 0 { 2 } else { 0 })
     let across = sideways || (mods & 1 != 0 && !precise)
+    if mods & 2 != 0 && !sideways {
+        send_event(mem, Rec { kind: E_PINCH, x: points(p.x, o.dpi), y: points(p.y, o.dpi), w: pinch_scale(turn),
+            n: if precise { 1 } else { 0 } })
+        return
+    }
     let page = points(if across { c.r } else { c.b }, o.dpi)
     let far = wheel_points(turn, if sideways { o.chars } else { o.lines }, page)
     // Away from the hand is up, and to the right is right

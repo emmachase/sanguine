@@ -12,9 +12,9 @@ fn run_commands(mem: u64, window: u64) needs { Sys, std.Unsafe } {
 fn run_command(mem: u64, window: u64, rec: Rec) needs { Sys, std.Unsafe } {
     match rec.kind {
         C_SHOW => {
-            with(mem) { mut s => s.visible = true }
-            // Without taking the focus, or as usual
-            let _ = User.ShowWindow(window, if rec.n != 0 { 4 } else { 5 })
+            with(mem) { mut s => s.visible = rec.n != SHOW_NOT }
+            show_window(window, rec.n)
+            tell_visible(mem)
         },
         C_TITLE => { let _ = User.SetWindowTextW(window, rec.text) },
         C_CURSOR => {
@@ -34,7 +34,65 @@ fn run_command(mem: u64, window: u64, rec: Rec) needs { Sys, std.Unsafe } {
             with_own(mem) { mut o => o.theme = rec.n }
             paint_bar(window, own(mem))
         },
+        C_CALL => Calls.call(rec.call, mem, window, rec.text, rec.len, rec.data),
         _ => {},
+    }
+}
+
+// How to show a window
+const SHOW: u32 = 0
+const SHOW_QUIET: u32 = 1
+const SHOW_NOT: u32 = 2
+const SHOW_LARGE: u32 = 3
+
+fn show_window(window: u64, how: u32) needs { User } {
+    let n = match how {
+        SHOW_QUIET => 4,
+        SHOW_NOT => 0,
+        SHOW_LARGE => 3,
+        // Back from the taskbar, or as it was
+        _ => if User.IsIconic(window) != 0 { 9 } else { 5 },
+    }
+    let _ = User.ShowWindow(window, n)
+    // Windows only does this for a program the user is dealing with
+    if how == SHOW { let _ = User.SetForegroundWindow(window) }
+}
+
+// What [[call_tray]] says besides mouse messages
+const TRAY_AGAIN: u64 = 0
+const TRAY_GONE: u64 = 1
+
+fn call_tray(mem: u64, window: u64, n: u64) needs { Sys, std.Unsafe } {
+    let f = own(mem).tray_call
+    if f != 0 { Calls.call(f, mem, window, 0, 0, n) }
+}
+
+/// Marks a `WM_COPYDATA` as one of ours: "sg1!"
+const HANDED: u64 = 0x2131_6773
+
+/// Another instance of the program gives its arguments, see [[Window.single]]. The text is already an answer.
+fn on_handed(mem: u64, from: u64, b: i64) -> i64 needs { Sys, std.Unsafe } {
+    let at = b.to_u64()
+    if peek<u64>(at) != HANDED { return 0 }
+    let units = peek<u32>(at + 8).to_u64() / 2
+    let data = peek<u64>(at + 16)
+    // More than a command line can have isn't one
+    if data == 0 || units > 40000 { return 0 }
+    let text = new_text(units)
+    if text == 0 { return 0 }
+    copy_units(data, text, units)
+    send_event(mem, Rec { kind: E_ANSWER, n: 1, text, len: units })
+    1
+}
+
+/// Puts a window where it was, on a monitor that exists.
+fn open_at(window: u64, place: Box32) needs { User } {
+    let info = MonitorInfo {}
+    let r = place
+    if User.GetMonitorInfoW(User.MonitorFromRect(place, 2), mut info) != 0 { r = fit_into(place, info.work) }
+    // Arriving on a monitor with another scale resizes it, so the second time counts
+    for i in 0u32..2 {
+        let _ = User.SetWindowPos(window, 0, r.l, r.t, r.r - r.l, r.b - r.t, SWP_NOZORDER | SWP_NOACTIVATE)
     }
 }
 

@@ -41,6 +41,10 @@ const E_DROP: u32 = 13
 const E_DARK: u32 = 14
 const E_REDUCED: u32 = 15
 const E_CLOSE: u32 = 16
+const E_VISIBLE: u32 = 17
+const E_PINCH: u32 = 18
+/// `text` is the key, a 0 and the paths with a 0 behind each. `n`: 0 cancelled, 1 paths, 2 item `m` of a menu.
+const E_ANSWER: u32 = 19
 
 /// Kinds of [[Rec]] to the window.
 const C_SHOW: u32 = 1
@@ -54,6 +58,8 @@ const C_PLACE: u32 = 8
 const C_SIZE: u32 = 9
 const C_STATE: u32 = 10
 const C_DARK: u32 = 11
+/// Runs the function at `call` on the window's thread, see [[Calls]]
+const C_CALL: u32 = 12
 
 /// One event or command. What the numbers mean depends on the kind.
 @derive(Copy)
@@ -72,8 +78,9 @@ pub struct Rec {
     pub text: u64 = 0
     /// In units of UTF-16
     pub len: u64 = 0
-    pub pad0: u64 = 0
-    pub pad1: u64 = 0
+    /// For [[C_CALL]]
+    pub call: u64 = 0
+    pub data: u64 = 0
 }
 
 /// The filled part of a ring.
@@ -112,6 +119,13 @@ struct SharedPart {
     visible: bool = false
     /// Someone has a [[Waker]]
     poke_lent: bool = false
+    /// For dialogs, see [[Options.desktop]]
+    desktop: u64 = 0
+    /// Threads of dialogs that still use this memory
+    guests: u32 = 0
+    /// The thread of the open dialog, 0 without one, and what closes the dialog, see [[Calls]]
+    guest: u32 = 0
+    end_guest: u64 = 0
     failed: u32 = 0
     /// Which step of opening failed
     failed_at: u32 = 0
@@ -166,11 +180,12 @@ fn merged(last: Rec, next: Rec) -> Option<Rec> {
     if next.kind == E_WHEEL && last.n == next.n && last.mods == next.mods {
         return .Some(Rec { w: last.w + next.w, h: last.h + next.h, ..next })
     }
+    if next.kind == E_PINCH { return .Some(Rec { w: last.w * next.w, ..next }) }
     .None
 }
 
 fn may_be_lost(kind: u32) -> bool {
-    kind == E_MOVE || kind == E_WHEEL || kind == E_DOWN || kind == E_KEY_DOWN || kind == E_TEXT || kind == E_COMPOSE
+    kind == E_MOVE || kind == E_WHEEL || kind == E_PINCH || kind == E_DOWN || kind == E_KEY_DOWN || kind == E_TEXT || kind == E_COMPOSE
 }
 
 /// Gives the app an event and wakes it.

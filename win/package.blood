@@ -2,9 +2,9 @@
 Package {
     name: "sanguine.win"
     src: "src"
-    deps: [Dep { name: "sanguine" }]
+    deps: [Dep { name: "sanguine" }, Dep { name: "sanguine.com", allow_ffi: true }]
     ffi: Ffi {
-        symbols: ["*"]
-        windows: Link { libs: ["user32", "gdi32", "dwmapi", "imm32", "shell32", "advapi32"] }
+        symbols: ["*", "@indirect"]
+        windows: Link { libs: ["user32", "gdi32", "dwmapi", "imm32", "shell32", "advapi32", "ole32"] }
     }
 }

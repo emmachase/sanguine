@@ -15,6 +15,9 @@ shareable extern service TestSys {
     fn SetProcessWindowStation(h: u64) -> i32 = "SetProcessWindowStation"
     fn GetProcessWindowStation() -> u64 = "GetProcessWindowStation"
     fn CloseWindowStation(h: u64) -> i32 = "CloseWindowStation"
+    fn GetLastActivePopup(w: u64) -> u64 = "GetLastActivePopup"
+    fn GetTempPathW(len: u32, @ptr mut out: [u16]) -> u32 = "GetTempPathW"
+    fn RegDeleteTreeW(root: u64, @ptr key: [u16]) -> i32 = "RegDeleteTreeW"
     fn GetProcessTimes(process: u64, mut made: u64, mut ended: u64, mut kernel: u64, mut user: u64) -> i32 = "GetProcessTimes"
 }
 
@@ -28,7 +31,7 @@ priv fn hidden_desktop() -> u64 needs { TestSys } {
 priv fn open_hidden(desktop: u64, move options: Options) -> Window needs { Sys, std.Unsafe } fails { NotOpened } {
     options.desktop = desktop
     let w = open(options)?
-    w.show(true)
+    w.show(.Quiet)
     w
 }
 
@@ -445,5 +448,189 @@ test "text goes to the clipboard and back" {
         let _ = TestSys.CloseDesktop(desktop)
         let _ = TestSys.SetProcessWindowStation(usual)
         let _ = TestSys.CloseWindowStation(station)
+    } }
+}
+
+test "Ctrl with the wheel zooms" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, .{})?
+        let _ = User.PostMessageW(w.handle(), WM_MOUSEWHEEL, 0x0078_0008, 0)
+        let got = events_until(w, { e => e is .Pinch { .. } })
+        assert got.any({ e => e is .Pinch { scale, phase, .. } && scale > 1.0999 && scale < 1.1001 && phase == .Notch })
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "hiding, showing and minimizing say so once each" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, Options { patience: 0 })?
+        let _ = events_until(w, { e => e is .Visible(true) })
+        assert User.IsWindowVisible(w.handle()) != 0
+        w.hide()
+        let _ = events_until(w, { e => e is .Visible(false) })
+        assert User.IsWindowVisible(w.handle()) == 0
+        w.show(.Quiet)
+        let _ = events_until(w, { e => e is .Visible(true) })
+        w.minimize()
+        let _ = events_until(w, { e => e is .Visible(false) })
+        // Hidden and minimized is no less gone
+        w.hide()
+        w.show()
+        let back = events_until(w, { e => e is .Visible(_) })
+        assert back.any({ e => e is .Visible(true) }) && !w.is_minimized()
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "a window comes back to where it was" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let place = Placement { x: 120, y: 130, w: 500, h: 400 }
+        let w = open_hidden(desktop, Options { placement: .Some(place) })?
+        assert w.placement() == place
+        w.show(.Maximized)
+        let until = seconds() + 3.0
+        while !w.is_maximized() && seconds() < until { Kernel.Sleep(5) }
+        assert w.placement() == Placement { maximized: true, ..place }
+        w.close()
+        // The monitor it was on is gone
+        let far = open_hidden(desktop, Options { placement: .Some(Placement { x: 90000, y: -90000, w: 500, h: 400 }) })?
+        let p = far.placement()
+        assert p.w == 500 && p.h == 400 && p.x < 60000 && p.y > -60000
+        far.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+/// The dialog in front of a window, once it's there.
+priv fn dialog_of(w: Window) -> u64 needs { Kernel, TestSys, std.Unsafe } {
+    let until = seconds() + 10.0
+    while seconds() < until {
+        let d = TestSys.GetLastActivePopup(w.handle())
+        if d != w.handle() && d != 0 { return d }
+        Kernel.Sleep(20)
+    }
+    assert false
+    0
+}
+
+test "a file dialog answers, and the window goes on meanwhile" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, Options { patience: 0 })?
+        let _ = events_until(w, { e => e is .Visible(true) })
+        let temp = Vec.filled<u16>(300, 0)
+        let n = TestSys.GetTempPathW(300, mut temp.view_of_mut())
+        let folder = narrow(temp.view_of()[..n.to_u64()])
+        w.ask_file("export", .SaveFile { title: "Export", kinds: [sg.FileKind { name: "Tables", endings: ["csv", "tsv"] }], name: "sanguine test ä", folder })
+        let dialog = dialog_of(w)
+        // It draws and answers while the dialog is open
+        w.resize(333.0, 222.0)
+        let _ = present_until(w, 333.0, 222.0)
+        Kernel.Sleep(500)
+        // Save
+        let _ = User.PostMessageW(dialog, 0x111, 1, 0)
+        let saved = events_until(w, { e => e is .Answer { .. } })
+        assert saved.any({ e => e is .Answer { key, answer } && key == "export" && answer is .Paths(p) && p.len() == 1 })
+        for e in saved { if e is .Answer { answer, .. } { if answer is .Paths(p) { assert p[0].ends_with("sanguine test ä.csv") } } }
+
+        w.ask_file("pick", .PickFolder { title: "Where" })
+        let _ = User.PostMessageW(dialog_of(w), 0x111, 2, 0)
+        let cancelled = events_until(w, { e => e is .Answer { .. } })
+        assert cancelled.any({ e => e is .Answer { key, answer } && key == "pick" && answer is .Cancelled })
+        // A window that closes takes its dialog along
+        w.ask_file("open", .OpenFile { many: true })
+        let _ = dialog_of(w)
+        Kernel.Sleep(300)
+        let start = seconds()
+        w.close()
+        assert seconds() - start < 4.0
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "a menu answers with the item" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, .{})?
+        w.ask_menu("menu", ["Open", "", "Quit"])
+        Kernel.Sleep(300)
+        // Down twice skips the line, then Enter
+        for key in [0x28u64, 0x28, 0x0d] { let _ = User.PostMessageW(w.handle(), WM_KEYDOWN, key, 1) }
+        let got = events_until(w, { e => e is .Answer { .. } })
+        assert got.any({ e => e is .Answer { key, answer } && key == "menu" && answer is .Item(i) && i == 2 })
+        w.ask_menu("menu", ["Open"])
+        Kernel.Sleep(300)
+        let _ = User.PostMessageW(w.handle(), WM_KEYDOWN, 0x1b, 1)
+        let left = events_until(w, { e => e is .Answer { .. } })
+        assert left.any({ e => e is .Answer { answer, .. } && answer is .Cancelled })
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+/// This desktop has no taskbar, so no icon is seen, but what the taskbar would say can be posted.
+test "a click on the tray icon is its first item" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, .{})?
+        let icon = Icon { w: 2, h: 2, rgba: Vec.filled<u8>(16, 200) }
+        w.tray("tray", "A tip", ["Open", "Quit"], icon)
+        w.tray("tray", "Another tip", ["Open", "", "Quit"])
+        let _ = User.PostMessageW(w.handle(), WM_TRAY, 1, 0x202)
+        let got = events_until(w, { e => e is .Answer { .. } })
+        assert got.any({ e => e is .Answer { key, answer } && key == "tray" && answer is .Item(i) && i == 0 })
+        let _ = User.PostMessageW(w.handle(), WM_TRAY, 1, 0x205)
+        Kernel.Sleep(300)
+        for key in [0x28u64, 0x28, 0x0d] { let _ = User.PostMessageW(w.handle(), WM_KEYDOWN, key, 1) }
+        let quit = events_until(w, { e => e is .Answer { .. } })
+        assert quit.any({ e => e is .Answer { answer, .. } && answer is .Item(i) && i == 2 })
+        w.no_tray()
+        let _ = User.PostMessageW(w.handle(), WM_TRAY, 1, 0x202)
+        let _ = User.PostMessageW(w.handle(), WM_CLOSE, 0, 0)
+        assert !events_until(w, { e => e is .Close }).any({ e => e is .Answer { .. } })
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "what another instance hands over is an answer" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, .{})?
+        let units = wide(joined("app", ["C:\\ä", "--new"]))
+        let at = new_text(units.len())
+        write_units(at, units)
+        let data = CopyData { kind: HANDED, bytes: (units.len() * 2).to_u32(), at }
+        let out: u64 = 0
+        let _ = Desk.SendMessageTimeoutW(w.handle(), WM_COPYDATA, 0, data, 2, 3000, mut out)
+        assert out == 1
+        let got = events_until(w, { e => e is .Answer { .. } })
+        let paths: Vec<str> = []
+        for e in got { if e is .Answer { answer, .. } { if answer is .Paths(p) { paths = p.clone() } } }
+        assert paths == ["C:\\ä", "--new"]
+        // Not one of ours
+        let _ = Desk.SendMessageTimeoutW(w.handle(), WM_COPYDATA, 0, CopyData { kind: 5, ..data }, 2, 3000, mut out)
+        assert out == 0
+        let _ = Kernel.HeapFree(Kernel.GetProcessHeap(), 0, at)
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "the list of programs that start at login" {
+    provide { std.Unsafe } { provide { TestAll } {
+        // The real list stays alone
+        let key = "Software\\sanguine-tests"
+        assert !has_login(key, "app")
+        assert set_login(key, "app", true, "--hidden")
+        assert has_login(key, "app")
+        assert set_login(key, "app", false, "") && !has_login(key, "app")
+        assert set_login(key, "app", false, "")
+        assert TestSys.RegDeleteTreeW(CURRENT_USER, wide(key)) == 0
     } }
 }

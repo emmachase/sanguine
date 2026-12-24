@@ -50,6 +50,9 @@ test "structs are as big as Windows says" {
     assert std.mem.size_of<TrackMouse>() == 24
     assert std.mem.size_of<CandidateForm>() == 32
     assert std.mem.size_of<CompositionForm>() == 28
+    assert std.mem.size_of<Placed>() == 44
+    assert std.mem.size_of<CopyData>() == 24
+    assert std.mem.size_of<DialogAsk>() == ASK_SIZE
 }
 
 test "moves that weren't seen become one, and wheels add up" {

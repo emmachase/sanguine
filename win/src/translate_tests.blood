@@ -133,3 +133,23 @@ test "words of a command line" {
     assert has_word("\"C:\\a b\\app.exe\" --drive x", "--drive")
     assert !has_word("app.exe --driver", "--drive")
 }
+
+test "a window moves onto the screen that's left and shrinks when it has to" {
+    let room = Box32 { l: 0, t: 0, r: 1920, b: 1040 }
+    assert fit_into(Box32 { l: 100, t: 50, r: 900, b: 650 }, room) == Box32 { l: 100, t: 50, r: 900, b: 650 }
+    assert fit_into(Box32 { l: 1800, t: -300, r: 2600, b: 300 }, room) == Box32 { l: 1120, t: 0, r: 1920, b: 600 }
+    assert fit_into(Box32 { l: -5000, t: 900, r: -2000, b: 3000 }, room) == room
+}
+
+test "answers have their key first" {
+    let units: [u16; 8] = ['k', 0, 'a', 0, 'b', ' ', 'c', 0]
+    let e = answer_of(Rec { n: 1 }, units)
+    assert e is .Answer { key, answer } && key == "k" && answer is .Paths(p) && p == ["a", "b c"]
+    assert answer_of(Rec { n: 2, m: 3 }, ['k', 0]) is .Answer { answer, .. } && answer is .Item(i) && i == 3
+    assert answer_of(Rec {}, ['k']) is .Answer { key, answer } && key == "k" && answer is .Cancelled
+}
+
+test "two notches zoom as far as one of two" {
+    let twice = pinch_scale(120) * pinch_scale(120)
+    assert (twice - pinch_scale(240)).abs() < 0.0001 && (pinch_scale(-120) * 1.1 - 1.0).abs() < 0.0001
+}
