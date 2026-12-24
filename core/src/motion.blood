@@ -261,11 +261,11 @@ priv fn move_node(node: Node, mut kept: Kept, mut runs: Runs, target: Rect, abov
     let place = if !is_default(node.style.layout_motion) {
         or_motion(node.style.layout_motion, above.place)
     } else if is_default(node.style.motion) { above.place } else { look }
-    let want = channels_of(state_look(node.style, kept), target, above.fg, tempo.line, kept.channels.to)
     let snap = above.snap || kept.snap
     let fresh = !kept.motion.placed
-    if fresh || (kept.motion.busy | kept.motion.held | kept.motion.changed) != 0 || differing(want, kept.channels.to) != 0 {
-        steer(node.style, mut kept, mut runs, want, Above { look, place, snap, ..above }, tempo)
+    let quiet = (kept.motion.busy | kept.motion.held | kept.motion.changed | kept.motion.lit) == 0 && !fresh && !kept.leaving
+    if !quiet || !on_target(node.style, target, above.fg, tempo.line, kept.channels.to) {
+        steer(node.style, mut kept, mut runs, target, Above { look, place, snap, ..above }, tempo)
     }
     if kept.snap { kept.snap = false }
     // An exit that's over isn't seen again, the next frame forgets it
@@ -282,9 +282,30 @@ priv fn move_node(node: Node, mut kept: Kept, mut runs: Runs, target: Rect, abov
     Above {
         origin: vec2(shown.x - kept.scroll.x, shown.y - kept.scroll.y),
         clip: if node.style.clip || node.style.scroll_x || node.style.scroll_y { kept.visible } else { clip },
-        fg: Color { r: want[14], g: want[15], b: want[16], a: want[17] },
+        fg: color_at(kept.channels.to, 14),
         look, place, fresh, snap,
     }
+}
+
+/// Whether the targets of a node without hover and the like are still `to`. The same as comparing [[channels_of]] with
+/// it, but reading each value once from where it is: this runs for every node in every frame.
+@inline
+priv fn on_target(s: Style, r: Rect, fg: Color, line: Color, to: [f32; 32]) -> bool {
+    if r.x != to[0] || r.y != to[1] || r.w != to[2] || r.h != to[3] { return false }
+    if s.x != to[4] || s.y != to[5] || s.scale != to[6] || s.rotate != to[7] || s.opacity != to[8] || s.blur != to[9] {
+        return false
+    }
+    let same = same_color(s.bg, to, 10) && same_color(s.fg.or_else(fg), to, 14)
+        && same_color(s.border_color.or_else(line), to, 18) && s.border == to[22] && s.radius == to[23]
+    if !same { return false }
+    if !s.shadow.color.is_set() { return to[27] == 0.0 }
+    same_color(s.shadow.color, to, 24) && s.shadow.x == to[28] && s.shadow.y == to[29] && s.shadow.blur == to[30]
+        && s.shadow.spread == to[31]
+}
+
+@inline(always)
+priv fn same_color(c: Color, v: [f32; 32], at: u64) -> bool {
+    c.r == v[at] && c.g == v[at + 1] && c.b == v[at + 2] && c.a == v[at + 3]
 }
 
 /// The node's look with what its state puts over it.
@@ -341,7 +362,9 @@ priv fn whole_colors(bits: u32) -> u32 {
 }
 
 /// Starts, turns, stops and advances what moves in a node.
-priv fn steer(style: Style, mut kept: Kept, mut runs: Runs, want: [f32; 32], how: Above, tempo: Tempo) {
+@inline(never)
+priv fn steer(style: Style, mut kept: Kept, mut runs: Runs, target: Rect, how: Above, tempo: Tempo) {
+    let want = channels_of(state_look(style, kept), target, how.fg, tempo.line, kept.channels.to)
     let changed = whole_colors(differing(want, kept.channels.to))
     let jump = still_bits(style, how, tempo)
     let wait: f32 = 0.0

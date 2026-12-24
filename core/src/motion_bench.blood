@@ -1,0 +1,52 @@
+/// `blood bench -k move_on --release`: what [[move_on]] costs with 5000 nodes in rows of 9 with text colors and shadows.
+namespace sg
+
+/// 500 rows with 9 boxes each. `moving` of the nodes are at another place and color than before.
+priv fn bench_frame(mut ui: Ui, moving: u64, flip: bool) {
+    ui.begin([], ui.now + 0.008)
+    for r in 0u64..500 {
+        ui.each(r) { ui =>
+            let shift = flip && r * 10 < moving
+            let row = ui.start(.{ key: "row", bg: if shift { rgb(0x80a0c0) } else { rgb(0x102030) }, radius: 6.0 })
+            ui.nodes[row].rect = rect(if shift { 90.0 } else { 0.0 }, r.to_f32() * 20.0, 800.0, 20.0)
+            for c in 0u64..9 {
+                let n = ui.start(.{
+                    bg: if shift { rgb(0xffffff) } else { rgb(0x224466) }, opacity: if shift { 0.5 } else { 1.0 },
+                    hover: .{ bg: WHITE }, shadow: .{ color: BLACK, blur: 4.0 },
+                })
+                ui.nodes[n].rect = rect(c.to_f32() * 80.0 + (if shift { 20.0 } else { 0.0 }), 0.0, 70.0, 18.0)
+                ui.shut()
+            }
+            ui.shut()
+        }
+    }
+    ui.open.clear()
+    retire(mut ui)
+}
+
+/// Declares the frames outside of the loop: only `move_on` is timed.
+priv fn bench_moves(mut b: std.perf.Bencher, moving: u64, motion: Motion) -> u64 {
+    let ui = Ui.new()
+    ui.theme.motion = motion
+    ui.theme.layout_motion = motion
+    bench_frame(mut ui, moving, false)
+    move_on(mut ui)
+    bench_frame(mut ui, moving, true)
+    move_on(mut ui)
+    let sum: u64 = 0
+    while b.step() {
+        ui.motions.tick += 1
+        move_on(mut ui)
+        sum = sum.wrapping_add(ui.motions.runs.moving)
+    }
+    sum
+}
+
+/// So slow that it doesn't settle however long the benchmark takes.
+priv const BENCH_SPRING: Motion = .Spring { response: 1.0e6, bounce: 0.0 }
+priv const BENCH_EASE: Motion = .Ease { secs: 1.0e6, x1: 0.25, y1: 0.1, x2: 0.25, y2: 1.0 }
+
+pub fn bench_move_on_rest(mut b: std.perf.Bencher) -> u64 { bench_moves(mut b, 0, BENCH_SPRING) }
+pub fn bench_move_on_10_of_5000(mut b: std.perf.Bencher) -> u64 { bench_moves(mut b, 10, BENCH_SPRING) }
+pub fn bench_move_on_all(mut b: std.perf.Bencher) -> u64 { bench_moves(mut b, 5000, BENCH_SPRING) }
+pub fn bench_move_on_all_curves(mut b: std.perf.Bencher) -> u64 { bench_moves(mut b, 5000, BENCH_EASE) }
