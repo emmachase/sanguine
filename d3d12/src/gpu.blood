@@ -332,6 +332,12 @@ pub fn Gpu.wait_for_frame(mut gpu: Gpu, ms: u32 = 1000) -> bool needs { Native, 
     true
 }
 
+/// Whether nobody can see the window, without drawing. Ask now and then after a frame that was `hidden`.
+pub fn Gpu.is_hidden(gpu: Gpu) -> bool needs { Native, std.Unsafe } {
+    // 1 is DXGI_PRESENT_TEST
+    gpu.swapchain != 0 && Calls.present(sg.com.slot(gpu.swapchain, 8), gpu.swapchain, 0, 1) == DXGI_OCCLUDED
+}
+
 /// The handle behind [[Gpu.wait_for_frame]] to wait for together with others, 0 when there's nothing to wait for.
 /// After a wait for it that succeeded call [[Gpu.frame_waited]].
 pub fn Gpu.frame_handle(gpu: Gpu) -> u64 { if gpu.presented { gpu.waitable } else { 0 } }

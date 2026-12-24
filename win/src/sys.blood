@@ -29,6 +29,7 @@ pub shareable extern service Kernel {
     fn GetModuleHandleW(name: u64) -> u64 = "GetModuleHandleW"
     fn GetCommandLineW() -> u64 = "GetCommandLineW"
     fn GetStdHandle(which: u32) -> u64 = "GetStdHandle"
+    fn ReadFile(h: u64, @ptr mut into: [u8], len: u32, mut read: u32, overlapped: u64) -> i32 = "ReadFile"
     fn WriteFile(h: u64, @ptr bytes: [u8], len: u32, mut wrote: u32, overlapped: u64) -> i32 = "WriteFile"
     fn ExitProcess(code: u32) = "ExitProcess"
     fn QueryPerformanceCounter(mut n: i64) -> i32 = "QueryPerformanceCounter"

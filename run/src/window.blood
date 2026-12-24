@@ -79,6 +79,8 @@ pub struct Window {
     priv host: Option<Host> = .None
     priv screen: Screen = .{}
     priv driver: Driver = .{}
+    /// The theme follows the system when that changes
+    priv was_dark: bool = true
 }
 
 /// Opens a window, or says why not and ends the program. Started with `--drive` there's no window, and the driver is
@@ -94,11 +96,11 @@ pub fn open(move options: WindowOptions = .{}) -> Window needs { Native, std.Uns
 pub fn try_open(move options: WindowOptions = .{}) -> Window needs { Native, std.Unsafe } fails { CantOpen } {
     if host_started_with("--drive") {
         let win = headless(move options)
-        win.driver.driven = true
+        Driving.start(mut win.driver)
         return win
     }
     let host = host_open(options)?
-    let screen = try { screen_open(host_handle(host), options.backdrop != .None)? } catch { CantOpen { why } => {
+    let screen = try { screen_open(host_handle(host))? } catch { CantOpen { why } => {
         host_close(mut host)
         fail CantOpen { why: why.clone() }
     } }
@@ -223,11 +225,12 @@ fn Window.show_frame(mut win: Window) needs { Native, std.Unsafe } {
     if !win.seen() && !win.showing { return }
     let w = (win.ui.size.x * win.ui.scale).round().to_u32()
     let h = (win.ui.size.y * win.ui.scale).round().to_u32()
-    match screen_draw(mut win.screen, win.ui.scene, w, h) {
+    match screen_draw(mut win.screen, win.ui.scene) {
         .Shown => {
             win.ui.sent()
             win.drew = true
         },
+        .Same => win.ui.sent(),
         .Covered => {
             win.ui.sent()
             win.covered = true
@@ -258,9 +261,7 @@ fn Window.show_frame(mut win: Window) needs { Native, std.Unsafe } {
 fn Window.next_turn(mut win: Window) needs { Native, std.Unsafe } {
     let .Some(host) = win.host else {
         if !win.begun { return }
-        let turn = driver_next(mut win.driver, win.ui)
-        // Whoever drives it has seen the scene
-        win.ui.sent()
+        let turn = driver_next(mut win.driver, mut win.screen, mut win.ui)
         win.clock += turn.secs
         for e in move turn.events { win.queue.push(move e) }
         if turn.stop { win.close() }
@@ -268,10 +269,10 @@ fn Window.next_turn(mut win: Window) needs { Native, std.Unsafe } {
         return
     }
     let step = 1.0 / host_refresh_rate(host).to_f64()
-    if win.drew { screen_wait(mut win.screen, step) } else if win.owed { host_sleep(step) }
+    if win.drew { screen_wait(mut win.screen) } else if !win.rested { host_sleep(step) }
     win.drew = false
     for e in host_events(host) { win.queue.push(e.clone()) }
-    if win.covered { win.covered = screen_covered(mut win.screen) }
+    if win.covered { win.covered = screen_covered(win.screen) }
     win.settle_queue()
     let now = host_now()
     win.clock += now - win.last
@@ -294,6 +295,10 @@ fn Window.begin_frame(mut win: Window) {
     let events = std.mem.take(mut win.queue)
     for e in events { if e is .Close { win.closing = true } }
     win.ui.begin(move events, win.clock)
+    if win.ui.dark != win.was_dark {
+        win.was_dark = win.ui.dark
+        win.ui.theme = if win.ui.dark { Theme.dark() } else { Theme.light() }
+    }
     win.begun = true
 }
 
@@ -318,6 +323,8 @@ pub fn Window.keep_open(mut win: Window) { if win.closing { win.kept = true } }
 pub fn Window.is_open(win: Window) -> bool { !win.ended }
 
 fn Window.do_requests(mut win: Window) needs { Native, std.Unsafe } {
+    // The driver tells and answers them itself
+    if win.driver.drive is .Some(_) { return }
     for i in 0..win.ui.requests.len() {
         let request = win.ui.requests[i].clone()
         match win.host {
@@ -336,6 +343,9 @@ fn Window.do_requests(mut win: Window) needs { Native, std.Unsafe } {
         }
     }
 }
+
+/// A shader for `p.shader(..)` in a canvas, from the bytes that `shaders custom` made of an HLSL file.
+pub fn Window.add_shader(mut win: Window, move code: Vec<u8>) -> ShaderId { screen_shader(mut win.screen, move code) }
 
 /// Lets something happen in the next frame, as if the user did it.
 pub fn Window.send(mut win: Window, move event: Event) { win.queue.push(move event) }

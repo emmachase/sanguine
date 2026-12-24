@@ -367,11 +367,32 @@ pub fn started_with(word: str) -> bool needs { Kernel, std.Unsafe } {
 fn has_word(line: str, word: str) -> bool { line.split(" ").any({ w => w.trim() == word }) }
 
 /// Writes a line where the program was started, if that's a place that shows it.
-pub fn complain(text: str) -> bool needs { Kernel } {
-    let wrote: u32 = 0
-    let bytes = "$text\n"
-    let err = Kernel.GetStdHandle(0xffff_fff4)
-    err != 0 && Kernel.WriteFile(err, bytes, bytes.len().to_u32(), mut wrote, 0) != 0
+pub fn complain(text: str) -> bool needs { Kernel } { write_to(0xffff_fff4, "$text\n") }
+
+/// Writes to the standard output.
+pub fn write_output(text: str) -> bool needs { Kernel } { write_to(0xffff_fff5, text) }
+
+/// A pipe may take less than all of it at once.
+priv fn write_to(which: u32, text: str) -> bool needs { Kernel } {
+    let to = Kernel.GetStdHandle(which)
+    let at: u64 = 0
+    let bytes: [u8] = text
+    while at < bytes.len {
+        let wrote: u32 = 0
+        if to == 0 || Kernel.WriteFile(to, bytes[at..], (bytes.len - at).to_u32(), mut wrote, 0) == 0 { return false }
+        at += wrote.to_u64()
+    }
+    true
+}
+
+/// Waits for something on the standard input and adds it. False at its end.
+pub fn read_input(mut to: Vec<u8>) -> bool needs { Kernel, std.Unsafe } {
+    let room = Vec.filled<u8>(4096, 0)
+    let read: u32 = 0
+    let from = Kernel.GetStdHandle(0xffff_fff6)
+    if from == 0 || Kernel.ReadFile(from, mut room, 4096, mut read, 0) == 0 || read == 0 { return false }
+    to.push_bytes(room.view_range(0, read.to_u64()))
+    true
 }
 
 /// Says why the program can't go on, where it was started or in a box, and ends it.

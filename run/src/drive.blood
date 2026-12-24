@@ -1,24 +1,108 @@
-/// THE PLACE FOR `sg.drive`. A window without a screen asks [[driver_next]] after each painted frame what happens next.
-/// In tests that's what they sent. Started with `--drive` it's whoever drives the program, once that's merged.
+/// What happens next in a window without a screen. In tests that's what they sent. Started with `--drive` it's whoever
+/// uses the program through its input and output, see `sg.drive`.
 namespace sg
 
 /// What happens before the next frame.
 struct Turn { events: Vec<Event> = [], secs: f64 = 0.0, stop: bool = false }
 
-@derive(Copy)
 struct Driver {
     /// Started with `--drive`
-    driven: bool = false
+    drive: Option<sg.drive.Drive> = .None
+    /// What came in and isn't a whole line yet
+    input: Vec<u8> = []
     /// How far a test moved the time
     secs: f64 = 0.0
 }
 
-/// `ui` is painted: its nodes, scene and requests are those of the frame that just ended.
-fn driver_next(mut d: Driver, ui: Ui) -> Turn needs { Native, std.Unsafe } {
-    if d.driven {
-        host_give_up("Can't be driven", "The driver isn't part of this build yet.")
-        return Turn { stop: true }
+/// What the driver wants next.
+enum Wish {
+    Go(Turn)
+    /// A picture of the scene, for [[Driving.see]]
+    Look
+}
+
+/// Whether the program can be driven. A service, so it can be left out: apps for people that count every byte put
+/// `provide { sg.NotDriven } { .. }` inside of `provide { sg.Native }`.
+pub service Driving {
+    fn start(mut d: Driver);
+    fn next(mut d: Driver, mut ui: Ui) -> Wish;
+    fn see(mut d: Driver, w: u32, h: u32, move rgba: Vec<u8>)
+}
+
+pub layer NotDriven: Driving needs { sg.win.Sys, std.Unsafe } {
+    fn start(mut d: Driver) { sg.win.give_reason("Can't be driven", "This program was built without the driver.") }
+    fn next(mut d: Driver, mut ui: Ui) -> Wish { .Go(Turn { stop: true }) }
+    fn see(mut d: Driver, w: u32, h: u32, move rgba: Vec<u8>) {}
+}
+
+pub layer Driven: Driving needs { sg.win.Sys, std.Unsafe } {
+    fn start(mut d: Driver) { d.drive = .Some(sg.drive.Drive.new()) }
+
+    fn next(mut d: Driver, mut ui: Ui) -> Wish {
+        let drive = std.mem.take(mut d.drive) ?? return .Go(Turn { stop: true })
+        let wish = Wish.Go(Turn { stop: true })
+        loop {
+            match move drive.turn(mut ui) {
+                .Listen => {
+                    let line = next_line(mut d.input) ?? break
+                    drive.hear(line)
+                }
+                .Frame { events, secs, real } => {
+                    if real { sg.win.Kernel.Sleep((secs * 1000.0).to_u32()) }
+                    wish = .Go(Turn { events: move events, secs })
+                    break
+                }
+                .Look => {
+                    wish = .Look
+                    break
+                }
+                .Say(line) => { let _ = sg.win.write_output("$line\n") }
+                .Quit => break,
+            }
+        }
+        d.drive = .Some(move drive)
+        wish
     }
+
+    fn see(mut d: Driver, w: u32, h: u32, move rgba: Vec<u8>) {
+        let drive = std.mem.take(mut d.drive) ?? return
+        if rgba.is_empty() { drive.blind("the renderer doesn't work here") } else { drive.see(w.to_u64(), h.to_u64(), move rgba) }
+        d.drive = .Some(move drive)
+    }
+}
+
+/// Draws the scene as it is into memory. No pixels when that fails.
+fn let_look(mut screen: Screen, mut ui: Ui) -> (u32, u32, Vec<u8>) needs { Native, std.Unsafe } {
+    if screen.gpu.is_empty() { screen = (try screen_open(0)).ok() ?? return (0u32, 0u32, []) }
+    if screen_draw(mut screen, ui.scene) == .Shown { ui.sent() }
+    screen_pixels(mut screen) ?? (0u32, 0u32, [])
+}
+
+fn next_line(mut got: Vec<u8>) -> Option<str> needs { sg.win.Sys, std.Unsafe } {
+    loop {
+        for i in 0..got.len() {
+            if got[i] != '\n' { continue }
+            let line = std.text.from_utf8_lossy(got.view_range(0, i))
+            got.drop_front(i + 1)
+            return .Some(line)
+        }
+        if !sg.win.read_input(mut got) { return .None }
+    }
+}
+
+/// `ui` is painted: its nodes, scene and requests are those of the frame that just ended.
+fn driver_next(mut d: Driver, mut screen: Screen, mut ui: Ui) -> Turn needs { Native, std.Unsafe } {
+    while d.drive is .Some(_) {
+        match move Driving.next(mut d, mut ui) {
+            .Go(turn) => return move turn,
+            .Look => {
+                let (w, h, rgba) = let_look(mut screen, mut ui)
+                Driving.see(mut d, w, h, move rgba)
+            }
+        }
+    }
+    // Whoever tests it has seen the scene
+    ui.sent()
     let secs = d.secs
     d.secs = 0.0
     Turn { secs }

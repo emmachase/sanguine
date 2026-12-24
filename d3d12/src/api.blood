@@ -330,3 +330,6 @@ pub shareable extern service Calls {
 
 /// Everything a program has to provide around its use of the renderer, inside of `std.Unsafe`.
 pub bundle Native = { Sys, Calls, sg.com.Unknown }
+
+/// Without [[sg.com.Unknown]], for a bundle that has it from elsewhere
+pub bundle Parts = { Sys, Calls }

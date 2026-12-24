@@ -4,7 +4,10 @@ namespace sg
 
 /// What an app provides around its loop: `provide { std.Unsafe } { provide { sg.Native } { .. } }`.
 /// Apps that open the system's dialogs or menus put `provide { sg.Dialogs } { .. }` inside of that.
-pub bundle Native = { sg.win.Sys, ScreenFonts, NoDialogs }
+pub bundle Native = { sg.win.Sys, sg.dwrite.Native, sg.d3d12.Parts, NoDialogs, Driven }
+
+/// The platform itself
+pub bundle Basics = { sg.win.Sys, sg.dwrite.Native, sg.d3d12.Parts }
 
 /// All that [[Waker.wake]] needs, so tasks can use it, which only reach services that can be shared.
 pub bundle Waking = { sg.win.Kernel }
@@ -212,6 +215,6 @@ fn host_give_up(title: str, why: str) needs { Native, std.Unsafe } {
 }
 
 /// For whoever wrote the app.
-fn host_complain(text: str) needs { Native, std.Unsafe } {
+fn host_complain(text: str) needs { Basics, std.Unsafe } {
     if std.os.target() is .Windows { let _ = sg.win.complain(text) }
 }
