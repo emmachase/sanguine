@@ -211,6 +211,30 @@ test "a node in something that's gone too doesn't play its exit" {
     assert ui.nodes.len() == 1 && ui.index.len() == 1 && !ui.unsettled && ui.motions.free.len() == 5
 }
 
+/// Boxes without a key in `ui.each`, side by side, then one outside. Gives where each is painted.
+fn each_frame(mut ui: Ui, dt: f32, ids: Vec<u64>) -> Vec<f32> {
+    after(mut ui, dt)
+    let made: Vec<u32> = []
+    for i in 0..ids.len() {
+        ui.each(ids[i]) { ui => made.push(box_at(mut ui, rect(i.to_f32() * 100.0, 0.0, 90.0, 90.0), .{ enter: .{ opacity: 0.0 } })) }
+    }
+    made.push(box_at(mut ui, rect(ids.len().to_f32() * 100.0, 0.0, 90.0, 90.0), .{}))
+    run_motion(mut ui)
+    [kept_of(ui, n).shown.x for n in made]
+}
+
+test "what's in ui.each keeps its place in the list's motion when something comes or goes before it" {
+    let ui = Ui.new()
+    assert each_frame(mut ui, 0.0, [1, 2, 3]) == [0.0, 100.0, 200.0, 300.0]
+    // A new one is there at once, and those after it and outside of the list are still on their way
+    let x = each_frame(mut ui, 0.016, [1, 9, 2, 3])
+    assert x[0] == 0.0 && x[1] == 100.0
+    assert x[2] > 100.0 && x[2] < 150.0 && x[3] > 200.0 && x[3] < 250.0 && x[4] > 300.0 && x[4] < 350.0
+    for _ in 0..200 { x = each_frame(mut ui, 0.016, [1, 9, 2, 3]) }
+    let y = each_frame(mut ui, 0.016, [1, 2, 3])
+    assert y[1] > 150.0 && y[1] < 200.0 && y[2] > 250.0 && y[2] < 300.0 && y[3] > 350.0 && y[3] < 400.0
+}
+
 test "at most 64 exits play at once" {
     let ui = Ui.new()
     for frame in 0u64..2 {

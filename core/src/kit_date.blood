@@ -123,7 +123,7 @@ pub fn Ui.calendar(mut ui: Ui, label: str, mut chosen: Day, move how: Calendar =
     let hit: Option<i64> = .None
     // Always six weeks, so it doesn't change its height
     for n in start..start + 42 {
-        ui.scope = id_nth(scope, 0x18, row_bits(n))
+        ui.scope = day_scope(scope, month, n)
         let d = day_of(n)
         let one = OneDay {
             d, cell, on: n == c.shown, inside: d.month == month.month, off: within_days(n, how) != n, cursor: n == c.cursor,
@@ -132,6 +132,8 @@ pub fn Ui.calendar(mut ui: Ui, label: str, mut chosen: Day, move how: Calendar =
         if one_day(mut ui, one) { hit = .Some(n) }
     }
     ui.scope = scope
+    // One of the month before or after is another node once that month is shown
+    if hit is .Some(n) { if day_of(n).month != month.month { ui.set_focus(day_id(ui, scope, n)) } }
     ui.shut()
     let changed = false
     if hit is .Some(n) {
@@ -188,7 +190,12 @@ priv fn month_button(mut ui: Ui, label: str, turn: f32, side: f32) -> bool {
 }
 
 /// The id of a day in the open grid.
-priv fn day_id(ui: Ui, scope: u64, n: i64) -> u64 { id_of(ui.id() ^ id_nth(scope, 0x18, row_bits(n)), "day") }
+priv fn day_id(ui: Ui, scope: u64, n: i64) -> u64 { id_of(ui.id() ^ day_scope(scope, day_of(n), n), "day") }
+
+/// Each month has its own days, also the ones it shares with the next, so they don't fly to other places when it changes.
+priv fn day_scope(scope: u64, month: Day, n: i64) -> u64 {
+    id_nth(id_nth(scope, 0x18, row_bits(month.year * 12 + month.month)), 0x18, row_bits(n))
+}
 
 priv fn day_keys(mut ui: Ui, scope: u64, mut c: CalendarPlace, how: Calendar) {
     let got = ui.take_key_of(day_id(ui, scope, c.cursor), { key, mods =>

@@ -399,7 +399,7 @@ pub fn lists_of(ui: sg.Ui) -> Lists {
         let nth = if out.held.get_view(k) is .Some(list) { list.len() } else { 0 }
         // In ui.each(..) the id is another one
         let by_place = ui.nodes[n].id == sg.id_nth(ui.nodes[p].id, role.hash(), nth)
-        out.held.push_entry(k, if by_place { ui.text_inside(n) } else { "" })
+        if by_place { out.held.push_entry(k, ui.text_inside(n)) }
     }
     out
 }

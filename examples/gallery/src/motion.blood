@@ -21,6 +21,7 @@ fn Moving.shuffle(mut m: Moving) {
 fn motion_page(mut m: Moving, mut ui: sg.Ui) {
     let t = ui.theme
     panel(mut ui, "Cards that come, go and find their place") { ui =>
+        ui.text("Add and Remove work on the middle, so the cards after it make room or close the gap.", fg: t.muted)
         ui.row(gap: 10.0) { ui =>
             if ui.button("Add", tone: .Accent) {
                 m.cards.insert(m.cards.len() / 2, m.next) catch { _ => {} }

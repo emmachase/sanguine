@@ -72,7 +72,7 @@ While resizing, `WM_SIZE` waits a moment for the frame in the new size, so windo
 ## Identity
 
 `id = hash(parent, scope, key)`, or the label for things that are pressed, or how many unnamed siblings with the same
-role came before. Lists use `ui.each(item.id) { ui => .. }`. Widgets with state that matters (text fields, scroll areas,
+role came before in the same `ui.each`. Lists use `ui.each(item.id) { ui => .. }`, so an item keeps its state and glides to its new place. Widgets with state that matters (text fields, scroll areas,
 popovers) have a required key. The same key twice gets a different id and is reported by the lint.
 
 ## Motion

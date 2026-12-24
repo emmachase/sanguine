@@ -232,6 +232,12 @@ float place_in(uint stops, uint i) { return data[stops + (i >> 2)][i & 3]; }
 float4 gradient(uint g, Space s) {
     float4 head = data[g], axis = data[g + 1];
     uint n = clamp(uint(head.y), 1u, 8u), colors = g + 2, stops = colors + n;
+    if (head.x > 3.5) {
+        // A color in each corner
+        float2 m = saturate((s.p - axis.xy) / max(axis.zw, 1e-4));
+        float4 top = mix(premul(data[colors]), premul(data[colors + 1]), m.x);
+        return mix(top, mix(premul(data[colors + 2]), premul(data[colors + 3]), m.x), m.y);
+    }
     float t;
     if (head.x < 1.5) {
         float2 along = axis.zw - axis.xy;

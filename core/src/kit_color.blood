@@ -195,7 +195,8 @@ priv fn color_area(mut ui: Ui, label: str, mut c: Hsv) {
     let radius = t.radius * 0.75
     let _ = ui.start(.{
         key: "area", label: label.clone(), role: .Slider, h: .Px(COLOR_AREA_H), radius, focusable: true, cursor: .Crosshair, focus: t.ring_gap(),
-        bg: Hsv { h: c.h, s: 1.0, v: 1.0 }.color(),
+        // In one, as nothing of the hue shows at the round corners then
+        gradient: corner_colors(WHITE, Hsv { h: c.h, s: 1.0, v: 1.0 }.color(), BLACK, BLACK),
     })
     let size = ui.laid()
     let s = ui.signals()
@@ -217,8 +218,6 @@ priv fn color_area(mut ui: Ui, label: str, mut c: Hsv) {
     c.s = c.s.clamp(0.0, 1.0)
     c.v = c.v.clamp(0.0, 1.0)
     ui.describe(value: "${fixed(c.s * 100.0, 0)}%, ${fixed(c.v * 100.0, 0)}%")
-    ui.block(place: .Absolute, left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, radius: radius, gradient: linear(WHITE, WHITE.alpha(0.0), 0.0))
-    ui.block(place: .Absolute, left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, radius: radius, gradient: linear(BLACK.alpha(0.0), BLACK, 0.25))
     if size.w > 0.0 { color_thumb(mut ui, vec2(c.s * size.w, (1.0 - c.v) * size.h), c.color()) }
     ui.shut()
 }

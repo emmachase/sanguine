@@ -14,6 +14,9 @@ pub struct AreaOptions {
     pub max_lines: u32 = 12
     /// Tab makes a tab. Shift+Tab leaves, and so does Tab after Escape.
     pub tabs: bool = false
+    /// Lines wrap to the width, also within a word that's longer than a line. Turn it off for code: then lines go on
+    /// and it scrolls sideways too.
+    pub wrap: bool = true
     /// The most characters, 0 for any number, and whether to show how many there are
     pub limit: u64 = 0
     pub counter: bool = false
@@ -35,7 +38,7 @@ pub fn Ui.text_area(mut ui: Ui, name: str, mut text: str, move options: AreaOpti
     let box = ui.open_field(name, move style, FieldFrame { titled: o.titled, error: !o.error.is_empty(), area: true })
     if o.autofocus { ui.focus_new() }
     let r = ui.edit_area(mut text, most, Editing {
-        hint: o.hint.clone(), read_only: o.read_only, limit: o.limit, tabs: o.tabs, text_align: align, fg,
+        hint: o.hint.clone(), read_only: o.read_only, limit: o.limit, tabs: o.tabs, wrap: o.wrap, text_align: align, fg,
     })
     // How high a line is comes from the last layout
     let id = ui.nodes[box].id

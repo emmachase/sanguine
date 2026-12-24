@@ -199,3 +199,32 @@ test "a hint, read only and an area as high as its box" {
         assert (field_box(ui, "Notes").h - 100.0).abs() < 0.1
     }
 }
+
+priv fn long_word(mut ui: Ui, mut app: FieldTest, move e: Vec<Event>) needs { Fonts } {
+    let _ = live_frame(mut ui, move e, ui.now + 1.0) { mut ui =>
+        ui.row(w: .Px(81.5)) { ui => let _ = ui.text_area("Notes", mut app.text, min_lines: 1, style: .{ w: .Fill }) }
+    }
+}
+
+test "a word longer than a line goes on in the next, or sideways when lines don't wrap" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest {}
+        // In a box that would grow with it
+        long_word(mut ui, mut app, [])
+        long_word(mut ui, mut app, [type_key(.Tab)])
+        long_word(mut ui, mut app, [.Text("aaaaaaaaaaaaaaaaaaaaaaaa")])
+        let r = kit_sem(ui, .TextArea, "Notes").bounds
+        assert r.w == 81.5 && r.h == 48.0
+
+        let ui = Ui.new()
+        let app = FieldTest {}
+        play_area(mut ui, mut app, [[], [type_key(.Tab)], [.Text("aaaaaaaaaa aaaaaaaaaaaaa\nb")], []], min_lines: 1, wrap: false)
+        assert field_box(ui, "Notes").w == 81.5 && field_box(ui, "Notes").h == 36.0
+        play_area(mut ui, mut app, [[type_key(.Up)], [type_key(.End)], []], min_lines: 1, wrap: false)
+        let (x, y) = caret_at(ui)
+        assert x > 11.0 && x < 72.5 && y == 6.0
+        play_area(mut ui, mut app, [[type_key(.Home)], []], min_lines: 1, wrap: false)
+        assert caret_at(ui) == (10.75, 6.0)
+    }
+}

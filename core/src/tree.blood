@@ -65,6 +65,8 @@ pub struct Kept {
     pub seen: u64
     /// Its index in this frame's nodes, or [[NIL]] while it plays its `exit`
     pub node: u32 = NIL
+    /// How many more without a key came after it in this pass, see `next_unnamed`
+    twins: u32 = 0
     pub channels: Channels = .{}
     /// Where layout put it in the window, before any motion. For [[Ui.laid]] and [[Ui.rect_of]].
     pub laid: Rect = .{}

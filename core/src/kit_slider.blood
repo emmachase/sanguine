@@ -54,7 +54,8 @@ priv fn Ui.slide(mut ui: Ui, label: str, mut value: f32, r: Range, tall: bool, m
             grab = now.grab
         }
         value = r.slid(value, at - grab, room)
-        if !s.press_started && r.is_smooth(room) { ui.snap() }
+        // Pressed beside the thumb it comes gliding, but dragged it stays with the pointer
+        if !s.press_started && value != was { ui.snap() }
     }
     let _ = ui.slide_by_keys(mut value, r)
     let _ = ui.slide_by_wheel(mut value, r)
@@ -107,7 +108,7 @@ pub fn Ui.range_slider(mut ui: Ui, label: str, mut low: f32, mut high: f32, r: R
             high = r.after(r.slid(high, at - grab - thumb * 1.5, room), low)
         }
         if s.press_started { ui.set_focus(ui.id_inside(if held == 1 { "low" } else { "high" })) }
-        if !s.press_started && r.is_smooth(room) { ui.snap() }
+        if !s.press_started && (low, high) != was { ui.snap() }
     }
     // The wheel is for the thumb with the focus, wherever the pointer is on the track
     let turns: f32 = 0.0
@@ -399,11 +400,6 @@ priv fn Ui.wheel_strides(mut ui: Ui, r: Range) -> f32 {
 /// changes nothing.
 priv fn Range.slid(r: Range, value: f32, at: f32, room: f32) -> f32 {
     if room <= 0.0 || (at - r.part(value) * room).abs() < 0.01 { value } else { r.at(at / room) }
-}
-
-/// Steps so small that the thumb can just follow the pointer. Between larger ones it springs.
-priv fn Range.is_smooth(r: Range, room: f32) -> bool {
-    !(r.step > 0.0) || r.step * room < 4.0 * (r.to - r.from).abs()
 }
 
 /// `value`, or `limit` when it's past it on the way from `from` to `to`.

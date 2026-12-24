@@ -30,7 +30,8 @@ pub fn Ui.edit_area(mut ui: Ui, mut text: str, lines: u32, move how: Editing = .
     }
     let room = if ui.rect_of(f.text_id) is .Some(r) { r.w } else { 0.0 }
     let was = a.parts[held].y
-    a.fit(room, ui.text_size_here() * 1.3)
+    // Without a width it's one line for each
+    a.fit(if how.wrap { room } else { 0.0 }, ui.text_size_here() * 1.3)
     if a.parts[held].y != was && ui.kept[kept].scroll.y > 0.0 {
         // Guesses changed, but what can be seen stays
         ui.kept[kept].scroll.y = a.parts[held].y + into + pad.t
@@ -138,7 +139,9 @@ priv fn Ui.declare_area(mut ui: Ui, mut f: EditField, mut a: AreaText, how: Edit
         }
     }
 
-    let holder = ui.start(Style { motion: .None, layout_motion: .None })
+    // A long word doesn't make it wider than there's room for
+    let holder = ui.start(Style { motion: .None, layout_motion: .None, min_w: if how.wrap { 0.0 } else { UNSET } })
+    if !how.wrap { ui.nodes[field].style.scroll_x = true }
     f.text_id = ui.nodes[holder].id
     let last = a.parts[seen.to - 1]
     let pin = EditPin {
@@ -195,7 +198,7 @@ priv fn Ui.declare_area(mut ui: Ui, mut f: EditField, mut a: AreaText, how: Edit
 }
 
 priv fn area_text_style(text: str, how: Editing) -> Style {
-    Style { pad_r: CARET_W, text_align: how.text_align, role: if text.is_empty() { .Text } else { .None } }
+    Style { pad_r: CARET_W, nowrap: !how.wrap, text_align: how.text_align, role: if text.is_empty() { .Text } else { .None } }
 }
 
 /// The part with the caret, and what's being composed there.

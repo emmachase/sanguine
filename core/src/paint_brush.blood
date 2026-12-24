@@ -592,11 +592,13 @@ fn Brush.shadow(mut b: Brush, s: Spot, r: Rect, radii: Corners, shadow: Shadow, 
 fn Brush.gradient(mut b: Brush, g: Gradient, r: Rect, under: Color, opacity: f32) -> u32 {
     if g.kind == .None { return 0 }
     let given = [g.c0, g.c1, g.c2, g.c3]
+    // All four corners count
+    if g.kind == .Corners { for i in 0..4 { given[i] = given[i].or_else(CLEAR) } }
     let given_at = [g.s0, g.s1, g.s2, g.s3]
     let count: u32 = 0
     for c in given { if c.is_set() { count += 1 } }
     if count == 0 { return 0 }
-    let kind: f32 = if g.kind == .Linear { 1.0 } else if g.kind == .Radial { 2.0 } else { 3.0 }
+    let kind: f32 = if g.kind == .Linear { 1.0 } else if g.kind == .Radial { 2.0 } else if g.kind == .Conic { 3.0 } else { 4.0 }
     let at = vec2(r.x + g.at.x * r.w, r.y + g.at.y * r.h)
     let first = b.put([kind, count.to_f32(), 0.0f32, 0.0])
     let _ = match g.kind {
@@ -613,6 +615,7 @@ fn Brush.gradient(mut b: Brush, g: Gradient, r: Rect, under: Color, opacity: f32
             let ry = (at.y - r.y).max(r.bottom() - at.y) * 1.4142135
             b.put([at.x, at.y, or_else(g.radius.x * r.w, rx), or_else(g.radius.y * r.h, ry)])
         }
+        .Corners => b.put([r.x, r.y, r.w, r.h])
         _ => b.put([at.x, at.y, g.angle, 0.0f32])
     }
     let places = [0.0f32; 4]

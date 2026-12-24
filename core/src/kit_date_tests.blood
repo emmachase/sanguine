@@ -76,3 +76,24 @@ test "a date field closes once a day is chosen" {
         assert app.due == day(2026, 12, 10) && app.changes == 1 && named(ui, "2026-12-11").id == 0
     }
 }
+
+test "days don't fly around when the month changes, and one of the next month keeps the focus" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = DueApp { due: day(2026, 12, 9) }
+        due_run(mut ui, mut app, [])
+        let p = named(ui, "Next month").bounds.center()
+        let _ = kit_frame(mut ui, [kit_press(p.x, p.y), kit_let_go(p.x, p.y)], ui.now + 0.1) { mut ui => due_view(mut ui, mut app) }
+        let _ = kit_frame(mut ui, [], ui.now + 0.004) { mut ui => due_view(mut ui, mut app) }
+        let days: u64 = 0
+        for n in ui.nodes {
+            if n.style.key != "day" { continue }
+            days += 1
+            assert !ui.kept[n.kept].moving
+        }
+        assert days == 42 && named(ui, "2027-01-20").id != 0
+        due_press(mut ui, mut app, "Previous month")
+        due_press(mut ui, mut app, "2027-01-02")
+        assert app.due == day(2027, 1, 2) && ui.focus == named(ui, "2027-01-02").id
+    }
+}

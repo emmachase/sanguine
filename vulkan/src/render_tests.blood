@@ -429,3 +429,30 @@ test "structs are laid out as in vulkan_core.h" {
     assert std.mem.size_of<MemoryKinds>() == 520
     assert std.mem.size_of<SurfaceLimits>() == 52
 }
+
+/// A gradient with a color in each corner, against the same worked out by hand.
+priv fn check_corner_colors() needs { Native, std.Unsafe } fails { Failed } {
+    let gpu = open_headless(16, 16, TESTING)?
+    let s = page(16, 16, 0x000000)
+    let first = s.data.len().to_u32()
+    s.data.push([4.0, 4.0, 0.0, 0.0])
+    s.data.push([0.0, 0.0, 16.0, 16.0])
+    for red in [1.0f32, 0.2, 0.0, 0.6] { s.data.push([red, 0.0, 0.0, 1.0]) }
+    s.data.push([0.0, 0.0, 0.0, 0.0])
+    just(mut s, sg.Quad { rect: sg.rect(0.0, 0.0, 16.0, 16.0), color: 0xffffffff, b: first })
+    let _ = gpu.render(s)?
+    let got = gpu.read_back()?
+    for (x, y) in [(0u32, 0u32), (15, 0), (0, 15), (15, 15), (8, 3), (5, 11)] {
+        let across = (x.to_f32() + 0.5) / 16.0
+        let down = (y.to_f32() + 0.5) / 16.0
+        let top = 1.0 + (0.2 - 1.0) * across
+        let red = top + (0.6 * across - top) * down
+        close_to("red at $x, $y", red_at(got, 16, x, y).to_f32(), red * 255.0, 1.0)?
+    }
+    assert gpu.messages().is_empty()
+    gpu.close()
+}
+
+test "a color in each corner" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_corner_colors()) == "" } }
+}

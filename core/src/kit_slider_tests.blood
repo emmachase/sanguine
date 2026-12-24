@@ -165,3 +165,30 @@ test "a knob is turned by dragging up or right, and doesn't jump when it's press
     }
     assert near(v, 5.2, 0.001) && kit_sem(ui, .Slider, "Gain").focused
 }
+
+/// Where the middle of the thumb of the high end is painted.
+priv fn high_thumb(ui: Ui) -> f32 {
+    let s = kit_sem(ui, .Slider, "Price", 1)
+    ui.kept[ui.nodes[ui.nodes[s.node].first].kept].shown.center().x
+}
+
+test "a dragged thumb is under the pointer in the same frame, whatever the steps" {
+    provide { Fonts.Mono } {
+        for step in [0.0f32, 5.0, 25.0] {
+            let ui = kit_ui()
+            let (a, b): (f32, f32) = (0.0, 75.0)
+            let r = range(0.0, 100.0, step: step)
+            // 232 wide, two thumbs of 16: the high end goes from 24 to 224
+            let _ = kit_frame(mut ui, [], 0.5) { mut ui => ui.row(w: .Px(232.0)) { ui => let _ = ui.range_slider("Price", mut a, mut b, r) } }
+            let _ = kit_frame(mut ui, [kit_press(174.0, 16.0)], 0.6) { mut ui => ui.row(w: .Px(232.0)) { ui => let _ = ui.range_slider("Price", mut a, mut b, r) } }
+            for i in 1u64..5 {
+                let at = 174.0 - i.to_f32() * 25.0
+                let _ = kit_frame(mut ui, [Event.Move(vec2(at, 16.0))], 0.6 + i.to_f64() * 0.005) { mut ui =>
+                    ui.row(w: .Px(232.0)) { ui => let _ = ui.range_slider("Price", mut a, mut b, r) }
+                }
+                assert (high_thumb(ui) - (24.0 + b * 2.0)).abs() < 0.01
+            }
+            assert b == 25.0
+        }
+    }
+}

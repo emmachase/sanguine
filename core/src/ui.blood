@@ -112,7 +112,7 @@ pub fn Ui.start(mut ui: Ui, move style: Style) -> u32 {
     } else if style.pressable && style.label.len() > 0 {
         id_of(parent_id, style.label)
     } else {
-        id_nth(parent_id, style.role.hash(), ui.siblings(parent, style.role))
+        ui.next_unnamed(parent_id, style.role.hash())
     }
     let kept = ui.keep(id)
     ui.kept[kept].node = n
@@ -127,16 +127,17 @@ pub fn Ui.start(mut ui: Ui, move style: Style) -> u32 {
     n
 }
 
-/// How many children without a key and with this role `parent` already has.
-fn Ui.siblings(ui: Ui, parent: u32, role: Role) -> u64 {
-    if parent == NIL { return 0 }
-    let count: u64 = 0
-    let at = ui.nodes[parent].first
-    while at != NIL {
-        if ui.nodes[at].style.key.is_empty() && ui.nodes[at].style.role == role { count += 1 }
-        at = ui.nodes[at].next
+/// The id for a node without a key: how many with the same role came before it in the same parent, and in the same
+/// [[Ui.each]], so what's in one doesn't depend on what's in the others.
+priv fn Ui.next_unnamed(mut ui: Ui, parent_id: u64, role: u64) -> u64 {
+    let first = id_nth(parent_id, role, 0)
+    let .Some(k) = ui.index.lookup(first) else { return first }
+    if ui.kept[k].seen != ui.frame || ui.frame == 0 {
+        ui.kept[k].twins = 0
+        return first
     }
-    count
+    ui.kept[k].twins += 1
+    id_nth(parent_id, role, ui.kept[k].twins.to_u64())
 }
 
 pub fn Ui.shut(mut ui: Ui) { ui.open.truncate(ui.open.len() - 1) }

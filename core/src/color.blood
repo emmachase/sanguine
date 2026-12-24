@@ -54,7 +54,7 @@ pub fn contrast(a: Color, b: Color) -> f32 {
 
 @derive(Copy, Eq)
 @repr(u32)
-pub enum GradientKind { None, Linear, Radial, Conic }
+pub enum GradientKind { None, Linear, Radial, Conic, Corners }
 
 /// Up to four color stops, painted over `bg`. `angle` is in turns: 0 points right, 0.25 down.
 @derive(Copy)
@@ -79,6 +79,11 @@ pub struct Gradient {
 pub fn linear(from: Color, to: Color, angle: f32 = 0.25) -> Gradient { Gradient { kind: .Linear, angle, c0: from, c1: to } }
 pub fn radial(inner: Color, outer: Color) -> Gradient { Gradient { kind: .Radial, c0: inner, c1: outer } }
 pub fn conic(from: Color, to: Color) -> Gradient { Gradient { kind: .Conic, angle: 0.0, c0: from, c1: to } }
+
+/// A color in each corner of the box, and everything between them inside.
+pub fn corner_colors(top_left: Color, top_right: Color, bottom_left: Color, bottom_right: Color) -> Gradient {
+    Gradient { kind: .Corners, c0: top_left, c1: top_right, c2: bottom_left, c3: bottom_right }
+}
 
 /// Lightness 0 to 1, chroma 0 to about 0.35, hue in turns. Steps in lightness look even, so a palette can be made from one accent.
 @derive(Copy)

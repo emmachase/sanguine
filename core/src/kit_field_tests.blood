@@ -198,7 +198,7 @@ test "the caret blinks by asking for a frame, and stays on while typing" {
     }
 }
 
-test "the caret glides over a letter and jumps over many" {
+test "the caret is where it belongs at once, also after a selection" {
     provide { Fonts.Mono } {
         let ui = Ui.new()
         let text: str = "a long line"
@@ -208,10 +208,12 @@ test "the caret glides over a letter and jumps over many" {
         let from = shown_caret(ui)
         let _ = live_frame(mut ui, [type_key(.Right)], 3.6) { mut ui => let _ = ui.text_field("Name", mut text) }
         let _ = live_frame(mut ui, [], 3.616) { mut ui => let _ = ui.text_field("Name", mut text) }
-        let on_way = shown_caret(ui)
-        assert on_way > from && on_way < 16.0
-        live_settle(mut ui, 4.0) { mut ui => let _ = ui.text_field("Name", mut text) }
-        assert (shown_caret(ui) - 16.0).abs() < 0.01
+        assert from < 11.0 && (shown_caret(ui) - 16.0).abs() < 0.01
+        let _ = live_frame(mut ui, [type_key(.A, WITH_CTRL)], 4.0) { mut ui => let _ = ui.text_field("Name", mut text) }
+        let _ = live_frame(mut ui, [], 4.016) { mut ui => let _ = ui.text_field("Name", mut text) }
+        let _ = live_frame(mut ui, [type_key(.Left)], 4.1) { mut ui => let _ = ui.text_field("Name", mut text) }
+        // As wide as ever, not as the selection that was drawn there
+        for n in ui.nodes { if n.style.key == "caret" { assert ui.kept[n.kept].shown.w == CARET_W && !ui.kept[n.kept].moving } }
         let _ = live_frame(mut ui, [type_key(.End)], 9.0) { mut ui => let _ = ui.text_field("Name", mut text) }
         assert (shown_caret(ui) - 76.0).abs() < 0.01
         ui.reduced_motion = true

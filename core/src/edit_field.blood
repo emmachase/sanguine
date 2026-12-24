@@ -20,6 +20,9 @@ pub struct Editing {
     pub limit: u64 = 0
     /// Tab makes a tab, only in an area. Shift+Tab leaves it, and so does Tab after Escape.
     pub tabs: bool = false
+    /// Lines of an area wrap to its width, also within a word that's longer than a line. Without it they go on and the
+    /// area scrolls sideways too.
+    pub wrap: bool = true
     /// Tab into a line selects all of it
     pub select: bool = true
     pub text_align: Align = .Start
@@ -226,8 +229,8 @@ fn EditField.show_caret(f: EditField, mut ui: Ui, fg: Color) -> u32 {
     ui.wake_in((turns + 1.0) * BLINK - since + 0.001)
     let on = turns.to_u64() % 2 == 0
     let n = ui.start(Style {
-        place: .Absolute, left: 0.0, top: 0.0, w: .Px(CARET_W), h: .Px(1.0), ghost: true, bg: fg.or_else(ui.theme.text),
-        opacity: if on { 1.0 } else { 0.0 }, motion: .None, layout_motion: ui.theme.motion,
+        key: "caret", place: .Absolute, left: 0.0, top: 0.0, w: .Px(CARET_W), h: .Px(1.0), ghost: true,
+        bg: fg.or_else(ui.theme.text), opacity: if on { 1.0 } else { 0.0 }, motion: .None, layout_motion: .None,
     })
     ui.shut()
     n
