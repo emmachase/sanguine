@@ -13,7 +13,7 @@ fn run_command(mem: u64, window: u64, rec: Rec) needs { Sys, std.Unsafe } {
     match rec.kind {
         C_SHOW => {
             with(mem) { mut s => s.visible = rec.n != SHOW_NOT }
-            show_window(window, rec.n)
+            show_window(mem, window, rec.n)
             tell_visible(mem)
         },
         C_TITLE => { let _ = User.SetWindowTextW(window, rec.text) },
@@ -29,7 +29,7 @@ fn run_command(mem: u64, window: u64, rec: Rec) needs { Sys, std.Unsafe } {
             let _ = User.SetWindowPos(window, 0, rec.n.to_i32(), rec.m.to_i32(), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
         },
         C_SIZE => resize_inside(mem, window, rec.w, rec.h, false),
-        C_STATE => set_state(window, rec.n),
+        C_STATE => set_state(mem, window, rec.n),
         C_DARK => {
             with_own(mem) { mut o => o.theme = rec.n }
             paint_bar(window, own(mem))
@@ -45,13 +45,20 @@ const SHOW_QUIET: u32 = 1
 const SHOW_NOT: u32 = 2
 const SHOW_LARGE: u32 = 3
 
-fn show_window(window: u64, how: u32) needs { User } {
+/// The way to show a window that doesn't activate it: `SW_SHOWMINNOACTIVE`, `SW_HIDE` or `SW_SHOWNOACTIVATE`.
+fn calm_way(how: i32) -> i32 { match how { 6 => 7, 0 => 0, _ => 4 } }
+
+fn show_window(mem: u64, window: u64, how: u32) needs { User, std.Unsafe } {
     let n = match how {
         SHOW_QUIET => 4,
         SHOW_NOT => 0,
         SHOW_LARGE => 3,
         // Back from the taskbar, or as it was
         _ => if User.IsIconic(window) != 0 { 9 } else { 5 },
+    }
+    if own(mem).desktop != 0 {
+        let _ = User.ShowWindow(window, calm_way(n))
+        return
     }
     let _ = User.ShowWindow(window, n)
     // Windows only does this for a program the user is dealing with

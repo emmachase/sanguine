@@ -5,6 +5,7 @@ namespace sg
 /// What happens before the next frame.
 struct Turn { events: Vec<Event> = [], secs: f64 = 0.0, stop: bool = false }
 
+@derive(Copy)
 struct Driver {
     /// Started with `--drive`
     driven: bool = false

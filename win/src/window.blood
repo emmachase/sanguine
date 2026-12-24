@@ -19,7 +19,7 @@ pub struct Options {
     pub patience: u32 = 100
     /// Where it was last time, from [[Window.placement]]. Goes before `w` and `h`.
     pub placement: Option<Placement> = .None
-    /// Another desktop to open on, for tests
+    /// Another desktop to open on, for tests. Such a window never takes the focus, whatever it's told.
     pub desktop: u64 = 0
 }
 

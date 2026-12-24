@@ -113,7 +113,8 @@ fn make(mem: u64) -> u64 needs { Sys, std.Unsafe } {
     if User.RegisterClassExW(class) == 0 && Kernel.GetLastError() != 1410 { return give_up(mem, 1) }
     let style = style_of(o)
     let usual: i32 = std.i32.MIN
-    let window = User.CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_ACCEPTFILES, name, o.title, style, usual, usual,
+    let calm = if o.desktop != 0 { WS_EX_NOACTIVATE } else { 0 }
+    let window = User.CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_ACCEPTFILES | calm, name, o.title, style, usual, usual,
         usual, usual, 0, 0, module, mem)
     if window == 0 { return give_up(mem, 2) }
     let dpi = User.GetDpiForWindow(window)
@@ -489,14 +490,14 @@ fn on_bar_button(mem: u64, window: u64, which: i32, down: bool, b: i64) needs { 
     if which == 20 {
         send_event(mem, Rec { kind: E_CLOSE })
     } else {
-        set_state(window, if which == 8 { 1 } else { 2 })
+        set_state(mem, window, if which == 8 { 1 } else { 2 })
     }
 }
 
 /// 1 minimizes, 2 maximizes or goes back, 3 goes back.
-fn set_state(window: u64, to: u32) needs { User } {
+fn set_state(mem: u64, window: u64, to: u32) needs { User, std.Unsafe } {
     let how = if to == 1 { 6 } else if to == 2 && User.IsZoomed(window) == 0 { 3 } else { 9 }
-    let _ = User.ShowWindow(window, how)
+    let _ = User.ShowWindow(window, if own(mem).desktop != 0 { calm_way(how) } else { how })
 }
 
 @overflow(wrap)

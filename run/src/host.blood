@@ -35,7 +35,7 @@ pub layer Dialogs: Asking needs { sg.win.Sys, std.Unsafe } {
 }
 
 @derive(Copy)
-struct HostWaker { win: sg.win.Waker }
+struct HostWaker { win: Option<sg.win.Waker> }
 
 const NO_PLATFORM: str = "Sanguine has no windows for this system yet"
 
@@ -194,9 +194,13 @@ fn host_bar(h: Host, areas: [BarArea]) needs { Native, std.Unsafe } {
     }
 }
 
-fn host_waker(h: Host) -> HostWaker needs { Native, std.Unsafe } { HostWaker { win: h.win.waker() } }
+fn host_waker(h: Host) -> HostWaker needs { Native, std.Unsafe } {
+    match std.os.target() { .Windows => HostWaker { win: .Some(h.win.waker()) }, _ => HostWaker { win: .None } }
+}
 
-fn host_wake(w: HostWaker) needs { Waking } { if std.os.target() is .Windows { w.win.wake() } }
+fn host_wake(w: HostWaker) needs { Waking } {
+    if std.os.target() is .Windows { if w.win is .Some(waker) { waker.wake() } }
+}
 
 fn host_started_with(word: str) -> bool needs { Native, std.Unsafe } {
     match std.os.target() { .Windows => sg.win.started_with(word), _ => false }

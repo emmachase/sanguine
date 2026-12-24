@@ -126,3 +126,37 @@ test "events from another thread arrive complete and in order" {
         free_block(mem)
     } }
 }
+
+/// Without a window or an icon: only what a click there leads to.
+test "a click on the tray icon is its first item" {
+    provide { std.Unsafe } { provide { Sys } {
+        let mem = test_block()
+        let text = rec_with(Rec {}, joined("tray", ["A tip", "Open", "Quit"]))
+        let at = mem + AT_SCRATCH
+        poke(at, Tray { text: text.text, items: 2, icon: 0 })
+        with_own(mem) { mut o => o.tray = at }
+        on_tray(mem, 0, 0x202)
+        let rec = next_event(mem) ?? Rec {}
+        assert rec.kind == E_ANSWER && rec.n == 2 && rec.m == 0
+        assert narrow(read_units(rec.text, wide_len(rec.text))) == "tray"
+        free_text(rec)
+        // Moving over it is nothing
+        on_tray(mem, 0, 0x200)
+        assert next_event(mem) is .None
+        free_text(text)
+        free_block(mem)
+    } }
+}
+
+test "the texts of a dialog, and which are left out" {
+    let pool = TextPool {}
+    assert pool.add("key") == 0 && pool.add("") == 1 && pool.add("ä") == 2
+    assert pool.address(0, 1000) == 1000 && pool.address(1, 1000) == 0 && pool.address(2, 1000) == 1010
+    assert pattern_of(sg.FileKind { name: "Pictures", endings: ["png", "jpg"] }) == "*.png;*.jpg"
+    assert pattern_of(sg.FileKind { name: "All", endings: [] }) == "*.*"
+}
+
+test "windows of tests never take the focus" {
+    // SW_SHOW, SW_MAXIMIZE, SW_RESTORE, SW_MINIMIZE and SW_HIDE
+    assert calm_way(5) == 4 && calm_way(3) == 4 && calm_way(9) == 4 && calm_way(6) == 7 && calm_way(0) == 0
+}

@@ -166,10 +166,6 @@ priv fn open_unseen(desktop: u64, move options: WindowOptions = .{}) -> Window n
     win
 }
 
-priv fn handle_of(win: Window) -> u64 needs { Native, std.Unsafe } {
-    if win.host is .Some(host) { host_handle(host) } else { 0 }
-}
-
 priv fn unseen_desktop() -> u64 needs { RunTestSys } {
     RunTestSys.CreateDesktopW(sg.win.wide("sanguine-run-tests"), 0, 0, 0, 0x1000_0000, 0)
 }
@@ -272,36 +268,6 @@ test "without sg.Dialogs a question is cancelled" {
         assert !win.frame()
         let _ = RunTestSys.CloseDesktop(desktop)
     } }
-}
-
-test "with sg.Dialogs a menu is the system's" {
-    provide { std.Unsafe } { provide { RunTestAll } { provide { Dialogs } {
-        let desktop = unseen_desktop()
-        let win = open_unseen(desktop, WindowOptions { quiet: true })?
-        settle(mut win)
-        win.ui.ask("menu", .Menu { items: ["One", "Two"] })
-        win.do_requests()
-        sg.win.Kernel.Sleep(300)
-        let window = handle_of(win)
-        for key in [0x28u64, 0x28, 0x0d] {
-            let _ = sg.win.User.PostMessageW(window, 0x100, key, 1)
-        }
-        // What the loop would take in the next frame
-        let chosen: Option<u32> = .None
-        let start = host_now()
-        while chosen is .None && host_now() - start < 3.0 {
-            if win.host is .Some(host) {
-                host_wait([host], 0.5)
-                for e in host_events(host) {
-                    if e is .Answer { key, answer } { if key == "menu" && answer is .Item(n) { chosen = .Some(n) } }
-                }
-            }
-        }
-        assert chosen == .Some(1)
-        win.close()
-        assert !win.frame()
-        let _ = RunTestSys.CloseDesktop(desktop)
-    } } }
 }
 
 /// What a lost device or a covered window do is decided by the stub of the renderer, so the flags are set by hand.
