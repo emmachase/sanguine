@@ -15,7 +15,7 @@ struct DropTarget { node: u64, kind: str }
 /// Dragging the open node carries this. `true` while it does, to fade it for example. To show something under the
 /// pointer, declare a node with `ghost: true` at [[Ui.pointer]] while [[Ui.carried]] says something.
 pub fn Ui.carry(mut ui: Ui, kind: str, id: u64) -> bool {
-    ui.ask(ASK_DRAG)
+    ui.wants_input(ASK_DRAG)
     let node = ui.id()
     if ui.used(ui.signals().drag_started) {
         ui.input.carry = .Some(Payload { kind: kind.clone(), id })
@@ -46,7 +46,7 @@ pub fn Ui.dropped(mut ui: Ui, kind: str) -> Option<u64> {
 
 /// Paths of files that were dropped on the open node.
 pub fn Ui.dropped_files(mut ui: Ui) -> Vec<str> {
-    ui.ask(ASK_FILES)
+    ui.wants_input(ASK_FILES)
     if ui.input.files_on != ui.id() { return [] }
     let _ = ui.used(ui.input.files.len() > 0)
     ui.input.files.clone()

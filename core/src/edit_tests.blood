@@ -1,10 +1,10 @@
 namespace sg
 
 /// Lines of `cols` characters, each 10 wide, broken anywhere.
-struct TestLines { text: str, lines: Vec<EditRange> = [] }
+struct EditTestLines { text: str, lines: Vec<EditRange> = [] }
 
-priv fn test_lines(text: str, cols: u64) -> TestLines {
-    let out = TestLines { text: text.clone() }
+priv fn edit_test_lines(text: str, cols: u64) -> EditTestLines {
+    let out = EditTestLines { text: text.clone() }
     let from: u64 = 0
     let at: u64 = 0
     let n: u64 = 0
@@ -28,13 +28,13 @@ priv fn test_lines(text: str, cols: u64) -> TestLines {
     out
 }
 
-impl EditLines for TestLines {
-    fn total(l: TestLines) -> u64 { l.lines.len() }
-    fn bytes(l: TestLines, line: u64) -> EditRange { l.lines[line] }
-    fn x_at(l: TestLines, line: u64, at: u64) -> f32 {
+impl EditLines for EditTestLines {
+    fn total(l: EditTestLines) -> u64 { l.lines.len() }
+    fn bytes(l: EditTestLines, line: u64) -> EditRange { l.lines[line] }
+    fn x_at(l: EditTestLines, line: u64, at: u64) -> f32 {
         std.text.grapheme_count(l.text[l.lines[line].from..at]).to_f32() * 10.0
     }
-    fn at_x(l: TestLines, line: u64, x: f32) -> u64 {
+    fn at_x(l: EditTestLines, line: u64, x: f32) -> u64 {
         let r = l.lines[line]
         let at = r.from
         for i in 0..((x + 5.0) / 10.0).to_u64() {
@@ -50,7 +50,7 @@ const WITH_CTRL: Mods = Mods { ctrl: true }
 
 /// Gives the editor one event, with lines so wide that nothing wraps.
 priv fn give(mut e: Editor, mut text: str, event: Event, now: f64 = 0.0) -> EditReply {
-    let lines = test_lines(text, 1000)
+    let lines = edit_test_lines(text, 1000)
     e.handle(mut text, event, lines, now)
 }
 
@@ -134,7 +134,7 @@ test "up and down keep the column over shorter lines" {
 test "the end of a wrapped line and the start of the next are the same byte" {
     let e = Editor { multiline: true }
     let text: str = "abcdefgh"
-    let lines = test_lines(text, 4)
+    let lines = edit_test_lines(text, 4)
     assert lines.total() == 2
     e.move_to(text, 1)
     e.go(text, .LineEnd, false, lines)
@@ -157,7 +157,7 @@ test "the end of a wrapped line and the start of the next are the same byte" {
 test "two clicks select a word and dragging adds whole words" {
     let e = Editor { multiline: true }
     let text: str = "one two three\nfour"
-    let lines = test_lines(text, 1000)
+    let lines = edit_test_lines(text, 1000)
     // On the right half of the o in two, x 60 to 70
     e.press(text, lines, 0, 68.0, 2, false)
     assert e.selection() == EditRange { from: 4, to: 7 }
@@ -291,7 +291,7 @@ test "a password shows dots and gives nothing away" {
     let _ = give(mut e, mut text, key_event(.A, WITH_CTRL))
     assert give(mut e, mut text, key_event(.C, WITH_CTRL)).copy is .None
     assert !give(mut e, mut text, key_event(.X, WITH_CTRL)).changed && text.len() == 6
-    let lines = test_lines(e.view(text).text, 100)
+    let lines = edit_test_lines(e.view(text).text, 100)
     e.press(text, lines, 0, 31.0, 1, false)
     assert e.caret == 3
     e.press(text, lines, 0, 31.0, 2, false)

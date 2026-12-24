@@ -21,6 +21,9 @@ pub fn Ui.begin(mut ui: Ui, move events: Vec<Event>, now: f64) {
     ui.nodes.clear()
     ui.text_pool = ""
     ui.marks.clear()
+    ui.spans.clear()
+    ui.outlines.clear()
+    ui.wake_at = NEVER
     ui.open.clear()
     ui.scope = 0
     let _ = ui.start(Style { key: "window", role: .Window, w: .Px(ui.size.x), h: .Px(ui.size.y) })
@@ -32,6 +35,8 @@ pub fn Ui.finish(mut ui: Ui) -> Outcome needs { Fonts } {
     // Brings back nodes that play their exit, forgets the ones that are gone
     retire(mut ui)
     layout(mut ui)
+    if ui.again { return .Again }
+    arrange(mut ui)
     move_on(mut ui)
     settle_input(mut ui)
     if ui.again { return .Again }

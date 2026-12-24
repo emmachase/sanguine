@@ -16,7 +16,11 @@ pub enum Len {
 }
 
 @derive(Copy, Eq)
-pub enum Align { Start, Center, End, Stretch }
+pub enum Align {
+    Start, Center, End, Stretch
+    /// The first lines of text in a row stand on the same line
+    Baseline
+}
 
 @derive(Copy, Eq)
 pub enum Justify { Start, Center, End, Between, Around, Evenly }
@@ -90,20 +94,49 @@ pub enum Place {
     Below, Above, LeftOf, RightOf
     /// Above everything, in the middle of the window
     Center
+    /// Above everything, at `left`/`top`/`right`/`bottom` of the window, two opposite ones stretch it: toasts, sheets, bars
+    Window
 }
 
 @derive(Copy, Eq)
 pub enum Cursor { Default, Pointer, Text, Move, Grab, Grabbing, NotAllowed, Crosshair, ResizeX, ResizeY, ResizeNwse, ResizeNesw, Hidden }
 
 @derive(Copy, Eq)
-pub enum Weight { Theme, Light, Regular, Medium, Semibold, Bold }
+pub enum Weight {
+    Theme, Light, Regular, Medium, Semibold, Bold
+    /// 1 to 1000
+    Exact(u32)
+}
+
+/// Families every system has something for, as `font`.
+pub const MONO: str = "monospace"
+pub const SERIF: str = "serif"
+
+/// How a picture fills its box.
+@derive(Copy, Eq)
+pub enum Fit {
+    /// Fills it, cutting off what's too much
+    Cover
+    /// All of it can be seen
+    Contain
+    Stretch
+    /// Its own size
+    None
+    /// Like `Contain`, but never bigger than its own size
+    Shrink
+}
+
+/// What's outside a picture's edges, where the box shows more than the picture has.
+@derive(Copy, Eq)
+@repr(u8)
+pub enum Beyond { Clear, Clamp, Repeat, Mirror }
 
 /// What a node is to someone who can't see it, and to the agent driver.
 @derive(Copy, Eq, Hash)
 @repr(u8)
 pub enum Role {
     None, Window, Group, Text, Heading, Button, Link, Checkbox, Switch, Radio, Slider, TextField, TextArea, Combo, List,
-    ListItem, Menu, MenuItem, Tab, TabList, TabPanel, Dialog, Tooltip, Progress, Image, ScrollArea, Table, Row, Cell, Tree, TreeItem, Canvas,
+    ListItem, Menu, MenuItem, Tab, TabList, TabPanel, Dialog, Tooltip, Progress, Image, ScrollArea, Table, Row, Cell, Tree, TreeItem, Canvas, RadioGroup, Status, Alert, Separator, Toolbar,
 }
 
 pub struct Style {
@@ -147,6 +180,8 @@ pub struct Style {
     pub scroll_y: bool = false
     /// Cuts off what sticks out
     pub clip: bool = false
+    /// Scrolled to the end, it stays there when something is added
+    pub stick_end: bool = false
 
     // Placement out of the flow
     pub place: Place = .Inline
@@ -157,6 +192,8 @@ pub struct Style {
     /// The node to be placed next to, or the parent when 0
     pub anchor: u64 = 0
     pub offset: f32 = 0.0
+    /// Above siblings with less, for painting and the pointer only. Layout and Tab stay in the order of declaration.
+    pub z: i32 = 0
 
     // Looks, the same as in [[Look]]
     pub bg: Color = CLEAR
@@ -182,18 +219,37 @@ pub struct Style {
     pub smooth: f32 = 0.0
     /// Blurs what's behind
     pub backdrop: f32 = 0.0
+    /// Another shape than the rounded box, from [[Ui.outline]]. Fill, border, shadow, `clip` and the pointer follow it.
+    pub outline: OutlineId = OutlineId { n: 0 }
+    /// Fades out this far from each side, together with everything inside
+    pub fade: Edges = .{}
+    /// Its alpha is multiplied with everything inside
+    pub mask: Gradient = .{}
+
+    // A picture over `bg`
+    pub image: ImageId = ImageId { n: 0 }
+    pub fit: Fit = .Cover
+    /// The point that stays visible when it's cut, 0 to 1
+    pub image_at: Vec2 = Vec2 { x: 0.5, y: 0.5 }
+    pub beyond: Beyond = .Clear
+    /// Only its alpha counts, filled with `fg`
+    pub silhouette: bool = false
 
     // Text, inherited by what's inside when not set
     pub size: f32 = UNSET
     pub weight: Weight = .Theme
     pub italic: bool = false
     pub font: str = ""
+    /// OpenType features and axes as in CSS: `"tnum, ss01, wdth 90"`
+    pub features: str = ""
     pub line_height: f32 = UNSET
     pub spacing: f32 = UNSET
     pub text_align: Align = .Start
     /// How many lines at most, 0 for all. The last one gets an ellipsis.
     pub lines: u32 = 0
     pub nowrap: bool = false
+    /// Can be selected with the pointer and copied
+    pub selectable: bool = false
 
     // States
     pub hover: Look = .{}
@@ -206,14 +262,19 @@ pub struct Style {
     pub motion: Motion = .Default
     /// Overrides `motion` for position and size only
     pub layout_motion: Motion = .Default
+    /// Override `motion` while entering and leaving
+    pub enter_motion: Motion = .Default
+    pub exit_motion: Motion = .Default
     /// Reacts to the pointer, and to Enter and Space when focusable
     pub pressable: bool = false
     pub focusable: bool = false
+    /// Pressing it leaves the focus where it is, for buttons in a text field and lists driven from one
+    pub keep_focus: bool = false
     pub disabled: bool = false
     pub cursor: Cursor = .Default
     /// The pointer goes through
     pub ghost: bool = false
-    /// Tab stays inside, and what's outside can't be pressed
+    /// Tab stays inside, and what's painted below it can't be pressed. What's above it still can.
     pub modal: bool = false
     /// Tab sees what can have the focus in it as one, and these keys move between them
     pub arrows: Arrows = .None

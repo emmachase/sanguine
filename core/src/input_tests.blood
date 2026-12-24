@@ -3,13 +3,13 @@ namespace sg
 // These don't use Ui.finish: layout is by hand here. A node's `left`, `top`, `w` and `h` say where it is in the window
 // before scrolling.
 
-priv fn test_len(l: Len) -> f32 { match l { .Px(x) => x, _ => 0.0 } }
+priv fn input_test_len(l: Len) -> f32 { match l { .Px(x) => x, _ => 0.0 } }
 
-priv fn test_layout(mut ui: Ui) {
+priv fn input_test_layout(mut ui: Ui) {
     for i in 0..ui.nodes.len() {
         let s = Rect {
             x: or_else(ui.nodes[i].style.left, 0.0), y: or_else(ui.nodes[i].style.top, 0.0),
-            w: test_len(ui.nodes[i].style.w), h: test_len(ui.nodes[i].style.h),
+            w: input_test_len(ui.nodes[i].style.w), h: input_test_len(ui.nodes[i].style.h),
         }
         let k = ui.nodes[i].kept
         let p = ui.nodes[i].parent
@@ -46,7 +46,8 @@ priv fn frame_of(mut ui: Ui, move events: Vec<Event>, now: f64, view: (mut Ui) -
         view(mut ui)
         ui.open.clear()
         if !ui.again {
-            test_layout(mut ui)
+            input_test_layout(mut ui)
+            arrange(mut ui)
             settle_input(mut ui)
             if !ui.again { return passes }
         }

@@ -1,0 +1,97 @@
+/// Pictures, from pixels to the graphics card. Decoding files is the business of others.
+///
+/// `let id = ui.images.add(w, h, move rgba)` once, then `ui.block(image: id, w: 200.0, h: 120.0)` in every frame.
+namespace sg
+
+pub enum ImageChange {
+    /// Straight alpha, 4 bytes a pixel, rows without gaps. The renderer makes the smaller versions it needs.
+    Add { id: ImageId, w: u32, h: u32, rgba: Vec<u8> }
+    Drop(ImageId)
+}
+
+pub struct Picture {
+    pub w: u32 = 0
+    pub h: u32 = 0
+    /// Kept in case the renderer loses its textures, unless the app would rather have the memory
+    pub keep: bool = true
+    pub rgba: Vec<u8> = []
+    pub alive: bool = false
+}
+
+/// `keep: false` saves the memory of a second copy, see [[Ui.resend]].
+@derive(Copy)
+pub struct Keeping { pub keep: bool = true }
+
+pub struct Images {
+    /// By `ImageId.n`, where 0 isn't used
+    pub all: Vec<Picture> = []
+    pub free: Vec<u32> = []
+    /// For the next [[Scene]]
+    pub changes: Vec<ImageChange> = []
+}
+
+/// Takes the pixels as straight RGBA, `w * h * 4` bytes. With another number of bytes the result is 0, no picture.
+pub fn Images.add(mut all: Images, w: u32, h: u32, move rgba: Vec<u8>, how: Keeping = .{}) -> ImageId {
+    if w == 0 || h == 0 || rgba.len() != w.to_u64() * h.to_u64() * 4 { return ImageId { n: 0 } }
+    if all.all.is_empty() { all.all.push(Picture {}) }
+    let n = all.free.try_pop() ?? 0u32
+    if n == 0 {
+        n = all.all.len().to_u32()
+        all.all.push(Picture {})
+    }
+    all.all[n] = Picture { w, h, keep: how.keep, alive: true }
+    all.changes.push(.Add { id: ImageId { n }, w, h, rgba: move rgba })
+    ImageId { n }
+}
+
+pub fn Images.drop(mut all: Images, id: ImageId) {
+    if !all.has(id) { return }
+    all.all[id.n] = Picture {}
+    all.free.push(id.n)
+    all.changes.push(.Drop(id))
+}
+
+pub fn Images.has(all: Images, id: ImageId) -> bool { id.n.to_u64() < all.all.len() && all.all[id.n].alive }
+
+/// In pixels, 0 when there's no such picture.
+pub fn Images.size(all: Images, id: ImageId) -> Vec2 {
+    if !all.has(id) { return Vec2 {} }
+    Vec2 { x: all.all[id.n].w.to_f32(), y: all.all[id.n].h.to_f32() }
+}
+
+/// The renderer has done what's in `scene.atlas` and `scene.images`. Hosts call it after every render that worked.
+pub fn Ui.sent(mut ui: Ui) {
+    ui.scene.atlas.clear()
+    for change in move std.mem.take(mut ui.scene.images) {
+        match move change {
+            .Add { id, rgba, .. } => {
+                if ui.images.has(id) && ui.images.all[id.n].keep { ui.images.all[id.n].rgba = move rgba }
+            }
+            .Drop(_) => {}
+        }
+    }
+}
+
+/// The renderer lost its textures: every glyph and picture has to be sent again. Pictures added with `keep: false`
+/// are gone after it, which [[Images.has]] tells.
+pub fn Ui.resend(mut ui: Ui) {
+    ui.forget_atlas()
+    for n in 1..ui.images.all.len() {
+        if !ui.images.all[n].alive || ui.images.all[n].rgba.is_empty() {
+            if !ui.images.waits(n.to_u32()) { ui.images.drop(ImageId { n: n.to_u32() }) }
+            continue
+        }
+        let rgba = std.mem.take(mut ui.images.all[n].rgba)
+        let w = ui.images.all[n].w
+        let h = ui.images.all[n].h
+        ui.images.changes.push(.Add { id: ImageId { n: n.to_u32() }, w, h, rgba: move rgba })
+    }
+}
+
+/// Its pixels are already on their way.
+priv fn Images.waits(all: Images, n: u32) -> bool {
+    for change in all.changes {
+        if change is .Add { id, .. } && id.n == n { return true }
+    }
+    false
+}

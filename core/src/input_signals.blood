@@ -3,7 +3,7 @@
 namespace sg
 
 /// Says that the open node wants something, see [[Node.asks]].
-fn Ui.ask(mut ui: Ui, what: u32) { ui.nodes[ui.here()].asks |= what }
+fn Ui.wants_input(mut ui: Ui, what: u32) { ui.nodes[ui.here()].asks |= what }
 
 /// Something happened and the app knows, so what it changed has to be declared before it's painted.
 fn Ui.used(mut ui: Ui, happened: bool) -> bool {
@@ -16,24 +16,24 @@ pub fn Ui.signals(ui: Ui) -> Signals { ui.input.signals.lookup(ui.id()) ?? Signa
 
 /// Pressed and released, or Enter or Space with the focus.
 pub fn Ui.clicked(mut ui: Ui) -> bool {
-    ui.ask(ASK_PRESS)
+    ui.wants_input(ASK_PRESS)
     ui.used(ui.signals().clicked)
 }
 
 /// The second click, which is also `clicked`.
 pub fn Ui.double_clicked(mut ui: Ui) -> bool {
-    ui.ask(ASK_PRESS)
+    ui.wants_input(ASK_PRESS)
     ui.used(ui.signals().double_clicked)
 }
 
 pub fn Ui.right_clicked(mut ui: Ui) -> bool {
-    ui.ask(ASK_RIGHT)
+    ui.wants_input(ASK_RIGHT)
     ui.used(ui.signals().right_clicked)
 }
 
 /// The moment the button goes down. How often it was pressed quickly is in `ui.signals().clicks`.
 pub fn Ui.press_started(mut ui: Ui) -> bool {
-    ui.ask(ASK_PRESS)
+    ui.wants_input(ASK_PRESS)
     ui.used(ui.signals().press_started)
 }
 
@@ -45,7 +45,7 @@ pub fn Ui.hovered(mut ui: Ui) -> bool {
 
 /// Held down, also while the pointer is outside.
 pub fn Ui.pressed(mut ui: Ui) -> bool {
-    ui.ask(ASK_PRESS)
+    ui.wants_input(ASK_PRESS)
     ui.signals().pressed
 }
 
@@ -62,7 +62,7 @@ pub fn Ui.focus_within(mut ui: Ui) -> bool {
 
 /// How far it was dragged since the last frame. Nothing before the pointer moved 4 points, then all of it.
 pub fn Ui.drag(mut ui: Ui) -> Vec2 {
-    ui.ask(ASK_DRAG)
+    ui.wants_input(ASK_DRAG)
     let d = ui.signals().drag
     let _ = ui.used(d.x != 0.0 || d.y != 0.0)
     d
@@ -70,20 +70,20 @@ pub fn Ui.drag(mut ui: Ui) -> Vec2 {
 
 /// How far it was dragged since the button went down.
 pub fn Ui.drag_total(mut ui: Ui) -> Vec2 {
-    ui.ask(ASK_DRAG)
+    ui.wants_input(ASK_DRAG)
     let s = ui.signals()
     let _ = ui.used(s.drag.x != 0.0 || s.drag.y != 0.0)
     s.drag_total
 }
 
 pub fn Ui.drag_started(mut ui: Ui) -> bool {
-    ui.ask(ASK_DRAG)
+    ui.wants_input(ASK_DRAG)
     ui.used(ui.signals().drag_started)
 }
 
 /// Let go after dragging.
 pub fn Ui.drag_ended(mut ui: Ui) -> bool {
-    ui.ask(ASK_DRAG)
+    ui.wants_input(ASK_DRAG)
     ui.used(ui.signals().drag_ended)
 }
 
@@ -93,23 +93,30 @@ pub fn Ui.at(ui: Ui) -> Vec2 { ui.input.pointer.sub(ui.shown_at(ui.here())) }
 /// Where the pointer is in the window.
 pub fn Ui.pointer(ui: Ui) -> Vec2 { ui.input.pointer }
 
-/// How far the wheel turned over it, for zooming and the like. It doesn't scroll anything around it then.
-pub fn Ui.wheel(mut ui: Ui) -> Vec2 {
-    ui.ask(ASK_WHEEL)
-    let w = ui.signals().wheel
-    let _ = ui.used(w.x != 0.0 || w.y != 0.0)
-    w
+/// Scrolling over it that no scroll area inside took, for zooming, paging or pulling to refresh.
+pub fn Ui.wheel(mut ui: Ui) -> Wheel {
+    ui.wants_input(ASK_WHEEL)
+    let _ = ui.used(ui.input.wheel_told == ui.id())
+    ui.signals().wheel
+}
+
+/// How much bigger two fingers, or the wheel with Ctrl, made it since the last frame. 1 for not at all.
+pub fn Ui.pinch(mut ui: Ui) -> f32 {
+    ui.wants_input(ASK_PINCH)
+    let scale = ui.signals().pinch
+    let _ = ui.used(scale != 1.0)
+    scale
 }
 
 /// For popovers: the pointer was pressed somewhere else. Only the topmost one hears of it, and nothing else does.
 pub fn Ui.pressed_outside(mut ui: Ui) -> bool {
-    ui.ask(ASK_OUTSIDE)
+    ui.wants_input(ASK_OUTSIDE)
     ui.used(ui.signals().outside)
 }
 
 /// The same, or Escape. `if ui.dismissed() { app.menu_open = false }`
 pub fn Ui.dismissed(mut ui: Ui) -> bool {
-    ui.ask(ASK_OUTSIDE | ASK_ESCAPE)
+    ui.wants_input(ASK_OUTSIDE | ASK_ESCAPE)
     let s = ui.signals()
     ui.used(s.outside || s.escaped)
 }
@@ -117,7 +124,7 @@ pub fn Ui.dismissed(mut ui: Ui) -> bool {
 /// Keys, text and what the input method does, for a node that edits text and has the focus. Keys that edit then don't
 /// fire shortcuts. `lines`: Enter, Up and Down are for it too.
 pub fn Ui.take_keys(mut ui: Ui, lines: bool = false) -> Vec<Event> {
-    ui.ask(if lines { ASK_KEYS | ASK_LINES } else { ASK_KEYS })
+    ui.wants_input(if lines { ASK_KEYS | ASK_LINES } else { ASK_KEYS })
     if ui.focus != ui.id() { return [] }
     let _ = ui.used(ui.input.keys.len() > 0)
     std.mem.take(mut ui.input.keys)

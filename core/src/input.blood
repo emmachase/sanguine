@@ -3,7 +3,7 @@
 /// [[route]] gives events to nodes of the last tree before the app declares, [[settle_input]] looks again after layout.
 /// What a widget reads while it's declared (`ui.clicked()`, `ui.drag()`) also says that its node wants this, so the next
 /// event of the kind finds it. The rest is in `input_hit` (what's where), `input_signals` (what apps call), `focus`,
-/// `input_shortcuts`, `input_carry` (drag and drop) and `scroll`.
+/// `input_shortcuts`, `input_carry` (drag and drop), `input_text` (links and selecting plain text) and `scroll`.
 namespace sg
 
 /// Passes per frame. Events are only delivered in all but the last, so what's painted never misses what they changed.
@@ -73,7 +73,21 @@ pub struct Input {
     wheel_area: u64 = 0
     wheel_time: f64 = 0.0
     wheel_at: Vec2 = .{}
+    /// Who got [[Signals.wheel]] in this gesture, and in this pass
+    wheel_reader: u64 = 0
+    wheel_told: u64 = 0
     reveal: Vec<u64> = []
+
+    // See `input_text`
+    /// The text with something selected, and what
+    selecting: u64 = 0
+    selection: Editor
+    /// The button is down and changes the selection
+    select_held: bool = false
+    link_node: u64 = 0
+    link_held: u32 = 0
+    link_clicked: u32 = 0
+    link_path: Vec<u64> = []
 
     // What the platform was told
     cursor: Cursor = .Default
@@ -82,7 +96,7 @@ pub struct Input {
     ime_node: u64 = 0
 }
 
-pub fn Input.new() -> Input { Input { signals: Map.new() } }
+pub fn Input.new() -> Input { Input { signals: Map.new(), selection: Editor {} } }
 
 /// Has the app declare again before anything is painted, or in another frame if it already did that often enough.
 pub fn Ui.declare_again(mut ui: Ui) {
@@ -113,6 +127,9 @@ fn route(mut ui: Ui, move events: Vec<Event>) {
     ui.input.landed = .None
     ui.input.files.clear()
     ui.input.files_on = 0
+    ui.input.wheel_told = 0
+    ui.input.link_clicked = 0
+    ui.input.link_path.clear()
     ui.input.want_ime = .None
     ui.input.read_hover = false
     ui.input.read_focus = false
@@ -126,15 +143,18 @@ fn route(mut ui: Ui, move events: Vec<Event>) {
             .Dark(on) => ui.dark = on
             .ReducedMotion(on) => ui.reduced_motion = on
             .Close => ui.input.closing = true
+            .Visible(on) => ui.hidden = !on
+            .Answer { key, answer } => ui.answers.push(Answered { key: move key, answer: move answer })
             other => ui.input.queue.push(move other)
         }
     }
     // Without a layout, nobody knows what's where, or who has the focus once a dialog opened
     if laid_out && ui.input.pass < PASSES { deliver(mut ui) }
     if ui.input.pass == 1 { scroll_on(mut ui) }
+    // Of a tree without a layout nobody knows what's where, so what was under the pointer still is
+    if laid_out { ui.input.over = drop_target_at(ui) }
+    mark_states(mut ui, if laid_out { node_at(ui, ui.input.pointer) } else { ui.find_node(ui.input.hot) })
     // Those were of the last tree
-    ui.input.over = drop_target_at(ui)
-    mark_states(mut ui)
     ui.input.shortcuts.clear()
     ui.input.targets.clear()
 }
@@ -189,10 +209,15 @@ fn give_event(mut ui: Ui, move event: Event) {
             pointer_moved(mut ui, at)
             pointer_up(mut ui, at, button)
         }
-        .Wheel { at, dx, dy, precise, mods } => {
+        .Wheel { at, dx, dy, precise, mods, phase } => {
             ui.input.mods = mods
             pointer_moved(mut ui, at)
-            wheel_turned(mut ui, at, dx, dy, precise, mods)
+            wheel_turned(mut ui, at, vec2(dx, dy), precise, mods, phase)
+        }
+        .Pinch { at, scale, phase } => {
+            pointer_moved(mut ui, at)
+            let n = target_of(ui, node_at(ui, at), ASK_PINCH)
+            if n != NIL { ui.input.signal(ui.nodes[n].id) { mut s => s.pinch *= scale } }
         }
         .KeyDown { key, mods, repeat } => {
             ui.input.mods = mods
@@ -232,13 +257,15 @@ fn let_go(mut ui: Ui) {
     ui.input.held = 0
     ui.input.held_right = 0
     ui.input.dragging = false
+    ui.input.select_held = false
+    ui.input.link_held = 0
     ui.input.carry = .None
     ui.input.mods = .{}
 }
 
 fn pointer_moved(mut ui: Ui, to: Vec2) {
     ui.input.pointer = to
-    if ui.input.held == 0 { return }
+    if drag_selection(mut ui, to) || ui.input.held == 0 { return }
     let total = to.sub(ui.input.press_at)
     if !ui.input.dragging {
         if total.length() < DRAG_START { return }
@@ -276,7 +303,7 @@ fn pointer_down(mut ui: Ui, at: Vec2, button: MouseButton, clicks: u32, mods: Mo
     }
     ui.input.held = 0
     ui.input.dragging = false
-    if pressed == NIL { return }
+    if press_text(mut ui, hit, at, clicks, mods) || pressed == NIL { return }
     let id = ui.nodes[pressed].id
     ui.input.held = id
     ui.input.press_at = at
@@ -296,6 +323,7 @@ fn pointer_up(mut ui: Ui, at: Vec2, button: MouseButton) {
         return
     }
     if button != .Left { return }
+    let selected = release_text(mut ui, hit, at)
     let id = ui.input.held
     let dragged = ui.input.dragging
     ui.input.held = 0
@@ -304,7 +332,7 @@ fn pointer_up(mut ui: Ui, at: Vec2, button: MouseButton) {
     let n = ui.find_node(id)
     if n == NIL { return }
     let clicks = ui.input.press_clicks
-    let clicked = !dragged && is_inside(ui, hit, n) && target_of(ui, n, ASK_PRESS) == n
+    let clicked = !dragged && !selected && is_inside(ui, hit, n) && target_of(ui, n, ASK_PRESS) == n
     ui.input.signal(id) { mut s =>
         s.drag_ended = dragged
         s.clicked = clicked
@@ -314,13 +342,12 @@ fn pointer_up(mut ui: Ui, at: Vec2, button: MouseButton) {
 }
 
 /// What isn't an event but a state: hovered, pressed, focused, and where the pointer is.
-fn mark_states(mut ui: Ui) {
+fn mark_states(mut ui: Ui, hot: u32) {
     ui.input.signals.for_each_mut { _, mut s =>
         s.hovered = false
         s.pressed = false
         s.focused = false
     }
-    let hot = node_at(ui, ui.input.pointer)
     ui.input.hot = if hot == NIL { 0 } else { ui.nodes[hot].id }
     let held = ui.input.held
     let mark: u64 = 0
@@ -366,6 +393,7 @@ fn settle_input(mut ui: Ui) {
         ui.input.dragging = false
     }
     if ui.find_node(ui.input.held_right) == NIL { ui.input.held_right = 0 }
+    settle_selection(mut ui)
     let focus = ui.focus
     settle_focus(mut ui)
     if ui.focus != focus {
@@ -377,7 +405,8 @@ fn settle_input(mut ui: Ui) {
     ui.input.over = drop_target_at(ui)
     if ui.input.over != over { ui.declare_again() }
     let mark = ui.input.hover_mark
-    mark_states(mut ui)
+    let hot = node_at(ui, ui.input.pointer)
+    mark_states(mut ui, hot)
     if ui.input.hover_mark != mark {
         // For looks that move there
         ui.awake = true
@@ -420,6 +449,10 @@ priv fn same_place(a: Option<Rect>, b: Option<Rect>) -> bool {
 fn wanted_cursor(ui: Ui) -> Cursor {
     let held = ui.find_node(ui.input.held)
     let n = if held != NIL { held } else { ui.find_node(ui.input.hot) }
+    if held == NIL && n != NIL && ui.nodes[n].style.cursor == .Default {
+        let over = text_cursor(ui, n)
+        if over != .Default { return over }
+    }
     while n != NIL {
         if ui.nodes[n].style.cursor != .Default { return ui.nodes[n].style.cursor }
         n = ui.nodes[n].parent

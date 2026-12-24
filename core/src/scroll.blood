@@ -16,9 +16,17 @@ const REVEAL_SPACE: f32 = 8.0
 /// Scrolls everything around a node so that it can be seen. It can be one that's declared for the first time.
 pub fn Ui.scroll_to(mut ui: Ui, id: u64) { ui.input.reveal.push(id) }
 
-fn wheel_turned(mut ui: Ui, at: Vec2, dx: f32, dy: f32, precise: bool, mods: Mods) {
+/// The nearest scroll area that can still move this way takes the wheel, or a node that reads it, whichever comes first
+/// going outward from the pointer. What's left at the end of an area goes to the nearest node around it that reads it.
+fn wheel_turned(mut ui: Ui, at: Vec2, move by: Vec2, precise: bool, mods: Mods, phase: Phase) {
     // Shift turns it sideways, unless the system did that already
-    let by = if mods.shift && dx == 0.0 { vec2(dy, 0.0) } else { vec2(dx, dy) }
+    if mods.shift && by.x == 0.0 { by = vec2(by.y, 0.0) }
+    if phase == .Ended {
+        ui.input.wheel_area = 0
+        if ui.find_node(ui.input.wheel_reader) != NIL { tell_wheel(mut ui, ui.input.wheel_reader, by, phase) }
+        ui.input.wheel_reader = 0
+        return
+    }
     let area = ui.find_node(ui.input.wheel_area)
     let stays = ui.now - ui.input.wheel_time < WHEEL_STAYS && at.sub(ui.input.wheel_at).length() < WHEEL_LEAVES
     if area == NIL || !stays {
@@ -28,32 +36,40 @@ fn wheel_turned(mut ui: Ui, at: Vec2, dx: f32, dy: f32, precise: bool, mods: Mod
     }
     ui.input.wheel_time = ui.now
     if area == NIL { return }
-    if wants(ui.nodes[area], ASK_WHEEL) {
-        ui.input.signal(ui.nodes[area].id) { mut s => s.wheel = s.wheel.add(by) }
+    if wants(ui.nodes[area], ASK_WHEEL) && !(ui.nodes[area].style.scroll_x || ui.nodes[area].style.scroll_y) {
+        tell_wheel(mut ui, ui.nodes[area].id, by, phase)
         return
     }
-    let k = ui.nodes[area].kept
-    let to = ui.kept[k].scroll_to
-    if ui.nodes[area].style.scroll_x { to.x += by.x }
-    if ui.nodes[area].style.scroll_y { to.y += by.y }
-    to = within_scroll(to, ui.kept[k].scroll_max)
-    if precise {
-        // What was left of a smooth scroll is given up, the finger decides
-        let now = ui.kept[k].scroll
-        if ui.nodes[area].style.scroll_x { now.x += by.x }
-        if ui.nodes[area].style.scroll_y { now.y += by.y }
-        to = within_scroll(now, ui.kept[k].scroll_max)
-        ui.kept[k].scroll = to
-    }
-    ui.kept[k].scroll_to = to
+    let rest = scroll_by(mut ui, area, by, precise)
+    if rest == vec2(0.0, 0.0) { return }
+    let reader = wheel_reader_at(ui, area)
+    if reader != NIL { tell_wheel(mut ui, ui.nodes[reader].id, rest, phase) }
 }
 
-/// The nearest area around `n` that can still move this way, or a node that reads the wheel itself.
+priv fn tell_wheel(mut ui: Ui, id: u64, by: Vec2, phase: Phase) {
+    ui.input.wheel_reader = id
+    ui.input.wheel_told = id
+    ui.input.signal(id) { mut s => s.wheel = Wheel { delta: s.wheel.delta.add(by), phase } }
+}
+
+/// Moves an area and returns what didn't fit.
+fn scroll_by(mut ui: Ui, area: u32, by: Vec2, precise: bool) -> Vec2 {
+    let k = ui.nodes[area].kept
+    // What's left of a smooth scroll is given up for a finger
+    let from = if precise { ui.kept[k].scroll } else { ui.kept[k].scroll_to }
+    let wanted = from
+    if ui.nodes[area].style.scroll_x { wanted.x += by.x }
+    if ui.nodes[area].style.scroll_y { wanted.y += by.y }
+    let to = within_scroll(wanted, ui.kept[k].scroll_max)
+    if precise { ui.kept[k].scroll = to }
+    ui.kept[k].scroll_to = to
+    by.sub(to.sub(from))
+}
+
 fn wheel_target(ui: Ui, n: u32, by: Vec2) -> u32 {
     let sideways = by.x.abs() > by.y.abs()
     let at = n
     while at != NIL {
-        if wants(ui.nodes[at], ASK_WHEEL) { return at }
         let k = ui.nodes[at].kept
         let to = ui.kept[k].scroll_to
         let max = ui.kept[k].scroll_max
@@ -62,7 +78,18 @@ fn wheel_target(ui: Ui, n: u32, by: Vec2) -> u32 {
         } else {
             ui.nodes[at].style.scroll_y && can_scroll(to.y, max.y, by.y)
         }
-        if moves { return at }
+        if moves || wants(ui.nodes[at], ASK_WHEEL) { return at }
+        if ui.nodes[at].style.starts_layer() { return NIL }
+        at = ui.nodes[at].parent
+    }
+    NIL
+}
+
+/// `area` itself or the nearest around it that reads the wheel.
+priv fn wheel_reader_at(ui: Ui, area: u32) -> u32 {
+    let at = area
+    while at != NIL {
+        if wants(ui.nodes[at], ASK_WHEEL) { return at }
         if ui.nodes[at].style.starts_layer() { return NIL }
         at = ui.nodes[at].parent
     }

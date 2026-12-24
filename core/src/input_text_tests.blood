@@ -1,0 +1,194 @@
+namespace sg
+
+/// Makes up a layout for a text: characters 10 wide, lines 20 high with 5 characters each.
+priv fn lay_text(mut ui: Ui, key: str) {
+    let n = ui.find_node(top_id(key))
+    let text = ui.text_of(n)
+    let para = Para { shaped: Shaped {} }
+    let at: u64 = 0
+    let line = ParaLine { start: 0, end: 0, y: 0.0, base: 16.0, h: 20.0, x: 0.0, w: 0.0 }
+    let lines: Vec<ParaLine> = []
+    let count: u64 = 0
+    while at < text.len() {
+        if count == 5 {
+            lines.push(line)
+            line = ParaLine { start: at.to_u32(), end: 0, y: line.y + 20.0, w: 0.0, ..line }
+            count = 0
+        }
+        para.shaped.glyphs.push(Glyph { id: 0, advance: 10.0, cluster: at.to_u32() })
+        at = std.text.next_grapheme(text, at)
+        line.end = at.to_u32()
+        line.w += 10.0
+        count += 1
+    }
+    lines.push(line)
+    para.lines = move lines
+    ui.nodes[n].para = ui.texts.paras.len().to_u32()
+    ui.texts.paras.push(move para)
+}
+
+/// The same loop as [[frame_of]], with that layout for the node `"text"`.
+priv fn text_frame(mut ui: Ui, move events: Vec<Event>, view: (mut Ui) -> ()) {
+    ui.begin(move events, 0.0)
+    loop {
+        view(mut ui)
+        ui.open.clear()
+        if !ui.again {
+            input_test_layout(mut ui)
+            lay_text(mut ui, "text")
+            arrange(mut ui)
+            settle_input(mut ui)
+            if !ui.again { return }
+        }
+        ui.begin([], 0.0)
+    }
+}
+
+test "plain text is selected with the pointer and copied" {
+    let ui = Ui.new()
+    let copied: str = ""
+    let batches: Vec<Vec<Event>> = [
+        [],
+        // Padding 10: the b of ab日de is at x 20 to 30
+        [press_at(21.0, 15.0), .Move(vec2(48.0, 15.0))],
+        [release_at(48.0, 15.0), type_key(.C, Mods { ctrl: true })],
+        [press_at(12.0, 35.0, 2), release_at(12.0, 35.0)],
+        [press_at(90.0, 100.0)],
+    ]
+    let ranges: Vec<EditRange> = []
+    for batch in batches {
+        text_frame(mut ui, batch.clone()) { mut ui =>
+            ui.text("ab日defg hi", key: "text", selectable: true, pad: 10.0, left: 0.0, top: 0.0, w: .Px(80.0), h: .Px(60.0))
+        }
+        for r in ui.requests { if r is .Copy(t) { copied.push(t) } }
+        ranges.push(ui.selected_in(ui.find_node(top_id("text"))))
+    }
+    assert ranges[1] == EditRange { from: 1, to: 6 }
+    assert copied == "b日d"
+    // The second line starts with fg, and the word they're in is defg after the 日
+    assert ranges[3] == EditRange { from: 5, to: 9 }
+    assert ranges[4].is_empty()
+}
+
+test "a changed text ends its selection" {
+    let ui = Ui.new()
+    let text: str = "hello"
+    for i in 0u64..3 {
+        if i == 2 { text = "other" }
+        text_frame(mut ui, if i == 1 { [press_at(1.0, 5.0, 2)] } else { [] }) { mut ui =>
+            ui.text(text, key: "text", selectable: true, left: 0.0, top: 0.0, w: .Px(80.0), h: .Px(60.0))
+        }
+        assert ui.selected_text() == ["", "hello", ""][i]
+    }
+}
+
+test "links are pressed by themselves, not what's around them" {
+    let ui = Ui.new()
+    let log: str = ""
+    let batches: Vec<Vec<Event>> = [
+        [], [press_at(35.0, 5.0), release_at(35.0, 5.0)], [press_at(5.0, 5.0), release_at(5.0, 5.0)],
+        [press_at(35.0, 5.0), release_at(5.0, 5.0)], [press_at(15.0, 25.0), release_at(15.0, 25.0)],
+        [press_at(29.0, 5.0), release_at(29.0, 5.0)],
+    ]
+    for batch in batches {
+        text_frame(mut ui, batch.clone()) { mut ui =>
+            if ui.clicked() { log.push("card ") }
+            ui.rich(key: "text", left: 0.0, top: 0.0, w: .Px(80.0), h: .Px(60.0)) { mut p =>
+                p.text("go ")
+                p.text("home", link: 7)
+            }
+            let link = ui.clicked_span()
+            if link != 0 { log.push("$link ") }
+        }
+        if ui.input.pointer.x == 35.0 { assert ui.input.cursor == .Pointer }
+    }
+    // It wraps after "go ho", so 15, 25 is on "me". 29, 5 is just before the link.
+    assert log == "7 card 7 card "
+}
+
+test "the pointer follows the outline of a box" {
+    let ui = Ui.new()
+    let clicks: u32 = 0
+    let batches: Vec<Vec<Event>> = [
+        [], [press_at(50.0, 50.0), release_at(50.0, 50.0)], [press_at(5.0, 5.0), release_at(5.0, 5.0)],
+        [press_at(80.0, 20.0), release_at(80.0, 20.0)],
+    ]
+    for batch in batches {
+        let _ = frame_of(mut ui, batch.clone(), 0.0) { mut ui =>
+            // A circle in the middle that reaches the sides, with a bite of radius 20 out of its top right
+            ui.outlines.push(Outline { ops: [
+                OutlineOp {
+                    op: SdfOp { head: [0.0f32; 4], a: [0.0f32; 4], b: [0.0f32; 4] },
+                    part: SdfOp { head: [0.0f32; 4], a: [0.5f32, 0.5, 0.5, 0.0], b: [0.0f32; 4] },
+                },
+                OutlineOp {
+                    op: SdfOp { head: [0.0f32, 1.0, 0.0, 0.0], a: [-20.0f32, 20.0, 20.0, 0.0], b: [0.0f32; 4] },
+                    part: SdfOp { head: [0.0f32; 4], a: [1.0f32, 0.0, 0.0, 0.0], b: [0.0f32; 4] },
+                },
+            ] })
+            ui.row(key: "round", outline: OutlineId { n: 1 }, left: 0.0, top: 0.0, w: .Px(100.0), h: .Px(100.0)) { ui =>
+                if ui.clicked() { clicks += 1 }
+            }
+        }
+    }
+    assert clicks == 1
+}
+
+/// The distance to one shape.
+priv fn shape_distance(shape: f32, a: [f32; 4], b: [f32; 4], x: f32, y: f32) -> f32 {
+    let none = SdfOp { head: [0.0f32; 4], a: [0.0f32; 4], b: [0.0f32; 4] }
+    let ops: Vec<OutlineOp> = [OutlineOp { op: SdfOp { head: [shape, 0.0, 0.0, 0.0], a, b }, part: none }]
+    outline_distance(Outline { ops: move ops }, rect(0.0, 0.0, 100.0, 100.0), vec2(x, y))
+}
+
+priv fn about(a: f32, b: f32) -> bool { (a - b).abs() < 0.001 }
+
+test "distances to the shapes of outlines" {
+    let none = [0.0f32; 4]
+    // A box of 40 by 20 around 50, 50 with corners of 5
+    let box = [50.0f32, 50.0, 20.0, 10.0]
+    let five = [5.0f32, 0.0, 0.0, 0.0]
+    assert about(shape_distance(1.0, box, five, 80.0, 50.0), 10.0)
+    assert about(shape_distance(1.0, box, five, 50.0, 50.0), -10.0)
+    // The corner itself is outside: 5 √2 - 5
+    assert about(shape_distance(1.0, box, five, 70.0, 60.0), 2.0711)
+    assert about(shape_distance(2.0, [0.0f32, 0.0, 10.0, 0.0], [2.0f32, 0.0, 0.0, 0.0], 13.0, 4.0), 3.0)
+    assert about(shape_distance(3.0, [0.0f32, 0.0, 20.0, 10.0], none, 20.0, 0.0), 0.0)
+    assert shape_distance(3.0, [0.0f32, 0.0, 20.0, 10.0], none, 0.0, 11.0) > 0.0
+    // Either way around
+    assert about(shape_distance(5.0, [0.0f32, 0.0, 10.0, 0.0], [0.0f32, 10.0, 0.0, 0.0], 2.0, 3.0), -2.0)
+    assert about(shape_distance(5.0, [0.0f32, 0.0, 0.0, 10.0], [10.0f32, 0.0, 0.0, 0.0], 2.0, -3.0), 3.0)
+    // Four points at 10 with notches at 2: on the diagonal it ends early
+    let star = [0.0f32, 0.0, 10.0, 2.0]
+    let four = [4.0f32, 0.0, 0.0, 0.0]
+    assert shape_distance(4.0, star, four, 0.0, -9.5) < 0.0 && shape_distance(4.0, star, four, 3.0, 3.0) > 0.0
+    assert shape_distance(4.0, star, [4.0f32, 0.125, 0.0, 0.0], 3.0, 3.0) < 0.0
+}
+
+test "what's above a modal node still works, what's below doesn't" {
+    let ui = Ui.new()
+    let log: str = ""
+    let batches: Vec<Vec<Event>> = [
+        [], [press_at(5.0, 5.0), release_at(5.0, 5.0)], [press_at(105.0, 5.0), release_at(105.0, 5.0)], [type_key(.Tab)],
+    ]
+    for batch in batches {
+        let _ = frame_of(mut ui, batch.clone(), 0.0) { mut ui =>
+            if test_button(mut ui, "below", 0.0, 0.0) { log.push("below ") }
+            ui.col(key: "dialog", place: .Center, modal: true, left: 200.0, top: 0.0, w: .Px(50.0), h: .Px(50.0)) { ui =>
+                let _ = test_button(mut ui, "ok", 200.0, 0.0)
+            }
+            ui.col(key: "toast", place: .Window, left: 100.0, top: 0.0, w: .Px(50.0), h: .Px(50.0)) { ui =>
+                if test_button(mut ui, "undo", 100.0, 0.0) { log.push("undo ") }
+            }
+        }
+    }
+    assert log == "undo " && ui.focus == id_of(top_id("dialog"), "ok")
+}
+
+test "hidden, and answers from the system" {
+    let ui = Ui.new()
+    ui.begin([.Visible(false), .Answer { key: "save", answer: .Cancelled }], 0.0)
+    assert ui.hidden && ui.answer("save") is .Some(.Cancelled)
+    ui.begin([.Visible(true)], 0.0)
+    assert !ui.hidden
+}

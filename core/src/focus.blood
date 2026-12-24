@@ -32,11 +32,19 @@ struct FocusStop {
 /// used last. 0 for none.
 pub fn Ui.set_focus(mut ui: Ui, id: u64) { ui.input.want_focus = .Some(id) }
 
+/// The nodes Tab stays in: all, or what's in the topmost modal one.
+fn tab_range(ui: Ui) -> (u32, u32) {
+    let at = modal_from(ui)
+    if at == 0 { return (0, ui.nodes.len().to_u32()) }
+    let modal = ui.order[at]
+    (modal, ui.end_of(modal))
+}
+
 /// All nodes that can have the focus, in tree order.
 fn focus_stops(ui: Ui) -> Vec<FocusStop> {
     let out: Vec<FocusStop> = []
     if ui.nodes.len() == 0 { return out }
-    let (from, to) = reachable(ui, ui.layers())
+    let (from, to) = tab_range(ui)
     let off: Vec<bool> = []
     let groups: Vec<u32> = []
     for n in 0..to {
@@ -45,7 +53,7 @@ fn focus_stops(ui: Ui) -> Vec<FocusStop> {
         // A menu opened from a toolbar isn't part of the toolbar
         let group = if p == NIL || ui.nodes[n].style.starts_layer() { NIL } else if ui.nodes[p].style.arrows != .None { p } else { groups[p] }
         groups.push(group)
-        if n >= from && ui.nodes[n].style.focusable && !off[n] {
+        if n >= from && ui.nodes[n].style.focusable && !off[n] && ui.is_alive(n) {
             out.push(FocusStop { node: n, id: ui.nodes[n].id, parent: if p == NIL { 0 } else { ui.nodes[p].id }, group })
         }
     }
@@ -62,7 +70,7 @@ fn focus_by_pointer(mut ui: Ui, hit: u32, on_pressable: bool) {
     let at = hit
     let found = NIL
     while at != NIL {
-        if ui.nodes[at].style.disabled { return }
+        if ui.nodes[at].style.disabled || (found == NIL && ui.nodes[at].style.keep_focus) { return }
         if found == NIL && ui.nodes[at].style.focusable { found = at }
         if ui.nodes[at].style.starts_layer() { break }
         at = ui.nodes[at].parent
@@ -193,12 +201,10 @@ fn settle_focus(mut ui: Ui) {
     ui.input.focus_order = move stops
 }
 
-/// When a modal node opens, the focus goes into it.
+/// When a modal node opens, the focus goes into it. What's above it may have the focus too, after a press.
 priv fn hold_in_modal(mut ui: Ui, stops: Vec<FocusStop>) {
-    let (from, to) = reachable(ui, ui.layers())
-    if from == 0 { return }
     let at = ui.find_node(ui.focus)
-    if at != NIL && at >= from && at < to { return }
+    if modal_from(ui) == 0 || (at != NIL && reachable_ranks(ui)[at] != NIL) { return }
     let first = if stops.len() > 0 { stops[0].id } else { 0 }
     if ui.focus != first { focus_to(mut ui, first) }
 }

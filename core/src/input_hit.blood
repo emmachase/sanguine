@@ -13,6 +13,7 @@ pub const ASK_ESCAPE: u32 = 64
 /// Keys that edit text, and with `LINES` also Enter, Up and Down
 pub const ASK_KEYS: u32 = 128
 pub const ASK_LINES: u32 = 256
+pub const ASK_PINCH: u32 = 512
 
 /// Its place in the tree, or [[NIL]] when it isn't declared right now.
 pub fn Ui.find_node(ui: Ui, id: u64) -> u32 {
@@ -30,20 +31,25 @@ fn Ui.shown_at(ui: Ui, n: u32) -> Vec2 {
     vec2(r.x, r.y)
 }
 
-/// Floats above everything else.
-pub fn Place.floats(p: Place) -> bool { !(p == .Inline || p == .Absolute) }
-
 fn Style.starts_layer(s: Style) -> bool { s.place.floats() || s.modal }
 
-/// For each node, the floating node it's in or is, and 0 for the window. What's in a higher layer is on top, and inside
-/// a layer what's declared later. Painting goes by the same order.
-pub fn Ui.layers(ui: Ui) -> Vec<u32> {
-    let out: Vec<u32> = []
-    for i in 0..ui.nodes.len() {
-        let p = ui.nodes[i].parent
-        out.push(if ui.nodes[i].style.place.floats() { i.to_u32() } else if p == NIL { 0 } else { out[p] })
+/// Declared in this frame, and not a node that only plays its `exit`.
+fn Ui.is_alive(ui: Ui, n: u32) -> bool { ui.kept[ui.nodes[n].kept].node == n }
+
+/// Where the topmost modal node is in [[Ui.order]], 0 when there's none. What's before it can't be reached.
+fn modal_from(ui: Ui) -> u64 {
+    for back in 1..=ui.order.len() {
+        let at = ui.order.len() - back
+        if ui.nodes[ui.order[at]].style.modal && ui.is_alive(ui.order[at]) { return at }
     }
-    out
+    0
+}
+
+/// For each node its place in [[Ui.order]], and [[NIL]] when something modal is above it.
+fn reachable_ranks(ui: Ui) -> Vec<u32> {
+    let ranks = Vec.filled<u32>(ui.nodes.len(), NIL)
+    for i in modal_from(ui)..ui.order.len() { ranks[ui.order[i]] = i.to_u32() }
+    ranks
 }
 
 /// The end of the nodes that are inside `n`, which are all right behind it.
@@ -60,40 +66,32 @@ fn is_inside(ui: Ui, n: u32, outer: u32) -> bool {
     at == outer && at != NIL
 }
 
-/// The topmost of the nodes `wanted` says yes to, or [[NIL]].
-fn topmost(ui: Ui, layers: Vec<u32>, from: u32, to: u32, wanted: (Node) -> bool) -> u32 {
-    let best = NIL
-    for n in from..to {
-        if (best == NIL || layers[n] >= layers[best]) && wanted(ui.nodes[n]) { best = n }
-    }
-    best
-}
-
-/// The nodes that can be reached: all, or those in the topmost modal one.
-fn reachable(ui: Ui, layers: Vec<u32>) -> (u32, u32) {
-    let end = ui.nodes.len().to_u32()
-    let modal = topmost(ui, layers, 0, end) { n => n.style.modal }
-    if modal == NIL { (0, end) } else { (modal, ui.end_of(modal)) }
-}
-
-/// The topmost node at a point of the window. A node that's a `ghost` doesn't count, and what's in it only counts when
-/// it can be pressed, so a layer over everything can hold buttons and a tooltip is out of the way.
+/// The topmost node at a point of the window, or [[NIL]]. A node that's a `ghost` doesn't count, and what's in it only
+/// counts when it wants input, so a layer over everything can hold buttons and a tooltip is out of the way. Goes by
+/// [[Ui.order]], so it's only right after a layout.
 pub fn node_at(ui: Ui, at: Vec2) -> u32 {
-    if ui.nodes.len() == 0 { return NIL }
-    let layers = ui.layers()
-    let (from, to) = reachable(ui, layers)
-    let ghostly: Vec<bool> = []
-    let best = NIL
-    for n in 0..to {
-        let p = ui.nodes[n].parent
-        let style = ui.nodes[n].style
-        ghostly.push(style.ghost || (p != NIL && ghostly[p]))
-        if n < from || style.ghost { continue }
-        if ghostly[n] && !(style.pressable || style.focusable || ui.nodes[n].asks != 0) { continue }
-        if best != NIL && layers[n] < layers[best] { continue }
-        if ui.kept[ui.nodes[n].kept].visible.contains(at) { best = n }
+    let from = modal_from(ui)
+    for back in 1..=(ui.order.len() - from) {
+        let n = ui.order[ui.order.len() - back]
+        if ui.kept[ui.nodes[n].kept].visible.contains(at) && ui.is_alive(n) && takes_point(ui, n, at) { return n }
     }
-    best
+    NIL
+}
+
+/// Whether a node with `at` in its box is really there: not a ghost, and inside its outline and those that cut it.
+fn takes_point(ui: Ui, n: u32, at: Vec2) -> bool {
+    let style = ui.nodes[n].style
+    if style.ghost || !ui.inside_outline(n, at) { return false }
+    let ghostly = false
+    let floats = style.place.floats()
+    let p = ui.nodes[n].parent
+    while p != NIL {
+        if ui.nodes[p].style.ghost { ghostly = true }
+        if !floats && ui.nodes[p].style.clip && !ui.inside_outline(p, at) { return false }
+        if ui.nodes[p].style.place.floats() { floats = true }
+        p = ui.nodes[p].parent
+    }
+    !ghostly || style.pressable || style.focusable || style.selectable || ui.nodes[n].asks != 0
 }
 
 fn wants(n: Node, ask: u32) -> bool {
@@ -117,7 +115,10 @@ fn target_of(ui: Ui, n: u32, ask: u32) -> u32 {
 
 /// The topmost node that wants to know about presses outside of it or Escape.
 fn top_popover(ui: Ui, ask: u32) -> u32 {
-    let layers = ui.layers()
-    let (from, to) = reachable(ui, layers)
-    topmost(ui, layers, from, to) { n => (n.asks & ask) != 0 }
+    let from = modal_from(ui)
+    for back in 1..=(ui.order.len() - from) {
+        let n = ui.order[ui.order.len() - back]
+        if (ui.nodes[n].asks & ask) != 0 && ui.is_alive(n) { return n }
+    }
+    NIL
 }

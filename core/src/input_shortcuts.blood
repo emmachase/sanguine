@@ -158,6 +158,7 @@ fn key_down(mut ui: Ui, key: Key, mods: Mods, repeat: bool) {
         ui.input.keys.push(.KeyDown { key, mods, repeat })
         return
     }
+    if !edits && copies_selection(mut ui, key, mods) { return }
     if shortcut is .Some(_) {
         ui.input.fired = shortcut
         return
@@ -178,20 +179,19 @@ fn key_down(mut ui: Ui, key: Key, mods: Mods, repeat: bool) {
     ui.input.keys.push(.KeyDown { key, mods, repeat })
 }
 
-/// Of all nodes that want this shortcut the innermost around the focus, otherwise the first one in the topmost layer.
+/// Of all nodes that want this shortcut the innermost around the focus, otherwise the topmost one.
 fn shortcut_for(ui: Ui, key: Key, mods: Mods, focus: u32) -> Option<InputShortcut> {
     if ui.input.shortcuts.len() == 0 { return .None }
-    let layers = ui.layers()
-    let (from, to) = reachable(ui, layers)
+    let ranks = reachable_ranks(ui)
     let best: Option<InputShortcut> = .None
     let best_node = NIL
     let best_near = false
     for s in ui.input.shortcuts {
         if s.keys.key != key || !mods.fit(s.keys.mods) { continue }
         let n = ui.find_node(s.node)
-        if n == NIL || n < from || n >= to || is_disabled(ui, n) { continue }
+        if n == NIL || ranks[n] == NIL || is_disabled(ui, n) { continue }
         let near = focus != NIL && is_inside(ui, focus, n)
-        let better = if best_node == NIL { true } else if near != best_near { near } else if near { n > best_node } else { layers[n] > layers[best_node] }
+        let better = if best_node == NIL { true } else if near != best_near { near } else if near { n > best_node } else { ranks[n] > ranks[best_node] }
         if better {
             best = .Some(s)
             best_node = n
