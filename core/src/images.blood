@@ -30,13 +30,18 @@ pub struct Images {
     pub changes: Vec<ImageChange> = []
 }
 
-/// Takes the pixels as straight RGBA, `w * h * 4` bytes. With another number of bytes the result is 0, no picture.
+/// As many can be there at once. The renderers have a table with places for this many.
+const MOST_PICTURES: u32 = 15359
+
+/// Takes the pixels as straight RGBA, `w * h * 4` bytes. With another number of bytes the result is 0, no picture, and
+/// also when 15,359 are there already.
 pub fn Images.add(mut all: Images, w: u32, h: u32, move rgba: Vec<u8>, how: Keeping = .{}) -> ImageId {
     if w == 0 || h == 0 || rgba.len() != w.to_u64() * h.to_u64() * 4 { return ImageId { n: 0 } }
     if all.all.is_empty() { all.all.push(Picture {}) }
     let n = all.free.try_pop() ?? 0u32
     if n == 0 {
         n = all.all.len().to_u32()
+        if n > MOST_PICTURES { return ImageId { n: 0 } }
         all.all.push(Picture {})
     }
     all.all[n] = Picture { w, h, keep: how.keep, alive: true }
@@ -79,7 +84,8 @@ pub fn Ui.resend(mut ui: Ui) {
     ui.forget_atlas()
     for n in 1..ui.images.all.len() {
         if !ui.images.all[n].alive || ui.images.all[n].rgba.is_empty() {
-            if !ui.images.waits(n.to_u32()) { ui.images.drop(ImageId { n: n.to_u32() }) }
+            // Its pixels may be on their way already, or in a scene that wasn't drawn
+            if !waits_in(ui.images.changes, n.to_u32()) && !waits_in(ui.scene.images, n.to_u32()) { ui.images.drop(ImageId { n: n.to_u32() }) }
             continue
         }
         let rgba = std.mem.take(mut ui.images.all[n].rgba)
@@ -89,9 +95,8 @@ pub fn Ui.resend(mut ui: Ui) {
     }
 }
 
-/// Its pixels are already on their way.
-priv fn Images.waits(all: Images, n: u32) -> bool {
-    for change in all.changes {
+priv fn waits_in(changes: Vec<ImageChange>, n: u32) -> bool {
+    for change in changes {
         if change is .Add { id, .. } && id.n == n { return true }
     }
     false
