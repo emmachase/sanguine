@@ -1,0 +1,78 @@
+/// The protocols that libwayland doesn't bring itself, as text that [[interfaces]] turns into its tables.
+/// Checked against the tables inside GTK 4 with `tools/linux/protocols.py`.
+namespace sg.wayland
+
+// An interface and its version, then the requests after `>` and the events after `<`, each with its signature:
+// i int, u uint, f fixed, s string, o object, n new object, a array, h file, ? may be null. The order is the opcode.
+pub const PROTOCOLS: str = r#"xdg_wm_base 6
+>destroy,create_positioner n,get_xdg_surface no,pong u
+<ping u
+xdg_surface 6
+>destroy,get_toplevel n,get_popup n?oo,set_window_geometry iiii,ack_configure u
+<configure u
+xdg_toplevel 6
+>destroy,set_parent ?o,set_title s,set_app_id s,show_window_menu ouii,move ou,resize ouu,set_max_size ii,set_min_size ii,set_maximized,unset_maximized,set_fullscreen ?o,unset_fullscreen,set_minimized
+<configure iia,close,configure_bounds ii,wm_capabilities a
+zxdg_decoration_manager_v1 1
+>destroy,get_toplevel_decoration no
+<
+zxdg_toplevel_decoration_v1 1
+>destroy,set_mode u,unset_mode
+<configure u
+wp_viewporter 1
+>destroy,get_viewport no
+<
+wp_viewport 1
+>destroy,set_source ffff,set_destination ii
+<
+wp_fractional_scale_manager_v1 1
+>destroy,get_fractional_scale no
+<
+wp_fractional_scale_v1 1
+>destroy
+<preferred_scale u
+wp_cursor_shape_manager_v1 1
+>destroy,get_pointer no,get_tablet_tool_v2 no
+<
+wp_cursor_shape_device_v1 1
+>destroy,set_shape uu
+<
+zwp_text_input_manager_v3 1
+>destroy,get_text_input no
+<
+zwp_text_input_v3 1
+>destroy,enable,disable,set_surrounding_text sii,set_text_change_cause u,set_content_type uu,set_cursor_rectangle iiii,commit
+<enter o,leave o,preedit_string ?sii,commit_string ?s,delete_surrounding_text uu,done u
+"#
+
+pub struct Message { pub name: str, pub signature: str }
+
+pub struct Protocol { pub name: str, pub version: u32, pub requests: Vec<Message>, pub events: Vec<Message> }
+
+pub fn protocols() -> Vec<Protocol> {
+    let out: Vec<Protocol> = []
+    for line in std.text.lines(PROTOCOLS) {
+        if line.starts_with(">") {
+            out[out.len() - 1].requests = messages(line)
+        } else if line.starts_with("<") {
+            out[out.len() - 1].events = messages(line)
+        } else if line.len() > 0 {
+            let head = std.text.split(line, " ")
+            let version: u32 = (head[1].byte(0) - '0').to_u32()
+            out.push(Protocol { name: head[0].clone(), version, requests: [], events: [] })
+        }
+    }
+    out
+}
+
+/// `>name signature,name signature`
+priv fn messages(line: str) -> Vec<Message> {
+    let out: Vec<Message> = []
+    if line.len() == 1 { return out }
+    let list = line[1..].clone()
+    for part in std.text.split(list, ",") {
+        let words = std.text.split(part, " ")
+        out.push(Message { name: words[0].clone(), signature: if words.len() > 1 { words[1].clone() } else { "" } })
+    }
+    out
+}

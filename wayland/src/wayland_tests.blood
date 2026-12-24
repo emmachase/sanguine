@@ -1,0 +1,16 @@
+namespace sg.wayland
+
+test "the compositor lists what it offers" {
+    provide { std.Unsafe } { provide { Sys, Call } {
+        let w = connect()?
+        w.roundtrip()?
+        let seen: Vec<str> = []
+        for e in w.take()? {
+            if e.from == w.registry && e.op == 0 { seen.push("${e.text()} ${e.uint(2)}") }
+        }
+        let n = seen.len()
+        for s in move seen { dbg(move s) }
+        w.close()
+        assert n > 5
+    } }
+}

@@ -1,0 +1,7 @@
+/// A window, input and the clipboard on Linux with Wayland. Loads its libraries when a window opens.
+Package {
+    name: "sanguine.wayland"
+    src: "src"
+    deps: [Dep { name: "sanguine" }]
+    ffi: Ffi { symbols: ["sg_wayland_event", "dlopen", "dlsym", "malloc", "realloc", "free", "ppoll", "eventfd", "read", "write", "close", "pipe2", "mmap", "munmap", "memfd_create", "ftruncate", "clock_gettime", "signal", "getenv", "@indirect"] }
+}
