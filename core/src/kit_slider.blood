@@ -261,8 +261,9 @@ priv fn Ui.step_button(mut ui: Ui, key: str, h: f32, minus: bool, at_end: bool) 
     }
     let ink = if at_end { t.muted.alpha(0.5) } else { t.text }
     let long = (h * 0.32).round()
-    ui.block(w: .Px(long), h: .Px(1.5), bg: ink)
-    if !minus { ui.block(w: .Px(1.5), h: .Px(long), bg: ink) }
+    let thick = (h * 0.05).max(1.5)
+    ui.block(w: .Px(long), h: .Px(thick), bg: ink)
+    if !minus { ui.block(w: .Px(thick), h: .Px(long), bg: ink) }
     ui.shut()
     hit
 }

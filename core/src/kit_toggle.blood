@@ -86,7 +86,7 @@ pub fn Ui.switch(mut ui: Ui, label: str, mut on: bool, move style: Style = .{}) 
             w: .Px((h * 1.8).round()), h: .Px(h), pad: gap, radius: h * 0.5, align: .Center,
             justify: if on { .End } else { .Start },
             bg: if on { row.colors.bg } else { off_bg },
-            shadow: row.ring,
+            border: if on { row.gap } else { 0.0 }, border_color: t.bg, shadow: row.ring,
         ) { ui =>
             // Moves by itself, and gets longer under the finger
             ui.block(
@@ -165,6 +165,8 @@ struct ChoiceRow {
     pressed: bool
     /// Around the box, when the row has the focus
     ring: Shadow
+    /// Between the ring and what's filled with a strong color, as in [[Theme.ring_gap]]
+    gap: f32
     colors: ToneColors
 }
 
@@ -178,9 +180,10 @@ fn Ui.start_choice(mut ui: Ui, label: str, role: Role, move style: Style) -> Cho
         cursor: .Pointer, pressable: true, focusable: role != .Radio,
     }, move style)
     let _ = ui.start(move s)
+    let focused = ui.shows_focus()
     ChoiceRow {
-        hovered: ui.hovered(), pressed: ui.pressed(), colors,
-        ring: if ui.shows_focus() { t.ring_look().shadow } else { Shadow {} },
+        hovered: ui.hovered(), pressed: ui.pressed(), colors, gap: if focused { t.ring_gap().border } else { 0.0 },
+        ring: if focused { t.ring_look().shadow } else { Shadow {} },
     }
 }
 
@@ -196,7 +199,8 @@ priv fn Ui.start_choice_box(mut ui: Ui, size: f32, row: ChoiceRow, on: bool, rou
         flow: .Stack, w: .Px(side), h: .Px(side), align: .Center, justify: .Center,
         radius: if round { side * 0.5 } else { (side * 0.28).round() },
         bg: if on && row.pressed { row.colors.press } else if on { row.colors.bg } else if row.pressed { t.hover } else { t.text.alpha(0.0) },
-        border: if on { 0.0 } else { 1.5 }, border_color: if row.hovered { t.text } else { t.muted }, shadow: row.ring,
+        border: if on { row.gap } else { 1.5 }, border_color: if on { t.bg } else if row.hovered { t.text } else { t.muted },
+        shadow: row.ring,
     )
 }
 

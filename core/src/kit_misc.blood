@@ -76,9 +76,10 @@ priv fn chip_style(t: Theme, size: f32, label: str, c: ToneColors) -> Style {
 
 /// Two crossed lines in a box of `side`, for things that close.
 pub fn Ui.cross(mut ui: Ui, side: f32, color: Color) {
+    let thick = (side * 0.14).max(1.5)
     ui.stack(w: .Px(side), h: .Px(side), align: .Center, justify: .Center, ghost: true) { ui =>
-        ui.block(w: .Px(side), h: .Px(1.5), radius: 0.75, bg: color, rotate: 0.125)
-        ui.block(w: .Px(side), h: .Px(1.5), radius: 0.75, bg: color, rotate: -0.125)
+        ui.block(w: .Px(side), h: .Px(thick), radius: thick * 0.5, bg: color, rotate: 0.125)
+        ui.block(w: .Px(side), h: .Px(thick), radius: thick * 0.5, bg: color, rotate: -0.125)
     }
 }
 

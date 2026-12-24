@@ -131,3 +131,13 @@ test "chosen texts can be read on what's behind them" {
         assert contrast(t.text, if t.is_dark() { t.line } else { t.panel }) >= 4.5
     }
 }
+
+test "the ring of a checked box stands off from its color" {
+    let ui = Ui.new()
+    let on = true
+    kit_key(mut ui, .Tab) { mut ui => let _ = ui.checkbox("On", mut on) }
+    let row = kit_sem(ui, .Checkbox, "On").node
+    let look = ui.kept[ui.nodes[ui.nodes[ui.nodes[row].first].first].kept].look()
+    assert look.shadow.spread == 2.0 && look.shadow.color.a == 1.0
+    assert look.border == 2.0 && look.border_color.r == ui.theme.bg.r
+}

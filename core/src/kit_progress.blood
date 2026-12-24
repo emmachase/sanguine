@@ -67,8 +67,8 @@ pub fn Ui.spinner(mut ui: Ui, label: str, move style: Style = .{}) {
     ui.shut()
 }
 
-priv fn ring_style(label: str, own: Style, side: f32) -> Style {
-    let side = if own.w is .Px(w) { w } else if own.h is .Px(h) { h } else { side }
+priv fn ring_style(label: str, own: Style, usual: f32) -> Style {
+    let side = if own.w is .Px(w) { w } else if own.h is .Px(h) { h } else { usual }
     Style { key: label.clone(), label: label.clone(), role: .Progress, w: .Px(side), h: .Px(side) }
 }
 
