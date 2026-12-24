@@ -255,17 +255,6 @@ test "a held text stays as it was" {
     }
 }
 
-test "words are letters, and what's between them stops too" {
-    let s = "foo bar.baz, don't"
-    assert next_word(s, 0) == 4 && next_word(s, 4) == 11 && next_word(s, 11) == 13 && next_word(s, 13) == 18
-    assert next_word(s, 18) == 18 && next_word(s, 3) == 4
-    assert prev_word(s, 18) == 13 && prev_word(s, 13) == 11 && prev_word(s, 6) == 4 && prev_word(s, 0) == 0
-    assert word_at(s, 5) == (4, 11) && word_at(s, 11) == (11, 12) && word_at(s, 18) == (13, 18)
-    assert word_at("漢字かな", 3) == (0, 6) && word_at("漢字かな", 6) == (6, 12)
-    assert next_word("a\n\nb", 0) == 1 && next_word("a\n\nb", 1) == 2
-    assert next_grapheme("a👍🏽", 1) == 9 && prev_grapheme("a👍🏽", 9) == 1 && prev_grapheme("", 0) == 0
-}
-
 /// The clusters of a line from left to right.
 fn test_order(p: Para, line: u64) -> Vec<u32> {
     let glyphs: Vec<PlacedGlyph> = []

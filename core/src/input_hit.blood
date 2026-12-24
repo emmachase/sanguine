@@ -14,6 +14,10 @@ pub const ASK_ESCAPE: u32 = 64
 pub const ASK_KEYS: u32 = 128
 pub const ASK_LINES: u32 = 256
 pub const ASK_PINCH: u32 = 512
+/// With `ASK_KEYS`, Tab too, but not Shift+Tab
+pub const ASK_TABS: u32 = 1024
+/// Every key but Tab, before shortcuts and all else
+pub const ASK_ALL_KEYS: u32 = 2048
 
 /// Its place in the tree, or [[NIL]] when it isn't declared right now.
 pub fn Ui.find_node(ui: Ui, id: u64) -> u32 {

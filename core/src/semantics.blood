@@ -30,6 +30,8 @@ pub enum Live { Off, Polite, Now }
 pub struct Meaning {
     /// What's in it, for example the text of a field
     pub value: str = ""
+    /// Its value is the text that [[Ui.edit_area]] edits in it, which is only copied when somebody asks
+    pub edited: bool = false
     pub placeholder: str = ""
     pub checked: Checked = .None
     pub expanded: Expanded = .None
@@ -185,7 +187,9 @@ priv fn sem_of(ui: Ui, n: u64, said: u32, parent: u32) -> Sem {
         s.name = ui.text_inside(n)
         if !s.name.is_empty() { s.named = .Inside }
     }
-    if said != NIL && !secret { s.value = ui.said[said].meaning.value.clone() }
+    if said != NIL && !secret {
+        s.value = if ui.said[said].meaning.edited { ui.edited_text(id) } else { ui.said[said].meaning.value.clone() }
+    }
     // A field that says nothing about itself still shows its text
     if said == NIL && (editable || role == .Combo) { s.value = ui.text_inside(n) }
     s

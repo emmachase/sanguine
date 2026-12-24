@@ -1,0 +1,113 @@
+/// Puts carets where they belong once their text is laid out, so that a caret is never a frame behind what was typed.
+namespace sg
+
+/// What a field wants from the layout, of this pass only.
+@derive(Copy)
+struct EditPin {
+    /// The pass it was made in
+    frame: u64
+    /// The nodes of the field, of what scrolls in it, of the text with the caret and of the caret, [[NIL]] for none
+    field: u32
+    area: u32
+    text: u32 = NIL
+    caret: u32 = NIL
+    spot: TextSpot = TextSpot { at: 0 }
+    /// Scroll so that the caret can be seen
+    reveal: bool = false
+    /// Text is typed here, so the input method has to know the place
+    types: bool = false
+    /// Something was declared from an older layout, so it has to be declared again
+    stale: bool = false
+    /// For long texts: a node that should stay where it was seen, and where that was in the area
+    anchor: u32 = NIL
+    anchor_y: f32 = 0.0
+    /// Only this part of the area has text in it, from top to bottom
+    from: f32 = 0.0
+    to: f32 = std.f32.INFINITY
+}
+
+pub const CARET_W: f32 = 1.5
+
+/// Farther than this many line heights sideways, or a line and a half up or down, the caret jumps.
+const CARET_GLIDE: f32 = 4.0
+
+/// After layout and before motion.
+fn settle_edits(mut ui: Ui) {
+    if ui.input.pins.len() == 0 { return }
+    let pins = std.mem.take(mut ui.input.pins)
+    for p in pins { if p.frame == ui.frame { settle_edit(mut ui, p) } }
+}
+
+priv fn settle_edit(mut ui: Ui, p: EditPin) {
+    let k = ui.nodes[p.area].kept
+    if p.anchor != NIL {
+        // What's above it turned out higher or lower than guessed
+        let moved = pos_in(ui, p.anchor, p.area).y - p.anchor_y
+        if moved.abs() > 0.01 {
+            ui.kept[k].scroll = within_scroll(ui.kept[k].scroll.add(vec2(0.0, moved)), ui.kept[k].scroll_max)
+            ui.kept[k].scroll_to = within_scroll(ui.kept[k].scroll_to.add(vec2(0.0, moved)), ui.kept[k].scroll_max)
+        }
+    }
+    if p.caret != NIL && ui.nodes[p.text].para != NIL { settle_caret(mut ui, p) }
+    let at = ui.kept[k].scroll.y
+    let bare = at + 0.5 < p.from || at + ui.nodes[p.area].rect.h > p.to + 0.5
+    if p.stale || bare {
+        if ui.passes < MOST_PASSES {
+            ui.again = true
+            return
+        }
+        ui.awake = true
+    }
+    let id = ui.nodes[p.field].id
+    if ui.input.fields.find_index({ f => f.id == id }) is .Some(i) { ui.input.fields[i].reveal = false }
+}
+
+priv fn settle_caret(mut ui: Ui, p: EditPin) {
+    let k = ui.nodes[p.area].kept
+    let c = ui.texts.paras[ui.nodes[p.text].para].caret(p.spot)
+    let pad = ui.nodes[p.text].style.padding()
+    let text = pos_in(ui, p.text, p.area)
+    // Between the letters, not on the next one
+    let x = (c.x - CARET_W * 0.5).max(0.0)
+    let r = rect(text.x + pad.l + x, text.y + pad.t + c.y, CARET_W, c.h)
+    let parent = ui.nodes[p.caret].parent
+    let outer = pos_in(ui, parent, p.area)
+    let own = ui.nodes[p.caret].kept
+    ui.nodes[p.caret].rect = r.offset(vec2(0.0 - outer.x, 0.0 - outer.y))
+    let from = ui.kept[own].channels.to
+    let to = ui.nodes[p.caret].rect
+    let snaps = (to.x - from[0]).abs() > c.h * CARET_GLIDE || (to.y - from[1]).abs() > c.h * 1.5
+    if p.reveal {
+        let s = ui.kept[k].scroll
+        let room = ui.nodes[p.area].rect
+        if ui.nodes[p.area].style.scroll_x { s.x = scroll_showing(s.x, room.w, r.x, r.w) }
+        if ui.nodes[p.area].style.scroll_y { s.y = scroll_showing(s.y, room.h, r.y, r.h) }
+        s = within_scroll(s, ui.kept[k].scroll_max)
+        // Everything moves at once then, and so does the caret
+        if s != ui.kept[k].scroll { snaps = true }
+        ui.kept[k].scroll = s
+        ui.kept[k].scroll_to = s
+        let id = ui.nodes[p.caret].id
+        ui.scroll_to(id)
+    }
+    if snaps { ui.kept[own].snap = true }
+    let area = ui.kept[k].laid
+    let seen = r.offset(vec2(0.0 - ui.kept[k].scroll.x, 0.0 - ui.kept[k].scroll.y))
+    ui.kept[own].laid = seen.offset(vec2(area.x, area.y))
+    if p.types {
+        let at = pos_in(ui, p.area, p.field)
+        ui.input.ime_node = ui.nodes[p.field].id
+        ui.input.want_ime = .Some(seen.offset(at))
+    }
+}
+
+/// Where node `n` is in `outer`, which it's inside of, before that scrolls. Nothing in between does.
+priv fn pos_in(ui: Ui, n: u32, outer: u32) -> Vec2 {
+    let p = Vec2 {}
+    let at = n
+    while at != outer && at != NIL {
+        p = p.add(vec2(ui.nodes[at].rect.x, ui.nodes[at].rect.y))
+        at = ui.nodes[at].parent
+    }
+    p
+}

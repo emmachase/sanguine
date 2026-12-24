@@ -52,6 +52,8 @@ pub fn Ui.finish(mut ui: Ui) -> Outcome needs { Fonts } {
     // A canvas that got another size than it was drawn for is drawn again
     check_canvases(mut ui)
     if ui.again { return .Again }
+    settle_edits(mut ui)
+    if ui.again { return .Again }
     arrange(mut ui)
     move_on(mut ui)
     settle_input(mut ui)
