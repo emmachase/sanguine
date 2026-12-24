@@ -1,0 +1,54 @@
+/// Short names for nodes, like `ek3f`, made from their ids. A node has the same one as long as it lives, and usually
+/// after the app was built and started again too.
+namespace sg.drive
+
+pub struct Refs {
+    priv names: Map<u64, str>
+    priv ids: Map<str, u64>
+    /// Role, name and key of a node when it was last seen, to say what a dead ref was
+    priv seen: Map<u64, str>
+}
+
+pub fn Refs.new() -> Refs { Refs { names: Map.new(), ids: Map.new(), seen: Map.new() } }
+
+/// No vowels, so no words come out.
+priv const REF_LETTERS: str = "0123456789bcdfghjkmnpqrstvwxyz"
+
+@overflow(wrap)
+priv fn stir(id: u64) -> u64 {
+    let h = (id ^ (id >> 29)) * 0xbf58_476d_1ce4_e5b9
+    h ^ (h >> 32)
+}
+
+/// The ref of a node, made when it's new. Longer when a node with the same start was there first.
+pub fn Refs.name(mut refs: Refs, id: u64) -> str {
+    if refs.names.lookup(id) is .Some(name) { return name }
+    let rest = stir(id)
+    let name = "e"
+    loop {
+        name.push_byte(REF_LETTERS.byte(rest % 30))
+        rest = rest / 30
+        if name.len() > 3 && !refs.ids.contains_str(name) { break }
+        if name.len() > 12 { break }
+    }
+    refs.names.insert(id, name.clone())
+    refs.ids.insert(name.clone(), id)
+    name
+}
+
+pub fn Refs.id(refs: Refs, name: str) -> Option<u64> { refs.ids.lookup_str(name) }
+
+/// Gives it a ref and keeps `title`, for when it's gone.
+pub fn Refs.remember(mut refs: Refs, id: u64, title: str) {
+    let _ = refs.name(id)
+    refs.seen.insert(id, title.clone())
+}
+
+/// `ek3f button "Save" #save`, also when the node is gone.
+pub fn Refs.who(refs: Refs, id: u64) -> str { "${refs.names.lookup(id) ?? ""} ${refs.last_seen(id)}" }
+
+/// Role, name and key as last seen, without the ref.
+pub fn Refs.last_seen(refs: Refs, id: u64) -> str { refs.seen.lookup(id) ?? "" }
+
+/// The ids of all nodes that have a ref.
+pub fn Refs.known(refs: Refs) -> Vec<u64> { refs.names.keys() }

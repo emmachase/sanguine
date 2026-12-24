@@ -1,0 +1,87 @@
+namespace sg.drive
+
+/// The diff between two declarations, without the refs.
+priv fn told(old: (mut sg.Ui) -> (), new: (mut sg.Ui) -> ()) -> str {
+    let ui = small_window()
+    let refs = Refs.new()
+    hand_made(mut ui, old)
+    let a = page_of(ui, false)
+    a.learn(mut refs)
+    hand_made(mut ui, new)
+    let text = changes(a, page_of(ui, false), mut refs)
+    for id in refs.known() { text = text.replace("${refs.name(id)} ", "") }
+    text
+}
+
+priv fn item(mut ui: sg.Ui, id: u64, name: str) {
+    ui.each(id) { ui => ui.row(role: .ListItem, key: "i$id") { ui => ui.text(name) } }
+}
+
+test "a diff tells what's gone, new and changed" {
+    let text = told({ ui =>
+        ui.text("Tasks", key: "title")
+        ui.col(role: .List, key: "list") { ui =>
+            item(mut ui, 1, "Bread")
+            item(mut ui, 2, "Milk")
+        }
+    }, { ui =>
+        ui.text("Tasks", key: "title")
+        ui.col(role: .List, key: "list") { ui =>
+            item(mut ui, 2, "Oat milk")
+            item(mut ui, 3, "Eggs")
+        }
+    })
+    assert text == """
+        - listitem "Bread" #i1
+        ~ listitem "Oat milk" #i2 (was "Milk")
+        + listitem "Eggs" #i3 in list #list
+
+        """
+}
+
+test "a diff tells another order in one line" {
+    let text = told({ ui => ui.col(role: .List, key: "list") { ui =>
+        item(mut ui, 1, "a")
+        item(mut ui, 2, "b")
+        item(mut ui, 3, "c")
+    } }, { ui => ui.col(role: .List, key: "list") { ui =>
+        item(mut ui, 3, "c")
+        item(mut ui, 1, "a")
+        item(mut ui, 2, "b")
+    } })
+    assert text.starts_with("* list #list order now ") && text.count("\n") == 1
+}
+
+test "long lists are cut, and shown when asked" {
+    let ui = small_window()
+    hand_made(mut ui) { ui => ui.col(role: .List, key: "list") { ui => for i in 0u64..30 { item(mut ui, i, "n$i") } } }
+    let refs = Refs.new()
+    let page = page_of(ui, false)
+    let text = page.text(mut refs, Show {})
+    assert text.contains("\"n11\"") && !text.contains("\"n12\"")
+    assert text.contains("  … 18 more listitem, --full shows them\n")
+    assert page.text(mut refs, Show { full: true }).contains("\"n29\"")
+}
+
+test "texts are quoted on one line and cut between letters" {
+    assert quote("a \"b\"\nc", 80) == "\"a \\\"b\\\"\\nc\""
+    assert quote("äää", 3) == "\"ä…\""
+}
+
+test "numbers are short" {
+    assert num(40.0) == "40" && num(0.5) == "0.5" && num(-0.001) == "0" && num(33.333) == "33.33" && num(100.0) == "100"
+}
+
+test "widgets that describe themselves show it" {
+    let ui = small_window()
+    hand_made(mut ui) { ui =>
+        ui.row(role: .Slider, label: "Volume", key: "vol") { ui => ui.describe(now: 40.0, min: 0.0, max: 100.0) }
+        ui.row(role: .Checkbox, label: "Loud", key: "loud") { ui => ui.describe(checked: .Mixed, required: true) }
+        ui.row(role: .TextField, label: "Pin", key: "pin") { ui => ui.describe(value: "1234", secret: true, invalid: true) }
+    }
+    let refs = Refs.new()
+    let page = page_of(ui, false)
+    assert page.entries[1].line(mut refs).ends_with(" slider \"Volume\" #vol = 40 [0..100]")
+    assert page.entries[2].line(mut refs).ends_with(" checkbox \"Loud\" #loud [mixed, required]")
+    assert page.entries[3].line(mut refs).ends_with(" textfield \"Pin\" #pin = (secret) [invalid]")
+}

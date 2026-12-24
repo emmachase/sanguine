@@ -1,0 +1,170 @@
+/// Turns a command into steps.
+namespace sg.drive
+
+priv fn plan_all(c: Command) -> Vec<Step> fails { Refused } {
+    let steps: Vec<Step> = []
+    match c.verb {
+        "help" | "quit" | "perf" | "record" => {}
+        "replay" => return [Step.ReplayStart],
+        "snap" => if c.words.len() > 0 { steps.push(.Find { slot: 0, sel: std.text.join(c.words, " ") }) }
+        "find" => {}
+        "get" | "why" => steps.push(.Find { slot: 0, sel: std.text.join(c.words, " ") }),
+        "shot" => {
+            if c.value("of") is .Some(sel) {
+                steps.push(.Find { slot: 0, sel: move sel })
+                steps.push(.Reveal(0))
+                steps.push(.Settle(PATIENCE))
+            }
+            let _ = c.number("zoom", 1.0)?
+            let _ = c.number("pad", 0.0)?
+            steps.push(.Look)
+        }
+        "strip" => return plan_strip(c)?,
+        "lint" => plan_lint(c, mut steps)?,
+        _ => {
+            steps = plan_action(c)?
+            // Waiting and stepping end where they end
+            if !(c.verb is "step" | "idle") { steps.push(.Settle(PATIENCE)) }
+            steps.push(.Answer)
+            return steps
+        }
+    }
+    steps.push(.Tell)
+    steps
+}
+
+/// The steps of an action, without waiting for its end.
+priv fn plan_action(c: Command) -> Vec<Step> fails { Refused } {
+    let steps: Vec<Step> = []
+    let at: Option<sg.Vec2> = .None
+    if c.value("at") is .Some(text) { at = .Some(pair(text, "--at")?) }
+    // Selectors with spaces work without quotes where nothing else can follow
+    let all = std.text.join(c.words, " ")
+    match c.verb {
+        "click" => {
+            let button = if c.has("right") { sg.MouseButton.Right } else { sg.MouseButton.Left }
+            steps = [.Find { slot: 0, sel: all }, .Enabled(0), .Reveal(0), .Point { slot: 0, at }, .OnTop(0), .Down { button, clicks: 1 }, .Up(button)]
+            if c.has("double") {
+                steps.push(.Down { button, clicks: 2 })
+                steps.push(.Up(button))
+            }
+        }
+        "hover" => steps = [.Find { slot: 0, sel: all }, .Reveal(0), .Point { slot: 0, at }, .OnTop(0)],
+        "type" => {
+            if c.words.len() > 2 { fail Refused { why: "type takes a selector and a text, each in quotes: type '#name' 'some text'" } }
+            if c.words.len() == 2 {
+                steps.push(.Find { slot: 0, sel: c.words[0].clone() })
+                steps.push(.Enabled(0))
+                steps.push(.ClickInto(0))
+            }
+            steps.push(.HasFocus)
+            if c.has("replace") { push_stroke(mut steps, "ctrl+a")? } else if c.words.len() == 2 { push_stroke(mut steps, "ctrl+End")? }
+            push_typed(mut steps, c.words[c.words.len() - 1])?
+            if c.has("enter") { push_stroke(mut steps, "Enter")? }
+        }
+        "key" => for k in c.words { push_stroke(mut steps, k)? }
+        "scroll" => {
+            steps = [.Find { slot: 0, sel: c.words[0].clone() }, .Reveal(0)]
+            if c.words.len() > 1 {
+                let down = to_number(c.words[1], "how far down")?
+                let right = if c.words.len() > 2 { to_number(c.words[2], "how far right")? } else { 0.0 }
+                steps.push(.Point { slot: 0, at: .None })
+                steps.push(.Wheel(sg.vec2(right, down)))
+            }
+        }
+        "drag" => {
+            let by: Option<sg.Vec2> = .None
+            if c.value("by") is .Some(text) { by = .Some(pair(text, "--by")?) }
+            if by is .None && c.words.len() != 2 { fail Refused { why: "drag needs where to: drag '#a' '#b', or drag '#a' --by 40,0" } }
+            steps = [.Find { slot: 0, sel: c.words[0].clone() }, .Enabled(0), .Reveal(0)]
+            if by is .None { steps.push(.Find { slot: 1, sel: c.words[1].clone() }) }
+            steps.push(.Point { slot: 0, at: .None })
+            steps.push(.OnTop(0))
+            steps.push(.Down { button: .Left, clicks: 1 })
+            for i in 1u64..9 { steps.push(.Toward { by, part: i.to_f32() / 8.0 }) }
+            steps.push(.Up(.Left))
+        }
+        "focus" => steps = [.Find { slot: 0, sel: all }, .Enabled(0), .GiveFocus(0)],
+        "resize" => {
+            let w = to_number(c.words[0], "the width")?
+            let h = to_number(c.words[1], "the height")?
+            if w < 1.0 || h < 1.0 || w > 16000.0 || h > 16000.0 { fail Refused { why: "a window can't be ${num(w)}x${num(h)}" } }
+            steps.push(.Size { w: .Some(w), h: .Some(h), scale: .None })
+        }
+        "scale" => {
+            let s = to_number(c.words[0], "the scale")?
+            if s < 0.5 || s > 4.0 { fail Refused { why: "scale goes from 0.5 to 4" } }
+            steps.push(.Size { w: .None, h: .None, scale: .Some(s) })
+        }
+        "theme" => {
+            if !(c.words[0] is "dark" | "light") { fail Refused { why: "theme is dark or light" } }
+            steps.push(.Feed(.Dark(c.words[0] == "dark")))
+        }
+        "step" => {
+            let ms = to_number(c.words[0], "the time")?
+            if ms < 0.0 || ms > 60000.0 { fail Refused { why: "step goes from 0 to 60000 ms" } }
+            steps.push(.Time(ms / 1000.0))
+        }
+        "idle" => steps.push(.Settle(c.number("max", PATIENCE * 1000.0)? / 1000.0)),
+        "wait" => {
+            let gone = c.words.len() > 1 && c.words[c.words.len() - 1] == "gone"
+            let sel = if gone { all[0..all.len() - 5].clone() } else { move all }
+            steps.push(.Until { sel: move sel, gone, max: c.number("max", 5000.0)? / 1000.0 })
+        }
+        _ => fail Refused { why: "${c.verb} isn't an action" },
+    }
+    steps
+}
+
+priv fn push_stroke(mut steps: Vec<Step>, name: str) fails { Refused } {
+    let s = Stroke.parse(name)?
+    steps.push(.Feed(.KeyDown { key: s.key, mods: s.mods, repeat: false }))
+    if !s.text.is_empty() { steps.push(.Feed(.Text(s.text.clone()))) }
+    steps.push(.Feed(.KeyUp { key: s.key, mods: s.mods }))
+}
+
+/// Text as if an input method committed it line by line, with Enter between.
+priv fn push_typed(mut steps: Vec<Step>, text: str) fails { Refused } {
+    let first = true
+    for line in text.split("\n") {
+        if !first { push_stroke(mut steps, "Enter")? }
+        first = false
+        if !line.is_empty() { steps.push(.Feed(.Text(line.clone()))) }
+    }
+}
+
+priv fn plan_strip(c: Command) -> Vec<Step> fails { Refused } {
+    let every = c.number("every", 50.0)?
+    let count = c.number("count", 8.0)?
+    if every < 1.0 || count < 1.0 || count > 60.0 { fail Refused { why: "strip takes --every 1 or more ms and --count 1 to 60" } }
+    let steps: Vec<Step> = []
+    // The host may have taken the file name away already
+    let from: u64 = if c.words.len() > 0 && !is_action(c.words[0]) { 1 } else { 0 }
+    if c.words.len() > from {
+        let words: Vec<str> = []
+        for i in from..c.words.len() { words.push(c.words[i].clone()) }
+        let action = Command.parse(words)?
+        if !is_action(action.verb) { fail Refused { why: "after the options of strip comes an action like click '#menu', not ${action.verb}" } }
+        steps = plan_action(action)?
+    }
+    if c.value("of") is .Some(sel) { steps.push(.Find { slot: 0, sel: move sel }) }
+    steps.push(.Film { every: every / 1000.0, count: count.to_u64() })
+    steps.push(.Settle(PATIENCE))
+    steps.push(.Tell)
+    steps
+}
+
+priv fn plan_lint(c: Command, mut steps: Vec<Step>) fails { Refused } {
+    if c.value("rule") is .Some(rule) {
+        let known = false
+        for i in 0..RULES.len() { if RULES[i] == rule { known = true } }
+        if !known {
+            let all: Vec<str> = []
+            for i in 0..RULES.len() { all.push(RULES[i].clone()) }
+            fail Refused { why: "there's no rule $rule. They are ${std.text.join(all, ", ")}" }
+        }
+    }
+    steps.push(.Settle(PATIENCE))
+    steps.push(.Still)
+    steps.push(if c.has("matrix") { Step.Matrix } else { Step.LintHere })
+}

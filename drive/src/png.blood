@@ -1,0 +1,106 @@
+/// PNG files, as much as pictures of windows need: writing RGBA, reading what's not interlaced with 8 bits a channel.
+namespace sg.drive
+
+priv const PNG_START: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10]
+
+pub fn Picture.to_png(p: Picture) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(PNG_START)
+    let head: Vec<u8> = []
+    head.push_u32_be(p.w.to_u32())
+    head.push_u32_be(p.h.to_u32())
+    // 8 bits, RGBA, and the only compression, filter and order there are
+    for b in [8u8, 6, 0, 0, 0] { head.push(b) }
+    push_chunk(mut out, b"IHDR", head)
+    // Each row as the difference to the one above, which is good for flat areas
+    let rows: Vec<u8> = Vec.with_capacity((p.w * 4 + 1) * p.h)
+    let stride = p.w * 4
+    for y in 0..p.h {
+        rows.push(2)
+        for i in y * stride..(y + 1) * stride {
+            let above: u8 = if y == 0 { 0 } else { p.rgba[i - stride] }
+            rows.push(p.rgba[i].wrapping_sub(above))
+        }
+    }
+    push_chunk(mut out, b"IDAT", std.compress.deflate.deflate_zlib_level(rows, 4))
+    push_chunk(mut out, b"IEND", [])
+    out
+}
+
+priv fn push_chunk(mut out: Vec<u8>, kind: [u8], data: [u8]) {
+    out.push_u32_be(data.len().to_u32())
+    out.push_bytes(kind)
+    out.push_bytes(data)
+    out.push_u32_be(std.hash.crc32_from(std.hash.crc32(kind), data))
+}
+
+pub struct BadPng { pub why: str }
+
+priv fn png_u32(b: [u8], at: u64) -> u64 {
+    (b[at].to_u64() << 24) | (b[at + 1].to_u64() << 16) | (b[at + 2].to_u64() << 8) | b[at + 3].to_u64()
+}
+
+pub fn from_png(b: [u8]) -> Picture fails { BadPng } {
+    if b.len() < 33 || !b[0..8].eq(PNG_START) { fail BadPng { why: "not a PNG file" } }
+    let w = png_u32(b, 16)
+    let h = png_u32(b, 20)
+    let color = b[25]
+    let channels: u64 = if color == 6 { 4 } else if color == 2 { 3 } else { 0 }
+    if b[24] != 8 || channels == 0 || b[28] != 0 { fail BadPng { why: "only 8 bit RGB and RGBA without interlacing" } }
+    if w == 0 || h == 0 || w > 20000 || h > 20000 { fail BadPng { why: "$w x $h pixels" } }
+    let packed: Vec<u8> = []
+    let at: u64 = 8
+    while at + 12 <= b.len() {
+        let len = png_u32(b, at)
+        if at + 12 + len > b.len() { fail BadPng { why: "cut off" } }
+        if b[at + 4..at + 8].eq(b"IDAT") { packed.push_bytes(b[at + 8..at + 8 + len]) }
+        at += 12 + len
+    }
+    let stride = w * channels
+    let size = (stride + 1) * h
+    let how = std.compress.deflate.Options { max_out: size, size_hint: size }
+    let raw = std.compress.deflate.inflate_zlib(packed, how) catch { _ => fail BadPng { why: "damaged" } }
+    if raw.len() != size { fail BadPng { why: "too short" } }
+    let ok = undo_filters(mut raw, stride, channels, h)
+    if !ok { fail BadPng { why: "unknown filter" } }
+    let out = Picture { w, h, rgba: Vec.with_capacity(w * h * 4) }
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * (stride + 1) + 1 + x * channels
+            for c in 0u64..3 { out.rgba.push(raw[i + c]) }
+            out.rgba.push(if channels == 4 { raw[i + 3] } else { 255 })
+        }
+    }
+    out
+}
+
+/// Turns differences to the left and above back into bytes, in place.
+priv fn undo_filters(mut raw: Vec<u8>, stride: u64, channels: u64, h: u64) -> bool {
+    for y in 0..h {
+        let row = y * (stride + 1) + 1
+        let filter = raw[row - 1]
+        if filter > 4 { return false }
+        for i in 0..stride {
+            let a: u8 = if i >= channels { raw[row + i - channels] } else { 0 }
+            let b: u8 = if y > 0 { raw[row + i - stride - 1] } else { 0 }
+            let c: u8 = if i >= channels && y > 0 { raw[row + i - stride - 1 - channels] } else { 0 }
+            let guess: u8 = match filter {
+                1 => a,
+                2 => b,
+                3 => ((a.to_u32() + b.to_u32()) / 2).to_u8(),
+                4 => paeth(a.to_i32(), b.to_i32(), c.to_i32()),
+                _ => 0,
+            }
+            raw[row + i] = raw[row + i].wrapping_add(guess)
+        }
+    }
+    true
+}
+
+priv fn paeth(a: i32, b: i32, c: i32) -> u8 {
+    let p = a + b - c
+    let pa = (p - a).abs()
+    let pb = (p - b).abs()
+    let pc = (p - c).abs()
+    if pa <= pb && pa <= pc { a.to_u8() } else if pb <= pc { b.to_u8() } else { c.to_u8() }
+}
