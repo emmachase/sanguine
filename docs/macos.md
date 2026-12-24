@@ -69,9 +69,9 @@ windows without focus.
 
 - `counter`, `gallery`, their `dev` programs and `sg` compile for arm64: Blood writes IR (`blood build counter.main --target
   aarch64-apple-darwin --emit ir -o folder`), and clang makes an object of every piece.
-- LLVM's linker for macOS puts `counter` and `gallery.dev` together from them, against a list of the system's functions
-  written by hand. So nothing is missing but what that list promises, and nothing of Windows is wanted. Apple's linker and the real
-  frameworks weren't there.
+- LLVM's linker for macOS puts `counter`, `gallery` and `gallery.dev` together from them, against a list of the system's
+  functions written by hand. So nothing is missing but what that list promises, and nothing of Windows is wanted. Apple's
+  linker and the real frameworks weren't there.
 - In the IR, structs and flags are passed and returned as Apple's rules for arm64 say, in calls and in callbacks.
 - The renderer and its shaders run on Windows in tests, on a pretend Metal in C++ (`metal/pretend`): it compiles the `.metal`
   files as C++, draws with them, counts references and refuses what Metal's documentation forbids. The scenes of `pictures`
