@@ -123,6 +123,16 @@ test "two buttons with one label can be pressed while something appears before t
     assert clicks == 2
 }
 
+test "a label stands for what's inside, in the names of what's around it too" {
+    let ui = Ui.new()
+    edge_frame(mut ui, [], 0.016) { mut ui => ui.row(key: "item", role: .ListItem) { ui =>
+        ui.text("Mail")
+        ui.col(role: .Button, label: "Delete", pressable: true) { ui => ui.text("x") }
+        ui.text("new")
+    } }
+    assert kit_sem(ui, .ListItem, "Mail Delete new").depth == 1
+}
+
 test "cells may span all columns there can be, however many fit" {
     let ui = Ui.new()
     edge_frame(mut ui, [], 0.016) { mut ui => ui.grid(col_min: 100.0, w: .Px(350.0)) { ui =>
