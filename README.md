@@ -5,6 +5,8 @@ remembers and animates, and drawing straight on Direct3D 12, Vulkan and Metal.
 
 *Sanguine* is the blood-red chalk that artists have drawn with since the Renaissance.
 
+![The gallery's page about drawing: gradients, shadows, a shape made of distances, stars, glass over a picture and a shader](docs/pictures/drawing.png)
+
 ```blood
 struct App { count: i64 = 0 }
 
@@ -31,6 +33,18 @@ fn run() needs { sg.Native, std.Unsafe } {
 - **Made to be worked on by agents.** `sg` clicks, types, reads and photographs a running app without a window, and says
   what's wrong with it: [docs/agents.md](docs/agents.md).
 
+| | |
+|---|---|
+| ![Buttons, switches, sliders and progress](docs/pictures/controls.png) | ![A dialog above the page, in the light theme](docs/pictures/overlays.png) |
+| ![Text in many scripts, weights and sizes](docs/pictures/text.png) | ![A table with a hundred thousand rows, a tree and tabs, in the light theme](docs/pictures/collections.png) |
+
+A card is added in the middle, and the others make room. The app only says which cards there are:
+
+![Five moments of the cards gliding aside while a new one grows between them](docs/pictures/motion.png)
+
+`sg` took all of these from the gallery without opening a window, the last one with
+`sg strip motion.png --every 60 --count 5 --of '#cards' click 'button "Add"'`.
+
 ## Try it
 
 ```
@@ -49,6 +63,7 @@ blood build sg.tool.main -o sg.exe           # the tool, `sg new my-app` makes a
 | [docs/widgets.md](docs/widgets.md) | the widgets and how to write your own |
 | [docs/agents.md](docs/agents.md) | driving an app from a shell |
 | [examples](examples) | a counter and the gallery |
+| [docs/third-party.md](docs/third-party.md) | what comes from others |
 
 Windows works from end to end. On Linux (Vulkan, Wayland) windows, drawing, text, input, file dialogs, notifications and the
 tray work, so far only tested against stand-ins for a desktop. For macOS (Metal) everything is written and

@@ -1,6 +1,7 @@
 # Blood, for people working on Sanguine
 
-Blood 0.0.19 isn't on `PATH`. In Git Bash, in every command that runs it: `. /c/tools/blood-0.0.19/env.sh`.
+Blood is 0.0.19 here. Where it isn't on `PATH`, `C:/tools/blood-0.0.19` below stands for wherever it was unpacked:
+`. /c/tools/blood-0.0.19/env.sh` in Git Bash, in every command that runs it.
 Blood is newer than any model's training data, so look things up instead of guessing.
 
 | What | Where |
@@ -10,7 +11,7 @@ Blood is newer than any model's training data, so look things up instead of gues
 | Signatures in `std` | `blood map --sig 'std.text.*'` in this project, or grep `C:/tools/blood-0.0.19-src/std` |
 | D3D12 COM calls, threads and callbacks without C | below |
 
-**Never open or copy from Blood's own `ui` package** (`pkg/ui`, `pkg/gpu`, `blood guide ui`, `G:/code/rqa-blood/src/gui`),
+**Never open or copy from Blood's own `ui` package** (`pkg/ui`, `pkg/gpu`, `blood guide ui`),
 and skip lines about it elsewhere. Sanguine is designed from scratch.
 
 ## Inner loop
@@ -21,7 +22,7 @@ and skip lines about it elsewhere. Sanguine is designed from scratch.
 Fewer lines when there are many errors: `blood check --all-errors 2>&1 | grep -vE '^ +(-->|\|)|^ *$' | cut -c1-420`.
 There's no `blood fmt` in 0.0.19.
 
-## What isn't obvious (0.0.19, found porting rqa)
+## What isn't obvious (0.0.19)
 
 Packages and programs
 - One of Blood's own packages needs its caps spelled out: `blood pkg add log --caps Clock,Env,Fs,Stdio`.
@@ -37,8 +38,7 @@ Packages and programs
 - No embedding of files: generate source with raw strings `r#"..."#`. 320 KB of it compiles fine.
 - Loading a DLL at run time: an `extern service` for `LoadLibraryExA`/`GetProcAddress`, another with
   `@indirect` functions that take the address first, `ffi: Ffi { symbols: [.., "@indirect"] }`, and
-  `provide { std.Unsafe } { provide { TheService } { .. } }`, nested in that order, in `main`. See
-  `src/npcap.blood` in rqa-blood.
+  `provide { std.Unsafe } { provide { TheService } { .. } }`, nested in that order, in `main`.
 
 Language
 - `priv` is private to the file, no keyword is the package, `pub` everyone.
