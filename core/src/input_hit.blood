@@ -16,6 +16,13 @@ pub const ASK_LINES: u32 = 256
 pub const ASK_PINCH: u32 = 512
 /// With `ASK_KEYS`, Tab too, but not Shift+Tab
 pub const ASK_TABS: u32 = 1024
+/// The wheel, but only when it goes this way
+pub const ASK_WHEEL_LEFT: u32 = 4096
+pub const ASK_WHEEL_UP: u32 = 8192
+pub const ASK_WHEEL_RIGHT: u32 = 16384
+pub const ASK_WHEEL_DOWN: u32 = 32768
+/// The wheel, whichever way it goes, when nothing further out wants it either
+pub const ASK_WHEEL_SPARE: u32 = 65536
 /// Every key but Tab, before shortcuts and all else
 pub const ASK_ALL_KEYS: u32 = 2048
 

@@ -29,13 +29,6 @@ pub struct WindowOptions {
 @derive(Copy, Eq)
 pub enum Backdrop { None, Mica, Acrylic }
 
-/// Keys for the parts of an own title bar. The node with [[BAR]] moves the window, what can be pressed on it still can.
-/// The buttons do what they say by themselves, so all the app gives them is a look.
-pub const BAR: str = "window:bar"
-pub const BAR_MINIMIZE: str = "window:minimize"
-pub const BAR_MAXIMIZE: str = "window:maximize"
-pub const BAR_CLOSE: str = "window:close"
-
 /// Why there's no window, for people.
 pub struct CantOpen { pub why: str }
 
@@ -349,10 +342,12 @@ fn Window.settle_queue(mut win: Window) {
     win.tell_visible()
 }
 
-fn Window.begin_frame(mut win: Window) {
+fn Window.begin_frame(mut win: Window) needs { Native, std.Unsafe } {
     let events = std.mem.take(mut win.queue)
     for e in events { if e is .Close { win.closing = true } }
     if !win.ui.again { win.asked = 0 }
+    // It comes with another size or place, so there's a frame for it already
+    if win.host.is_open() { win.ui.maximized = host_maximized(win.host) }
     win.ui.begin(move events, win.clock)
     if win.ui.dark != win.was_dark {
         win.was_dark = win.ui.dark

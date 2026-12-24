@@ -244,6 +244,26 @@ test "the id of a field is right inside of lists too" {
     }
 }
 
+test "a button beside a field with a title stands on the line of its text" {
+    provide { Fonts.Mono } {
+        for (typed, helper, error) in [("8080", "", ""), ("", "", ""), ("", "Listening", ""), ("80", "", "It's taken")] {
+            let ui = Ui.new()
+            let port: str = typed.clone()
+            for i in 0u32..3 {
+                let _ = live_frame(mut ui, [], i.to_f64()) { mut ui =>
+                    ui.row(align: .Baseline, gap: 8.0) { ui =>
+                        let _ = ui.text_field("Port", mut port, titled: true, helper: helper.clone(), error: error.clone())
+                        let _ = ui.button("Apply")
+                    }
+                }
+            }
+            let box = kit_sem(ui, .TextField, "Port").bounds
+            let button = kit_sem(ui, .Button, "Apply").bounds
+            assert box.y > 10.0 && box.y == button.y && box.h == button.h
+        }
+    }
+}
+
 test "Escape leaves a search that's read only" {
     provide { Fonts.Mono } {
         for (read_only, left) in [(true, "abc"), (false, "")] {

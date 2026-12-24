@@ -387,7 +387,8 @@ priv fn lint_contrast(ui: sp.Ui, n: u64, mut l: Lint, mut refs: Refs) {
 
 /// Nothing can be seen through it.
 priv fn hides(s: sp.Style) -> bool {
-    s.bg.is_set() && s.bg.a >= 1.0 && s.opacity >= 1.0 && s.fade == (sp.Edges {}) && s.mask.kind == .None && s.outline.n == 0
+    s.bg.is_set() && s.bg.a >= 1.0 && s.opacity >= 1.0 && s.fade == (sp.Edges {}) && s.fade_ends == 0.0
+        && s.mask.kind == .None && s.outline.n == 0
 }
 
 priv fn told_faint(

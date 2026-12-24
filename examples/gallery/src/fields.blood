@@ -7,6 +7,8 @@ struct Form {
     find: str = ""
     note: str = "Sleeps badly. Pale in the morning, better by night.\nTwo small marks on the neck, 中文 and עברית too."
     weight: f32 = 58.5
+    bed: str = "12"
+    given: str = ""
     keys: Option<sp.Shortcut> = .None
 }
 
@@ -21,6 +23,10 @@ fn fields_page(mut f: Form, mut ui: sp.Ui) {
         }
         panel(mut ui, "Numbers and keys") { ui =>
             let _ = ui.number_field("Weight", mut f.weight, sp.range(30.0, 200.0, step: 0.5), titled: true, after: "kg", style: .{ w: .Fill })
+            ui.row(w: .Fill, align: .Baseline, gap: 8.0) { ui =>
+                let _ = ui.text_field("Bed", mut f.bed, titled: true, helper: if f.given.is_empty() { "Free" } else { "Taken by ${f.given}" }, style: .{ w: .Fill })
+                if ui.button("Assign") { f.given = f.name.clone() }
+            }
             let _ = ui.shortcut_field("Quick add", mut f.keys, titled: true, helper: "Click it, then press the keys", style: .{ w: .Fill })
         }
     }

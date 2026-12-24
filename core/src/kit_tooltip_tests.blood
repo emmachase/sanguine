@@ -56,6 +56,25 @@ test "a tooltip waits, then its neighbors come at once" {
     }
 }
 
+test "what floats doesn't take the weight and spacing of the text it's next to" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let now: f64 = 0.0
+        for i in 0u32..3 {
+            float_go(mut ui, [], mut now) { ui =>
+                ui.row(weight: .Bold, spacing: 6.0, italic: true, line_height: 3.0, size: 20.0) { ui =>
+                    ui.text("Loud")
+                    let _ = ui.popover(true, .{ style: .{ key: "calm" } }) { ui => ui.text("Loud") }
+                    let _ = ui.popover(true, .{ style: .{ key: "own", weight: .Semibold } }) { ui => ui.text("Loud") }
+                }
+            }
+        }
+        let calm = ui.text_look(float_node(ui, "calm"))
+        assert calm.weight == 400 && !calm.italic && calm.spacing == 0.0 && !is_set(calm.line_height) && calm.size == 20.0
+        assert ui.text_look(float_node(ui, "own")).weight == 600
+    }
+}
+
 test "the innermost tooltip is shown, and none for what's disabled" {
     provide { Fonts.Mono } {
         let ui = Ui.new()

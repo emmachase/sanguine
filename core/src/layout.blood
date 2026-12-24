@@ -29,6 +29,8 @@ struct LBox {
     justify: Justify
     /// Across its parent
     own: Align
+    /// Its first line is the one its parent stands on
+    leads: bool
     wrap: bool
     /// The first of its line in a wrapping row
     breaks: bool = false
@@ -220,6 +222,7 @@ priv fn to_box(s: Style, parent: u32, n: u32, kept: u32, above: Align) -> LBox {
     LBox {
         parent, end: n + 1, layer: n, kept, lines: s.lines, nowrap: s.nowrap, text_align: s.text_align,
         flow: s.flow, align: s.align, justify: s.justify, own: s.self_align ?? above,
+        leads: s.baseline,
         wrap: s.wrap && s.flow == .Row && !s.scroll_x,
         scrolls: [s.scroll_x, s.scroll_y],
         len: [s.w, s.h],

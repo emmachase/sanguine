@@ -511,6 +511,32 @@ test "texts in a row stand on the same line" {
     }
 }
 
+test "a node can say that its line is the one to stand on" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        test_layout(mut ui) { ui =>
+            ui.row(key: "r", align: .Baseline) { ui =>
+                ui.col(key: "two") { ui =>
+                    ui.text("title")
+                    ui.col(pad: 6.0, baseline: true) { ui => ui.text("value") }
+                }
+                ui.text("a", key: "a")
+                ui.grid(key: "g", cols: 1) { ui =>
+                    ui.text("title")
+                    ui.text("value", baseline: true)
+                }
+                // Without a line it isn't one to stand on
+                ui.col(key: "none") { ui =>
+                    ui.text("title")
+                    ui.block(h: .Px(20.0), baseline: true)
+                }
+            }
+        }
+        assert test_rect(ui, "two").y == 0.0 && test_rect(ui, "a").y == 18.0
+        assert test_rect(ui, "g").y == 6.0 && test_rect(ui, "none").y == 18.0
+    }
+}
+
 /// Declares until it's painted, and says how often that was.
 fn test_passes(mut ui: Ui, body: (mut Ui) -> ()) -> u64 needs { Fonts } {
     let count: u64 = 0

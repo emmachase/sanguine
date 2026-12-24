@@ -125,6 +125,17 @@ pub struct Wheel {
     pub ended: bool = false
 }
 
+/// Which ways of the wheel [[Ui.wheel]] is about, all when none is set.
+@derive(Copy)
+pub struct WheelWays {
+    pub left: bool = false
+    pub up: bool = false
+    pub right: bool = false
+    pub down: bool = false
+    /// The other ways too, when nothing around it could use them
+    pub spare: bool = false
+}
+
 /// A part of a text with its own style, see [[Ui.rich]]. What isn't set is that of the text.
 pub struct Span {
     /// Range in [[Ui.text_pool]]

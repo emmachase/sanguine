@@ -150,8 +150,9 @@ priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
         out = shape == 0 && !touches(real, s.cut)
     }
     let r = if s.moving { real } else { snap_rect(real) }
-    if style.fade != (Edges {}) {
-        let f = style.fade
+    let fade = fade_now(style, kept)
+    if fade != (Edges {}) {
+        let f = fade
         s = b.clip_by(s, Clip { rect: r, radii: times(Corners { tl: f.l, tr: f.t, br: f.r, bl: f.b }, s.k), kind: .Fade })
         s.cut = s.cut.intersect(r)
     }
@@ -179,17 +180,20 @@ priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
     let kept_drawing = style.keep != 0 && node.marks_to - node.marks_from > KEPT_MARKS && !s.moving && !reads_behind(ui, node)
     let faint = Faint {}
     let thins = opacity < 1.0
-    if !thins && (style.fade != (Edges {}) || style.mask.kind != .None) && !looks_behind(ui, n) {
+    if !thins && (fade != (Edges {}) || style.mask.kind != .None) && !looks_behind(ui, n) {
         thins = true
-        faint = faint_of(style, shown)
+        faint = faint_of(style, fade, shown)
     }
     let layered = blur > 0.05 || kept_drawing || (thins && paints_twice(ui, mut b, n, faint))
     // A blurred picture keeps a sharp edge: it goes on outside, and the layer is cut
     let spill: f32 = 0.0
     if layered {
         let frame = Option<Clip>.None
-        if blur > 0.05 && picture.size.x > 0.0 && turn == 0.0 {
-            spill = 3.0 * blur + 1.0
+        let by = if blur > 0.05 { b.growth(ui, n, s, r, radii) } else { 0 }
+        // The same for everything in it: the layer ends where the box does
+        let inside = blur > 0.05 && style.blur_inside && s.xform == 0
+        if inside || (blur > 0.05 && picture.size.x > 0.0 && turn == 0.0) {
+            if !inside { spill = 3.0 * blur + 1.0 }
             let s = Spot { opacity: s.opacity * opacity, ..s }
             if shape != 0 && shape <= ui.outlines.len() {
                 let o = b.place_outline(ui, n, s, ui.outlines[shape - 1], r)
@@ -197,13 +201,20 @@ priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
                 frame = .Some(Clip { rect: o.reach, radii: Corners { tl: o.count.to_f32() }, kind: .Sdf, data: o.first, xform: s.xform })
             } else {
                 b.shadow(s, r, radii, shadow, false)
-                let edge = picture.area(within, s.k)
-                frame = .Some(Clip { rect: edge, radii: if edge == within { inner_radii(radii, border) } else { Corners {} }, xform: s.xform })
+                let edge = if inside { r } else { picture.area(within, s.k) }
+                frame = .Some(Clip { rect: edge, radii: if inside { radii } else if edge == within { inner_radii(radii, border) } else { Corners {} }, xform: s.xform })
             }
         }
-        let by = if blur > 0.05 { b.growth(ui, n, s, r, radii) } else { 0 }
         s = b.begin_layer(s, s.opacity * opacity, blur, by)
         b.layers[b.layers.len() - 1].frame = frame
+        if inside {
+            b.layers[b.layers.len() - 1].within = .Some(r)
+            // The frame gives it its shape and has its shadow
+            shape = 0
+            radii = Corners {}
+            look.radii = radii
+            shadowed = false
+        }
     } else { s.opacity *= opacity }
 
     let inner = s
@@ -307,10 +318,26 @@ priv fn Faint.has(f: Faint, r: Rect) -> bool {
     seen.x < c.x || seen.y < c.y || seen.right() > c.right() || seen.bottom() > c.bottom()
 }
 
-/// Where `fade` and `mask` leave less than all of a node at `r`.
-priv fn faint_of(style: Style, r: Rect) -> Faint {
-    if style.mask.kind != .None { return Faint { all: r } }
+/// How far each side fades out with it scrolled to where it is.
+priv fn fade_now(style: Style, kept: Kept) -> Edges {
     let f = style.fade
+    let most = style.fade_ends
+    if most <= 0.0 { return f }
+    let (at, max) = (kept.scroll, kept.scroll_max)
+    if style.scroll_x {
+        f.l = f.l.max(at.x.clamp(0.0, most))
+        f.r = f.r.max((max.x - at.x).clamp(0.0, most))
+    }
+    if style.scroll_y {
+        f.t = f.t.max(at.y.clamp(0.0, most))
+        f.b = f.b.max((max.y - at.y).clamp(0.0, most))
+    }
+    f
+}
+
+/// Where `fade` and `mask` leave less than all of a node at `r`.
+priv fn faint_of(style: Style, f: Edges, r: Rect) -> Faint {
+    if style.mask.kind != .None { return Faint { all: r } }
     Faint { all: r, clear: rect(r.x + f.l, r.y + f.t, r.w - f.l - f.r, r.h - f.t - f.b) }
 }
 

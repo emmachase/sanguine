@@ -182,6 +182,9 @@ pub struct Style {
     pub justify: Justify = .Start
     /// Overrides the parent's `align` for this one
     pub self_align: Option<Align> = .None
+    /// With `align: .Baseline` around its parent, that one stands on the first line in here instead of its first of all.
+    /// Fields do it, so a button beside one with a title is level with what's typed.
+    pub baseline: bool = false
     pub wrap: bool = false
     pub cols: u32 = 0
     pub col_min: f32 = UNSET
@@ -235,11 +238,16 @@ pub struct Style {
     pub backdrop: f32 = 0.0
     /// Makes `blur` and `backdrop` grow with the distance from a shape, up to what they say
     pub blur_by: BlurBy = BlurBy {}
+    /// `blur` stays inside of the box, whose edges are as sharp and solid as without it: it goes on past them as it is at
+    /// them. For a canvas that fills its box, pictures always do it. Not while it's turned.
+    pub blur_inside: bool = false
     /// Another shape than the rounded box, from [[Ui.outline]]. Fill, border, shadow, `clip` and the pointer follow it.
     pub outline: OutlineId = OutlineId { n: 0 }
     /// Fades out this far from each side, together with everything inside. As one, unless something in it has a `backdrop`
     /// or reads what's behind it.
     pub fade: Edges = .{}
+    /// The ends of what scrolls fade out this far where there's more to see, and only there: `ui.scroll(fade_ends: 18.0)`
+    pub fade_ends: f32 = 0.0
     /// Its alpha is multiplied with everything inside
     pub mask: Gradient = .{}
 

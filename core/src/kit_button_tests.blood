@@ -120,6 +120,18 @@ test "a link is pressed like a button, can be read, and has the hand" {
     }
 }
 
+test "a tone keeps its color as text where the theme's panels are see-through" {
+    for t in [Theme.dark(), Theme.light()] {
+        let solid = Theme { panel: t.text.alpha(0.04).on(t.bg), raised: t.text.alpha(0.08).on(t.bg), ..t }
+        let glass = Theme { panel: t.text.alpha(0.04), raised: t.text.alpha(0.08), ..t }
+        for tone in [Tone.Accent, .Danger, .Good] {
+            let ink = glass.ink(tone)
+            assert contrast(ink, t.text) > 1.05 && contrast(solid.ink(tone), t.text) > 1.05
+            for behind in [t.bg, glass.panel.on(t.bg), glass.raised.on(glass.panel.on(t.bg))] { assert contrast(ink, behind) >= 4.5 }
+        }
+    }
+}
+
 test "an icon button is square and has a name" {
     let ui = Ui.new()
     let on = false

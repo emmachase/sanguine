@@ -52,6 +52,8 @@ struct OpenLayer {
     changed: bool
     /// Cut to this too, for pictures that are blurred up to their edge
     frame: Option<Clip> = .None
+    /// Nothing outside of this is in it, so that a blur goes on past its edges as it is at them
+    within: Option<Rect> = .None
 }
 
 /// A canvas of this pass and the size it was drawn for.
@@ -280,6 +282,7 @@ fn Brush.end_layer(mut b: Brush) {
     let room = 3.0 * l.blur
     let bounds = whole_box(b.reach.inset(0.0 - room)).intersect(b.window)
     if s.xform == 0 { bounds = bounds.intersect(whole_box(s.cut.inset(0.0 - room))) }
+    if l.within is .Some(r) { bounds = bounds.intersect(snap_rect(r)) }
     if b.scene.steps.len() == l.at + 1 || bounds.is_empty() {
         b.scene.steps.truncate(l.at)
         b.changed = b.changed || l.changed

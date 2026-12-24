@@ -99,8 +99,14 @@ priv fn tell_wheel(mut ui: Ui, w: Wheel) {
 /// app.pulled += w.delta.x
 /// if w.ended { app.page = nearest_page(app.page, app.pulled) }
 /// ```
-pub fn Ui.wheel(mut ui: Ui) -> Wheel {
-    ui.wants_input(ASK_WHEEL)
+///
+/// What only uses some ways says which, and what's around it gets the others: `ui.wheel(.{ left: true, right: true })`.
+pub fn Ui.wheel(mut ui: Ui, ways: WheelWays = .{}) -> Wheel {
+    let WheelWays { left, up, right, down, spare } = ways
+    let asks = (if left { ASK_WHEEL_LEFT } else { 0u32 }) | (if up { ASK_WHEEL_UP } else { 0u32 })
+        | (if right { ASK_WHEEL_RIGHT } else { 0u32 }) | (if down { ASK_WHEEL_DOWN } else { 0u32 })
+        | (if spare { ASK_WHEEL_SPARE } else { 0u32 })
+    ui.wants_input(if asks == 0 { ASK_WHEEL } else { asks })
     let _ = ui.used(ui.input.wheel_told == ui.id())
     // Nothing else says that it rests
     if ui.input.wheel_reads && ui.input.wheel_area == ui.id() {
@@ -123,13 +129,18 @@ priv fn scroll_by(mut ui: Ui, area: u32, by: Vec2, precise: bool) {
 }
 
 fn wheel_target(ui: Ui, n: u32, by: Vec2) -> u32 {
+    let way = if by.x.abs() > by.y.abs() {
+        if by.x < 0.0 { ASK_WHEEL_LEFT } else { ASK_WHEEL_RIGHT }
+    } else if by.y < 0.0 { ASK_WHEEL_UP } else { ASK_WHEEL_DOWN }
+    let spare = NIL
     let at = n
     while at != NIL {
-        if wheel_moves(ui, at, by) || wants(ui.nodes[at], ASK_WHEEL) { return at }
-        if ui.nodes[at].style.starts_layer() { return NIL }
+        if wheel_moves(ui, at, by) || wants(ui.nodes[at], ASK_WHEEL | way) { return at }
+        if spare == NIL && wants(ui.nodes[at], ASK_WHEEL_SPARE) { spare = at }
+        if ui.nodes[at].style.starts_layer() { return spare }
         at = ui.nodes[at].parent
     }
-    NIL
+    spare
 }
 
 /// Whether node `n` can scroll the way the wheel mostly goes.

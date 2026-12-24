@@ -37,6 +37,9 @@ pub fn Color.mix(a: Color, b: Color, t: f32) -> Color {
 pub fn Color.lighten(c: Color, t: f32) -> Color { Color { a: c.a, ..c.mix(WHITE, t) } }
 pub fn Color.darken(c: Color, t: f32) -> Color { Color { a: c.a, ..c.mix(BLACK, t) } }
 
+/// What's seen where it lies on an opaque `under`.
+pub fn Color.on(c: Color, under: Color) -> Color { Color { a: 1.0, ..under.mix(c, c.a) } }
+
 /// Relative luminance as WCAG 2 defines it, for contrast checks.
 pub fn Color.luminance(c: Color) -> f32 {
     0.2126 * srgb_to_linear(c.r) + 0.7152 * srgb_to_linear(c.g) + 0.0722 * srgb_to_linear(c.b)

@@ -107,13 +107,11 @@ priv fn Ui.tab_strip(
     tab_keys(mut ui, strip, ids, mut current, how, down)
 
     let s = ui.scroll_of(area)
-    let at = along(s.at, down)
     let most = along(s.max, down)
     let size = along(s.size, down)
-    let (near, far) = (at.min(TABS_FADE), (most - at).clamp(0.0, TABS_FADE))
     let _ = ui.start(.{
         key: AREA_KEY, flow: if down { .Column } else { .Row }, scroll_x: !down, scroll_y: down, w: .Fill, h: tall,
-        fade: if down { Edges { t: near, b: far } } else { Edges { l: near, r: far } },
+        fade_ends: TABS_FADE,
     })
     if s.max.x > 0.0 && !down { wheel_sideways(mut ui, area, s) }
     let _ = ui.start(.{

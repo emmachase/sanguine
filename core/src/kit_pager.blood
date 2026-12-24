@@ -1,0 +1,124 @@
+/// Pages the user turns with the wheel or a touchpad: `app.page = ui.pager("welcome", app.page, 3) { ui, i => .. }`.
+namespace sp
+
+/// How a [[Ui.pager]] works.
+pub struct PagerLook {
+    /// The pages are beside each other instead of below. A wheel that only goes up and down turns them too, unless
+    /// something around them can scroll that way.
+    pub across: bool = false
+    /// For pages that belong to something that moves, as for [[Ui.pages]]
+    pub ids: Vec<u64> = []
+    /// Pages that were shown once stay as they were, see [[PagesLook]]
+    pub keep: bool = false
+    /// It has the size it's given: `.{ h: .Fill }`, or that of the page when none is. Its `motion` is that of the pages.
+    pub style: Style = .{}
+}
+
+@derive(Copy, bind.Pack)
+struct PagerPlace {
+    /// The page of the last frame, and whether there was one
+    page: u64 = 0
+    known: bool = false
+    /// How far it's pulled over without being turned yet, positive is toward the next one
+    pull: f32 = 0.0
+    /// This scroll has turned one already, that way, at that time
+    turned: f32 = 0.0
+    at: f64 = 0.0
+}
+
+/// So many points turn a page, or one notch of a wheel
+const PAGER_PULL: f32 = 60.0
+/// A wheel that goes on turning takes the next page after so many seconds
+const PAGER_AGAIN: f64 = 0.4
+/// Where `x` is in [[Channels.now]]
+const NOW_X: u64 = 4
+
+/// Shows page `current` of `count` and returns the one that is now, after the user turned it with the wheel or a touchpad.
+/// One scroll turns one page, however long it is. The page follows the fingers and goes back when they stop too early. A
+/// change by the app slides too. What scrolls inside of a page goes first, and at its first and last page the scroll is
+/// for what's around it.
+///
+/// The body is called with the number of the page to declare, and for two of them while they slide.
+pub fn Ui.pager(
+    mut ui: Ui, key: str, current: u64, count: u64, move how: PagerLook = .{}, body: (mut Ui, u64) -> (),
+) -> u64 {
+    let style = std.mem.replace(mut how.style, Style {})
+    let motion = or_motion(std.mem.replace(mut style.motion, .Default), SNAPPY)
+    if style.key.is_empty() { style.key = key.clone() }
+    let tall = !(style.h is .Fit)
+    let _ = ui.start(ui.dress(.{ clip: true }, move style))
+    let r = ui.laid()
+    let size = if how.across { r.w } else { r.h }
+
+    let page = current
+    let p = PagerPlace {}
+    ui.state(PagerPlace {}) { mut s => p = s }
+    let (back, on) = (current > 0, current + 1 < count)
+    let ways = if how.across { WheelWays { left: back, right: on, spare: true } } else { WheelWays { up: back, down: on } }
+    // None at all would be every way
+    let w = if count < 2 { Wheel {} } else { ui.wheel(ways) }
+    let by = if !how.across { w.delta.y } else if w.delta.x.abs() < w.delta.y.abs() { w.delta.y } else { w.delta.x }
+    if w.began {
+        p.pull = 0.0
+        p.turned = 0.0
+    }
+    if by != 0.0 && size > 0.0 {
+        // The other way is a new wish, and so is a wheel that goes on
+        if by * p.turned < 0.0 || (w.phase == .Notch && ui.now - p.at >= PAGER_AGAIN) { p.turned = 0.0 }
+        if p.turned == 0.0 {
+            p.pull = (p.pull + by).clamp(if back { -size } else { 0.0 }, if on { size } else { 0.0 })
+            let enough = if w.phase == .Notch { 1.0 } else { PAGER_PULL.min(size * 0.5) }
+            if p.pull.abs() >= enough {
+                page = if p.pull > 0.0 { current + 1 } else { current - 1 }
+                p.turned = p.pull
+                p.at = ui.now
+                p.pull = 0.0
+            }
+        }
+    }
+    if w.ended { p.pull = 0.0 }
+
+    let around = ui.scope
+    for i in 0..count {
+        ui.scope = id_nth(around, 0x17, if i < how.ids.len() { how.ids[i] } else { i })
+        let shown = i == page
+        // Beside it, however far away its number is
+        let side: f32 = if shown { 0.0 } else if i < page { -1.0 } else { 1.0 }
+        // Only the next one follows the fingers with it
+        let pulled = if shown || i == page + 1 || i + 1 == page { p.pull } else { 0.0 }
+        let there = side * size - pulled
+        let old = ui.index.lookup(ui.id_inside("page"))
+        let now = if old is .Some(k) { ui.kept[k].channels.now[if how.across { NOW_X } else { NOW_X + 1 }] } else { side * size }
+        let seen = shown || there.abs() < size - 0.5 || now.abs() < size - 0.5
+        if !seen && !(how.keep && old is .Some(_)) { continue }
+        let h = if tall { Len.Fill } else { Len.Fit }
+        let s = Style { key: "page", role: .TabPanel, h, motion, layout_motion: .None }
+        if how.across { s.x = side * size } else { s.y = side * size }
+        if shown && p.known && p.page != i {
+            // From the side it's on for the one before
+            let from = if i < p.page { 0.0 - size } else { size }
+            s.enter = if how.across { Look { x: from } } else { Look { y: from } }
+        }
+        if !shown {
+            // As big as it was, so nothing inside changes
+            s.place = .Absolute
+            s.left = if seen { 0.0 } else { AWAY }
+            s.right = if seen { 0.0 } else { -AWAY }
+            s.top = 0.0
+            if tall { s.bottom = 0.0 }
+            s.ghost = true
+            s.disabled = !seen
+        }
+        let _ = ui.start(move s)
+        // The fingers have it, and then it goes on from there with their speed
+        if pulled != 0.0 { ui.drive_node(if how.across { .MoveX } else { .MoveY }, there) }
+        body(mut ui, i)
+        ui.shut()
+    }
+    ui.scope = around
+    p.page = page
+    p.known = true
+    ui.state(PagerPlace {}) { mut s => s = p }
+    ui.shut()
+    page
+}

@@ -1,0 +1,100 @@
+/// The buttons of an own title bar: `ui.window_buttons()` at the end of the row with [[BAR]] as its key.
+namespace sp
+
+/// Keys for the parts of an own title bar. The node with [[BAR]] moves the window, what can be pressed on it still can.
+/// The buttons do what they say by themselves, so all the app gives them is a look: [[Ui.window_buttons]] have the usual one.
+pub const BAR: str = "window:bar"
+pub const BAR_MINIMIZE: str = "window:minimize"
+pub const BAR_MAXIMIZE: str = "window:maximize"
+pub const BAR_CLOSE: str = "window:close"
+
+/// Which buttons a title bar has, and what they're called.
+pub struct WindowButtons {
+    pub minimize: bool = true
+    /// A window with one size has none anyway
+    pub maximize: bool = true
+    pub close: bool = true
+    pub words: WindowWords = .{}
+    /// Of each button. They are as high as the bar and 46 wide.
+    pub style: Style = .{}
+}
+
+/// What screen readers say.
+pub struct WindowWords {
+    pub minimize: str = "Minimize"
+    pub maximize: str = "Maximize"
+    pub restore: str = "Restore"
+    pub close: str = "Close"
+}
+
+@derive(Copy, Eq)
+priv enum BarSign { Minimize, Maximize, Restore, Close }
+
+/// Buttons that minimize, maximize and close the window by themselves, with the pictures people know.
+/// ```
+/// ui.row(key: sp.BAR, w: .Fill, h: .Px(32.0), align: .Center) { ui =>
+///     ui.text("Notes", pad_l: 12.0)
+///     ui.block(w: .Fill)
+///     ui.window_buttons()
+/// }
+/// ```
+/// On macOS there are none: the system has its own at the left, which take about 78 points there. [[own_window_buttons]]
+/// says which it is.
+pub fn Ui.window_buttons(mut ui: Ui, move how: WindowButtons = .{}) {
+    if own_window_buttons() { ui.bar_buttons(move how) }
+}
+
+/// Whether [[Ui.window_buttons]] are the app's. Otherwise the system has its own at the left end of the bar.
+pub fn own_window_buttons() -> bool { !(std.os.target() is .MacOs) }
+
+fn Ui.bar_buttons(mut ui: Ui, move how: WindowButtons) {
+    let WindowButtons { minimize, maximize, close, words, style } = move how
+    let one_size = ui.least_size != (Vec2 {}) && ui.least_size == ui.most_size
+    let _ = ui.start(Style { key: "window:buttons", self_align: .Some(.Stretch), flow: .Row })
+    if minimize { ui.bar_button(BAR_MINIMIZE, words.minimize, .Minimize, style) }
+    if maximize && !one_size {
+        let full = ui.maximized
+        ui.bar_button(BAR_MAXIMIZE, if full { words.restore } else { words.maximize }, if full { .Restore } else { .Maximize }, style)
+    }
+    if close { ui.bar_button(BAR_CLOSE, words.close, .Close, style) }
+    ui.shut()
+}
+
+/// How large the pictures are, as Windows has them
+const SIGN: f32 = 10.0
+
+priv fn Ui.bar_button(mut ui: Ui, key: str, name: str, sign: BarSign, style: Style) {
+    let t = ui.theme
+    let c = t.colors(.Quiet)
+    // Red with a white cross, everywhere
+    let red = rgb(0xc42b1c)
+    let (hover, press) = if sign == .Close {
+        (Look { bg: red, fg: WHITE }, Look { bg: red.darken(0.15), fg: WHITE })
+    } else { (Look { bg: c.hover, fg: t.text }, Look { bg: c.press, fg: t.text }) }
+    let s = Style {
+        key: key.clone(), label: name.clone(), role: .Button, pressable: true, keep_focus: true, w: .Px(46.0), h: .Fill,
+        flow: .Row, align: .Center, justify: .Center, bg: if sign == .Close { red.alpha(0.0) } else { c.bg },
+        fg: if ui.active { t.text } else { t.muted }, hover, press,
+    }
+    let _ = ui.start(s.under(style.clone()))
+    // Lines as thin as they can be, on whole pixels
+    let thin = 1.0 / ui.scale * (ui.scale + 0.01).floor().max(1.0)
+    ui.canvas(w: .Px(SIGN), h: .Px(SIGN), ghost: true) { mut p =>
+        let far = SIGN
+        let half = thin * 0.5
+        match sign {
+            .Minimize => p.rect(rect(0.0, (far * 0.5).floor(), far, thin)),
+            .Maximize => p.rect(rect(0.0, 0.0, far, far), radius: 1.0, width: thin),
+            .Restore => {
+                p.rect(rect(0.0, 2.0, far - 2.0, far - 2.0), radius: 1.0, width: thin)
+                p.polyline([vec2(2.0 + half, 2.0), vec2(2.0 + half, half), vec2(far - half, half),
+                    vec2(far - half, far - 2.0 - half), vec2(far - 2.0, far - 2.0 - half)], width: thin)
+            },
+            .Close => {
+                p.line(vec2(half, half), vec2(far - half, far - half), width: thin)
+                p.line(vec2(far - half, half), vec2(half, far - half), width: thin)
+            },
+        }
+    }
+    ui.shut()
+}

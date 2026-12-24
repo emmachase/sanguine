@@ -1,0 +1,155 @@
+namespace sp
+
+struct PagerApp { page: u64 = 0, count: u64 = 3, across: bool = false, keep: bool = false, called: Vec<u64> = [] }
+
+/// Pages of 200 x 100 in a page of 150 that scrolls when it's `inside`, and the second one scrolls itself.
+priv fn pager_view(mut ui: Ui, mut app: PagerApp, inside: bool) {
+    let _ = ui.start(.{ key: "around", w: .Px(200.0), h: .Px(100.0), scroll_y: inside })
+    let called: Vec<u64> = []
+    app.page = ui.pager("p", app.page, app.count, across: app.across, keep: app.keep, style: .{ w: .Px(200.0), h: .Px(100.0) }) { ui, i =>
+        called.push(i)
+        ui.col(w: .Fill, h: .Fill, scroll_y: true) { ui => ui.block(h: .Px(if i == 1 { 150.0 } else { 40.0 }), label: "page $i") }
+    }
+    app.called = move called
+    if inside { ui.block(h: .Px(50.0)) }
+    ui.shut()
+}
+
+priv fn pager_run(mut ui: Ui, mut app: PagerApp, move e: Vec<Event>, secs: f64, inside: bool = false) needs { Fonts } {
+    let _ = kit_frame(mut ui, move e, ui.now + secs) { mut ui => pager_view(mut ui, mut app, inside) }
+}
+
+/// Lets everything come to rest.
+priv fn pager_rest(mut ui: Ui, mut app: PagerApp, inside: bool = false) needs { Fonts } {
+    for _ in 0u32..150 { pager_run(mut ui, mut app, [], 0.01, inside) }
+}
+
+priv fn pager_turn(dx: f32, dy: f32, phase: Phase) -> Event {
+    .Wheel { at: vec2(50.0, 50.0), dx, dy, precise: phase != .Notch, mods: .{}, phase }
+}
+
+/// Where page `i` is painted.
+priv fn pager_at(ui: Ui, i: u64) -> Vec2 {
+    for x in ui.nodes {
+        if x.style.label == "page $i" {
+            let r = ui.kept[ui.nodes[ui.nodes[x.parent].parent].kept].shown
+            return vec2(r.x, r.y)
+        }
+    }
+    vec2(-1.0, -1.0)
+}
+
+priv fn pager_ui() -> Ui {
+    let ui = kit_ui()
+    ui.reduced_motion = false
+    ui
+}
+
+test "one scroll turns one page, however long it is" {
+    provide { Fonts.Mono } {
+        let ui = pager_ui()
+        let app = PagerApp {}
+        pager_rest(mut ui, mut app)
+        assert app.called == [0u64]
+        // The page follows the fingers, with the next one behind it
+        pager_run(mut ui, mut app, [pager_turn(0.0, 20.0, .Moving)], 0.01)
+        assert app.page == 0 && app.called == [0u64, 1] && pager_at(ui, 0).y == -20.0 && pager_at(ui, 1).y == 80.0
+        // Too short, so it goes back
+        pager_run(mut ui, mut app, [pager_turn(0.0, 0.0, .Ended)], 0.01)
+        pager_run(mut ui, mut app, [], 0.02)
+        // With the speed of the fingers at first
+        assert pager_at(ui, 0).y < 0.0 && pager_at(ui, 0).y > -50.0
+        pager_rest(mut ui, mut app)
+        assert app.page == 0 && app.called == [0u64] && pager_at(ui, 0).y == 0.0
+
+        for _ in 0u32..5 { pager_run(mut ui, mut app, [pager_turn(0.0, 30.0, .Moving)], 0.01) }
+        assert app.page == 1 && app.called == [0u64, 1]
+        for _ in 0u32..15 { pager_run(mut ui, mut app, [pager_turn(0.0, 30.0, .Moving)], 0.01) }
+        assert app.page == 1
+        pager_run(mut ui, mut app, [pager_turn(0.0, 0.0, .Ended)], 0.01)
+        pager_rest(mut ui, mut app)
+        assert app.page == 1 && app.called == [1u64] && pager_at(ui, 1).y == 0.0
+    }
+}
+
+test "what scrolls in a page goes first, and turning back in one scroll works" {
+    provide { Fonts.Mono } {
+        let ui = pager_ui()
+        let app = PagerApp { page: 1 }
+        pager_rest(mut ui, mut app)
+        // The page has 50 more
+        for _ in 0u32..5 { pager_run(mut ui, mut app, [pager_turn(0.0, 40.0, .Moving)], 0.01) }
+        pager_run(mut ui, mut app, [pager_turn(0.0, 0.0, .Ended)], 0.01)
+        assert app.page == 1
+        for _ in 0u32..5 { pager_run(mut ui, mut app, [pager_turn(0.0, 40.0, .Moving)], 0.01) }
+        assert app.page == 2
+        // The fingers turn around
+        for _ in 0u32..5 { pager_run(mut ui, mut app, [pager_turn(0.0, -40.0, .Moving)], 0.01) }
+        assert app.page == 1
+    }
+}
+
+test "a notch turns a page, and a wheel that goes on turns the next one after a while" {
+    provide { Fonts.Mono } {
+        for across in [false, true] {
+            let ui = pager_ui()
+            let app = PagerApp { count: 4, across, page: 2 }
+            pager_rest(mut ui, mut app)
+            pager_run(mut ui, mut app, [pager_turn(0.0, 48.0, .Notch)], 0.05)
+            assert app.page == 3
+            pager_rest(mut ui, mut app)
+            app.page = 0
+            pager_rest(mut ui, mut app)
+            for i in 0u32..4 { pager_run(mut ui, mut app, [pager_turn(0.0, 48.0, .Notch)], 0.05) }
+            assert app.page == 1
+            for i in 0u32..7 { pager_run(mut ui, mut app, [pager_turn(0.0, 48.0, .Notch)], 0.05) }
+            assert app.page == 2
+        }
+    }
+}
+
+test "a change by the app slides from the side the page is on" {
+    provide { Fonts.Mono } {
+        for keep in [false, true] {
+            let ui = pager_ui()
+            let app = PagerApp { across: true, keep }
+            pager_rest(mut ui, mut app)
+            app.page = 2
+            pager_run(mut ui, mut app, [], 0.01)
+            pager_run(mut ui, mut app, [], 0.03)
+            // The one between them isn't there
+            assert app.called == [0u64, 2] && pager_at(ui, 0).x < 0.0 && pager_at(ui, 2).x > 0.0
+            assert (pager_at(ui, 2).x - pager_at(ui, 0).x - 200.0).abs() < 1.0
+            pager_rest(mut ui, mut app)
+            assert app.called == (if keep { [0u64, 2] } else { [2u64] }) && pager_at(ui, 2).x == 0.0
+            app.page = 0
+            pager_run(mut ui, mut app, [], 0.01)
+            pager_run(mut ui, mut app, [], 0.03)
+            assert pager_at(ui, 0).x < 0.0 && pager_at(ui, 0).x > -200.0 && pager_at(ui, 2).x > 0.0
+            pager_rest(mut ui, mut app)
+            assert pager_at(ui, 0).x == 0.0
+        }
+    }
+}
+
+test "at its ends, and the other way, the wheel is for what's around the pages" {
+    provide { Fonts.Mono } {
+        let ui = pager_ui()
+        let app = PagerApp { page: 2 }
+        pager_rest(mut ui, mut app, true)
+        let around = ui.nodes[ui.nodes[0].first].id
+        pager_run(mut ui, mut app, [pager_turn(0.0, 30.0, .Moving), pager_turn(0.0, 0.0, .Ended)], 0.01, true)
+        pager_rest(mut ui, mut app, true)
+        assert app.page == 2 && ui.scroll_now(around).at.y == 30.0
+        // Pages beside each other leave a wheel to a page that scrolls, and take it when there's none
+        let app = PagerApp { across: true }
+        let ui = pager_ui()
+        pager_rest(mut ui, mut app, true)
+        pager_run(mut ui, mut app, [pager_turn(0.0, 48.0, .Notch)], 0.01, true)
+        assert app.page == 0
+        pager_rest(mut ui, mut app, true)
+        assert ui.scroll_now(around).at.y == 48.0
+        pager_run(mut ui, mut app, [pager_turn(70.0, 0.0, .Moving)], 0.01, true)
+        assert app.page == 1
+    }
+}

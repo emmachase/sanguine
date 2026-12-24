@@ -95,6 +95,8 @@ The loop sleeps while nothing happens. `ui.wake_in(60.0)` asks for a frame in a 
 - `sp.start_at_login("Notes", true, "--hidden")`, and `sp.open(hidden: true)` for a window that waits in the tray.
 - An own title bar: `sp.open(own_bar: true)`, and in the view a row with `key: sp.BAR` that has buttons with the keys
   `sp.BAR_MINIMIZE`, `sp.BAR_MAXIMIZE` and `sp.BAR_CLOSE`. They only need a look, the system does the rest.
+  `ui.window_buttons()` at the end of the row are ready ones, `ui.maximized` says which picture an own one needs. On macOS
+  it adds nothing, there the system's stay at the left: `if !sp.own_window_buttons()` leaves 78 points for them.
 - `win.set_dark(.Some(true))` switches title bar and theme, `.None` follows the system.
 - `sp pack app.exe --icon app.ico` makes the program to give away, with an icon and without a console.
 - `sp.relaunch(["--updated"])` starts the program again, with `elevated: true` as an administrator on Windows. When it says

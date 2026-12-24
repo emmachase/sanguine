@@ -35,6 +35,7 @@ fn take_area_style(mut s: Style) -> Style {
         align: s.align, justify: s.justify, wrap: s.wrap, cols: s.cols, col_min: s.col_min,
         columns: std.mem.take(mut s.columns),
         scroll_x: s.scroll_x, scroll_y: s.scroll_y, stick_end: s.stick_end, fade: s.fade,
+        fade_ends: s.fade_ends,
     }
     s.flow = .Default
     s.gap = 0.0
@@ -49,6 +50,7 @@ fn take_area_style(mut s: Style) -> Style {
     s.scroll_y = false
     s.stick_end = false
     s.fade = .{}
+    s.fade_ends = 0.0
     area
 }
 

@@ -87,9 +87,10 @@ priv fn first_base(boxes: Vec<LBox>, i: u64) -> f32 {
         y += moved(stack_align(b.justify), (inner - used).max(0.0))
     }
     let line = row_base(boxes, b.first, NIL).0
+    let lead = leading(boxes, b.first)
     let at = b.first
     while at != NIL {
-        if is_set(boxes[at].base) {
+        if is_set(boxes[at].base) && (lead == NIL || lead == at) {
             if column { return y + boxes[at].base }
             let align = if b.flow == .Stack { stack_align(b.justify) } else { boxes[at].own }
             if align == .Baseline { return y + line }
@@ -100,6 +101,16 @@ priv fn first_base(boxes: Vec<LBox>, i: u64) -> f32 {
         at = boxes[at].next
     }
     UNSET
+}
+
+/// The first of these siblings that says its line is the one that counts.
+fn leading(boxes: Vec<LBox>, first: u32) -> u32 {
+    let at = first
+    while at != NIL {
+        if boxes[at].leads && is_set(boxes[at].base) { return at }
+        at = boxes[at].next
+    }
+    NIL
 }
 
 /// How far something goes with `free` around it.

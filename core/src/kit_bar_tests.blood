@@ -1,0 +1,25 @@
+namespace sp
+
+test "window buttons know whether the window is maximized, and there's nothing to maximize with one size" {
+    provide { Fonts.Mono } {
+        for one_size in [false, true] { for full in [false, true] {
+            let ui = kit_ui()
+            ui.maximized = full
+            if one_size {
+                ui.least_size = ui.size
+                ui.most_size = ui.size
+            }
+            let _ = kit_frame(mut ui, [], 0.1) { mut ui =>
+                ui.row(key: BAR, w: .Fill, h: .Px(32.0)) { ui =>
+                    ui.block(w: .Fill)
+                    ui.bar_buttons(.{})
+                }
+            }
+            let found: str = ""
+            for n in ui.nodes { if n.style.role == .Button { found.push("${n.style.key}=${n.style.label} ") } }
+            let middle = if one_size { "" } else if full { "window:maximize=Restore " } else { "window:maximize=Maximize " }
+            assert found == "window:minimize=Minimize ${middle}window:close=Close "
+            assert named(ui, "Close").bounds == rect(354.0, 0.0, 46.0, 32.0)
+        } }
+    }
+}

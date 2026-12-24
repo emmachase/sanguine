@@ -329,6 +329,7 @@ priv fn equal_columns(mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, mut work: G
 fn grid_base(boxes: Vec<LBox>, rows: Vec<FlexItem>, i: u32) -> f32 {
     let y = boxes[i].before[1]
     let row: u32 = 0
+    let lead = leading(boxes, boxes[i].first)
     let at = boxes[i].first
     while at != NIL {
         let c = boxes[at]
@@ -336,7 +337,7 @@ fn grid_base(boxes: Vec<LBox>, rows: Vec<FlexItem>, i: u32) -> f32 {
             y += rows[row].basis + boxes[i].gap_cross
             row += 1
         }
-        if is_set(c.base) {
+        if is_set(c.base) && (lead == NIL || lead == at) {
             if c.own == .Baseline { return y + rows[row].base }
             let h = boxes[i].gap_cross * (c.row_span - 1).to_f32()
             for r in row..row + c.row_span { h += rows[r].basis }

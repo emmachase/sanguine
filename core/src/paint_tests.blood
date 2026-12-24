@@ -356,6 +356,32 @@ test "a fade is a clip on what's near its edges, without a layer" {
     }
 }
 
+/// How far the sides of an area fade that is scrolled to `at` of `max`.
+priv fn ends_faded(x: bool, y: bool, at: Vec2, max: Vec2, fade: Edges) -> Edges needs { Fonts } {
+    let ui = Ui.new()
+    paint_view(mut ui) { ui =>
+        ui.col(key: "area", w: .Px(50.0), h: .Px(50.0), scroll_x: x, scroll_y: y, fade_ends: 10.0, fade: fade) { ui =>
+            ui.block(w: .Px(50.0), h: .Px(50.0), bg: RED)
+        }
+    }
+    let k = ui.nodes[1].kept
+    ui.kept[k].scroll = at
+    ui.kept[k].scroll_max = max
+    fade_now(ui.nodes[1].style, ui.kept[k])
+}
+
+test "the ends of what scrolls fade as far as there's more to see" {
+    provide { Fonts.Mono } {
+        let none = vec2(0.0, 0.0)
+        assert ends_faded(false, true, none, none, .{}) == (Edges {})
+        assert ends_faded(false, true, none, vec2(0.0, 80.0), .{}) == (Edges { b: 10.0 })
+        assert ends_faded(false, true, vec2(0.0, 4.0), vec2(0.0, 80.0), .{}) == (Edges { t: 4.0, b: 10.0 })
+        assert ends_faded(false, true, vec2(0.0, 80.0), vec2(0.0, 80.0), .{}) == (Edges { t: 10.0 })
+        assert ends_faded(true, false, vec2(77.0, 0.0), vec2(80.0, 80.0), .{}) == (Edges { l: 10.0, r: 3.0 })
+        assert ends_faded(true, true, none, vec2(80.0, 80.0), .{ t: 5.0, b: 20.0 }) == (Edges { t: 5.0, r: 10.0, b: 20.0 })
+    }
+}
+
 /// How many steps the drawing of these blocks takes in a box 100 high.
 priv fn fade_steps(fade: Edges, mask: Gradient, blocks: [(f32, f32)], backdrop: f32) -> u64 needs { Fonts } {
     let ui = Ui.new()
@@ -773,6 +799,24 @@ test "a blurred picture goes on outside and the layer is cut to the box" {
         assert q.rect == rect(43.0, 23.0, 34.0, 34.0) && q.flags == 2 && q.a == 0
         assert ui.scene.steps[0] is .Begin { clip: c, .. } && c == 1
         assert ui.scene.clips[1].rect == rect(50.0, 30.0, 20.0, 20.0) && ui.scene.clips[1].radii == corners(5.0)
+    }
+}
+
+test "a blur that stays inside gets nothing from outside of the box, and is cut to its shape" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.block(left: 50.0, top: 30.0, w: .Px(20.0), h: .Px(20.0), radius: 5.0, bg: RED, blur: 2.0, blur_inside: true)
+        }
+        // The box has its corners in the layer, as the layer is cut to the round ones
+        assert ui.scene.quads[0].rect == rect(50.0, 30.0, 20.0, 20.0) && ui.scene.quads[0].a == 0
+        assert ui.scene.steps[0] is .Begin { bounds: b, clip: c, .. } && b == rect(50.0, 30.0, 20.0, 20.0) && c == 1
+        assert ui.scene.clips[1].rect == rect(50.0, 30.0, 20.0, 20.0) && ui.scene.clips[1].radii == corners(5.0)
+        // Turned, its edges aren't those of a layer
+        paint_view(mut ui) { ui =>
+            ui.block(left: 50.0, top: 30.0, w: .Px(20.0), h: .Px(20.0), bg: RED, blur: 2.0, blur_inside: true, rotate: 0.1)
+        }
+        assert ui.scene.steps[0] is .Begin { bounds: b, .. } && b.w > 24.0
     }
 }
 

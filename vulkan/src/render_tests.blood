@@ -160,6 +160,26 @@ test "a blurred layer has the sigma asked for" {
     provide { std.Unsafe } { provide { Native } { assert why(try check_blur_sigma()) == "" } }
 }
 
+/// A layer that's full up to its bounds: a blur goes on past them, so nothing gets pale.
+priv fn check_blur_to_edge() needs { Native, std.Unsafe } fails { Failed } {
+    for sigma in [1.0f32, 5.0, 20.0] { for by in [0u32, 4] {
+        let s = growing_page(false, sigma)
+        s.steps.clear()
+        s.quads.clear()
+        s.steps.push(.Begin { bounds: sp.rect(100.0, 40.0, 251.0, 101.0), opacity: 1.0, blur: sigma, by })
+        just(mut s, plain(100.0, 40.0, 251.0, 101.0, 0xffffff))
+        s.steps.push(.End)
+        let got = drawn_by(TESTING, s)?
+        let least: f32 = 255.0
+        for y in 40u32..141 { for x in 100u32..351 { least = least.min(red_at(got, 512, x, y).to_f32()) } }
+        close_to("blur $sigma by $by up to the edge", least, 255.0, 1.5)?
+    } }
+}
+
+test "a blurred layer that's full keeps its edges" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_blur_to_edge()) == "" } }
+}
+
 /// How much of a Gaussian of `sigma` is below `x`
 priv fn below(x: f32, sigma: f32) -> f32 {
     // Abramowitz and Stegun 7.1.26, off by at most 1.5e-7

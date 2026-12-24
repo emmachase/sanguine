@@ -30,6 +30,8 @@ pub struct Ui {
     pub scale: f32 = 1.0
     pub dark: bool = true
     pub reduced_motion: bool = false
+    /// The window fills the screen, which changes the picture of a button for that, see `sp.window_buttons`
+    pub maximized: bool = false
     pub active: bool = true
 
     // Results

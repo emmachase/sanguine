@@ -33,6 +33,8 @@ ui.list("log", app.lines.len(), 20.0) { ui, i => .. }         // only declares r
   of each in `tab`. Keys, dragging, closing and the marker are those of `ui.tabs`.
 - Tabs of both kinds are stacked by `style: .{ flow: .Column }`. `marker` is the style of what slides to the chosen one,
   `bare: true` leaves it out for tabs that show it themselves, and `names` says what tabs without a text are called.
+- `app.page = ui.pager("steps", app.page, count) { ui, i => .. }` are pages turned by the wheel or two fingers, one with each
+  scroll, `across: true` beside each other. `ui.pages` only shows the one it's told.
 - What opens takes whether it's open and returns whether it stays open, so that its block can change the app too.
 - Choices from a list of `str` are indices (`mut u64`). `ui.choose` takes any value, also an enum.
 - Nothing is stored that the app has to clean up, and no closure is kept.
@@ -46,6 +48,11 @@ ui.list("log", app.lines.len(), 20.0) { ui, i => .. }         // only declares r
   those can't say.
 - Text and background contrast at least 4.5 to 1, in both themes.
 - With a see-through `panel` color in the theme, menus, popovers, dialogs and toasts blur what's behind them by `panel_blur`.
+- `fade_ends: 18.0` lets the ends of anything that scrolls fade out, only where there's more to see: `ui.scroll(fade_ends: 18.0)`.
+- In a row with `align: .Baseline` a field with a title stands on the line of what's typed, so a button is level with it.
+  `baseline: true` says so of any other part of a column or grid.
+- `blur_inside: true` blurs a canvas or anything else up to the edges of its box instead of past them. Pictures always do.
+- What floats takes size and font from what it's declared in, but not weight, spacing, line height and slant.
 - `flow` puts what's in a widget in a column, row, stack or grid, also `flow: .Column` in one that's a row by itself.
 
 ## Behavior
@@ -57,7 +64,8 @@ ui.list("log", app.lines.len(), 20.0) { ui, i => .. }         // only declares r
 - Reduced motion comes for free if nothing is animated by hand.
 - A scroll with the wheel or a touchpad belongs to one node from its first turn to its end: the innermost that can scroll that
   way when it begins, or that reads `ui.wheel()`. At its end a list keeps the rest of the scroll to itself, the page around
-  it only moves with the next one. A pager or carousel finds in `began` and `ended` of the wheel when to start and to settle.
+  it only moves with the next one. A pager or carousel finds in `began` and `ended` of the wheel when to start and to settle,
+  and `ui.wheel(.{ left: true, right: true })` leaves the other ways to what's around it.
 
 ## Room
 

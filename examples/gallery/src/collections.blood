@@ -13,6 +13,7 @@ pub struct Shelf {
     ids: Vec<u64> = [1, 2, 3]
     view: u64 = 0
     kind: u64 = 0
+    step: u64 = 0
     tile: u64 = 2
     color: sp.Color = sp.rgb(0xd11f3a)
     day: sp.Day = sp.day(1893, 5, 3)
@@ -28,8 +29,8 @@ priv fn donor(s: sp.Sort, i: u64) -> u64 { if s.down { DONORS - 1 - i } else { i
 fn collections_page(mut s: Shelf, mut ui: sp.Ui) {
     panel(mut ui, "A hundred thousand rows") { ui => donors(mut s, mut ui) }
     panel(mut ui, "A tree, a splitter and rows to drag") { ui =>
-        ui.row(key: "split", w: .Fill, h: .Px(210.0)) { ui =>
-            ui.scroll(key: "tree side", w: .Px(s.side), h: .Fill) { ui => places(mut s, mut ui) }
+        ui.row(key: "split", w: .Fill, h: .Px(180.0)) { ui =>
+            ui.scroll(key: "tree side", w: .Px(s.side), h: .Fill, fade_ends: 18.0) { ui => places(mut s, mut ui) }
             let _ = ui.splitter("Places", mut s.side, sp.range(120.0, 320.0), reset: 180.0)
             ui.list("queue", s.queue.len(), 36.0, reorder: true, style: .{ w: .Fill, h: .Fill, pad_l: 12.0, label: "Waiting" }) { ui, i =>
                 ui.text(s.queue[i])
@@ -40,6 +41,7 @@ fn collections_page(mut s: Shelf, mut ui: sp.Ui) {
     panel(mut ui, "Tabs that close and move") { ui => papers(mut s, mut ui) }
     panel(mut ui, "Tabs with pictures") { ui => views(mut s, mut ui) }
     panel(mut ui, "Stacked tabs") { ui => kinds(mut s, mut ui) }
+    panel(mut ui, "Pages to turn") { ui => steps(mut s, mut ui) }
     panel(mut ui, "Tiles") { ui =>
         ui.tiles("tiles", 12, sp.vec2(96.0, 64.0), row: .{ pad: 5.0, radius: 11.0 }, style: .{ w: .Fill, gap: 4.0, label: "Shades" }) { ui, i =>
             let _ = ui.pick_one(mut s.tile, i)
@@ -85,6 +87,24 @@ priv fn places(mut s: Shelf, mut ui: sp.Ui) {
         }
         if ui.leaf("Garden", picked: s.place == "Garden") { s.place = "Garden" }
     }
+}
+
+priv const STEPS: [(str, str); 3] = [
+    ("Before", "Drink half a liter of water and eat something salty."),
+    ("During", "Ten minutes. Open and close your hand, and look out of the window."),
+    ("After", "Stay for a biscuit. No heavy lifting until tomorrow."),
+]
+
+/// Turned with the wheel or two fingers over them, or by the dots.
+priv fn steps(mut s: Shelf, mut ui: sp.Ui) {
+    s.step = ui.pager("steps", s.step, STEPS.len, across: true, style: .{ w: .Fill, h: .Px(96.0), radius: 10.0, bg: ui.theme.raised }) { ui, i =>
+        let (title, text) = STEPS[i]
+        ui.col(w: .Fill, h: .Fill, justify: .Center, align: .Center, gap: 6.0, pad: 16.0) { ui =>
+            ui.text(title, weight: .Semibold, size: 18.0)
+            ui.text(text, fg: ui.theme.muted, text_align: .Center)
+        }
+    }
+    let _ = ui.segmented("Step", mut s.step, [STEPS[0].0, STEPS[1].0, STEPS[2].0], self_align: .Some(.Center))
 }
 
 priv const VIEWS: [str; 4] = ["Dusk", "Night", "Dawn", "Day"]

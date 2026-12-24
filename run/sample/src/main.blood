@@ -67,8 +67,7 @@ fn view(mut ui: sp.Ui, part: f32) -> Wish {
     let wish: Wish = .Nothing
     ui.col(w: .Fill, h: .Fill, bg: ui.theme.bg) { ui =>
         ui.row(key: sp.BAR, w: .Fill, h: .Px(30.0), justify: .End) { ui =>
-            ui.block(key: sp.BAR_MAXIMIZE, w: .Px(40.0), h: .Px(30.0), pressable: true, bg: ui.theme.accent)
-            ui.block(key: sp.BAR_CLOSE, w: .Px(40.0), h: .Px(30.0), pressable: true, bg: ui.theme.text)
+            ui.window_buttons()
         }
         ui.block(w: .Px(400.0 * part), h: .Px(50.0), bg: ui.theme.accent)
         ui.row { ui =>

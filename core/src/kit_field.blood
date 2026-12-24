@@ -135,7 +135,7 @@ fn Ui.open_field(mut ui: Ui, name: str, move style: Style, how: FieldFrame) -> u
         key: "field", label: if style.label.is_empty() { name.clone() } else { std.mem.take(mut style.label) },
         role: if how.area { .TextArea } else { .TextField }, flow: .Row, align: .Center, w: .Fill, h: .Px(h),
         gap: t.gap * 0.75, pad_x: t.gap * 1.25, radius: t.radius, border: 1.0, bg: t.bg, border_color: t.line, fg: t.text,
-        hover: Look { border_color: t.muted }, focus: t.ring_look(), focusable: true, cursor: .Text,
+        hover: Look { border_color: t.muted }, focus: t.ring_look(), focusable: true, cursor: .Text, baseline: true,
     }
     if how.area {
         box.flow = .Column
