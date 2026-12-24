@@ -1,0 +1,39 @@
+/// COM objects are addresses (`u64`, 0 for none). A method is called through an `@indirect` function of the package that
+/// needs it, whose first argument is `com.slot(object, n)`. The numbers are in `docs/research/platforms.md`.
+namespace sg.com
+
+@derive(Copy, Eq)
+@repr(C)
+pub struct Guid { pub a: u32, pub b: u16, pub c: u16, pub d: [u8; 8] }
+
+pub shareable extern service Unknown {
+    @indirect fn call_query(f: u64, this: u64, iid: Guid, mut out: u64) -> i32
+    @indirect fn call_add_ref(f: u64, this: u64) -> u32
+    @indirect fn call_release(f: u64, this: u64) -> u32
+}
+
+/// A call that failed, with its HRESULT.
+pub struct Failed { pub code: u32, pub what: str }
+
+/// The address of method `n` of an object.
+@inline
+pub fn slot(object: u64, n: u64) -> u64 needs { std.Unsafe } {
+    std.ffi.Ptr.from_raw<u64>(std.ffi.Ptr.from_raw<u64>(object).read()).read_at(n)
+}
+
+pub fn check(code: i32, what: str) fails { Failed } {
+    if code < 0 { fail Failed { code: code.to_u32(), what: what.clone() } }
+}
+
+/// The same object as another interface, which has to be released too.
+pub fn query(object: u64, iid: Guid, what: str) -> u64 needs { Unknown, std.Unsafe } fails { Failed } {
+    let out: u64 = 0
+    check(Unknown.call_query(slot(object, 0), object, iid, mut out), what)?
+    out
+}
+
+/// Releases and forgets an object. Does nothing for 0.
+pub fn release(mut object: u64) needs { Unknown, std.Unsafe } {
+    if object != 0 { let _ = Unknown.call_release(slot(object, 2), object) }
+    object = 0
+}

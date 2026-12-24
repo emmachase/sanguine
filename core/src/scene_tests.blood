@@ -1,0 +1,9 @@
+namespace sg
+
+test "GPU records have the size the shaders expect" {
+    assert std.mem.size_of<Quad>() == 48
+    assert std.mem.size_of<Clip>() == 48
+    assert std.mem.size_of<Affine>() == 48
+}
+
+test "colors pack with red lowest" { assert rgb(0x112233).pack() == 0xff332211 }

@@ -3,55 +3,86 @@
 /// usually one draw call and painting order needs no sorting.
 namespace sg
 
+// Gradient in Scene.data: [0] kind (1 linear, 2 radial, 3 conic), stops (up to 8), 1 to mix in Oklab, -,
+// [1] linear: from, to. Radial: middle, radii. Conic: middle, start in turns, -.
+// then the colors, not premultiplied, then their places 0 to 1, 4 to an entry.
+
+/// How the numbers of a [[Quad]] are read. "ext" is an index into [[Scene.data]], whose entries are 4 floats, and
+/// 0 is none. All lengths are pixels in the space of the quad's `xform`.
 @derive(Copy, Eq)
 @repr(u32)
 pub enum Shape {
-    /// Rounded box with fill, gradient and border
+    /// Rounded box. `a`: ext or 0 for a plain rectangle, `b`: gradient or 0 for `color`.
+    /// ext: [0] radii tl tr br bl, [1] border widths l t r b, [2] border color, [3] corner smoothing, -, -, -
     Box
-    /// Gaussian shadow outside a rounded box, `params.y` is sigma
+    /// Gaussian shadow. `a`: ext. The quad covers all it reaches.
+    /// ext: [0] the box that casts it, [1] its radii, [2] sigma, -, -, -, [3] the box to leave out, [4] its radii
     Shadow
-    /// The same, inside
+    /// Shadow inside a box. The same ext, where [0] is the hole and [3] the box it's inside of.
     InnerShadow
-    /// Texture `ref`, `extra` is the part of it as x, y, w, h from 0 to 1
+    /// `a`: ext or 0 as for Box, `b`: [[ImageId]], `c`: index of an entry with the part shown as x y w h from 0 to 1.
+    /// Tinted by `color`, white leaves it as it is.
     Image
-    /// Coverage from the glyph atlas, `extra` in texels
+    /// Coverage from the glyph atlas times `color`. `a`: x | y << 16 in texels, `b`: page. The quad is as big as the glyph,
+    /// or scaled while something animates.  `c`: w | h << 16 in texels
     Glyph
-    /// Premultiplied color from the color glyph atlas
+    /// The same from the color atlas, only the alpha of `color` counts
     ColorGlyph
-    /// Stroke through `count` points at `ref` in [[Scene.data]], `params.x` is half the width
-    Line
-    /// A cubic Bezier's 4 points at `ref`, two in each entry
-    Curve
-    /// Ring or pie: `extra` is radius, half the width, start and sweep in turns
+    /// One piece of a stroke. `a`: ext, `b`: gradient or 0.
+    /// ext: [0] from, to, [1] the point before, the point after (the same as from or to at the ends),
+    /// [2] half width, cap (0 butt, 1 round, 2 square), dash length or 0, distance along the stroke at `from`
+    Segment
+    /// Ring, pie or arc around the middle of the quad. `a`: ext, `b`: gradient or 0.
+    /// ext: [0] radius, half width (0 fills a pie), start, sweep in turns clockwise from the right, [1] round caps 0 or 1, -, -, -
     Arc
-    /// [[SdfOp]]s at `ref`
+    /// Filled outline. `a`: ext, `b`: gradient or 0, `c`: 1 for even-odd.
+    /// ext: [0] top, height of a band, how many bands, how many curves, then for each band an entry
+    /// (first index, count, -, -) into the list of indices, which are packed 4 to an entry after the bands, then the
+    /// curves, monotone in y, 2 entries each: [0] p0, p1, [1] p2, -, -
+    Path
+    /// `a`: the first of `b` operations of 3 entries each, see [[SdfOp]]. `c`: gradient or 0
     Sdf
 }
 
-/// 128 bytes, the same as `struct Quad` in the shaders.
+/// An operation on the distance so far, which starts far outside. 3 entries:
+/// [0] shape (0 circle, 1 rounded box, 2 segment, 3 ellipse, 4 polygon star, 5 triangle), how it's joined (0 union,
+///     1 subtract, 2 intersect, 3 exclude), smoothness of the join in pixels, rounding,
+/// [1] and [2] its numbers. Circle: middle, radius. Box: middle, half size, corner radius. Segment: from, to, half width.
+///     Ellipse: middle, radii. Star: middle, outer radius, inner radius, points, turn. Triangle: three points.
+@derive(Copy)
+pub struct SdfOp { pub head: [f32; 4], pub a: [f32; 4], pub b: [f32; 4] }
+
+/// 48 bytes, the same as `struct Quad` in the shaders.
 @derive(Copy)
 @repr(C)
 pub struct Quad {
     /// In pixels, before `xform`
     pub rect: Rect
-    pub radii: Corners = .{}
-    pub borders: Edges = .{}
-    pub color: Color = CLEAR
-    pub border_color: Color = CLEAR
-    /// Corner smoothing, sigma or half width, dash, opacity
-    pub params: [f32; 4] = [0.0, 0.0, 0.0, 1.0]
-    pub extra: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    /// RGBA, 8 bits each from the lowest, not premultiplied, opacity included
+    pub color: u32 = 0
     pub shape: Shape = .Box
     /// Index in [[Scene.clips]], 0 doesn't clip
     pub clip: u32 = 0
     /// Index in [[Scene.xforms]], 0 changes nothing
     pub xform: u32 = 0
-    /// Low 24 bits: index of a gradient in `data` for a box, a texture for an image, `data` for the rest.
-    /// High 8 bits: how many entries.
-    pub link: u32 = 0
+    pub a: u32 = 0
+    pub b: u32 = 0
+    pub c: u32 = 0
+    /// Bits: 1 don't dither, the rest are free
+    pub flags: u32 = 0
 }
 
-/// A rounded rectangle everything after is cut to, inside its parent.
+pub fn Color.pack(c: Color) -> u32 {
+    let byte = 255.0f32
+    let r = (c.r.clamp(0.0, 1.0) * byte + 0.5).to_u32()
+    let g = (c.g.clamp(0.0, 1.0) * byte + 0.5).to_u32()
+    let b = (c.b.clamp(0.0, 1.0) * byte + 0.5).to_u32()
+    let a = (c.a.clamp(0.0, 1.0) * byte + 0.5).to_u32()
+    r | (g << 8) | (b << 16) | (a << 24)
+}
+
+/// 48 bytes. A rounded rectangle that what refers to it is cut to, inside its parent. The core cuts by plain rectangles itself
+/// where nothing is turned, so only rounded or turned ones end up here, at most 4 behind each other.
 @derive(Copy)
 @repr(C)
 pub struct Clip {
@@ -63,7 +94,7 @@ pub struct Clip {
     pub pad1: u32 = 0
 }
 
-/// `x' = a x + c y + tx`, `y' = b x + d y + ty`
+/// `x' = a x + c y + tx`, `y' = b x + d y + ty`, and the inverse of its first four numbers.
 @derive(Copy)
 @repr(C)
 pub struct Affine {
@@ -75,9 +106,13 @@ pub struct Affine {
     pub ty: f32 = 0.0
     pub pad0: f32 = 0.0
     pub pad1: f32 = 0.0
+    pub ia: f32 = 1.0
+    pub ib: f32 = 0.0
+    pub ic: f32 = 0.0
+    pub id: f32 = 1.0
 }
 
-/// A pixel shader of the app's own, made by `sg shader`.
+/// A pixel shader of the app's own, made by `sg shader`. 0 is none.
 @derive(Copy, Eq)
 pub struct ShaderId { pub n: u32 }
 
@@ -89,7 +124,7 @@ pub struct ImageId { pub n: u32 }
 pub enum Step {
     /// A range of [[Scene.quads]]
     Quads { first: u32, count: u32 }
-    /// Quad `quad` painted by an app's shader, with 16 numbers from `data`
+    /// Quad `quad`, a Box, filled by an app's shader instead of `color`, with 4 entries of numbers at `data`
     Custom { quad: u32, shader: ShaderId, data: u32 }
     /// What follows goes into a layer of its own, painted at `End` with this opacity and blur
     Begin { bounds: Rect, opacity: f32, blur: f32 }
@@ -107,16 +142,18 @@ pub struct Scene {
     pub quads: Vec<Quad> = []
     pub clips: Vec<Clip> = []
     pub xforms: Vec<Affine> = []
-    /// Points, gradients, SDF operations and numbers for custom shaders
+    /// Everything that doesn't fit into a quad. Entry 0 isn't used, 0 means none. The same for `clips` and `xforms`.
     pub data: Vec<[f32; 4]> = []
     pub steps: Vec<Step> = []
-    /// Glyphs the renderer has to have in its atlas, see [[Atlas]]
+    /// New glyphs, uploaded once before drawing. A renderer that lost its textures says so with [[Ui.forget_atlas]].
     pub atlas: Vec<AtlasPatch> = []
 }
 
 /// New pixels for one of the two glyph atlases, to upload before drawing.
 pub struct AtlasPatch {
     pub color: bool
+    /// Pages are 2048 x 2048, a new one starts empty
+    pub page: u32
     pub x: u32
     pub y: u32
     pub w: u32
