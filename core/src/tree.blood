@@ -109,9 +109,19 @@ pub struct Drawn {
     pub to: u32 = 0
 }
 
-/// Scrolling for a node to use as it likes: paging, zooming, pulling to refresh.
+/// Scrolling for a node to use as it likes: paging, zooming, pulling to refresh. See [[Ui.wheel]].
 @derive(Copy)
-pub struct Wheel { pub delta: Vec2 = .{}, pub phase: Phase = .Ended }
+pub struct Wheel {
+    /// In points since the last frame, positive is down or right
+    pub delta: Vec2 = .{}
+    /// `.Notch` for a wheel that turns in steps
+    pub phase: Phase = .Ended
+    /// The gesture began in this frame. It stays with this node until it ends, whatever is under the pointer.
+    pub began: bool = false
+    /// It's over: the fingers are gone and nothing runs out any more, or the wheel rests. Comes once, maybe together with
+    /// the last `delta`, and half a second after it for wheels and on Windows.
+    pub ended: bool = false
+}
 
 /// A part of a text with its own style, see [[Ui.rich]]. What isn't set is that of the text.
 pub struct Span {
@@ -155,7 +165,7 @@ pub struct Signals {
     /// For popovers: pressed somewhere else, or Escape
     pub outside: bool = false
     pub escaped: bool = false
-    /// What no scroll area inside wanted, see [[Wheel]]
+    /// Scrolling that no area inside could use when it began, see [[Ui.wheel]]
     pub wheel: Wheel = .{}
     /// Change in size by a pinch since the last frame, 1 for none
     pub pinch: f32 = 1.0

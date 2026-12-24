@@ -14,24 +14,66 @@ priv fn nested_lists(mut ui: Ui) {
 
 priv fn kept_at(ui: Ui, id: u64) -> Kept { ui.kept[ui.nodes[ui.find_node(id)].kept].clone() }
 
-test "a touchpad moves the innermost area, which keeps it for a moment at its end" {
+test "a scroll belongs to the area it began on until it ends" {
+    // Without phases a pause ends it, for a touchpad on Windows as for a wheel, and with them only the end does
+    for (precise, phase) in [(true, Phase.Moving), (false, .Notch), (true, .Coasting)] {
+        let ui = Ui.new()
+        ui.reduced_motion = true
+        let outer = top_id("outer")
+        let inner = id_of(outer, "inner")
+        let turn = Event.Wheel { at: vec2(50.0, 50.0), dx: 0.0, dy: 150.0, precise, mods: .{}, phase }
+        let ends = phase == .Coasting
+        if ends { ui.input.wheel_phases = true }
+        let _ = frame_of(mut ui, [], 1.0) { mut ui => nested_lists(mut ui) }
+        assert kept_at(ui, inner).scroll_max.y == 200.0 && kept_at(ui, outer).scroll_max.y == 800.0
+        // Two reach the end of the inner one, and the rest is lost, however long it goes on
+        for i in 1u64..=10 {
+            let _ = frame_of(mut ui, [turn.clone()], 1.0 + i.to_f64() * 0.4) { mut ui => nested_lists(mut ui) }
+            assert kept_at(ui, inner).scroll.y == [0.0f32, 150.0, 200.0][std.num.min(i, 2)] && kept_at(ui, outer).scroll.y == 0.0
+        }
+        let now: f64 = 5.4
+        if ends {
+            let end = Event.Wheel { at: vec2(50.0, 50.0), dx: 0.0, dy: 0.0, precise, mods: .{}, phase: .Ended }
+            let _ = frame_of(mut ui, [end], 5.0) { mut ui => nested_lists(mut ui) }
+            now = 5.01
+        } else {
+            now = 5.51
+        }
+        // The next one goes to the outer one, which keeps it when it turns around
+        let _ = frame_of(mut ui, [turn.clone()], now) { mut ui => nested_lists(mut ui) }
+        assert kept_at(ui, inner).scroll.y == 200.0 && kept_at(ui, outer).scroll.y == 150.0
+        let back = Event.Wheel { at: vec2(50.0, 50.0), dx: 0.0, dy: -30.0, precise, mods: .{}, phase }
+        let _ = frame_of(mut ui, [back.clone()], now + 0.1) { mut ui => nested_lists(mut ui) }
+        assert kept_at(ui, inner).scroll.y == 200.0 && kept_at(ui, outer).scroll.y == 120.0
+    }
+}
+
+test "where the pointer goes ends a scroll, unless the system says when it ends" {
+    for phases in [false, true] {
+        let ui = Ui.new()
+        ui.input.wheel_phases = phases
+        let outer = top_id("outer")
+        let inner = id_of(outer, "inner")
+        let batches: Vec<Vec<Event>> = [[], [wheel_at(50.0, 50.0, 10.0, true)], [wheel_at(50.0, 57.0, 10.0, true)], [wheel_at(50.0, 150.0, 10.0, true)]]
+        for i in 0..batches.len() {
+            let events: Vec<Event> = []
+            for e in batches[i] { if e is .Wheel { at, dx, dy, precise, mods, .. } { events.push(.Wheel { at, dx, dy, precise, mods, phase: .Moving }) } }
+            let _ = frame_of(mut ui, move events, 1.0 + i.to_f64() * 0.01) { mut ui => nested_lists(mut ui) }
+        }
+        assert kept_at(ui, inner).scroll.y == (if phases { 30.0f32 } else { 20.0 })
+        assert kept_at(ui, outer).scroll.y == (if phases { 0.0f32 } else { 10.0 })
+    }
+}
+
+test "a scroll that nothing can use hasn't begun" {
     let ui = Ui.new()
-    let outer = top_id("outer")
-    let inner = id_of(outer, "inner")
-    let _ = frame_of(mut ui, [], 1.0) { mut ui => nested_lists(mut ui) }
-    assert kept_at(ui, inner).scroll_max.y == 200.0 && kept_at(ui, outer).scroll_max.y == 800.0
-    let _ = frame_of(mut ui, [wheel_at(50.0, 50.0, 150.0, true)], 1.1) { mut ui => nested_lists(mut ui) }
-    assert kept_at(ui, inner).scroll.y == 150.0 && !ui.awake
-    let _ = frame_of(mut ui, [wheel_at(50.0, 50.0, 80.0, true), wheel_at(50.0, 50.0, 80.0, true)], 1.2) { mut ui => nested_lists(mut ui) }
-    assert kept_at(ui, inner).scroll.y == 200.0 && kept_at(ui, outer).scroll.y == 0.0
-    let _ = frame_of(mut ui, [wheel_at(50.0, 50.0, 10.0, true)], 1.3) { mut ui => nested_lists(mut ui) }
-    assert kept_at(ui, outer).scroll.y == 0.0
-    // After a pause the one around it
-    let _ = frame_of(mut ui, [wheel_at(50.0, 50.0, 10.0, true)], 1.5) { mut ui => nested_lists(mut ui) }
-    assert kept_at(ui, outer).scroll.y == 10.0
-    // And back up the inner one again
-    let _ = frame_of(mut ui, [wheel_at(50.0, 50.0, -30.0, true)], 1.8) { mut ui => nested_lists(mut ui) }
-    assert kept_at(ui, inner).scroll.y == 170.0 && kept_at(ui, outer).scroll.y == 10.0
+    let inner = id_of(top_id("outer"), "inner")
+    let batches: Vec<Vec<Event>> = [[], [wheel_at(50.0, 50.0, -10.0, true)], [wheel_at(50.0, 50.0, 0.0, true)], [wheel_at(50.0, 50.0, 30.0, true)]]
+    for i in 0..batches.len() {
+        let _ = frame_of(mut ui, batches[i].clone(), 1.0 + i.to_f64() * 0.01) { mut ui => nested_lists(mut ui) }
+        assert (ui.input.wheel_area == inner) == (i == 3)
+    }
+    assert kept_at(ui, inner).scroll.y == 30.0
 }
 
 test "wheel notches add up and are followed smoothly" {
@@ -76,36 +118,70 @@ test "a node is brought into view in every area around it" {
     assert kept_at(ui, inner).scroll_to.y == 178.0 && kept_at(ui, outer).scroll_to.y == 64.0
 }
 
-test "what no area inside wants goes to the node that reads the wheel" {
+/// A list of 300 points in 100, in something that reads the wheel. Notes what it reads.
+priv fn pulled_list(mut ui: Ui, mut log: str) {
+    ui.col(key: "refresh", left: 0.0, top: 0.0, w: .Px(100.0), h: .Px(100.0)) { ui =>
+        let w = ui.wheel()
+        if ui.input.wheel_told != 0 {
+            log.push("${if w.began { "[" } else { "" }}${w.delta.y.to_i64()}${if w.ended { "]" } else { "" }} ")
+        }
+        ui.col(key: "list", left: 0.0, top: 0.0, w: .Px(100.0), h: .Px(100.0), scroll_y: true) { ui =>
+            ui.block(key: "rows", left: 0.0, top: 0.0, w: .Px(100.0), h: .Px(300.0))
+        }
+    }
+}
+
+priv fn wheel_turn(dy: f32, phase: Phase) -> Event { .Wheel { at: vec2(50.0, 50.0), dx: 0.0, dy, precise: phase != .Notch, mods: .{}, phase } }
+
+test "who reads the wheel gets whole scrolls that began when nothing inside could move" {
     let ui = Ui.new()
-    let pulled: f32 = 0.0
-    let ended: u32 = 0
-    let size: f32 = 1.0
+    let log: str = ""
     let batches: Vec<Vec<Event>> = [
-        [],
-        [.Wheel { at: vec2(50.0, 50.0), dx: 0.0, dy: 30.0, precise: true, mods: .{}, phase: .Moving }],
-        [.Wheel { at: vec2(50.0, 50.0), dx: 0.0, dy: -50.0, precise: true, mods: .{}, phase: .Moving }],
-        [.Wheel { at: vec2(50.0, 50.0), dx: 0.0, dy: -5.0, precise: true, mods: .{}, phase: .Moving }],
-        [.Wheel { at: vec2(50.0, 50.0), dx: 0.0, dy: 0.0, precise: true, mods: .{}, phase: .Ended }],
-        [.Pinch { at: vec2(50.0, 50.0), scale: 1.5, phase: .Moving }, .Pinch { at: vec2(50.0, 50.0), scale: 2.0, phase: .Moving }],
+        [], [wheel_turn(30.0, .Moving)], [wheel_turn(-50.0, .Moving)], [wheel_turn(-5.0, .Moving), wheel_turn(0.0, .Ended)],
+        // The list is at its top now. All of these are one, also when it goes down again.
+        [wheel_turn(-20.0, .Moving)], [wheel_turn(-7.0, .Moving), wheel_turn(40.0, .Coasting)], [wheel_turn(-3.0, .Ended)],
+        // Two at once aren't mixed, the second one comes a frame later
+        [wheel_turn(-1.0, .Moving), wheel_turn(0.0, .Ended), wheel_turn(-2.0, .Moving), wheel_turn(0.0, .Ended)],
+        [], [wheel_turn(9.0, .Moving)],
     ]
     for i in 0..batches.len() {
-        let _ = frame_of(mut ui, batches[i].clone(), 1.0 + i.to_f64() * 0.01) { mut ui =>
-            ui.col(key: "refresh", left: 0.0, top: 0.0, w: .Px(100.0), h: .Px(100.0)) { ui =>
-                let w = ui.wheel()
-                pulled += w.delta.y
-                if pulled != 0.0 && w.phase == .Ended && i == 4 && ui.input.wheel_told != 0 { ended += 1 }
-                size *= ui.pinch()
-                ui.col(key: "list", left: 0.0, top: 0.0, w: .Px(100.0), h: .Px(100.0), scroll_y: true) { ui =>
-                    ui.block(key: "rows", left: 0.0, top: 0.0, w: .Px(100.0), h: .Px(300.0))
-                }
-            }
-        }
-        if i == 1 { assert pulled == 0.0 }
-        // The list took 30 of the 50
-        if i == 2 { assert pulled == -20.0 }
+        let _ = frame_of(mut ui, batches[i].clone(), 1.0 + i.to_f64() * 0.01) { mut ui => pulled_list(mut ui, mut log) }
+        if i == 3 { assert log.is_empty() }
     }
-    assert pulled == -25.0 && ended == 1 && size == 3.0
+    assert log == "[-20 33 -3] [-1] [-2] "
+    assert kept_at(ui, id_of(top_id("refresh"), "list")).scroll.y == 9.0
+}
+
+test "a wheel ends its scroll when it rests, and there's a frame for that" {
+    let ui = Ui.new()
+    let log: str = ""
+    let _ = frame_of(mut ui, [], 1.0) { mut ui => pulled_list(mut ui, mut log) }
+    assert ui.wake_at == NEVER
+    let _ = frame_of(mut ui, [wheel_turn(-100.0, .Notch)], 2.0) { mut ui => pulled_list(mut ui, mut log) }
+    let _ = frame_of(mut ui, [wheel_turn(-100.0, .Notch)], 2.25) { mut ui => pulled_list(mut ui, mut log) }
+    assert log == "[-100 -100 " && ui.wake_at == 2.75
+    let _ = frame_of(mut ui, [], 2.5) { mut ui => pulled_list(mut ui, mut log) }
+    assert log == "[-100 -100 " && ui.wake_at == 2.75
+    let _ = frame_of(mut ui, [], 2.75) { mut ui => pulled_list(mut ui, mut log) }
+    assert log == "[-100 -100 0] " && ui.wake_at == NEVER
+    // The next turn came before that frame: the end first, then the new one
+    let _ = frame_of(mut ui, [wheel_turn(-10.0, .Notch)], 3.0) { mut ui => pulled_list(mut ui, mut log) }
+    let _ = frame_of(mut ui, [wheel_turn(-10.0, .Notch)], 4.0) { mut ui => pulled_list(mut ui, mut log) }
+    assert ui.awake
+    let _ = frame_of(mut ui, [], 4.01) { mut ui => pulled_list(mut ui, mut log) }
+    assert log == "[-100 -100 0] [-10 0] [-10 "
+}
+
+test "pinches add up for who reads them" {
+    let ui = Ui.new()
+    let size: f32 = 1.0
+    let pinches: Vec<Event> = [.Pinch { at: vec2(50.0, 50.0), scale: 1.5, phase: .Moving }, .Pinch { at: vec2(50.0, 50.0), scale: 2.0, phase: .Moving }]
+    for i in 0u64..2 {
+        let _ = frame_of(mut ui, if i == 1 { pinches.clone() } else { [] }, i.to_f64()) { mut ui =>
+            ui.col(key: "map", left: 0.0, top: 0.0, w: .Px(100.0), h: .Px(100.0)) { ui => size *= ui.pinch() }
+        }
+    }
+    assert size == 3.0
 }
 
 test "a node that reads the wheel inside an area takes it first" {

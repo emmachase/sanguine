@@ -45,6 +45,9 @@ ui.list("log", app.lines.len(), 20.0) { ui, i => .. }         // only declares r
 - Every widget has a `role`, a name and a state (`ui.describe`), so screen readers, agents and the lint can use it.
 - Disabled things can't be pressed or focused and are drawn at 45% opacity.
 - Reduced motion comes for free if nothing is animated by hand.
+- A scroll with the wheel or a touchpad belongs to one node from its first turn to its end: the innermost that can scroll that
+  way when it begins, or that reads `ui.wheel()`. At its end a list keeps the rest of the scroll to itself, the page around
+  it only moves with the next one. A pager or carousel finds in `began` and `ended` of the wheel when to start and to settle.
 
 ## Room
 

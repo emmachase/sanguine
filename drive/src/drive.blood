@@ -425,7 +425,7 @@ priv fn Drive.run(mut d: Drive, mut ui: sg.Ui, move step: Step) -> Did fails { R
             d.points[1] = to
             .Then(d.frame([.Move(from.add(to.sub(from).scale(part)))], TICK, false))
         }
-        .Wheel(v) => .Then(d.frame([.Wheel { at: d.points[0], dx: v.x, dy: v.y, precise: true, mods: .{} }], TICK, false)),
+        .Wheel(v) => .Then(d.frame([.Wheel { at: d.points[0], dx: v.x, dy: v.y, precise: true, mods: .{} }, .Wheel { at: d.points[0], dx: 0.0, dy: 0.0, precise: true, mods: .{}, phase: .Ended }], TICK, false)),
         .Pinch(scale) => .Then(d.frame([.Pinch { at: d.points[0], scale, phase: .Moving }, .Pinch { at: d.points[0], scale: 1.0, phase: .Ended }], TICK, false)),
         .Jump => {
             if d.count == 0 {

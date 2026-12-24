@@ -4,9 +4,13 @@
 /// A touchpad moves both at once, everything else moves `scroll_to` and [[scroll_on]] follows. Layout sets `scroll_max`.
 namespace sg
 
-/// While the wheel keeps turning, it stays with an area for this many seconds after the last turn, also at its end.
-const WHEEL_STAYS: f64 = 0.15
-/// Unless the pointer moved this far
+/// A wheel that rests this many seconds has ended its gesture, and so has a touchpad of a system that doesn't say when the
+/// fingers are gone.
+const WHEEL_PAUSE: f64 = 0.5
+/// The same where the system says it: fingers may rest on the touchpad for a while, but this is long enough, since some
+/// wheels turn as finely as a touchpad and never end.
+const WHEEL_RESTS: f64 = 2.0
+/// Moving the pointer this far ends it too, except where the system says when it ends
 const WHEEL_LEAVES: f32 = 8.0
 /// Two thirds of the way in this many seconds, so a notch takes about 0.15
 const SCROLL_TIME: f32 = 0.05
@@ -16,44 +20,97 @@ const REVEAL_SPACE: f32 = 8.0
 /// Scrolls everything around a node so that it can be seen. It can be one that's declared for the first time.
 pub fn Ui.scroll_to(mut ui: Ui, id: u64) { ui.input.reveal.push(id) }
 
-/// The nearest scroll area that can still move this way takes the wheel, or a node that reads it, whichever comes first
-/// going outward from the pointer. What's left at the end of an area goes to the nearest node around it that reads it.
+/// Everything from the first turn until the fingers are gone or the wheel rests is one gesture, and all of it goes to one
+/// node: the nearest going outward from the pointer that can scroll this way when it begins, or that reads the wheel. What
+/// that can't use is lost, so a long scroll over a list ends at its end and doesn't turn the page around it.
 fn wheel_turned(mut ui: Ui, at: Vec2, move by: Vec2, precise: bool, mods: Mods, phase: Phase) {
     // Shift turns it sideways, unless the system did that already
     if mods.shift && by.x == 0.0 { by = vec2(by.y, 0.0) }
     if phase == .Ended {
-        ui.input.wheel_area = 0
-        if ui.find_node(ui.input.wheel_reader) != NIL { tell_wheel(mut ui, ui.input.wheel_reader, by, phase) }
-        ui.input.wheel_reader = 0
+        ui.input.wheel_phases = true
+        end_wheel(mut ui, by)
         return
     }
-    let area = ui.find_node(ui.input.wheel_area)
-    let stays = ui.now - ui.input.wheel_time < WHEEL_STAYS && at.sub(ui.input.wheel_at).length() < WHEEL_LEAVES
-    if area == NIL || !stays {
-        area = wheel_target(ui, node_at(ui, at), by)
-        ui.input.wheel_area = if area == NIL { 0 } else { ui.nodes[area].id }
+    let begins = ui.input.wheel_area == 0 || !wheel_goes_on(ui, at, phase)
+    if begins {
+        end_wheel(mut ui, vec2(0.0, 0.0))
+        if by == vec2(0.0, 0.0) { return }
+        // While nothing can move it hasn't begun, so turning around at an end still finds what can
+        let n = wheel_target(ui, node_at(ui, at), by)
+        if n == NIL { return }
+        ui.input.wheel_area = ui.nodes[n].id
+        ui.input.wheel_reads = !wheel_moves(ui, n, by)
         ui.input.wheel_at = at
     }
     ui.input.wheel_time = ui.now
-    if area == NIL { return }
-    if wants(ui.nodes[area], ASK_WHEEL) && !(ui.nodes[area].style.scroll_x || ui.nodes[area].style.scroll_y) {
-        tell_wheel(mut ui, ui.nodes[area].id, by, phase)
-        return
+    ui.input.wheel_phase = phase
+    let n = ui.find_node(ui.input.wheel_area)
+    if n == NIL { return }
+    if ui.input.wheel_reads {
+        tell_wheel(mut ui, Wheel { delta: by, phase, began: begins })
+    } else {
+        scroll_by(mut ui, n, by, precise)
     }
-    let rest = scroll_by(mut ui, area, by, precise)
-    if rest == vec2(0.0, 0.0) { return }
-    let reader = wheel_reader_at(ui, area)
-    if reader != NIL { tell_wheel(mut ui, ui.nodes[reader].id, rest, phase) }
 }
 
-priv fn tell_wheel(mut ui: Ui, id: u64, by: Vec2, phase: Phase) {
-    ui.input.wheel_reader = id
+/// Whether a turn still belongs to the gesture before.
+priv fn wheel_goes_on(ui: Ui, at: Vec2, phase: Phase) -> bool {
+    if ui.now - ui.input.wheel_time >= wheel_rest(ui, phase) { return false }
+    if ui.input.wheel_phases && phase != .Notch { return true }
+    // What it turned may be gone, and then a wheel turns what came in its place
+    at.sub(ui.input.wheel_at).length() < WHEEL_LEAVES && (phase != .Notch || ui.find_node(ui.input.wheel_area) != NIL)
+}
+
+priv fn wheel_rest(ui: Ui, phase: Phase) -> f64 { if ui.input.wheel_phases && phase != .Notch { WHEEL_RESTS } else { WHEEL_PAUSE } }
+
+/// The gesture is over, and `by` the last of it.
+priv fn end_wheel(mut ui: Ui, by: Vec2) {
+    if ui.input.wheel_area != 0 && ui.input.wheel_reads {
+        tell_wheel(mut ui, Wheel { delta: by, phase: .Ended, ended: true })
+        ui.input.wheel_done = true
+    }
+    ui.input.wheel_area = 0
+}
+
+/// Before events are given out: ends the gesture of a wheel that has rested, for whoever reads it.
+fn rest_wheel(mut ui: Ui) {
+    if ui.input.wheel_area != 0 && ui.now - ui.input.wheel_time >= wheel_rest(ui, ui.input.wheel_phase) { end_wheel(mut ui, vec2(0.0, 0.0)) }
+}
+
+priv fn tell_wheel(mut ui: Ui, w: Wheel) {
+    let id = ui.input.wheel_area
     ui.input.wheel_told = id
-    ui.input.signal(id) { mut s => s.wheel = Wheel { delta: s.wheel.delta.add(by), phase } }
+    ui.input.signal(id) { mut s =>
+        // An end without a turn doesn't hide how the last one was
+        let phase = if w.delta == vec2(0.0, 0.0) && s.wheel.delta != w.delta { s.wheel.phase } else { w.phase }
+        s.wheel = Wheel { delta: s.wheel.delta.add(w.delta), phase, began: s.wheel.began || w.began, ended: s.wheel.ended || w.ended }
+    }
 }
 
-/// Moves an area and returns what didn't fit.
-fn scroll_by(mut ui: Ui, area: u32, by: Vec2, precise: bool) -> Vec2 {
+/// Scrolling over the open node when nothing in it could scroll that way as the gesture began, for zooming, paging or
+/// pulling to refresh. For most it's enough to use the `delta`:
+/// ```
+/// app.zoom *= 1.0 + ui.wheel().delta.y * 0.001
+/// ```
+/// What waits until the user is done has `began` and `ended`:
+/// ```
+/// let w = ui.wheel()
+/// if w.began { app.pulled = 0.0 }
+/// app.pulled += w.delta.x
+/// if w.ended { app.page = nearest_page(app.page, app.pulled) }
+/// ```
+pub fn Ui.wheel(mut ui: Ui) -> Wheel {
+    ui.wants_input(ASK_WHEEL)
+    let _ = ui.used(ui.input.wheel_told == ui.id())
+    // Nothing else says that it rests
+    if ui.input.wheel_reads && ui.input.wheel_area == ui.id() {
+        ui.wake_in(ui.input.wheel_time + wheel_rest(ui, ui.input.wheel_phase) - ui.now)
+    }
+    ui.signals_here().wheel
+}
+
+/// Moves an area as far as it goes.
+priv fn scroll_by(mut ui: Ui, area: u32, by: Vec2, precise: bool) {
     let k = ui.nodes[area].kept
     // What's left of a smooth scroll is given up for a finger
     let from = if precise { ui.kept[k].scroll } else { ui.kept[k].scroll_to }
@@ -63,37 +120,28 @@ fn scroll_by(mut ui: Ui, area: u32, by: Vec2, precise: bool) -> Vec2 {
     let to = within_scroll(wanted, ui.kept[k].scroll_max)
     if precise { ui.kept[k].scroll = to }
     ui.kept[k].scroll_to = to
-    by.sub(to.sub(from))
 }
 
 fn wheel_target(ui: Ui, n: u32, by: Vec2) -> u32 {
-    let sideways = by.x.abs() > by.y.abs()
     let at = n
     while at != NIL {
-        let k = ui.nodes[at].kept
-        let to = ui.kept[k].scroll_to
-        let max = ui.kept[k].scroll_max
-        let moves = if sideways {
-            ui.nodes[at].style.scroll_x && can_scroll(to.x, max.x, by.x)
-        } else {
-            ui.nodes[at].style.scroll_y && can_scroll(to.y, max.y, by.y)
-        }
-        if moves || wants(ui.nodes[at], ASK_WHEEL) { return at }
+        if wheel_moves(ui, at, by) || wants(ui.nodes[at], ASK_WHEEL) { return at }
         if ui.nodes[at].style.starts_layer() { return NIL }
         at = ui.nodes[at].parent
     }
     NIL
 }
 
-/// `area` itself or the nearest around it that reads the wheel.
-priv fn wheel_reader_at(ui: Ui, area: u32) -> u32 {
-    let at = area
-    while at != NIL {
-        if wants(ui.nodes[at], ASK_WHEEL) { return at }
-        if ui.nodes[at].style.starts_layer() { return NIL }
-        at = ui.nodes[at].parent
+/// Whether node `n` can scroll the way the wheel mostly goes.
+priv fn wheel_moves(ui: Ui, n: u32, by: Vec2) -> bool {
+    let k = ui.nodes[n].kept
+    let to = ui.kept[k].scroll_to
+    let max = ui.kept[k].scroll_max
+    if by.x.abs() > by.y.abs() {
+        ui.nodes[n].style.scroll_x && can_scroll(to.x, max.x, by.x)
+    } else {
+        ui.nodes[n].style.scroll_y && can_scroll(to.y, max.y, by.y)
     }
-    NIL
 }
 
 priv fn can_scroll(at: f32, max: f32, by: f32) -> bool { if by < 0.0 { at > 0.5 } else { by > 0.0 && at < max - 0.5 } }
