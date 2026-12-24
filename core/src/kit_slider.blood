@@ -1,0 +1,361 @@
+/// Numbers chosen by moving something: sliders, ranges, steppers. All of them say `true` when the user changed the value,
+/// take arrow keys, Page Up and Down, Home and End, and the wheel while they have the focus. See [[range]] for steps.
+namespace sg
+
+/// How many strides Page Up and Page Down go
+const PAGE_STRIDES: f32 = 10.0
+/// How far to scroll with a touchpad for one stride, in points
+const STRIDE_SCROLL: f32 = 24.0
+/// The first repeat of a button that's held down, and the time between the ones after it, in seconds
+const HOLD_FIRST: f64 = 0.4
+const HOLD_NEXT: f64 = 0.06
+
+/// What's going on in a slider or the like while it's used.
+@derive(bind.Pack)
+struct Sliding {
+    /// How far from the middle of the thumb it was taken
+    grab: f32 = 0.0
+    /// The value before it's rounded to a step, for dragging that isn't tied to a place
+    exact: f32 = 0.0
+    /// What was scrolled and didn't make a stride yet
+    scrolled: f32 = 0.0
+    /// Which of two thumbs is held, 0 for none
+    held: u32 = 0
+}
+
+/// `ui.slider("Volume", mut app.volume, range(0.0, 100.0, step: 5.0))`. The label isn't shown, it's the name for screen
+/// readers. As wide as there's room.
+pub fn Ui.slider(mut ui: Ui, label: str, mut value: f32, r: Range, move style: Style = .{}) -> bool {
+    ui.slide(label, mut value, r, false, move style)
+}
+
+/// A slider that goes up, as high as there's room.
+pub fn Ui.slider_up(mut ui: Ui, label: str, mut value: f32, r: Range, move style: Style = .{}) -> bool {
+    ui.slide(label, mut value, r, true, move style)
+}
+
+priv fn Ui.slide(mut ui: Ui, label: str, mut value: f32, r: Range, tall: bool, move style: Style) -> bool {
+    let size = ui.text_size(style.size)
+    let thumb = thumb_side(size)
+    let look = ui.track_look(style.tone, thumb, tall)
+    let _ = ui.start_track(label, .Slider, true, size, tall, move style)
+    let was = value
+    let s = ui.signals()
+    let _ = ui.drag()
+    if s.pressed {
+        let (at, room) = ui.along_track(s.at, tall)
+        room -= thumb
+        at -= thumb * 0.5
+        let middle = r.part(value) * room
+        // Taken by the thumb, it stays where it is under the finger. Anywhere else, the thumb comes.
+        let grab: f32 = 0.0
+        ui.state(Sliding {}) { mut now =>
+            if s.press_started { now.grab = if (at - middle).abs() <= thumb * 0.5 { at - middle } else { 0.0 } }
+            grab = now.grab
+        }
+        value = r.slid(value, at - grab, room)
+        if !s.press_started && r.is_smooth(room) { ui.snap() }
+    }
+    let _ = ui.slide_by_keys(mut value, r)
+    let _ = ui.slide_by_wheel(mut value, r)
+    ui.tell_value(value, r)
+
+    let shown = ThumbState { hovered: ui.hovered(), pressed: s.pressed, focused: ui.shows_focus() }
+    let part = r.part(value)
+    if tall {
+        ui.track_piece(look, 1.0 - part, false, true, false)
+        ui.thumb(look, shown)
+        ui.track_piece(look, part, true, false, true)
+    } else {
+        ui.track_piece(look, part, true, true, false)
+        ui.thumb(look, shown)
+        ui.track_piece(look, 1.0 - part, false, false, true)
+    }
+    ui.shut()
+    ui.changed_from(was, value)
+}
+
+/// Two values that stay in order: `ui.range_slider("Price", mut app.least, mut app.most, range(0.0, 500.0))`.
+pub fn Ui.range_slider(mut ui: Ui, label: str, mut low: f32, mut high: f32, r: Range, move style: Style = .{}) -> bool {
+    let size = ui.text_size(style.size)
+    let thumb = thumb_side(size)
+    let look = ui.track_look(style.tone, thumb, false)
+    let _ = ui.start_track(label, .Group, false, size, false, move style)
+    let was = (low, high)
+    let s = ui.signals()
+    let _ = ui.drag()
+    let held: u32 = 0
+    if s.pressed {
+        let (at, room) = ui.along_track(s.at, false)
+        room -= thumb * 2.0
+        // Where the middle of each thumb is. The second one is behind the first, also when both have the same value.
+        let first = thumb * 0.5 + r.part(low) * room
+        let second = thumb * 1.5 + r.part(high) * room
+        let grab: f32 = 0.0
+        ui.state(Sliding {}) { mut now =>
+            if s.press_started {
+                now.held = if (at - first).abs() <= (at - second).abs() { 1 } else { 2 }
+                let off = at - (if now.held == 1 { first } else { second })
+                now.grab = if off.abs() <= thumb * 0.5 { off } else { 0.0 }
+            }
+            grab = now.grab
+            held = now.held
+        }
+        if held == 1 {
+            low = r.before(r.slid(low, at - grab - thumb * 0.5, room), high)
+        } else if held == 2 {
+            high = r.after(r.slid(high, at - grab - thumb * 1.5, room), low)
+        }
+        if s.press_started { ui.set_focus(ui.id_inside(if held == 1 { "low" } else { "high" })) }
+        if !s.press_started && r.is_smooth(room) { ui.snap() }
+    }
+    // The wheel is for the thumb with the focus, wherever the pointer is on the track
+    let turns: f32 = 0.0
+    if ui.focus_within() { turns = ui.wheel_strides(r) }
+
+    let hovered = ui.hovered()
+    let a = r.part(low)
+    let b = r.part(high)
+    ui.track_piece(look, a, false, true, false)
+    let _ = ui.start(key: "low", label: label.clone(), role: .Slider, focusable: true)
+    let _ = ui.slide_by_keys(mut low, r)
+    if ui.focused() { low = r.moved(low, turns) }
+    low = r.before(low, high)
+    ui.tell_value(low, r, 1, 2)
+    ui.thumb(look, ThumbState { hovered, pressed: held == 1, focused: ui.shows_focus() })
+    ui.shut()
+    ui.track_piece(look, b - a, true, false, false)
+    let _ = ui.start(key: "high", label: label.clone(), role: .Slider, focusable: true)
+    let _ = ui.slide_by_keys(mut high, r)
+    if ui.focused() { high = r.moved(high, turns) }
+    high = r.after(high, low)
+    ui.tell_value(high, r, 2, 2)
+    ui.thumb(look, ThumbState { hovered, pressed: held == 2, focused: ui.shows_focus() })
+    ui.shut()
+    ui.track_piece(look, 1.0 - b, false, false, true)
+    ui.shut()
+    let first = ui.changed_from(was.0, low)
+    let second = ui.changed_from(was.1, high)
+    first || second
+}
+
+/// A number with a button on each side. Dragging the number sideways changes it too, ten times as fast with Shift.
+/// `ui.stepper("Copies", mut app.copies, range(1.0, 99.0, step: 1.0))`
+pub fn Ui.stepper(mut ui: Ui, label: str, mut value: f32, r: Range, move style: Style = .{}) -> bool {
+    let t = ui.theme
+    let size = ui.text_size(style.size)
+    let h = t.height(size)
+    let base = Style {
+        key: label.clone(), label: label.clone(), role: .Slider, flow: .Row, min_h: h, radius: t.radius, bg: t.raised, fg: t.text,
+        border: 1.0, border_color: t.line, hover: Look { border_color: t.muted }, focus: t.ring_look(), focusable: true,
+        clip: true, cursor: .ResizeX,
+    }
+    let s = ui.dress(move base, move style)
+    let _ = ui.start(move s)
+    let was = value
+    let s = ui.signals()
+    let by = ui.drag()
+    if s.pressed {
+        let fast: f32 = if ui.mods().shift { 10.0 } else { 1.0 }
+        let going = ui.input.dragging
+        ui.state(Sliding {}) { mut now =>
+            if s.press_started || s.drag_started { now.exact = value }
+            now.exact = (now.exact + (if r.to < r.from { 0.0 - by.x } else { by.x }) * r.per_point() * fast).clamp(r.low(), r.high())
+            if going { value = r.snap(now.exact) }
+        }
+    }
+    let _ = ui.slide_by_keys(mut value, r)
+    let _ = ui.slide_by_wheel(mut value, r)
+    if ui.step_button("less", h, true, value == r.from) { value = r.moved(value, -1.0) }
+    // As wide as the longest number, so nothing moves while it changes
+    let digits = std.num.max(r.text(r.from).len(), r.text(r.to).len()).to_f32()
+    ui.row(w: .Fill, min_w: (digits * size * 0.62 + size).round(), align: .Center, justify: .Center) { ui =>
+        ui.text(r.text(value), lines: 1, features: "tnum")
+    }
+    if ui.step_button("more", h, false, value == r.to) { value = r.moved(value, 1.0) }
+    ui.tell_value(value, r)
+    ui.shut()
+    ui.changed_from(was, value)
+}
+
+/// A minus or plus. `true` when it's pressed, and again and again while it's held.
+priv fn Ui.step_button(mut ui: Ui, key: str, h: f32, minus: bool, at_end: bool) -> bool {
+    let t = ui.theme
+    let _ = ui.start(
+        key: key.clone(), label: if minus { "-" } else { "+" }, role: .Button, pressable: true, flow: .Stack, w: .Px(h), align: .Center, justify: .Center, cursor: .Pointer, disabled: at_end,
+        fg: if at_end { t.muted.alpha(0.5) } else { t.text }, bg: t.text.alpha(0.0),
+        hover: Look { bg: t.hover }, press: Look { bg: t.line },
+    )
+    let hit = ui.press_started()
+    // A hand that shakes while it holds the button doesn't drag the number
+    let _ = ui.drag()
+    ui.press_at_once()
+    if ui.pressed() && !hit {
+        let now = ui.now
+        let next: f64 = 0.0
+        ui.state(Holding {}) { mut held =>
+            if now >= held.next {
+                hit = true
+                held.next = now + HOLD_NEXT
+            }
+            next = held.next
+        }
+        ui.wake_in(next - now)
+    } else if hit {
+        let next = ui.now + HOLD_FIRST
+        ui.state(Holding {}) { mut held => held.next = next }
+        ui.wake_in(HOLD_FIRST)
+    }
+    let ink = if at_end { t.muted.alpha(0.5) } else { t.text }
+    let long = (h * 0.32).round()
+    ui.block(w: .Px(long), h: .Px(1.5), bg: ink)
+    if !minus { ui.block(w: .Px(1.5), h: .Px(long), bg: ink) }
+    ui.shut()
+    hit
+}
+
+/// When a button that's held down does it again.
+@derive(bind.Pack)
+struct Holding { next: f64 = 0.0 }
+
+// What they share
+
+priv fn thumb_side(size: f32) -> f32 { (size * 1.15).round() }
+
+/// The colors and sizes of a track with its thumb.
+@derive(Copy)
+struct TrackLook { fill: Color, rest: Color, line: Color, thumb: f32, thick: f32, tall: bool, ring: Shadow }
+
+@derive(Copy)
+struct ThumbState { hovered: bool, pressed: bool, focused: bool }
+
+priv fn Ui.track_look(ui: Ui, tone: Tone, thumb: f32, tall: bool) -> TrackLook {
+    let t = ui.theme
+    TrackLook {
+        fill: t.of(if tone == .Plain { .Accent } else { tone }), rest: t.muted.alpha(0.35), line: t.line, thumb,
+        thick: (thumb * 0.25).round().max(2.0), tall, ring: t.ring_look().shadow,
+    }
+}
+
+/// Opens the node that has the track in it and takes the pointer.
+priv fn Ui.start_track(mut ui: Ui, label: str, role: Role, focusable: bool, size: f32, tall: bool, move style: Style) -> u32 {
+    let h = ui.theme.height(size)
+    let least = thumb_side(size) * 5.0
+    let base = Style { key: label.clone(), label: label.clone(), role, align: .Center, cursor: .Pointer, focusable }
+    // So that a chain of thumb and pieces moves as one
+    base.layout_motion = ui.theme.layout_motion
+    if tall {
+        base.h = .Fill
+        base.min_h = least
+        base.min_w = h
+    } else {
+        base.flow = .Row
+        base.w = .Fill
+        base.min_w = least
+        base.min_h = h
+    }
+    let s = ui.dress(move base, move style)
+    ui.start(move s)
+}
+
+/// How far along the open node's track a point in it is, and how long the track is. Up is more in a tall one.
+priv fn Ui.along_track(mut ui: Ui, at: Vec2, tall: bool) -> (f32, f32) {
+    let size = ui.laid()
+    let pad = ui.nodes[ui.here()].style.padding()
+    if tall { (size.h - pad.b - at.y, size.h - pad.t - pad.b) } else { (at.x - pad.l, size.w - pad.l - pad.r) }
+}
+
+/// A part of the track, `share` of its length. `first` and `last` have round ends.
+priv fn Ui.track_piece(mut ui: Ui, look: TrackLook, share: f32, filled: bool, first: bool, last: bool) {
+    let r = look.thick * 0.5
+    let a = if first { r } else { 0.0 }
+    let b = if last { r } else { 0.0 }
+    let long = Len.Share(share.max(0.0))
+    ui.block(
+        w: if look.tall { .Px(look.thick) } else { long }, h: if look.tall { long } else { .Px(look.thick) },
+        bg: if filled { look.fill } else { look.rest }, layout_motion: SNAPPY,
+        corners: .Some(if look.tall { Corners { tl: a, tr: a, bl: b, br: b } } else { Corners { tl: a, bl: a, tr: b, br: b } }),
+    )
+}
+
+/// Grows under the pointer, and more under the finger. It has its size in the layout either way, so nothing else moves.
+priv fn Ui.thumb(mut ui: Ui, look: TrackLook, s: ThumbState) {
+    ui.block(
+        w: .Px(look.thumb), h: .Px(look.thumb), radius: look.thumb * 0.5, z: 1, layout_motion: SNAPPY,
+        bg: WHITE, border: 1.0, border_color: look.line,
+        scale: if s.pressed { 1.25 } else if s.hovered { 1.12 } else { 1.0 },
+        shadow: if s.focused { look.ring } else { Shadow { color: BLACK.alpha(0.3), y: 1.0, blur: 3.0 } },
+    )
+}
+
+/// Has the app declare again when the user moved the value.
+priv fn Ui.changed_from(mut ui: Ui, was: f32, value: f32) -> bool {
+    if value == was || (value.is_nan() && was.is_nan()) { return false }
+    ui.declare_again()
+    true
+}
+
+/// What screen readers and agents get to know.
+fn Ui.tell_value(mut ui: Ui, value: f32, r: Range, pos: u32 = 0, count: u32 = 0) {
+    ui.describe(value: r.text(value), now: value, min: r.low(), max: r.high(), step: r.step, pos: pos, count: count)
+}
+
+/// Moves a value by the keys that sliders take, while the open node has the focus.
+pub fn Ui.slide_by_keys(mut ui: Ui, mut value: f32, r: Range) -> bool {
+    let was = value
+    if ui.key(.Right) || ui.key(.Up) { value = r.moved(value, 1.0) }
+    if ui.key(.Left) || ui.key(.Down) { value = r.moved(value, -1.0) }
+    if ui.key(.PageUp) { value = r.moved(value, PAGE_STRIDES) }
+    if ui.key(.PageDown) { value = r.moved(value, 0.0 - PAGE_STRIDES) }
+    if ui.key(.Home) { value = r.from }
+    if ui.key(.End) { value = r.to }
+    value != was
+}
+
+/// Moves a value by the wheel. Only with the focus, otherwise scrolling a page would change what it passes.
+pub fn Ui.slide_by_wheel(mut ui: Ui, mut value: f32, r: Range) -> bool {
+    if !ui.focused() { return false }
+    let turns = ui.wheel_strides(r)
+    if turns == 0.0 { return false }
+    let was = value
+    value = r.moved(value, turns)
+    value != was
+}
+
+/// How many strides the wheel was turned over the open node, up is more. Touchpads add up until it's a whole one.
+priv fn Ui.wheel_strides(mut ui: Ui, r: Range) -> f32 {
+    let w = ui.wheel()
+    let d = if w.delta.y != 0.0 { 0.0 - w.delta.y } else { w.delta.x }
+    if d == 0.0 { return 0.0 }
+    if w.phase == .Notch {
+        // Without steps a stride is only a hundredth
+        let far: f32 = if r.step > 0.0 { 1.0 } else { 3.0 }
+        return if d > 0.0 { far } else { 0.0 - far }
+    }
+    let turns: f32 = 0.0
+    ui.state(Sliding {}) { mut now =>
+        now.scrolled += d
+        turns = (now.scrolled / STRIDE_SCROLL).trunc()
+        now.scrolled -= turns * STRIDE_SCROLL
+    }
+    turns
+}
+
+/// The value `at` points along `room`. The same as before when the pointer didn't really move, so touching a thumb
+/// changes nothing.
+priv fn Range.slid(r: Range, value: f32, at: f32, room: f32) -> f32 {
+    if room <= 0.0 || (at - r.part(value) * room).abs() < 0.01 { value } else { r.at(at / room) }
+}
+
+/// Steps so small that the thumb can just follow the pointer. Between larger ones it springs.
+priv fn Range.is_smooth(r: Range, room: f32) -> bool {
+    !(r.step > 0.0) || r.step * room < 4.0 * (r.to - r.from).abs()
+}
+
+/// `value`, or `limit` when it's past it on the way from `from` to `to`.
+priv fn Range.before(r: Range, value: f32, limit: f32) -> f32 { if r.to < r.from { value.max(limit) } else { value.min(limit) } }
+priv fn Range.after(r: Range, value: f32, limit: f32) -> f32 { if r.to < r.from { value.min(limit) } else { value.max(limit) } }
+
+/// How much dragging by one point changes, when it isn't tied to a place: a stride every 5 points, or more when it
+/// would take over 400 points for all of it.
+priv fn Range.per_point(r: Range) -> f32 { (r.stride() / 5.0).max((r.to - r.from).abs() / 400.0) }

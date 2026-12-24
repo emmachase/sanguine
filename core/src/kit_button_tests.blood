@@ -1,0 +1,121 @@
+namespace sg
+
+const LONG_LABEL: str = "A label that goes on and on and never seems to end, whatever anybody does about it"
+
+test "a button is pressed by pointer and keyboard, but not when it's disabled" {
+    let ui = Ui.new()
+    let count: u64 = 0
+    let off = false
+    kit_click(mut ui, vec2(20.0, 16.0)) { mut ui => ui.row { ui => if ui.button("Save", disabled: off) { count += 1 } } }
+    assert count == 1
+    let s = kit_sem(ui, .Button, "Save")
+    assert s.active && s.focusable && s.focused && s.bounds.h == 32.0
+    assert !ui.focus_shown
+    kit_key(mut ui, .Enter) { mut ui => ui.row { ui => if ui.button("Save", disabled: off) { count += 1 } } }
+    kit_key(mut ui, .Space) { mut ui => ui.row { ui => if ui.button("Save", disabled: off) { count += 1 } } }
+    assert count == 3
+    off = true
+    kit_click(mut ui, vec2(20.0, 16.0)) { mut ui => ui.row { ui => if ui.button("Save", disabled: off) { count += 1 } } }
+    kit_key(mut ui, .Enter) { mut ui => ui.row { ui => if ui.button("Save", disabled: off) { count += 1 } } }
+    let gone = kit_sem(ui, .Button, "Save")
+    assert count == 3 && gone.disabled && kit_look(ui, gone).opacity == OFF
+}
+
+test "a press is seen in the frame it comes in" {
+    let ui = Ui.new()
+    let c = ui.theme.colors(.Plain)
+    kit_run(mut ui, [Event.Move(vec2(10.0, 10.0))]) { mut ui => ui.row { ui => let _ = ui.button("Save") } }
+    assert kit_look(ui, kit_sem(ui, .Button, "Save")).bg.r == c.hover.r
+    provide { Fonts.Mono } {
+        ui.begin([press_at(10.0, 10.0)], ui.now + 0.016)
+        loop {
+            ui.row { ui => let _ = ui.button("Save") }
+            if ui.finish() == .Painted { break }
+            ui.begin([], ui.now)
+        }
+    }
+    assert kit_look(ui, kit_sem(ui, .Button, "Save")).bg.r == c.press.r
+}
+
+test "the ring is only there for the keyboard" {
+    let ui = Ui.new()
+    kit_click(mut ui, vec2(10.0, 10.0)) { mut ui => ui.row { ui => let _ = ui.button("a") } }
+    assert kit_look(ui, kit_sem(ui, .Button, "a")).shadow.color.a == 0.0
+    kit_key(mut ui, .Tab) { mut ui => ui.row { ui => let _ = ui.button("a") } }
+    let l = kit_look(ui, kit_sem(ui, .Button, "a"))
+    assert l.shadow.color.r == ui.theme.ring.r && l.shadow.spread == 2.0
+}
+
+test "buttons with very short, very long and large labels keep their shape" {
+    let ui = Ui.new()
+    kit_run(mut ui, []) { mut ui =>
+        ui.col(w: .Px(200.0), align: .Start) { ui =>
+            let _ = ui.button("i")
+            let _ = ui.button(LONG_LABEL)
+            let _ = ui.button("Big", size: 28.0)
+            let _ = ui.button("Small", size: 10.0)
+        }
+    }
+    let short = kit_sem(ui, .Button, "i").bounds
+    let long = kit_sem(ui, .Button, LONG_LABEL).bounds
+    assert short.h == 32.0 && short.w > 28.0
+    assert long.h == 32.0 && long.w == 200.0
+    assert kit_sem(ui, .Button, "Big").bounds.h == 64.0
+    let small = kit_sem(ui, .Button, "Small").bounds
+    assert small.h == 23.0
+}
+
+test "a toggle button stays down" {
+    let ui = Ui.new()
+    let bold = false
+    kit_click(mut ui, vec2(10.0, 10.0)) { mut ui => ui.row { ui => let _ = ui.toggle_button("Bold", mut bold) } }
+    assert bold && kit_said(ui, .Button, "Bold").checked == .On
+    kit_key(mut ui, .Space) { mut ui => ui.row { ui => let _ = ui.toggle_button("Bold", mut bold) } }
+    assert !bold && kit_said(ui, .Button, "Bold").checked == .Off
+}
+
+test "anything can be in a button" {
+    let ui = Ui.new()
+    let count: u64 = 0
+    kit_click(mut ui, vec2(10.0, 10.0)) { mut ui => ui.row { ui =>
+        if (ui.button_with(tone: .Accent) { ui =>
+            ui.block(w: .Px(8.0), h: .Px(8.0))
+            ui.text("Go")
+        }) { count += 1 }
+    } }
+    assert count == 1 && kit_sem(ui, .Button, "Go").bounds.h == 32.0
+}
+
+test "Tab goes to a group once and arrows go through it" {
+    let ui = Ui.new()
+    let on = [false, false]
+    for key in [Key.Tab, .Right, .Space, .Tab] {
+        kit_key(mut ui, key) { mut ui => ui.row { ui =>
+            ui.button_group { ui =>
+                let _ = ui.toggle_button("A", mut on[0])
+                let _ = ui.toggle_button("B", mut on[1])
+            }
+            let _ = ui.button("after")
+        } }
+    }
+    assert !on[0] && on[1]
+    assert kit_sem(ui, .Button, "after").focused
+    // A line of one point between them and around
+    let a = kit_sem(ui, .Button, "A").bounds
+    let b = kit_sem(ui, .Button, "B").bounds
+    assert a.x == 1.0 && a.y == 1.0 && b.x == a.right() + 1.0
+}
+
+test "a link is pressed like a button, can be read, and has the hand" {
+    let ui = Ui.new()
+    let count: u64 = 0
+    kit_click(mut ui, vec2(10.0, 5.0)) { mut ui => ui.row { ui => if ui.link("Read more") { count += 1 } } }
+    kit_key(mut ui, .Enter) { mut ui => ui.row { ui => if ui.link("Read more") { count += 1 } } }
+    assert count == 2 && ui.input.cursor == .Pointer
+    assert kit_sem(ui, .Link, "Read more").focused
+    for t in [Theme.dark(), Theme.light(), Theme.light().with_accent(rgb(0xffd400))] {
+        for tone in [Tone.Accent, .Danger, .Good, .Plain] {
+            for behind in [t.bg, t.panel, t.raised] { assert contrast(t.ink(tone), behind) >= 4.5 }
+        }
+    }
+}

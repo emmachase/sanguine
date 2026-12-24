@@ -1,0 +1,261 @@
+/// Things that are on or off, and one of several: checkboxes, switches, radio groups and segmented controls.
+/// All of them say `true` when the user changed them.
+namespace sg
+
+/// The space between lines of a label, so its first line is known to be as high as the box beside it
+const LABEL_LINE: f32 = 1.4
+
+/// `ui.checkbox("Remember me", mut app.remember)`. With an empty text and a `label` it's only the box.
+pub fn Ui.checkbox(mut ui: Ui, label: str, mut on: bool, move style: Style = .{}) -> bool {
+    let state = if on { Checked.On } else { Checked.Off }
+    if !ui.checkbox_mixed(label, mut state, move style) { return false }
+    on = state == .On
+    true
+}
+
+/// A checkbox that can also be `.Mixed`, for one that stands for several. Pressing it then turns all of them on.
+pub fn Ui.checkbox_mixed(mut ui: Ui, label: str, mut state: Checked, move style: Style = .{}) -> bool {
+    let size = ui.text_size(style.size)
+    let row = ui.start_choice(label, .Checkbox, move style)
+    let hit = ui.clicked()
+    if hit { state = if state == .On { .Off } else { .On } }
+    ui.describe(checked: if state == .None { .Off } else { state })
+    let on = state == .On || state == .Mixed
+    ui.start_choice_box(size, row, on, false)
+    let side = choice_side(size)
+    ui.check_mark(side, row.colors.fg, state == .On)
+    ui.block(
+        place: .Absolute, left: side * 0.25, top: (side * 0.5).round() - 1.0, w: .Px(side * 0.5), h: .Px(2.0), radius: 1.0,
+        bg: row.colors.fg, scale: if state == .Mixed { 1.0 } else { 0.3 }, opacity: if state == .Mixed { 1.0 } else { 0.0 },
+    )
+    ui.end_choice_box()
+    ui.choice_label(label)
+    ui.shut()
+    hit
+}
+
+/// One of several, all of them seen: `ui.radio_group("Size", mut app.size, ["Small", "Large"])`. `flow: .Row` puts them
+/// beside each other. An index that's none of the items chooses none.
+pub fn Ui.radio_group(mut ui: Ui, label: str, mut chosen: u64, items: [str], move style: Style = .{}) -> bool {
+    let size = ui.text_size(style.size)
+    let row = style.flow == .Row
+    let tone = style.tone
+    let s = ui.dress(Style {
+        key: label.clone(), label: label.clone(), role: .RadioGroup, gap: if row { ui.theme.gap * 2.0 } else { 0.0 }, wrap: row,
+    }, move style)
+    let _ = ui.start(move s)
+    let group = ChoiceGroup { id: ui.id(), scope: ui.scope, count: items.len() }
+    let changed = false
+    for i in 0..items.len() {
+        ui.each(i) { ui =>
+            let state = ui.start_choice(items[i], .Radio, Style { key: "item", tone })
+            if ui.choose_one(mut chosen, i, group) { changed = true }
+            ui.describe(checked: if chosen == i { .On } else { .Off }, pos: i.to_u32() + 1, count: items.len().to_u32())
+            ui.start_choice_box(size, state, chosen == i, true)
+            let dot = (choice_side(size) * 0.4).round()
+            ui.block(
+                w: .Px(dot), h: .Px(dot), radius: dot * 0.5, bg: state.colors.fg,
+                scale: if chosen == i { 1.0 } else { 0.0 },
+            )
+            ui.end_choice_box()
+            ui.choice_label(items[i])
+            ui.shut()
+        }
+    }
+    ui.shut()
+    changed
+}
+
+/// On or off, with its label in front. Takes effect at once, otherwise a checkbox is the right one.
+/// `w: .Fill` puts the label and the switch at the two ends.
+pub fn Ui.switch(mut ui: Ui, label: str, mut on: bool, move style: Style = .{}) -> bool {
+    let t = ui.theme
+    let size = ui.text_size(style.size)
+    let row = ui.start_choice(label, .Switch, Style { justify: .Between }.under(move style))
+    let hit = ui.clicked()
+    if hit { on = !on }
+    ui.describe(checked: if on { .On } else { .Off })
+    ui.choice_label(label)
+
+    let h = (size * 1.45).round()
+    let gap = (h * 0.15).round()
+    let thumb = h - gap * 2.0
+    let off_bg = t.muted.alpha(if row.hovered { 0.65 } else { 0.5 })
+    ui.row(h: .Px((size * LABEL_LINE).round().max(h)), align: .Center) { ui =>
+        ui.row(
+            w: .Px((h * 1.8).round()), h: .Px(h), pad: gap, radius: h * 0.5, align: .Center,
+            justify: if on { .End } else { .Start },
+            bg: if on { row.colors.bg } else { off_bg },
+            shadow: row.ring,
+        ) { ui =>
+            // Moves by itself, and gets longer under the finger
+            ui.block(
+                key: "thumb", h: .Px(thumb), w: .Px(if row.pressed { (thumb * 1.3).round() } else { thumb }), radius: thumb * 0.5,
+                bg: WHITE, shadow: Shadow { color: BLACK.alpha(0.3), y: 1.0, blur: 2.0 }, layout_motion: SNAPPY,
+            )
+        }
+    }
+    ui.shut()
+    hit
+}
+
+/// One of a few, beside each other and as wide as the widest: `ui.segmented("View", mut app.view, ["List", "Grid"])`.
+/// The marker slides to the chosen one.
+pub fn Ui.segmented(mut ui: Ui, label: str, mut chosen: u64, items: [str], move style: Style = .{}) -> bool {
+    let t = ui.theme
+    let size = ui.text_size(style.size)
+    let h = t.height(size)
+    let edge = (h * 0.1).round()
+    let tone = style.tone
+    let s = ui.dress(Style {
+        key: label.clone(), label: label.clone(), role: .RadioGroup, flow: .Row, min_h: h,
+        pad: edge, radius: t.radius, bg: t.raised,
+    }, move style)
+    let inside = ui.nodes.len()
+    let _ = ui.start(move s)
+    let radius = (ui.nodes[inside].style.radius - edge).max(2.0)
+    let group = ChoiceGroup { id: ui.id(), scope: ui.scope, count: items.len() }
+    let c = if tone == .Plain {
+        ToneColors { bg: if t.is_dark() { t.line } else { t.panel }, ..t.colors(.Plain) }
+    } else { t.colors(tone) }
+    if chosen < items.len() {
+        let before = chosen.to_f32()
+        let after = (items.len() - 1 - chosen).to_f32()
+        ui.row(key: "marker", place: .Absolute, left: edge, right: edge, top: edge, bottom: edge) { ui =>
+            ui.block(w: .Share(before))
+            ui.block(
+                key: "at", w: .Fill, bg: c.bg, radius: radius, layout_motion: SNAPPY,
+                shadow: Shadow { color: BLACK.alpha(0.2), y: 1.0, blur: 3.0 },
+            )
+            ui.block(w: .Share(after))
+        }
+    }
+    let changed = false
+    for i in 0..items.len() {
+        ui.each(i) { ui =>
+            let _ = ui.start(
+                key: "item", label: items[i].clone(), role: .Radio, w: .Fill, flow: .Row, align: .Center, justify: .Center,
+                pad_x: (h * 0.4).round(), radius: radius, weight: .Medium, fg: t.muted, cursor: .Pointer,
+                hover: Look { fg: t.text }, focus: t.ring_look(), pressable: true,
+            )
+            // The marker goes there when the button goes down, not when it's let go
+            if ui.press_started() && ui.chose(mut chosen, i) { changed = true }
+            if ui.choose_one(mut chosen, i, group) { changed = true }
+            let on = chosen == i
+            if on {
+                let n = ui.here()
+                ui.nodes[n].style.fg = c.fg
+                ui.nodes[n].style.hover.fg = c.fg
+            }
+            ui.describe(checked: if on { .On } else { .Off }, pos: i.to_u32() + 1, count: items.len().to_u32())
+            ui.text(items[i], lines: 1)
+            ui.shut()
+        }
+    }
+    ui.shut()
+    changed
+}
+
+// What they're made of
+
+/// What the parts of a checkbox and the like need to know about the row they're in.
+@derive(Copy)
+struct ChoiceRow {
+    hovered: bool
+    pressed: bool
+    /// Around the box, when the row has the focus
+    ring: Shadow
+    colors: ToneColors
+}
+
+/// Opens a row that's pressed as a whole, with a box and a label in it.
+fn Ui.start_choice(mut ui: Ui, label: str, role: Role, move style: Style) -> ChoiceRow {
+    let t = ui.theme
+    let colors = t.colors(if style.tone == .Plain { .Accent } else { style.tone })
+    let size = ui.text_size(style.size)
+    let s = ui.dress(Style {
+        label: label.clone(), role, flow: .Row, gap: (size * 0.6).round(), pad_y: (size * 0.3).round(),
+        cursor: .Pointer, pressable: true, focusable: role != .Radio,
+    }, move style)
+    let _ = ui.start(move s)
+    ChoiceRow {
+        hovered: ui.hovered(), pressed: ui.pressed(), colors,
+        ring: if ui.shows_focus() { t.ring_look().shadow } else { Shadow {} },
+    }
+}
+
+/// How big the box is beside text of this size.
+priv fn choice_side(size: f32) -> f32 { (size * 1.28).round() }
+
+/// Opens the box of a checkbox or radio button, in the middle of the first line of the label.
+priv fn Ui.start_choice_box(mut ui: Ui, size: f32, row: ChoiceRow, on: bool, round: bool) {
+    let t = ui.theme
+    let side = choice_side(size)
+    let _ = ui.start(h: .Px((size * LABEL_LINE).round().max(side)), justify: .Center)
+    let _ = ui.start(
+        flow: .Stack, w: .Px(side), h: .Px(side), align: .Center, justify: .Center,
+        radius: if round { side * 0.5 } else { (side * 0.28).round() },
+        bg: if on && row.pressed { row.colors.press } else if on { row.colors.bg } else if row.pressed { t.hover } else { t.text.alpha(0.0) },
+        border: if on { 0.0 } else { 1.5 }, border_color: if row.hovered { t.text } else { t.muted }, shadow: row.ring,
+    )
+}
+
+priv fn Ui.end_choice_box(mut ui: Ui) {
+    ui.shut()
+    ui.shut()
+}
+
+/// Two sides of a box, turned. It grows into view.
+fn Ui.check_mark(mut ui: Ui, side: f32, color: Color, shown: bool) {
+    let line = (side * 0.12).max(1.5)
+    ui.block(
+        w: .Px(side * 0.34), h: .Px(side * 0.6), borders: .Some(Edges { r: line, b: line }), border_color: color,
+        rotate: 0.125, y: 0.0 - side * 0.07, scale: if shown { 1.0 } else { 0.4 }, opacity: if shown { 1.0 } else { 0.0 },
+    )
+}
+
+priv fn Ui.choice_label(mut ui: Ui, label: str) {
+    if !label.is_empty() { ui.text(label, line_height: LABEL_LINE) }
+}
+
+/// The group that a radio button is in: its id, the scope around it and how many there are.
+@derive(Copy)
+struct ChoiceGroup { id: u64, scope: u64, count: u64 }
+
+/// The id of what's declared with the key "item" in `ui.each(i)` right in the group.
+fn ChoiceGroup.item(g: ChoiceGroup, i: u64) -> u64 { id_of(g.id ^ id_nth(g.scope, 0x11, i), "item") }
+
+/// Chooses the open one, and gives it the focus.
+fn Ui.chose(mut ui: Ui, mut chosen: u64, i: u64) -> bool {
+    if chosen == i { return false }
+    chosen = i
+    ui.set_focus(ui.id())
+    ui.declare_again()
+    true
+}
+
+/// For the open one of several, the `i`th: chooses it when it's pressed, or another one by arrow keys. Only the chosen
+/// one can have the focus, so Tab goes to it and past the others. `true` when the choice changed.
+fn Ui.choose_one(mut ui: Ui, mut chosen: u64, i: u64, g: ChoiceGroup) -> bool {
+    if ui.clicked() && ui.chose(mut chosen, i) {
+        ui.may_focus(true)
+        return true
+    }
+    let has_it = chosen == i || (i == 0 && chosen >= g.count)
+    ui.may_focus(has_it)
+    if !has_it { return false }
+    let to = i
+    if ui.key(.Down) || ui.key(.Right) { to = (i + 1) % g.count }
+    if ui.key(.Up) || ui.key(.Left) { to = (i + g.count - 1) % g.count }
+    if ui.key(.Home) { to = 0 }
+    if ui.key(.End) { to = g.count - 1 }
+    if to == i { return false }
+    chosen = to
+    ui.set_focus(g.item(to))
+    true
+}
+
+priv fn Ui.may_focus(mut ui: Ui, may: bool) {
+    let n = ui.here()
+    ui.nodes[n].style.focusable = may
+}

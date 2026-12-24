@@ -1,0 +1,69 @@
+/// How far something is, or that it's still going on.
+namespace sg
+
+/// A bar that's filled up to `part`, 0 to 1: `ui.progress("Download", app.loaded / app.total)`. It moves there by itself.
+pub fn Ui.progress(mut ui: Ui, label: str, part: f32, move style: Style = .{}) {
+    let part = if part.is_nan() { 0.0 } else { part.clamp(0.0, 1.0) }
+    let fill = ui.start_bar(label, move style)
+    ui.tell_part(part)
+    ui.block(w: .Share(part), radius: 999.0, bg: fill)
+    ui.block(w: .Share(1.0 - part))
+    ui.shut()
+}
+
+/// A bar for when nobody knows how far it is: a piece of it runs from one end to the other.
+pub fn Ui.progress_busy(mut ui: Ui, label: str, move style: Style = .{}) {
+    let fill = ui.start_bar(label, move style)
+    ui.describe(busy: true)
+    if ui.reduced_motion {
+        // Something that breathes in place instead
+        let faint = 0.35 + 0.65 * ui.pulse(2.4, 15.0)
+        ui.block(w: .Fill, radius: 999.0, bg: fill, opacity: faint)
+    } else {
+        // Its ends run at different speeds, so it gets longer on the way
+        let at = ui.cycle(1.6, 60.0)
+        let from = (at * 1.6 - 0.6).clamp(0.0, 1.0)
+        let to = (at * 1.6).clamp(0.0, 1.0)
+        ui.snap()
+        ui.block(w: .Share(soft(from)))
+        ui.block(w: .Share((soft(to) - soft(from)).max(0.0)), radius: 999.0, bg: fill)
+        ui.block(w: .Share(1.0 - soft(to)))
+    }
+    ui.shut()
+}
+
+/// Slow at both ends
+priv fn soft(x: f32) -> f32 { x * x * (3.0 - 2.0 * x) }
+
+/// Opens the track of a bar and gives the color to fill it with.
+priv fn Ui.start_bar(mut ui: Ui, label: str, move style: Style) -> Color {
+    let t = ui.theme
+    let fill = t.of(if style.tone == .Plain { .Accent } else { style.tone })
+    let h = (ui.text_size(style.size) * 0.4).round().max(4.0)
+    let s = ui.dress(Style {
+        key: label.clone(), label: label.clone(), role: .Progress, flow: .Row, w: .Fill, min_w: h * 8.0, h: .Px(h), radius: 999.0,
+        clip: true, bg: t.muted.alpha(0.25),
+    }, move style)
+    let _ = ui.start(move s)
+    fill
+}
+
+priv fn Ui.tell_part(mut ui: Ui, part: f32) {
+    ui.describe(value: "${(part * 100.0).round().to_u64()}%", now: part, min: 0.0, max: 1.0)
+}
+
+/// Holds the place of something that's still loading, a box that breathes: `ui.skeleton(w: .Px(120.0))`. It's as high as a
+/// line of text unless you say otherwise.
+pub fn Ui.skeleton(mut ui: Ui, move style: Style = .{}) {
+    let t = ui.theme
+    let s = ui.dress(Style {
+        role: .Progress, w: .Fill, h: .Px(ui.text_size(style.size).round()), radius: t.radius * 0.5, bg: t.text.alpha(0.12),
+    }, move style)
+    let n = ui.start(move s)
+    ui.describe(busy: true)
+    if !ui.reduced_motion {
+        let breath = 0.5 + 0.5 * ui.pulse(1.8, 20.0)
+        ui.nodes[n].style.opacity *= breath
+    }
+    ui.shut()
+}

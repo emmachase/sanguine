@@ -228,6 +228,33 @@ pub fn Theme.ring_look(t: Theme) -> Look { Look { shadow: Shadow { color: t.ring
 /// The same with a gap, for things filled with a strong color, where the ring alone wouldn't stand out.
 pub fn Theme.ring_gap(t: Theme) -> Look { Look { border: 2.0, border_color: t.bg, ..t.ring_look() } }
 
+/// A tone as text on the theme's backgrounds, moved toward the text color until it can be read there.
+pub fn Theme.ink(t: Theme, tone: Tone) -> Color {
+    let c = t.of(tone)
+    for i in 0u64..10 {
+        let ink = c.mix(t.text, i.to_f32() * 0.1)
+        if contrast(ink, t.bg) >= 4.5 && contrast(ink, t.panel) >= 4.5 && contrast(ink, t.raised) >= 4.5 { return ink }
+    }
+    t.text
+}
+
+/// Light text on dark?
+pub fn Theme.is_dark(t: Theme) -> bool { t.text.luminance() > t.bg.luminance() }
+
+/// While the open node is held down its looks jump, so a press is seen at once, and spring back afterwards.
+pub fn Ui.press_at_once(mut ui: Ui) {
+    if !ui.signals().pressed { return }
+    let n = ui.here()
+    if ui.nodes[n].style.layout_motion is .Default { ui.nodes[n].style.layout_motion = ui.theme.layout_motion }
+    ui.nodes[n].style.motion = .None
+}
+
+/// The focus is on the open node and came from the keyboard, for widgets that show the ring on something inside.
+pub fn Ui.shows_focus(mut ui: Ui) -> bool { ui.focused() && ui.focus_shown }
+
+/// The id that a node with this key gets when it's declared right in the open one.
+pub fn Ui.id_inside(ui: Ui, key: str) -> u64 { id_of(ui.id() ^ ui.scope, key) }
+
 /// The text size in the open node, or `own` when that's set.
 pub fn Ui.text_size(ui: Ui, own: f32) -> f32 {
     if is_set(own) { return own }

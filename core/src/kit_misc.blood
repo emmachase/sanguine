@@ -1,0 +1,192 @@
+/// Small things: badges, chips, avatars, separators, cards, keyboard hints.
+namespace sg
+
+/// A short word or number that stands out a little: `ui.badge("3", tone: .Danger)`
+pub fn Ui.badge(mut ui: Ui, text: str, move style: Style = .{}) {
+    let t = ui.theme
+    let c = t.colors(if style.tone == .Quiet { .Plain } else { style.tone })
+    let size = (ui.text_size(style.size) * 0.82).round()
+    let h = (size * 1.6).round()
+    let own = style.size
+    style.size = UNSET
+    let s = ui.dress(Style {
+        role: .Status, flow: .Row, align: .Center, justify: .Center, min_w: h, h: .Px(h), pad_x: (h * 0.3).round(),
+        radius: h * 0.5, bg: c.bg, fg: c.fg, size: if is_set(own) { own } else { size }, weight: .Semibold,
+    }, move style)
+    let _ = ui.start(move s)
+    // Numbers that count don't change its width with every step
+    ui.text(text, lines: 1, features: "tnum")
+    ui.shut()
+}
+
+/// A filter that's on or off: `ui.chip("Unread", mut app.unread)`. `true` when it changed.
+pub fn Ui.chip(mut ui: Ui, label: str, mut on: bool, move style: Style = .{}) -> bool {
+    let t = ui.theme
+    let c = t.colors(if on && style.tone == .Plain { .Accent } else { style.tone })
+    let s = ui.dress(chip_style(t, ui.text_size(style.size), label, c), Style { pressable: true, focusable: true }.under(move style))
+    let n = ui.start(move s)
+    if !on { ui.nodes[n].style.border = 1.0 }
+    let hit = ui.clicked()
+    ui.press_at_once()
+    ui.describe(checked: if on != hit { .On } else { .Off })
+    ui.text(label, lines: 1)
+    ui.shut()
+    if hit { on = !on }
+    hit
+}
+
+/// Something chosen that can be taken away again, by its cross or with Delete: `if ui.tag(name) { app.names.remove(i) }`
+pub fn Ui.tag(mut ui: Ui, label: str, move style: Style = .{}) -> bool {
+    let t = ui.theme
+    let size = ui.text_size(style.size)
+    let c = t.colors(style.tone)
+    let base = chip_style(t, size, label, c)
+    base.pad_r = 2.0
+    base.key = label.clone()
+    base.focusable = true
+    base.role = .ListItem
+    base.cursor = .Default
+    base.hover = .{}
+    base.press = .{}
+    let _ = ui.start(ui.dress(move base, move style))
+    let gone = ui.key(.Delete) || ui.key(.Backspace)
+    ui.text(label, lines: 1)
+    let side = (size * 1.4).round()
+    let _ = ui.start(
+        key: "x", label: "×", role: .Button, flow: .Stack, w: .Px(side), h: .Px(side), radius: side * 0.5, align: .Center,
+        justify: .Center, pressable: true, cursor: .Pointer, bg: c.fg.alpha(0.0), hover: Look { bg: c.fg.alpha(0.14) },
+        press: Look { bg: c.fg.alpha(0.26) },
+    )
+    if ui.clicked() { gone = true }
+    ui.press_at_once()
+    ui.cross((size * 0.7).round(), c.fg)
+    ui.shut()
+    ui.shut()
+    gone
+}
+
+priv fn chip_style(t: Theme, size: f32, label: str, c: ToneColors) -> Style {
+    let h = (t.height(size) * 0.82).round()
+    Style {
+        label: label.clone(), role: .Checkbox, flow: .Row, align: .Center, justify: .Center, gap: (size * 0.3).round(), h: .Px(h),
+        pad_x: (h * 0.42).round(), radius: h * 0.5, bg: c.bg, fg: c.fg, border_color: c.line,
+        hover: Look { bg: c.hover }, press: Look { bg: c.press }, focus: t.ring_gap(), cursor: .Pointer,
+    }
+}
+
+/// Two crossed lines in a box of `side`, for things that close.
+pub fn Ui.cross(mut ui: Ui, side: f32, color: Color) {
+    ui.stack(w: .Px(side), h: .Px(side), align: .Center, justify: .Center, ghost: true) { ui =>
+        ui.block(w: .Px(side), h: .Px(1.5), radius: 0.75, bg: color, rotate: 0.125)
+        ui.block(w: .Px(side), h: .Px(1.5), radius: 0.75, bg: color, rotate: -0.125)
+    }
+}
+
+/// A person: a picture with `image`, or the first letters of the name on a color that always is the same for it.
+/// As high as a control, `w` makes it another size.
+pub fn Ui.avatar(mut ui: Ui, name: str, move style: Style = .{}) {
+    let t = ui.theme
+    let side = if style.w is .Px(w) { w } else if style.h is .Px(h) { h } else { t.height(ui.text_size(style.size)) }
+    let bg = if t.is_dark() { oklch(0.42, 0.08, name_hue(name)) } else { oklch(0.86, 0.06, name_hue(name)) }
+    let pictured = style.image.n != 0
+    let s = ui.dress(Style {
+        label: name.clone(), role: .Image, flow: .Stack, w: .Px(side), h: .Px(side), radius: side * 0.5, align: .Center,
+        justify: .Center, clip: true, bg, fg: bg.readable(), size: (side * 0.4).round(), weight: .Semibold,
+    }, move style)
+    let _ = ui.start(move s)
+    if !pictured { ui.text(initials(name), nowrap: true) }
+    ui.shut()
+}
+
+/// Turns of the color wheel, from the name.
+priv fn name_hue(name: str) -> f32 { (id_of(0, name) % 360).to_f32() / 360.0 }
+
+/// The first letters of the first and the last word.
+priv fn initials(name: str) -> str {
+    let first: Option<u32> = .None
+    let last: Option<u32> = .None
+    let starts = true
+    let at: u64 = 0
+    while at < name.len() {
+        let c = std.text.decode_char(name, at)
+        at += c.len
+        if c.c == ' ' {
+            starts = true
+            continue
+        }
+        if starts {
+            if first is .None { first = .Some(c.c) } else { last = .Some(c.c) }
+        }
+        starts = false
+    }
+    let out: str = ""
+    for c in [first, last] {
+        if c is .Some(c) { out.push_char(std.text.Char(c)) }
+    }
+    std.text.upper(out)
+}
+
+/// A line across a column.
+pub fn Ui.separator(mut ui: Ui, move style: Style = .{}) {
+    let s = Style { role: .Separator, w: .Fill, h: .Px(1.0), bg: ui.theme.line }.under(move style)
+    ui.block(move s)
+}
+
+/// A line between things in a row, as high as the row.
+pub fn Ui.separator_up(mut ui: Ui, move style: Style = .{}) {
+    let s = Style { role: .Separator, w: .Px(1.0), h: .Fill, bg: ui.theme.line }.under(move style)
+    ui.block(move s)
+}
+
+/// A panel for things that belong together.
+pub fn Ui.card(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) {
+    let _ = ui.start(ui.dress(card_style(ui.theme), move style))
+    body(mut ui)
+    ui.shut()
+}
+
+/// A card that's pressed as a whole. Needs a `key` or a `label`.
+pub fn Ui.card_button(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) -> bool {
+    let t = ui.theme
+    let base = card_style(t)
+    base.role = .Button
+    base.cursor = .Pointer
+    base.pressable = true
+    base.focusable = true
+    base.hover = Look { border_color: t.muted, shadow: Shadow { color: BLACK.alpha(0.25), y: 4.0, blur: 14.0 } }
+    base.press = Look { bg: t.raised, shadow: Shadow { color: BLACK.alpha(0.2), y: 1.0, blur: 3.0 } }
+    base.focus = t.ring_look()
+    let _ = ui.start(ui.dress(move base, move style))
+    let hit = ui.clicked()
+    ui.press_at_once()
+    body(mut ui)
+    ui.shut()
+    hit
+}
+
+priv fn card_style(t: Theme) -> Style {
+    Style { role: .Group, bg: t.panel, border: 1.0, border_color: t.line, radius: t.radius * 1.5, pad: t.gap * 2.0, gap: t.gap }
+}
+
+/// Which keys to press: `ui.key_hint("Ctrl+Shift+P")`
+pub fn Ui.key_hint(mut ui: Ui, keys: str, move style: Style = .{}) {
+    let t = ui.theme
+    let size = if is_set(style.size) { style.size } else { (ui.text_size(UNSET) * 0.82).round() }
+    let h = (size * 1.65).round()
+    let s = ui.dress(Style { label: keys.clone(), role: .Text, flow: .Row, gap: 3.0, align: .Center, size, fg: t.muted }, move style)
+    let _ = ui.start(move s)
+    let from: u64 = 0
+    for i in 0..=keys.len() {
+        // "Ctrl++" ends with the plus key itself
+        let ends = i == keys.len() || (keys.byte(i) == '+' && i > from)
+        if !ends { continue }
+        if i > from {
+            ui.row(
+                min_w: h, h: .Px(h), pad_x: (size * 0.4).round(), radius: 4.0, align: .Center, justify: .Center, bg: t.raised,
+                borders: .Some(Edges { l: 1.0, t: 1.0, r: 1.0, b: 2.0 }), border_color: t.line,
+            ) { ui => ui.text(keys[from..i], lines: 1) }
+        }
+        from = i + 1
+    }
+    ui.shut()
+}
