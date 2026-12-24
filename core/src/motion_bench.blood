@@ -2,7 +2,7 @@
 namespace sg
 
 /// Rows with 9 boxes each. `moving` of the nodes are at another place and color than before.
-priv fn bench_frame(mut ui: Ui, rows: u64, moving: u64, flip: bool) {
+fn bench_frame(mut ui: Ui, rows: u64, moving: u64, flip: bool) {
     ui.begin([], ui.now + 0.008)
     for r in 0u64..rows {
         ui.each(r) { ui =>
@@ -51,4 +51,4 @@ pub fn bench_move_on_10_of_5000(mut b: std.perf.Bencher) -> u64 { bench_moves(mu
 pub fn bench_move_on_all(mut b: std.perf.Bencher) -> u64 { bench_moves(mut b, 500, 5000, BENCH_SPRING) }
 pub fn bench_move_on_all_curves(mut b: std.perf.Bencher) -> u64 { bench_moves(mut b, 500, 5000, BENCH_EASE) }
 /// 100 nodes at rest, which stay in the cache.
-pub fn bench_move_on_rest_100(mut b: std.perf.Bencher) -> u64 { bench_moves(mut b, 10, 0, BENCH_SPRING) }
+pub fn bench_move_on_100_at_rest(mut b: std.perf.Bencher) -> u64 { bench_moves(mut b, 10, 0, BENCH_SPRING) }
