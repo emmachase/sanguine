@@ -8,6 +8,11 @@ Package {
         Dep { name: "sanguine.freetype", allow_ffi: true }, Dep { name: "sanguine.vulkan", allow_ffi: true },
         Dep { name: "sanguine.cocoa", allow_ffi: true }, Dep { name: "sanguine.coretext", allow_ffi: true },
         Dep { name: "sanguine.metal", allow_ffi: true }, Dep { name: "sanguine.drive" }]
-    // For tests, which open their windows on a desktop nobody sees
-    ffi: Ffi { symbols: ["CreateDesktopW", "CloseDesktop"], windows: Link { libs: ["user32"] } }
+    ffi: Ffi {
+        // For tests, which open their windows on a desktop nobody sees
+        symbols: ["CreateDesktopW", "CloseDesktop"]
+        windows: Link { libs: ["user32"] }
+        // The linker there wants the functions of Windows too
+        macos: Link { c_sources: ["mac/absent.c"] }
+    }
 }
