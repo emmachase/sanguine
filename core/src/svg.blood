@@ -1,0 +1,354 @@
+/// Turns SVG files into the text that [[Ui.icon]] and `icon:` take. Only apps that call [[svg]] carry this.
+namespace sg
+
+/// What's inherited from the elements around.
+@derive(Copy)
+struct SvgLook {
+    fill: SvgPaint = .Own
+    stroke: SvgPaint = .None
+    width: f32 = 1.0
+    round: bool = false
+    even_odd: bool = false
+    map: SvgMap = .{}
+}
+
+/// `Own` is the text color.
+@derive(Copy, Eq)
+enum SvgPaint { None, Own, Color(u32) }
+
+/// x' = a x + c y + e, y' = b x + d y + f
+@derive(Copy)
+struct SvgMap { a: f32 = 1.0, b: f32 = 0.0, c: f32 = 0.0, d: f32 = 1.0, e: f32 = 0.0, f: f32 = 0.0 }
+
+/// First `n`, then `m`.
+priv fn SvgMap.after(m: SvgMap, n: SvgMap) -> SvgMap {
+    SvgMap {
+        a: m.a * n.a + m.c * n.b, b: m.b * n.a + m.d * n.b, c: m.a * n.c + m.c * n.d, d: m.b * n.c + m.d * n.d,
+        e: m.a * n.e + m.c * n.f + m.e, f: m.b * n.e + m.d * n.f + m.f,
+    }
+}
+
+priv fn SvgMap.at(m: SvgMap, p: Vec2) -> Vec2 { vec2(m.a * p.x + m.c * p.y + m.e, m.b * p.x + m.d * p.y + m.f) }
+
+/// A shape before it's written, in the view of the icon.
+struct SvgShape { ops: Vec<PathOp>, paint: SvgPaint, width: f32, round: bool, even_odd: bool }
+
+/// The text of an SVG file as an icon in a view of 24 x 24, whatever its own is. Keep what it gives, it reads the file
+/// each time. Paths and the simple shapes are drawn, filled or as lines, with their transforms. A file in one color
+/// takes the text color, one with several keeps them. Text, pictures, gradients, masks and CSS rules are left out.
+pub fn svg(file: str) -> str {
+    let b: [u8] = file
+    let shapes: Vec<SvgShape> = []
+    let around: Vec<SvgLook> = [SvgLook {}]
+    // Inside of something that isn't drawn, how deep
+    let hidden: u64 = 0
+    let at: u64 = 0
+    while at < b.len() {
+        if b[at] != '<' {
+            at += 1
+            continue
+        }
+        if svg_starts(b, at, "<!--") {
+            at += 4
+            while at < b.len() && !svg_starts(b, at, "-->") { at += 1 }
+            continue
+        }
+        let end = tag_end(b, at)
+        let tag = file[at + 1..end]
+        at = end + 1
+        if tag.is_empty() || tag.byte(0) == '!' || tag.byte(0) == '?' { continue }
+        if tag.byte(0) == '/' {
+            if hidden > 0 { hidden -= 1 } else if around.len() > 1 { let _ = around.try_pop() }
+            continue
+        }
+        let closed = tag.byte(tag.len() - 1) == '/'
+        let name = tag_name(tag)
+        if hidden > 0 || name == "defs" || name == "clipPath" || name == "mask" || name == "symbol" || name == "pattern" {
+            if !closed { hidden += 1 }
+            continue
+        }
+        let look = around[around.len() - 1].inside(tag)
+        if name == "svg" && around.len() == 1 { look.map = view_map(tag) }
+        let ops = shape_ops(name, tag)
+        if !ops.is_empty() {
+            for i in 0..ops.len() {
+                ops[i].a = look.map.at(ops[i].a)
+                ops[i].b = look.map.at(ops[i].b)
+                ops[i].c = look.map.at(ops[i].c)
+            }
+            if look.fill != .None {
+                shapes.push(SvgShape { ops: ops.clone(), paint: look.fill, width: 0.0, round: false, even_odd: look.even_odd })
+            }
+            let grown = look.width * (look.map.a * look.map.d - look.map.b * look.map.c).abs().sqrt()
+            if look.stroke != .None && grown > 0.0 {
+                shapes.push(SvgShape { ops: move ops, paint: look.stroke, width: grown, round: look.round, even_odd: false })
+            }
+        }
+        if !closed { around.push(look) }
+    }
+    written(shapes)
+}
+
+priv fn svg_starts(b: [u8], at: u64, what: [u8]) -> bool {
+    if at + what.len() > b.len() { return false }
+    for i in 0..what.len() { if b[at + i] != what[i] { return false } }
+    true
+}
+
+/// Where the tag that starts at `at` has its `>`, which may also be in quotes.
+priv fn tag_end(b: [u8], at: u64) -> u64 {
+    let quote: u8 = 0
+    let i = at + 1
+    while i < b.len() {
+        let c = b[i]
+        if quote != 0 { if c == quote { quote = 0 } } else if c == '"' || c == '\'' { quote = c } else if c == '>' { return i }
+        i += 1
+    }
+    b.len()
+}
+
+/// Its name, without the part before a colon.
+priv fn tag_name(tag: str) -> str {
+    let to: u64 = 0
+    let from: u64 = 0
+    while to < tag.len() && tag.byte(to) > 32 && tag.byte(to) != '/' {
+        if tag.byte(to) == ':' { from = to + 1 }
+        to += 1
+    }
+    tag[from..to].clone()
+}
+
+/// The value of an attribute, or of the same thing in `style`, which counts more. Empty when there's none.
+priv fn svg_value(tag: str, name: str) -> str {
+    let style = attribute(tag, "style")
+    let from: u64 = 0
+    while from < style.len() {
+        let to = from
+        while to < style.len() && style.byte(to) != ';' { to += 1 }
+        let colon = from
+        while colon < to && style.byte(colon) != ':' { colon += 1 }
+        if colon < to && style[from..colon].trim() == name { return style[colon + 1..to].trim().clone() }
+        from = to + 1
+    }
+    attribute(tag, name)
+}
+
+priv fn attribute(tag: str, name: str) -> str {
+    let b: [u8] = tag
+    let at: u64 = 0
+    while at < b.len() {
+        // To the next name, over the values
+        while at < b.len() && b[at] > 32 && b[at] != '=' { at += 1 }
+        while at < b.len() && (b[at] <= 32 || b[at] == '/') { at += 1 }
+        let from = at
+        while at < b.len() && b[at] > 32 && b[at] != '=' { at += 1 }
+        let to = at
+        while at < b.len() && b[at] <= 32 { at += 1 }
+        if at >= b.len() || b[at] != '=' { continue }
+        at += 1
+        while at < b.len() && b[at] <= 32 { at += 1 }
+        if at >= b.len() { return "" }
+        let quote = b[at]
+        if quote != '"' && quote != '\'' { continue }
+        let first = at + 1
+        at = first
+        while at < b.len() && b[at] != quote { at += 1 }
+        if tag[from..to] == name { return tag[first..at].trim().clone() }
+        at += 1
+    }
+    ""
+}
+
+/// All numbers in it.
+priv fn svg_numbers(text: str) -> Vec<f32> {
+    let b: [u8] = text
+    let r = SvgReader {}
+    let out: Vec<f32> = []
+    loop {
+        let n = svg_number(b, mut r)
+        if !r.ok { return out }
+        out.push(n)
+    }
+}
+
+priv fn svg_length(tag: str, name: str, fallback: f32) -> f32 {
+    let list = svg_numbers(svg_value(tag, name))
+    if list.is_empty() { fallback } else { list[0] }
+}
+
+priv fn SvgLook.inside(l: SvgLook, tag: str) -> SvgLook {
+    let out = l
+    out.fill = paint_of(svg_value(tag, "fill"), l.fill)
+    out.stroke = paint_of(svg_value(tag, "stroke"), l.stroke)
+    out.width = svg_length(tag, "stroke-width", l.width)
+    let ends = svg_value(tag, "stroke-linecap")
+    if !ends.is_empty() { out.round = ends != "butt" }
+    let rule = svg_value(tag, "fill-rule")
+    if !rule.is_empty() { out.even_odd = rule == "evenodd" }
+    if svg_value(tag, "display") == "none" || svg_value(tag, "visibility") == "hidden" {
+        out.fill = .None
+        out.stroke = .None
+    }
+    out.map = l.map.after(transform_of(attribute(tag, "transform")))
+    out
+}
+
+priv fn paint_of(text: str, before: SvgPaint) -> SvgPaint {
+    if text.is_empty() || text == "inherit" { return before }
+    if text == "none" || text == "transparent" { return .None }
+    let color = if text == "white" { WHITE } else if text == "black" { BLACK } else if text == "red" { rgb(0xff0000) }
+        else if text.byte(0) == '#' { parse_color(text) ?? return .Own }
+        else if text.starts_with("rgb(") {
+            let n = svg_numbers(text[4..])
+            if n.len() < 3 { return .Own }
+            Color { r: n[0] / 255.0, g: n[1] / 255.0, b: n[2] / 255.0, a: 1.0 }
+        } else { return .Own }
+    if color.a <= 0.0 { return .None }
+    .Color(color.pack())
+}
+
+priv fn transform_of(text: str) -> SvgMap {
+    let out = SvgMap {}
+    let b: [u8] = text
+    let at: u64 = 0
+    while at < b.len() {
+        let from = at
+        while at < b.len() && b[at] != '(' { at += 1 }
+        if at >= b.len() { return out }
+        let to = at
+        while from < to && (b[from] <= 32 || b[from] == ',') { from += 1 }
+        let name = text[from..to].trim()
+        let first = at + 1
+        while at < b.len() && b[at] != ')' { at += 1 }
+        let n = svg_numbers(text[first..at])
+        at += 1
+        if n.is_empty() { continue }
+        let second = if n.len() > 1 { n[1] } else { 0.0 }
+        let turn = n[0] / 360.0 * std.f32.TAU
+        let step = if name == "translate" { SvgMap { e: n[0], f: second } }
+            else if name == "scale" { SvgMap { a: n[0], d: if n.len() > 1 { second } else { n[0] } } }
+            else if name == "rotate" {
+                let (sin, cos) = turn.sin_cos()
+                let c = if n.len() > 2 { vec2(n[1], n[2]) } else { Vec2 {} }
+                SvgMap { a: cos, b: sin, c: 0.0 - sin, d: cos, e: c.x - cos * c.x + sin * c.y, f: c.y - sin * c.x - cos * c.y }
+            } else if name == "skewX" { SvgMap { c: turn.tan() } }
+            else if name == "skewY" { SvgMap { b: turn.tan() } }
+            else if name == "matrix" && n.len() > 5 { SvgMap { a: n[0], b: n[1], c: n[2], d: n[3], e: n[4], f: n[5] } }
+            else { SvgMap {} }
+        out = out.after(step)
+    }
+    out
+}
+
+/// From the file's view into the middle of [[ICON_VIEW]].
+priv fn view_map(tag: str) -> SvgMap {
+    let v = svg_numbers(attribute(tag, "viewBox"))
+    let r = if v.len() > 3 { rect(v[0], v[1], v[2], v[3]) } else {
+        rect(0.0, 0.0, svg_length(tag, "width", 24.0), svg_length(tag, "height", 24.0))
+    }
+    if r.is_empty() { return SvgMap {} }
+    let k = (ICON_VIEW.w / r.w).min(ICON_VIEW.h / r.h)
+    let c = r.center()
+    SvgMap { a: k, d: k, e: ICON_VIEW.w * 0.5 - c.x * k, f: ICON_VIEW.h * 0.5 - c.y * k }
+}
+
+priv fn shape_ops(name: str, tag: str) -> Vec<PathOp> {
+    let p = Path {}
+    if name == "path" { p.svg(svg_value(tag, "d")) } else if name == "circle" || name == "ellipse" {
+        let r = svg_length(tag, "r", 0.0)
+        let c = vec2(svg_length(tag, "cx", 0.0), svg_length(tag, "cy", 0.0))
+        let rx = svg_length(tag, "rx", r)
+        let ry = svg_length(tag, "ry", r)
+        if rx > 0.0 && ry > 0.0 {
+            p.move_to(vec2(c.x + rx, c.y))
+            push_arc(mut p.ops, c, rx, ry, 0.0, 0.0, std.f32.TAU)
+            p.close()
+        }
+    } else if name == "rect" { p.svg_rect(tag) } else if name == "line" {
+        p.move_to(vec2(svg_length(tag, "x1", 0.0), svg_length(tag, "y1", 0.0)))
+        p.line_to(vec2(svg_length(tag, "x2", 0.0), svg_length(tag, "y2", 0.0)))
+    } else if name == "polyline" || name == "polygon" {
+        let n = svg_numbers(attribute(tag, "points"))
+        for i in 0..n.len() / 2 {
+            let at = vec2(n[i * 2], n[i * 2 + 1])
+            if i == 0 { p.move_to(at) } else { p.line_to(at) }
+        }
+        if name == "polygon" && n.len() > 1 { p.close() }
+    }
+    let Path { ops } = move p
+    ops
+}
+
+priv fn Path.svg_rect(mut p: Path, tag: str) {
+    let r = rect(svg_length(tag, "x", 0.0), svg_length(tag, "y", 0.0), svg_length(tag, "width", 0.0), svg_length(tag, "height", 0.0))
+    if r.is_empty() { return }
+    // One of the two counts for both
+    let rx = svg_length(tag, "rx", svg_length(tag, "ry", 0.0))
+    let ry = svg_length(tag, "ry", rx).min(r.h * 0.5)
+    rx = rx.min(r.w * 0.5)
+    let quarter = std.f32.HALF_PI
+    p.move_to(vec2(r.x + rx, r.y))
+    p.line_to(vec2(r.right() - rx, r.y))
+    if rx > 0.0 { push_arc(mut p.ops, vec2(r.right() - rx, r.y + ry), rx, ry, 0.0, 0.0 - quarter, quarter) }
+    p.line_to(vec2(r.right(), r.bottom() - ry))
+    if rx > 0.0 { push_arc(mut p.ops, vec2(r.right() - rx, r.bottom() - ry), rx, ry, 0.0, 0.0, quarter) }
+    p.line_to(vec2(r.x + rx, r.bottom()))
+    if rx > 0.0 { push_arc(mut p.ops, vec2(r.x + rx, r.bottom() - ry), rx, ry, 0.0, quarter, quarter) }
+    if rx > 0.0 {
+        p.line_to(vec2(r.x, r.y + ry))
+        push_arc(mut p.ops, vec2(r.x + rx, r.y + ry), rx, ry, 0.0, quarter * 2.0, quarter)
+    }
+    p.close()
+}
+
+priv fn written(shapes: Vec<SvgShape>) -> str {
+    let several = false
+    for s in shapes { if s.paint != shapes[0].paint { several = true } }
+    let out: str = ""
+    for s in shapes {
+        if !out.is_empty() { out.push("|") }
+        if several { if s.paint is .Color(c) { out.push("${color_hex(unpacked(c), true)} ") } }
+        if s.width > 0.0 {
+            out.push("~")
+            push_short(mut out, s.width)
+            out.push(if s.round { " " } else { "b " })
+        }
+        if s.even_odd { out.push("! ") }
+        for op in s.ops {
+            match op.verb {
+                .Move => push_points(mut out, "M", [op.c])
+                .Line => push_points(mut out, "L", [op.c])
+                .Quad => push_points(mut out, "Q", [op.a, op.c])
+                .Cubic => push_points(mut out, "C", [op.a, op.b, op.c])
+                .Close => out.push("Z")
+            }
+        }
+    }
+    out
+}
+
+priv fn unpacked(c: u32) -> Color {
+    Color {
+        r: (c & 255).to_f32() / 255.0, g: ((c >> 8) & 255).to_f32() / 255.0, b: ((c >> 16) & 255).to_f32() / 255.0,
+        a: (c >> 24).to_f32() / 255.0,
+    }
+}
+
+priv fn push_points(mut out: str, verb: str, points: [Vec2]) {
+    out.push(verb)
+    for i in 0..points.len() {
+        if i > 0 { out.push(" ") }
+        push_short(mut out, points[i].x)
+        out.push(" ")
+        push_short(mut out, points[i].y)
+    }
+}
+
+/// Up to three digits after the point, and none that say nothing.
+priv fn push_short(mut out: str, x: f32) {
+    let s = fixed(x, 3)
+    let to = s.len()
+    while s.byte(to - 1) == '0' { to -= 1 }
+    if s.byte(to - 1) == '.' { to -= 1 }
+    out.push(s[0..to])
+}

@@ -49,6 +49,9 @@ pub struct ImageInk {
     /// The point that stays visible when it's cut, 0 to 1
     pub at: Vec2 = Vec2 { x: 0.5, y: 0.5 }
     pub beyond: Beyond = .Clear
+    /// Where all of the picture is, instead of `fit` and `at`. It can be larger or smaller than the area and have another
+    /// shape. What's in the area outside of it is up to `beyond`, so this moves, zooms and repeats it.
+    pub whole: Rect = .{}
     /// Only its alpha counts, filled with `tint`, which is then the text color when it isn't set
     pub silhouette: bool = false
     /// Multiplied with its colors
@@ -123,22 +126,6 @@ fn MarkPool.clear(mut p: MarkPool) {
     if p.text.len() > 0 { p.text = "" }
 }
 
-/// Outlines read from SVG path text, kept for as long as the window.
-struct Icons { index: Map<u64, u32>, paths: Vec<Path> = [] }
-
-fn Icons.new() -> Icons { Icons { index: Map.new() } }
-
-fn Icons.find(mut icons: Icons, svg: str) -> u32 {
-    let key = id_of(0, svg)
-    if icons.index.index_of_opt(key) is .Some(i) { return icons.index.values_view()[i] }
-    let path = Path {}
-    path.svg(svg)
-    icons.paths.push(move path)
-    let n = (icons.paths.len() - 1).to_u32()
-    icons.index.insert(key, n)
-    n
-}
-
 /// What [[Ui.canvas]] draws with. Everything is in points from the top left of the node.
 pub struct Painter {
     /// How big the canvas is
@@ -182,8 +169,8 @@ pub fn Ui.canvas(mut ui: Ui, move style: Style = .{}, body: (mut Painter) -> ())
     ui.shut()
 }
 
-/// Draws the text of an SVG path, its `d`, in the text color or `fg`, made for a `viewBox` of 24 x 24.
-/// A little larger than the text around it when neither `w` nor `h` is set.
+/// Draws an icon in the text color or `fg`: the text of an SVG path, its `d`, made for a `viewBox` of 24 x 24. It can
+/// have several parts, lines and colors too, see `icon.blood`. `sg svg file.svg` prints the text for a file. A little larger than the text around it when neither `w` nor `h` is set.
 pub fn Ui.icon(mut ui: Ui, svg: str, move style: Style = .{}) { ui.icon_in(svg, ICON_VIEW, move style) }
 
 /// The same for another `viewBox`.
@@ -418,7 +405,7 @@ pub fn Painter.path(mut p: Painter, ink: Ink = .{}, body: (mut Path) -> ()) {
     p.marks.push(.Path { from, to, stroke, even_odd: ink.even_odd, fill })
 }
 
-/// The text of an SVG path, its `d`, as large as fits into `area`.
+/// An icon as in [[Ui.icon]], as large as fits into `area`.
 pub fn Painter.icon(mut p: Painter, svg: str, area: Rect, ink: IconInk = .{}) {
     let icon = p.icons.find(svg)
     p.marks.push(.Icon { icon, area, view: ink.view, color: ink.color })

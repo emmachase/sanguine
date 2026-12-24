@@ -66,7 +66,7 @@ pub enum Shape {
 /// An operation on the distance so far, which starts far outside. 3 entries:
 /// [0] shape (0 circle, 1 rounded box, 2 segment, 3 ellipse, 4 polygon star, 5 triangle), how it's joined (0 union,
 ///     1 subtract, 2 intersect, 3 exclude), smoothness of the join in pixels, rounding,
-/// [1] and [2] its numbers. Circle: middle, radius. Box: middle, half size, corner radius. Segment: from, to, half width.
+/// [1] and [2] its numbers. Circle: middle, radius. Box: middle, half size, radii from the top left clockwise. Segment: from, to, half width.
 ///     Ellipse: middle, radii. Star: middle, outer radius, inner radius, points, turn. Triangle: three points.
 /// A star with turn 0 has a point on the right, and turns clockwise.
 @derive(Copy)

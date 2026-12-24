@@ -1,0 +1,70 @@
+/// Icons as text: the `d` of an SVG path, or several parts with `|` between them. What a part starts with says how
+/// it's drawn, in this order:
+/// ```
+/// "M4 4h16v16H4z"                     filled in the text color
+/// "~2 M4 6h16|~2 M4 12h10"            two lines, 2 wide with round ends
+/// "~2b M4 6h16"                       with ends cut off straight
+/// "! M2 2h20v20H2zM8 8h8v8H8z"        holes are where it overlaps itself
+/// "#d11f3a M4 4h8v8H4z|M12 12h8v8z"   the first in its own color
+/// ```
+/// Icon sets give SVG files. `sg svg file.svg` prints the text for one, and [[svg]] makes it while the app runs.
+namespace sg
+
+/// One of the parts, all in the same view.
+struct IconPart {
+    ops: Vec<PathOp> = []
+    /// 0 when it's filled
+    width: f32 = 0.0
+    cap: Cap = .Round
+    even_odd: bool = false
+    color: Color = NO_COLOR
+}
+
+/// Icons that were read, kept for as long as the window.
+struct Icons { index: Map<u64, u32>, read: Vec<Vec<IconPart>> = [] }
+
+fn Icons.new() -> Icons { Icons { index: Map.new() } }
+
+fn Icons.find(mut icons: Icons, text: str) -> u32 {
+    let key = id_of(0, text)
+    if icons.index.index_of_opt(key) is .Some(i) { return icons.index.values_view()[i] }
+    let parts: Vec<IconPart> = []
+    let from: u64 = 0
+    while from <= text.len() {
+        let to = from
+        while to < text.len() && text.byte(to) != '|' { to += 1 }
+        parts.push(read_icon_part(text[from..to]))
+        from = to + 1
+    }
+    icons.read.push(move parts)
+    let n = (icons.read.len() - 1).to_u32()
+    icons.index.insert(key, n)
+    n
+}
+
+priv fn read_icon_part(text: str) -> IconPart {
+    let b: [u8] = text
+    let part = IconPart {}
+    let r = SvgReader {}
+    loop {
+        svg_skip(b, mut r)
+        if r.at >= b.len() { return part }
+        if b[r.at] == '#' {
+            let from = r.at
+            while r.at < b.len() && b[r.at] != ' ' { r.at += 1 }
+            part.color = parse_color(text[from..r.at]) ?? NO_COLOR
+        } else if b[r.at] == '~' {
+            r.at += 1
+            part.width = svg_number(b, mut r)
+            if r.at < b.len() && b[r.at] == 'b' {
+                part.cap = .Butt
+                r.at += 1
+            }
+        } else if b[r.at] == '!' {
+            part.even_odd = true
+            r.at += 1
+        } else { break }
+    }
+    read_svg_path(b[r.at..], mut part.ops)
+    part
+}

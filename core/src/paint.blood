@@ -179,7 +179,7 @@ priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
             spill = 3.0 * blur + 1.0
             let s = Spot { opacity: s.opacity * opacity, ..s }
             if shape != 0 && shape <= ui.outlines.len() {
-                let o = b.place_outline(s, ui.outlines[shape - 1], r)
+                let o = b.place_outline(ui, n, s, ui.outlines[shape - 1], r)
                 b.outline_shadow(s, o, shadow)
                 frame = .Some(Clip { rect: o.reach, radii: Corners { tl: o.count.to_f32() }, kind: .Sdf, data: o.first, xform: s.xform })
             } else {
@@ -195,7 +195,7 @@ priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
     let inner = s
     let inner_corners = inner_radii(radii, border)
     if shape != 0 && shape <= ui.outlines.len() {
-        let o = b.place_outline(s, ui.outlines[shape - 1], r)
+        let o = b.place_outline(ui, n, s, ui.outlines[shape - 1], r)
         if style.backdrop > 0.0 {
             // The step takes a box, so the outline comes in as a clip
             let q = b.boxed(b.clip_to_outline(s, o, 0.0), o.reach, .{})

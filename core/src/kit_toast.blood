@@ -7,6 +7,8 @@
 /// }
 /// if ui.toast_pressed("archived") { bring_back(mut app) }
 /// ```
+/// They stack at the bottom right, or where `ui.toast_place` says: `ui.toast_place = .Top`. For one with more in it than
+/// texts, a node with `place: .Window` does the same with whatever is in it.
 namespace sg
 
 pub struct ToastOptions {
@@ -16,6 +18,10 @@ pub struct ToastOptions {
     pub action: str = ""
     /// `.Danger` is told to assistive technology at once
     pub tone: Tone = .Plain
+    /// Before the text, as in [[Ui.icon]], in the color of the tone
+    pub icon: str = ""
+    /// Smaller, below the text
+    pub detail: str = ""
     /// How long it's there while nobody looks at it. 0 for until it's closed. By default 4, or 8 with an action.
     pub secs: f32 = UNSET
 }
@@ -34,17 +40,18 @@ struct Toasts {
     until: f64 = 0.0
 }
 
-struct Toast { key: str, text: str, action: str, tone: Tone, left: f64, forever: bool }
+struct Toast { key: str, text: str, detail: str, icon: str, action: str, tone: Tone, left: f64, forever: bool }
 
 const TOASTS_MOST: u64 = 4
 const TOAST_WIDE: f32 = 380.0
 
-/// Shows a message at the bottom right of the window.
+/// Shows a message at the edge of the window.
 pub fn Ui.toast(mut ui: Ui, text: str, move options: ToastOptions = .{}) {
-    let ToastOptions { key, action, tone, secs } = move options
+    let ToastOptions { key, action, tone, icon, detail, secs } = move options
     let time = or_else(secs, if action.is_empty() { 4.0 } else { 8.0 })
     let new = Toast {
-        key: if key.is_empty() { text.clone() } else { move key }, text: text.clone(), action: move action, tone,
+        key: if key.is_empty() { text.clone() } else { move key }, text: text.clone(), detail: move detail, icon: move icon,
+        action: move action, tone,
         left: time.to_f64(), forever: time <= 0.0,
     }
     ui.age_toasts()
@@ -74,10 +81,16 @@ fn Ui.show_toasts(mut ui: Ui) {
     if ui.floats.toasts.pressed_in + PASSES_OF_FRAME < ui.frame { ui.floats.toasts.pressed_in = 0 }
     ui.age_toasts()
     if ui.floats.toasts.items.is_empty() && ui.now >= ui.floats.toasts.until { return }
-    let _ = ui.start(Style {
-        key: "toasts", place: .Window, left: 0.0, right: 0.0, bottom: 0.0, max_h: ui.size.y, pad: 16.0, gap: 8.0,
-        align: .End, ghost: true, z: 1000,
-    })
+    let (side, down) = toast_corner(ui.toast_place)
+    let s = Style {
+        key: "toasts", place: .Window, left: 0.0, right: 0.0, max_h: ui.size.y, pad: 16.0, gap: 8.0, align: side,
+        justify: if down == .Center { .Center } else { .Start }, ghost: true, z: 1000,
+    }
+    if down == .Start { s.top = 0.0 } else if down == .End { s.bottom = 0.0 } else {
+        s.top = 0.0
+        s.bottom = 0.0
+    }
+    let _ = ui.start(move s)
     if ui.appears() {
         // One that comes with its parent doesn't play `enter`
         ui.awake = true
@@ -86,8 +99,10 @@ fn Ui.show_toasts(mut ui: Ui) {
     }
     let gone: Vec<str> = []
     let held = false
-    for i in 0..ui.floats.toasts.items.len() {
-        let item = ui.floats.toasts.items[i].clone()
+    let count = ui.floats.toasts.items.len()
+    for i in 0..count {
+        // The newest is next to the edge
+        let item = ui.floats.toasts.items[if down == .Start { count - 1 - i } else { i }].clone()
         let (closes, holds) = ui.toast_box(item)
         if closes { gone.push(item.key.clone()) }
         if holds { held = true }
@@ -97,6 +112,21 @@ fn Ui.show_toasts(mut ui: Ui) {
     if !held { for item in ui.floats.toasts.items { if !item.forever { ui.wake_at = ui.wake_at.min(ui.now + item.left) } } }
     if !gone.is_empty() { ui.declare_again() }
     for key in gone { ui.close_toast(key) }
+}
+
+/// Across and down.
+priv fn toast_corner(place: From) -> (Align, Align) {
+    let side: Align = match place {
+        .TopLeft | .Left | .BottomLeft => .Start
+        .Top | .Center | .Bottom => .Center
+        _ => .End
+    }
+    let down: Align = match place {
+        .TopLeft | .Top | .TopRight => .Start
+        .Left | .Center | .Right => .Center
+        _ => .End
+    }
+    (side, down)
 }
 
 const PASSES_OF_FRAME: u64 = 4
@@ -122,25 +152,36 @@ priv fn Ui.toast_box(mut ui: Ui, item: Toast) -> (bool, bool) {
     let t = ui.theme
     let urgent = item.tone == .Danger
     let panel = ui.panel_style()
+    let (side, down) = toast_corner(ui.toast_place)
+    let back: f32 = if side == .Start { -1.0 } else { 1.0 }
     let n = ui.start(Style {
         key: item.key.clone(), role: if urgent { .Alert } else { .Status }, flow: .Row, align: .Center, gap: 8.0,
         pad_l: 14.0, pad_r: 6.0, pad_y: 6.0, max_w: TOAST_WIDE,
-        enter: .{ opacity: 0.0, y: 16.0, scale: 0.97 }, exit: .{ opacity: 0.0, x: 40.0 }, ..move panel
+        enter: .{ opacity: 0.0, y: if down == .Start { -16.0 } else { 16.0 }, scale: 0.97 },
+        exit: .{ opacity: 0.0, x: 40.0 * back }, ..move panel
     })
     ui.describe(live: if urgent { .Now } else { .Polite })
-    if item.tone != .Plain && item.tone != .Quiet {
+    let colored = item.tone != .Plain && item.tone != .Quiet
+    if !item.icon.is_empty() {
+        ui.icon(item.icon, w: .Px(20.0), h: .Px(20.0), fg: if colored { t.of(item.tone) } else { t.muted })
+    } else if colored {
         ui.block(w: .Px(8.0), h: .Px(8.0), radius: 4.0, bg: t.of(item.tone))
     }
-    ui.text(item.text, w: .Fill, pad_y: 6.0)
+    if item.detail.is_empty() { ui.text(item.text, w: .Fill, pad_y: 6.0) } else {
+        ui.col(w: .Fill, pad_y: 6.0, gap: 2.0) { ui =>
+            ui.text(item.text, weight: .Medium)
+            ui.text(item.detail, fg: t.muted, size: t.size * 0.9)
+        }
+    }
     let closes = false
     if !item.action.is_empty() && ui.button(item.action, tone: .Quiet, fg: t.ink(.Accent)) {
         ui.floats.toasts.pressed = item.key.clone()
         ui.floats.toasts.pressed_in = ui.frame
         closes = true
     }
-    let side = t.height(ui.text_size(UNSET))
+    let high = t.height(ui.text_size(UNSET))
     let _ = ui.start(Style {
-        key: "close", label: "Close", role: .Button, align: .Center, justify: .Center, w: .Px(side), h: .Px(side),
+        key: "close", label: "Close", role: .Button, align: .Center, justify: .Center, w: .Px(high), h: .Px(high),
         radius: t.radius, fg: t.muted, hover: .{ bg: t.hover, fg: t.text }, focus: t.ring_look(), pressable: true, focusable: true,
     })
     ui.menu_mark(CROSS_ICON, 16.0)
@@ -149,8 +190,8 @@ priv fn Ui.toast_box(mut ui: Ui, item: Toast) -> (bool, bool) {
     let inside = ui.focus_within()
     if inside && ui.shortcut("Escape") { closes = true }
     let wide = ui.laid().w
-    if ui.pushed_out(.Right, wide) {
-        ui.nodes[n].style.exit = Look { opacity: 0.0, x: wide }
+    if ui.pushed_out(if side == .Start { .Left } else { .Right }, wide) {
+        ui.nodes[n].style.exit = Look { opacity: 0.0, x: wide * back }
         closes = true
     }
     let holds = ui.hovered() || inside || ui.input.held == ui.id()

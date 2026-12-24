@@ -133,7 +133,7 @@ test "the pointer follows the outline of a box" {
 priv fn shape_distance(shape: f32, a: [f32; 4], b: [f32; 4], x: f32, y: f32) -> f32 {
     let none = SdfOp { head: [0.0f32; 4], a: [0.0f32; 4], b: [0.0f32; 4] }
     let ops: Vec<OutlineOp> = [OutlineOp { op: SdfOp { head: [shape, 0.0, 0.0, 0.0], a, b }, part: none }]
-    outline_distance(Outline { ops: move ops }, rect(0.0, 0.0, 100.0, 100.0), vec2(x, y))
+    Ui.new().outline_distance(0, Outline { ops: move ops }, rect(0.0, 0.0, 100.0, 100.0), vec2(x, y))
 }
 
 priv fn about(a: f32, b: f32) -> bool { (a - b).abs() < 0.001 }
@@ -142,7 +142,7 @@ test "distances to the shapes of outlines" {
     let none = [0.0f32; 4]
     // A box of 40 by 20 around 50, 50 with corners of 5
     let box = [50.0f32, 50.0, 20.0, 10.0]
-    let five = [5.0f32, 0.0, 0.0, 0.0]
+    let five = [5.0f32; 4]
     assert about(shape_distance(1.0, box, five, 80.0, 50.0), 10.0)
     assert about(shape_distance(1.0, box, five, 50.0, 50.0), -10.0)
     // The corner itself is outside: 5 √2 - 5

@@ -284,8 +284,9 @@ float4 dithered(float4 c, float2 at) {
 float sd_op(uint shape, float2 p, float4 a, float4 b) {
     if (shape == 0) return length(p - a.xy) - a.z;
     if (shape == 1) {
-        float2 q = abs(p - a.xy) - a.zw + b.x;
-        return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - b.x;
+        Corner k = corner_of(p - a.xy, a.zw, b);
+        float2 q = k.q + k.r;
+        return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - k.r;
     }
     if (shape == 2) {
         float2 pa = p - a.xy, ba = a.zw - a.xy;

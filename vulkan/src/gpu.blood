@@ -581,8 +581,9 @@ fn Gpu.wait_for(mut gpu: Gpu, value: u64) needs { Native, std.Unsafe } fails { F
     let semaphores = gpu.scratch.put(gpu.fence)
     let values = gpu.scratch.put(value)
     let info = gpu.scratch.put(WaitInfo { semaphores, values })
-    // After ten seconds the card hangs
-    let waited = Calls.wait(gpu.vk.wait, gpu.device, info, 10_000_000_000)
+    // After ten seconds a card hangs. A processor that draws may just be busy.
+    let patience: u64 = if gpu.options.card == .Software { 60_000_000_000 } else { 10_000_000_000 }
+    let waited = Calls.wait(gpu.vk.wait, gpu.device, info, patience)
     check(if waited == TIMED_OUT { DEVICE_LOST } else { waited }, "vkWaitSemaphores")?
 }
 

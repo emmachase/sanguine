@@ -12,10 +12,13 @@ struct Shown {
     beyond: Beyond
     silhouette: bool
     tint: Color
+    /// In pixels, empty when `fit` says it
+    whole: Rect = .{}
 }
 
 /// Where all of the picture would be when shown in `r`, which can be larger than `r`. In pixels.
 fn Shown.place(p: Shown, r: Rect, k: f32) -> Rect {
+    if !p.whole.is_empty() { return p.whole }
     if p.fit == .Stretch { return r }
     let contain = (r.w / p.size.x).min(r.h / p.size.y)
     let grow = match p.fit {

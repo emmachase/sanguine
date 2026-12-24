@@ -59,7 +59,7 @@ fn overlays_page(mut f: Floating, mut ui: sg.Ui) {
             if ui.button("Delete ..", tone: .Danger) { f.asking = true }
             if ui.button("Toast") {
                 f.count += 1
-                ui.toast("Saved ${f.count}", action: "Undo", tone: .Good, key: "saved")
+                ui.toast("Saved ${f.count}", action: "Undo", tone: .Good, key: "saved", detail: "You can still take it back", icon: "~2 M4 12.5l5 5L20 6.5")
             }
         }
         if ui.toast_pressed("saved") { f.said = "Undo" }

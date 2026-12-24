@@ -9,11 +9,16 @@ pub struct OutlineId { pub n: u32 = 0 }
 /// box's width where it's the first or third of four and times the height where it's the second or fourth. So
 /// `op.a = [-8, 8, 6, 0]`, `part.a = [1, 0, 0, 0]` is a circle of radius 6, 8 points from the top right corner.
 @derive(Copy)
-pub struct OutlineOp { pub op: SdfOp, pub part: SdfOp }
+pub struct OutlineOp {
+    pub op: SdfOp
+    pub part: SdfOp
+    /// 0, or it's about the node inside with the key before this one in [[Outline.keys]]
+    pub child: u32 = 0
+}
 
-pub struct Outline { pub ops: Vec<OutlineOp> = [] }
+pub struct Outline { pub ops: Vec<OutlineOp> = [], pub keys: Vec<str> = [] }
 
-/// The operation for a box of this size, still in points from the box's top left. Where `box` is doesn't matter.
+/// The operation for this box, in points from where 0, 0 is.
 pub fn OutlineOp.at(o: OutlineOp, box: Rect) -> SdfOp {
     let out = o.op
     for i in 0..4 {
@@ -21,5 +26,34 @@ pub fn OutlineOp.at(o: OutlineOp, box: Rect) -> SdfOp {
         out.a[i] += o.part.a[i] * side
         out.b[i] += o.part.b[i] * side
     }
+    if box.x == 0.0 && box.y == 0.0 { return out }
+    out.a[0] += box.x
+    out.a[1] += box.y
+    let shape = o.op.head[0]
+    if shape == SDF_LINE || shape == SDF_TRIANGLE {
+        out.a[2] += box.x
+        out.a[3] += box.y
+    }
+    if shape == SDF_TRIANGLE {
+        out.b[0] += box.x
+        out.b[1] += box.y
+    }
     out
+}
+
+/// What an operation is about: `box`, which is all of node `n`, or a node inside of it as it's painted now. Nothing
+/// while that one isn't there.
+fn Ui.outline_box(ui: Ui, n: u32, o: Outline, op: OutlineOp, box: Rect) -> Option<Rect> {
+    if op.child == 0 { return .Some(box) }
+    let at = ui.nodes[n].first
+    while at != NIL && ui.nodes[at].style.key != o.keys[op.child - 1] { at = ui.nodes[at].next }
+    if at == NIL { return .None }
+    let k = ui.nodes[at].kept
+    let now = ui.kept[k].channels.now
+    if now[8] <= 0.0 { return .None }
+    let r = ui.kept[k].shown
+    let c = r.center()
+    let outer = ui.kept[ui.nodes[n].kept].shown
+    let (w, h) = (r.w * now[6].max(0.0), r.h * now[6].max(0.0))
+    .Some(rect(c.x - w * 0.5 - outer.x, c.y - h * 0.5 - outer.y, w, h))
 }

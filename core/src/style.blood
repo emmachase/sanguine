@@ -254,6 +254,7 @@ pub struct Style {
     pub font: str = ""
     /// OpenType features and axes as in CSS: `"tnum, ss01, wdth 90"`
     pub features: str = ""
+    /// From one line to the next, as a multiple of the size: 1.5. As the font has it when it isn't set.
     pub line_height: f32 = UNSET
     pub spacing: f32 = UNSET
     pub text_align: Align = .Start

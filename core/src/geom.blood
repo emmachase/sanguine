@@ -63,4 +63,5 @@ pub fn Edges.height(e: Edges) -> f32 { e.t + e.b }
 @repr(C)
 pub struct Corners { pub tl: f32 = 0.0, pub tr: f32 = 0.0, pub br: f32 = 0.0, pub bl: f32 = 0.0 }
 
+pub fn edges(all: f32) -> Edges { Edges { l: all, t: all, r: all, b: all } }
 pub fn corners(all: f32) -> Corners { Corners { tl: all, tr: all, br: all, bl: all } }

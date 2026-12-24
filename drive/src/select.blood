@@ -83,7 +83,9 @@ pub fn Selector.parse(s: str, refs: Refs) -> Selector fails { Refused } {
         let end = at + 1
         if c == '#' && end < s.len() && s.byte(end) == '"' {
             end = quoted_end(s, end + 1, '"')?
-            out.parts.push(Part { key: s[at + 2..end].clone() })
+            let key = s[at + 2..end].clone().replace("\\\"", "\"").replace("\\\\", "\\")
+            // button#"save it" is one node, like button#save
+            if role_open && at > 0 && s.byte(at - 1) != ' ' { out.parts[out.parts.len() - 1].key = move key } else { out.parts.push(Part { key: move key }) }
             at = end + 1
             role_open = false
             continue

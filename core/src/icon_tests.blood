@@ -1,0 +1,49 @@
+namespace sg
+
+test "an icon has parts that are filled or lines, in their own colors" {
+    let icons = Icons.new()
+    let n = icons.find("~2 M4 6h16|~1.5b M4 12h10|#ff0000 ! M0 0h8v8h-8z|M1 1h2v2z")
+    let parts = icons.read[n].clone()
+    assert parts.len() == 4 && [p.width for p in parts] == [2.0, 1.5, 0.0, 0.0]
+    assert parts[0].cap == .Round && parts[1].cap == .Butt
+    assert parts[2].even_odd && parts[2].color.pack() == rgb(0xff0000).pack() && !parts[3].even_odd && !parts[3].color.is_set()
+    assert [p.ops.len() for p in parts] == [2, 2, 5, 4]
+    assert icons.find("M0 0") == 1 && icons.find("~2 M4 6h16|~1.5b M4 12h10|#ff0000 ! M0 0h8v8h-8z|M1 1h2v2z") == n
+}
+
+test "an icon of lines is painted as wide as it grows" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui => ui.icon("~2 M4 12h16|#0000ff M0 0h24v2H0z", w: .Px(48.0), h: .Px(48.0), fg: RED) }
+        // Twice as large: from 8 to 40 at 24, and 4 wide with a round end and a pixel for smoothing
+        let q = ui.scene.quads[0]
+        assert q.shape == .Segment && q.color == RED_PACKED && q.rect == rect(5.0, 21.0, 38.0, 6.0)
+        assert ui.scene.data[q.a.to_u64() + 2][0] == 2.0
+        assert ui.scene.quads[1].shape == .Path && ui.scene.quads[1].color == rgb(0x0000ff).pack()
+    }
+}
+
+test "an SVG file becomes an icon" {
+    // As icon sets have it: everything on the outside, and lines
+    let menu = r#"<?xml version="1.0"?><!-- <path d="M0 0"/> -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+  stroke-width="2" stroke-linecap="round"><line x1="4" x2="20" y1="6" y2="6"/><path d='M4 12h10'/><title>Menu > all</title></svg>"#
+    assert svg(menu) == "~2 M4 6L20 6|~2 M4 12L14 12"
+    // Another view, moved inside of a group, holes, and what isn't drawn
+    let box = r#"<svg viewBox="0 0 48 48"><defs><rect width="9" height="9"/></defs>
+<g transform="translate(8 4) scale(2)" style="fill-rule: evenodd"><polygon points="0,0 4,0 4,4"/></g>
+<rect x="2" y="2" width="4" height="6" stroke="black" stroke-width="4" fill="none"/></svg>"#
+    assert svg(box) == "! M4 2L8 2L8 6Z|#000000 ~2b M1 1L3 1L3 4L1 4Z"
+    let turned = r##"<svg viewBox="0 0 24 24" fill="#d11f3a"><path transform="rotate(90 12 12)" d="M12 2L20 2"/></svg>"##
+    assert svg(turned) == "M22 12L22 20"
+    assert svg("not a file") == "" && svg("<svg") == "" && svg("<svg><path d=") == ""
+}
+
+test "round shapes in a file" {
+    let ops = shape_ops("circle", "circle cx=\"12\" cy=\"12\" r=\"10\"/")
+    assert ops.len() == 6 && ops[0].c == vec2(22.0, 12.0) && near(ops[2].c.x, 2.0, 0.001) && ops[5].verb == .Close
+    let ops = shape_ops("rect", "rect x='2' y='4' width='20' height='10' rx='3'")
+    // A line and a curve for each side
+    assert ops.len() == 10 && ops[0].c == vec2(5.0, 4.0) && near(ops[2].c.x, 22.0, 0.001) && near(ops[2].c.y, 7.0, 0.001)
+    assert near(ops[8].c.x, 5.0, 0.001) && near(ops[8].c.y, 4.0, 0.001)
+}

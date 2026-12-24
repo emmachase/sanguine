@@ -8,6 +8,7 @@ sg list                          the apps that run
 sg log                           what the app printed
 sg new <folder>                  a new app
 sg pack <app.exe>                without a console window, for giving it to people
+sg svg <file.svg>                the icon in a file, as text for ui.icon and icon:
 sg diff <a.png> <b.png> [out.png]  how two pictures differ, and where
 sg [-s name] [--json] <command>  -s when several apps run
 
@@ -52,6 +53,7 @@ priv fn run(all: Vec<str>) -> Reply
         "help" | "--help" | "-h" => return Reply { ok: true, text: "$HELP\nCommands for the app:\n${sg.drive.help_text()}" },
         "new" => return Reply { ok: true, text: new_app(rest)? },
         "pack" => return Reply { ok: true, text: pack(rest)? },
+        "svg" => return Reply { ok: true, text: icon_text(rest)? },
         "diff" => return diff(rest)?,
         _ => {}
     }
@@ -71,6 +73,15 @@ priv fn run(all: Vec<str>) -> Reply
         _ => {}
     }
     pass_on(folder, args)?
+}
+
+priv fn icon_text(words: Vec<str>) -> str needs { std.sys.Fs } fails { Trouble } {
+    if words.len() != 1 { fail Trouble { why: "say which file: sg svg heart.svg" } }
+    let path = words[0].clone()
+    let file = std.sys.Fs.read_text(path) catch { _ => fail Trouble { why: "can't read $path" } }
+    let text = sg.svg(file)
+    if text.is_empty() { fail Trouble { why: "there's no path or shape in $path" } }
+    "\"$text\"\n"
 }
 
 priv fn list(folder: str) -> str needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } {

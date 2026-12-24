@@ -704,3 +704,36 @@ test "an outline gives fill, border, shadow and clip its shape" {
         assert c.kind == .Sdf && c.data == 1 && c.radii.tl == 2.0 && c.radii.tr == 1.0
     }
 }
+
+test "an outline has corners of its own, and room for a node inside" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        for there in [true, false] {
+            paint_view(mut ui) { ui =>
+                let cut = ui.outline { s =>
+                    s.fill(0.0, corners: .Some(Corners { tl: 4.0, br: 30.0 }))
+                    s.child("dot") { s =>
+                        s.cut_oval(edges(-3.0))
+                        s.from(.Right) { s => s.cut_line(vec2(0.0, 0.0), vec2(5.0, 0.0), 2.0) }
+                    }
+                }
+                ui.stack(key: "face", outline: cut, left: 10.0, top: 20.0, w: .Px(60.0), h: .Px(40.0), bg: RED) { ui =>
+                    // Also with another id
+                    ui.each(7) { ui => if there { ui.block(key: "dot", place: .Absolute, left: 50.0, top: 30.0, w: .Px(8.0), h: .Px(10.0), bg: BLUE) } }
+                }
+            }
+            let q = ui.scene.quads[0]
+            assert q.shape == .Sdf && q.b == if there { 3 } else { 1 }
+            // Radii that don't fit get smaller together: 30 of 40 do
+            assert same_entry(entry(ui, 3), [4.0, 0.0, 30.0, 0.0])
+            if there {
+                // The dot is from 60, 50 to 68, 60, its middle at 64, 55
+                assert same_entry(entry(ui, 4), [3.0, 1.0, 0.0, 0.0]) && same_entry(entry(ui, 5), [64.0, 55.0, 7.0, 8.0])
+                assert same_entry(entry(ui, 8), [68.0, 55.0, 73.0, 55.0])
+                let n = ui.find_node(id_of(ui.nodes[0].id, "face"))
+                assert ui.inside_outline(n, vec2(30.0, 40.0)) && !ui.inside_outline(n, vec2(64.0, 55.0)) && !ui.inside_outline(n, vec2(66.0, 58.0))
+                assert ui.inside_outline(n, vec2(69.0, 21.0)) && !ui.inside_outline(n, vec2(10.5, 20.5))
+            }
+        }
+    }
+}

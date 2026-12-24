@@ -176,7 +176,7 @@ test "an icon fits into its box and is read only once" {
         let q = ui.scene.quads[0]
         // 12 x 12 in the middle, and a pixel around
         assert q.shape == .Path && q.rect == rect(-1.0, 8.0, 14.0, 14.0) && q.color == RED_PACKED
-        assert ui.brush.icons.paths.len() == 1
+        assert ui.brush.icons.read.len() == 1
     }
 }
 
@@ -223,5 +223,22 @@ test "a picture in a canvas is cut to its corners" {
         let q = ui.scene.quads[0]
         assert q.shape == .Image && q.b == pic.n && q.rect == rect(15.0, 15.0, 20.0, 20.0)
         assert same_entry(entry(ui, q.a), [4.0, 4.0, 4.0, 4.0]) && same_entry(entry(ui, q.c), [0.25, 0.0, 0.5, 1.0])
+    }
+}
+
+test "a picture goes where it's told, apart from the area it fills" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let pic = ui.images.add(2, 1, Vec.zeroed_u8(8))
+        paint_canvas(mut ui) { p =>
+            p.image(pic, rect(5.0, 5.0, 20.0, 20.0), whole: rect(0.0, 0.0, 40.0, 80.0))
+            // Smaller than the area: only there, or everywhere when it goes on
+            p.image(pic, rect(0.0, 0.0, 20.0, 20.0), whole: rect(5.0, 0.0, 10.0, 20.0))
+            p.image(pic, rect(0.0, 0.0, 20.0, 20.0), whole: rect(5.0, 0.0, 10.0, 20.0), beyond: .Mirror)
+        }
+        let q = ui.scene.quads
+        assert q[0].rect == rect(15.0, 15.0, 20.0, 20.0) && same_entry(entry(ui, q[0].c), [0.125, 0.0625, 0.5, 0.25])
+        assert q[1].rect == rect(15.0, 10.0, 10.0, 20.0) && same_entry(entry(ui, q[1].c), [0.0, 0.0, 1.0, 1.0])
+        assert q[2].rect == rect(10.0, 10.0, 20.0, 20.0) && same_entry(entry(ui, q[2].c), [-0.5, 0.0, 2.0, 1.0])
     }
 }

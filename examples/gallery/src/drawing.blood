@@ -36,6 +36,9 @@ priv fn tile(mut ui: sg.Ui, name: str, body: (mut sg.Ui) -> ()) {
     }
 }
 
+const CLOCK: str = "~2 M21 12a9 9 0 1 1-18 0a9 9 0 0 1 18 0z|~2 M12 7v5l3 2"
+const LOGO: str = "#ffc36b M2 6h9v12h-9z|#d11f3a ! M13 6h9v12h-9zM15 8h5v8h-5z|~1.5 M2 21h20"
+
 fn drawing_page(mut d: Drawing, mut ui: sg.Ui) {
     let t = ui.theme
     panel(mut ui, "Boxes") { ui =>
@@ -46,6 +49,21 @@ fn drawing_page(mut d: Drawing, mut ui: sg.Ui) {
             tile(mut ui, "Shadow") { ui => ui.block(w: .Px(110.0), h: .Px(80.0), radius: 14.0, bg: t.raised, shadow: sg.Shadow { y: 10.0, blur: 30.0, color: sg.BLACK.alpha(0.5) }) }
             tile(mut ui, "Glow") { ui => ui.block(w: .Px(110.0), h: .Px(80.0), radius: 14.0, bg: t.raised, border: 1.0, border_color: t.accent, shadow: sg.Shadow { blur: 26.0, color: t.accent.alpha(0.7) }) }
             tile(mut ui, "Corners") { ui => ui.block(w: .Px(110.0), h: .Px(80.0), corners: .Some(sg.Corners { tl: 40.0, tr: 4.0, br: 40.0, bl: 4.0 }), bg: t.accent) }
+            tile(mut ui, "Room for a dot") { ui =>
+                let face = ui.outline { s =>
+                    s.oval(.{})
+                    s.child("dot") { s => s.cut_oval(sg.edges(-4.0)) }
+                }
+                ui.stack(w: .Px(80.0), h: .Px(80.0), outline: face, gradient: sg.linear(sg.rgb(0xff8a7a), t.accent)) { ui =>
+                    ui.block(key: "dot", place: .Absolute, right: 2.0, bottom: 2.0, w: .Px(20.0), h: .Px(20.0), radius: 10.0, bg: t.good, hover: .{ scale: 1.4 })
+                }
+            }
+            tile(mut ui, "Icons") { ui =>
+                ui.row(gap: 12.0, h: .Px(80.0), align: .Center) { ui =>
+                    ui.icon(CLOCK, w: .Px(36.0))
+                    ui.icon(LOGO, w: .Px(36.0))
+                }
+            }
         }
     }
     ui.grid(cols: 2, gap: 24.0) { ui =>

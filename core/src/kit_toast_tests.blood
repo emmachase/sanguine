@@ -137,3 +137,25 @@ test "a toast is above everything, also a question in a dialog" {
         assert undone == 1 && asking
     }
 }
+
+test "toasts at the top have the newest first, with an icon and a detail" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        ui.toast_place = .Top
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => ui.block(h: .Px(9.0)) }
+        ui.toast("First")
+        ui.toast("Second", icon: "M0 0H24V24H0Z", detail: "and more about it", tone: .Good)
+        float_go(mut ui, [], mut now) { ui => ui.block(h: .Px(9.0)) }
+        let (a, b) = (float_box(ui, "Second"), float_box(ui, "First"))
+        assert float_there(ui, "and more about it") && a.y == 16.0 && b.y == a.bottom() + 8.0
+        let all: u64 = 0
+        for n in ui.nodes {
+            if n.style.key != "First" && n.style.key != "Second" { continue }
+            let r = ui.kept[n.kept].shown
+            // In the middle of 800
+            if r.w > 0.0 { all += if (r.center().x - 400.0).abs() < 0.6 { 1 } else { 0 } }
+        }
+        assert all == 2
+    }
+}

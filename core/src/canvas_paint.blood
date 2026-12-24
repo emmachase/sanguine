@@ -58,7 +58,16 @@ fn paint_marks(ui: Ui, mut b: Brush, first: u32, end: u32, base: Spot, inside: R
                 let k = (goal.w / view.w).min(goal.h / view.h)
                 let c = goal.center()
                 let map = PathMap { k, at: vec2(c.x - (view.x + view.w * 0.5) * k, c.y - (view.y + view.h * 0.5) * k) }
-                b.outline(pool, s, ui.brush.icons.paths[icon].ops, map, false, Fill { color })
+                for part in ui.brush.icons.read[icon] {
+                    let ink = Fill { color: part.color.or_else(color) }
+                    if part.width > 0.0 {
+                        b.points.clear()
+                        b.parts.clear()
+                        outline_points(part.ops, map, CURVE_OFF, mut b.points, mut b.parts)
+                        let whole = Spot { k: map.k, ..s }
+                        b.strokes(pool, whole, Stroke { width: part.width, cap: part.cap, dash: 0.0, space: 0.0 }, ink)
+                    } else { b.outline(pool, s, part.ops, map, part.even_odd, ink) }
+                }
             }
             .Sdf { from, to, area, fill } => {
                 let covers = s.px_rect(area)
@@ -76,6 +85,7 @@ fn paint_marks(ui: Ui, mut b: Brush, first: u32, end: u32, base: Spot, inside: R
                 b.picture(s, r, c, Shown {
                     image, size: ui.images.size(image), fit: ink.fit, at: ink.at, beyond: ink.beyond, silhouette: ink.silhouette,
                     tint: if ink.silhouette { ink.tint.or_else(s.fg) } else { ink.tint.or_else(WHITE) },
+                    whole: if ink.whole.is_empty() { Rect {} } else { s.px_rect(ink.whole) },
                 }, 0.0)
             }
             .Shader { shader, area, numbers } => {

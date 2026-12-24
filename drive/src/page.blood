@@ -150,11 +150,19 @@ priv fn states_text(ui: sg.Ui, s: sg.Sem) -> str {
     out
 }
 
+/// `#save`, or `#"Soft mirror"`, so that it can be used as a selector.
+pub fn key_text(key: str) -> str {
+    for i in 0..key.len() {
+        if key.byte(i) is ' ' | '>' | '"' | '/' | '#' | '\'' { return "#\"${key.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+    }
+    "#$key"
+}
+
 /// `button "Save" #save`
 pub fn Entry.title(e: Entry) -> str {
     let out = e.role.clone()
     if !e.name.is_empty() { out.push(" ${quote(e.name, LONG_TEXT)}") }
-    if !e.key.is_empty() { out.push(" #${e.key}") }
+    if !e.key.is_empty() { out.push(" ${key_text(e.key)}") }
     out
 }
 

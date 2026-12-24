@@ -110,3 +110,15 @@ test "a name means the field and not the title above it" {
     let _ = provide { sg.Fonts.Mono } { ui.finish() }
     assert selected(ui, "City").starts_with("textfield") && selected(ui, "text \"City\"").starts_with("text ")
 }
+
+test "a key that isn't one word is printed so that it can be used" {
+    let ui = sg.Ui.new()
+    let keys: Vec<str> = ["Soft mirror", "a\"b", "c#d", "plain", "e/f g\\h"]
+    hand_made(mut ui) { ui => for k in keys { ui.row(key: k.clone(), role: .Button, label: "x") { _ => } } }
+    for i in 0..keys.len() {
+        let text = key_text(keys[i])
+        assert selected(ui, text) == "button \"x\" $text"
+        assert selected(ui, "button$text") == "button \"x\" $text"
+    }
+    assert key_text("plain") == "#plain" && key_text("Soft mirror") == "#\"Soft mirror\""
+}

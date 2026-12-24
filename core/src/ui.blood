@@ -78,6 +78,8 @@ pub struct Ui {
     rolls: Rolls = .{}
     /// What menus, toasts, tooltips and the like remember
     pub floats: Floats = .{}
+    /// Where [[Ui.toast]] shows its messages
+    pub toast_place: From = .BottomRight
 }
 
 pub fn Ui.new() -> Ui {
@@ -142,23 +144,22 @@ priv fn Ui.next_unnamed(mut ui: Ui, parent_id: u64, role: u64) -> u64 {
 
 pub fn Ui.shut(mut ui: Ui) { ui.open.truncate(ui.open.len() - 1) }
 
-/// A column, the plain container.
+/// A column, the plain container. With `flow` in the style it's that instead.
 pub fn Ui.col(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) {
-    style.flow = .Column
     let _ = ui.start(move style)
     body(mut ui)
     ui.shut()
 }
 
 pub fn Ui.row(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) {
-    style.flow = .Row
+    if style.flow == .Column { style.flow = .Row }
     let _ = ui.start(move style)
     body(mut ui)
     ui.shut()
 }
 
 pub fn Ui.stack(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) {
-    style.flow = .Stack
+    if style.flow == .Column { style.flow = .Stack }
     let _ = ui.start(move style)
     body(mut ui)
     ui.shut()

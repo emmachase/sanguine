@@ -45,6 +45,7 @@ blood build sg.tool.main -o sg.exe           # the tool, `sg new my-app` makes a
 | | |
 |---|---|
 | [docs/DESIGN.md](docs/DESIGN.md) | how it works and why |
+| [docs/apps.md](docs/apps.md) | the loop, threads, dialogs, tray and window: what an app needs around its view |
 | [docs/widgets.md](docs/widgets.md) | the widgets and how to write your own |
 | [docs/agents.md](docs/agents.md) | driving an app from a shell |
 | [examples](examples) | a counter and the gallery |

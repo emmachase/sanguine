@@ -9,14 +9,14 @@ fn Ui.inside_outline(ui: Ui, n: u32, at: Vec2) -> bool {
     // The first one is 1
     if id == 0 || id > ui.outlines.len() { return true }
     let box = ui.kept[ui.nodes[n].kept].shown
-    outline_distance(ui.outlines[id - 1], rect(0.0, 0.0, box.w, box.h), ui.point_from(n, at)) <= 0.0
+    ui.outline_distance(n, ui.outlines[id - 1], rect(0.0, 0.0, box.w, box.h), ui.point_from(n, at)) <= 0.0
 }
 
 /// How far `at` is outside, negative inside.
-fn outline_distance(o: Outline, box: Rect, at: Vec2) -> f32 {
+fn Ui.outline_distance(ui: Ui, n: u32, o: Outline, box: Rect, at: Vec2) -> f32 {
     let d: f32 = 1.0e6
     for part in o.ops {
-        let op = part.at(box)
+        let op = part.at(ui.outline_box(n, o, part, box) ?? continue)
         let e = sdf_distance(op, at) - op.head[3]
         let soft = op.head[2]
         let how = op.head[1]
@@ -48,8 +48,10 @@ priv fn sdf_distance(op: SdfOp, p: Vec2) -> f32 {
     match op.head[0].to_u32() {
         0 => d.length() - a[2]
         1 => {
-            let q = vec2(d.x.abs() - a[2] + b[0], d.y.abs() - a[3] + b[0])
-            q.x.max(q.y).min(0.0) + vec2(q.x.max(0.0), q.y.max(0.0)).length() - b[0]
+            let r = if d.x < 0.0 { if d.y < 0.0 { b[0] } else { b[3] } } else if d.y < 0.0 { b[1] } else { b[2] }
+            r = r.min(a[2]).min(a[3]).max(0.0)
+            let q = vec2(d.x.abs() - a[2] + r, d.y.abs() - a[3] + r)
+            q.x.max(q.y).min(0.0) + vec2(q.x.max(0.0), q.y.max(0.0)).length() - r
         }
         2 => line_distance(p, from, vec2(a[2], a[3])) - b[0]
         3 => {
