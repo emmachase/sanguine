@@ -1,0 +1,111 @@
+/// `sg.Fonts` with DirectWrite. A program provides it like this, a test too:
+///
+/// ```blood
+/// provide { std.Unsafe } { provide { sg.dwrite.Native } { .. } }
+/// ```
+namespace sg.dwrite
+
+/// The numbers the user has chosen for text in Windows, for the shader that corrects [[sg.Fonts.raster]]'s coverage.
+@derive(Copy)
+pub struct TextContrast {
+    /// Usually 1.8
+    pub gamma: f32
+    pub grayscale: f32
+    pub cleartype: f32
+    /// 0 is grayscale, 1 is ClearType at its full strength
+    pub cleartype_level: f32
+}
+
+/// What only this layer can do.
+pub service WindowsFonts {
+    /// The call that failed last in [[sg.Fonts]], which has no way to say so, with its HRESULT. Empty if none did.
+    fn failure() -> str;
+    fn contrast() -> TextContrast fails { sg.com.Failed };
+    /// Makes the fonts in a file known and returns the name of the first family, for `TextSpec.font`.
+    fn add_file(path: str) -> str fails { sg.com.Failed };
+    /// The same for the bytes of a file, which are copied.
+    fn add_bytes(bytes: [u8]) -> str fails { sg.com.Failed };
+}
+
+pub bundle Native = { Dw, Kernel, sg.com.Unknown, DWrite }
+
+/// Keeps one [[Engine]], which every call takes in turn, so it works from any thread.
+pub layer DWrite: sg.Fonts, WindowsFonts needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } {
+    let state: std.sync.Shared<std.sync.Mutex<Engine>> = share_engine()
+    defer unshare_engine(move state)
+
+    /// Text that can't be shaped comes out empty, see [[WindowsFonts.failure]].
+    fn shape(text: str, spec: sg.TextSpec, mut out: sg.Shaped) {
+        std.sync.Shared.with_mutex(state) { mut e =>
+            try { shape_text(mut e, text, spec, mut out)? } catch {
+                sg.com.Failed { code, what } => {
+                    out = .{}
+                    e.failure = "$what: $code"
+                }
+            }
+        }
+    }
+
+    /// DirectWrite draws at most 524288 pixels (Segoe UI's "W" at 900 px). A glyph, or a layer of an emoji, that is
+    /// larger comes out empty. Colored layers that should have the text's color are black.
+    fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage) {
+        std.sync.Shared.with_mutex(state) { mut e =>
+            try { raster_glyph(mut e, font, glyph, px, sub, mut out)? } catch {
+                sg.com.Failed { code, what } => {
+                    out = .{}
+                    e.failure = "$what: $code"
+                }
+            }
+        }
+    }
+
+    fn failure() -> str { std.sync.Shared.with_mutex(state) { mut e => e.failure.clone() } }
+
+    fn contrast() -> TextContrast fails { sg.com.Failed } {
+        std.sync.Shared.with_mutex(state) { mut e => read_contrast(e)? }
+    }
+
+    fn add_file(path: str) -> str fails { sg.com.Failed } {
+        std.sync.Shared.with_mutex(state) { mut e =>
+            let file = open_file(e, path)?
+            add_fonts(mut e, file)?
+        }
+    }
+
+    fn add_bytes(bytes: [u8]) -> str fails { sg.com.Failed } {
+        std.sync.Shared.with_mutex(state) { mut e =>
+            let file = open_bytes(mut e, bytes)?
+            add_fonts(mut e, file)?
+        }
+    }
+}
+
+fn share_engine() -> std.sync.Shared<std.sync.Mutex<Engine>>
+    needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } {
+    let opened = try { Result<Engine, sg.com.Failed>.Ok(open_engine()?) } catch { failed => .Err(failed) }
+    match move opened {
+        .Ok(e) => std.sync.Shared.new_mutex<Engine>(move e),
+        .Err(_) => {
+            // Every Windows since 10 has it, and without it there is no text.
+            assert false
+            std.sync.Shared.new_mutex<Engine>(.{ known: Map.new<KnownFace, u32>() })
+        }
+    }
+}
+
+fn unshare_engine(move state: std.sync.Shared<std.sync.Mutex<Engine>>)
+    needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } {
+    std.sync.Shared.release_mutex_with(move state) { move e => close_engine(move e) }
+}
+
+fn read_contrast(e: Engine) -> TextContrast needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    let plain: u64 = 0
+    sg.com.check(Dw.create_object(sg.com.slot(e.factory, 10), e.factory, mut plain), "CreateRenderingParams")?
+    defer sg.com.release(mut plain)
+    let p = sg.com.query(plain, IID_PARAMS1, "IDWriteRenderingParams1")?
+    defer sg.com.release(mut p)
+    .{
+        gamma: Dw.real(sg.com.slot(p, 3), p), grayscale: Dw.real(sg.com.slot(p, 8), p),
+        cleartype: Dw.real(sg.com.slot(p, 4), p), cleartype_level: Dw.real(sg.com.slot(p, 5), p),
+    }
+}

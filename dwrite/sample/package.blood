@@ -1,0 +1,12 @@
+/// Draws lines of mixed text into a picture and measures how long shaping and rasterizing take. Needs Windows' fonts.
+Package {
+    name: "sanguine.dwrite.sample"
+    src: "src"
+    entry: "sg.dwrite.sample.main"
+    deps: [
+        Dep { name: "sanguine" },
+        Dep { name: "sanguine.com", allow_ffi: true },
+        Dep { name: "sanguine.dwrite", allow_ffi: true },
+    ]
+    ffi: Ffi {}
+}
