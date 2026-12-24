@@ -1,0 +1,118 @@
+/// What's needed of libc, and calling functions that were looked up by name. Addresses are `u64`, 0 for none.
+namespace sg.wayland
+
+@derive(Copy)
+@repr(C)
+pub struct PollFd { pub fd: i32, pub events: i16, pub revents: i16 = 0 }
+
+@derive(Copy)
+@repr(C)
+pub struct TimeSpec { pub secs: i64 = 0, pub nanos: i64 = 0 }
+
+pub shareable extern service Sys {
+    fn dlopen(@ptr name: [u8], flags: i32) -> u64 = "dlopen"
+    fn dlsym(lib: u64, @ptr name: [u8]) -> u64 = "dlsym"
+    fn malloc(size: u64) -> u64 = "malloc"
+    fn realloc(at: u64, size: u64) -> u64 = "realloc"
+    fn free(at: u64) = "free"
+    fn poll(mut fds: [PollFd], ms: i32) -> i32 = "poll"
+    fn eventfd(first: u32, flags: i32) -> i32 = "eventfd"
+    fn read(fd: i32, mut into: [u8]) -> i64 = "read"
+    fn write(fd: i32, from: [u8]) -> i64 = "write"
+    fn close(fd: i32) -> i32 = "close"
+    fn pipe2(@ptr mut ends: [i32], flags: i32) -> i32 = "pipe2"
+    fn mmap(at: u64, size: u64, protect: i32, flags: i32, fd: i32, offset: i64) -> u64 = "mmap"
+    fn munmap(at: u64, size: u64) -> i32 = "munmap"
+    fn memfd_create(@ptr name: [u8], flags: u32) -> i32 = "memfd_create"
+    fn ftruncate(fd: i32, size: i64) -> i32 = "ftruncate"
+    fn clock_gettime(clock: i32, mut now: TimeSpec) -> i32 = "clock_gettime"
+    fn signal(number: i32, handler: u64) -> u64 = "signal"
+    fn getenv(@ptr name: [u8]) -> u64 = "getenv"
+    fn posix_spawnp(mut pid: i32, @ptr file: [u8], actions: u64, attributes: u64, @ptr args: [u64], env: u64) -> i32 = "posix_spawnp"
+    fn waitpid(pid: i32, mut status: i32, options: i32) -> i32 = "waitpid"
+    @c_symbol("sg_wayland_event") fn event_addr() -> std.ffi.CFn<fn(u64, u64, u32, u64, u64) -> i32>
+}
+
+/// Calls the function at `f`. Everything the libraries take is an integer or an address, which all go into 64-bit
+/// registers the same way, so these few shapes are enough. `i..` is for functions that return an `int`.
+pub shareable extern service Call {
+    @indirect fn p1(f: u64, a: u64) -> u64
+    @indirect fn p2(f: u64, a: u64, b: u64) -> u64
+    @indirect fn p3(f: u64, a: u64, b: u64, c: u64) -> u64
+    @indirect fn p4(f: u64, a: u64, b: u64, c: u64, d: u64) -> u64
+    @indirect fn p5(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> u64
+    @indirect fn i1(f: u64, a: u64) -> i32
+    @indirect fn i2(f: u64, a: u64, b: u64) -> i32
+    @indirect fn i3(f: u64, a: u64, b: u64, c: u64) -> i32
+    @indirect fn i4(f: u64, a: u64, b: u64, c: u64, d: u64) -> i32
+    @indirect fn i7(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64) -> i32
+    @indirect fn marshal(f: u64, proxy: u64, op: u32, interface: u64, version: u32, flags: u32, @ptr args: [u64]) -> u64
+    @indirect fn with_text(f: u64, a: u64, @ptr text: [u8], b: u64, c: u64) -> u64
+    @indirect fn into_bytes(f: u64, a: u64, mut into: [u8]) -> i32
+    @indirect fn into_bytes_of(f: u64, a: u64, b: u64, mut into: [u8]) -> i32
+    @indirect fn copy(f: u64, to: u64, from: [u8]) -> u64
+    @indirect fn level(f: u64, keymap: u64, key: u32, layout: u32, level: u32, @ptr mut out: [u64]) -> i32
+}
+
+pub bundle Native = { Sys, Call }
+
+/// Why there's no window, for the user to read.
+pub struct Failed { pub why: str }
+
+/// `text` with the zero that C wants.
+pub fn c_text(text: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(text.len() + 1)
+    out.push_bytes(text)
+    out.push(0)
+    out
+}
+
+/// A library that's there on every desktop with Wayland, or why it isn't.
+pub fn library(name: str) -> u64 needs { Sys } fails { Failed } {
+    let lib = Sys.dlopen(c_text(name).view_of(), 2)
+    if lib == 0 { fail Failed { why: "$name isn't installed, and windows need it" } }
+    lib
+}
+
+pub fn symbol(lib: u64, name: str) -> u64 needs { Sys } fails { Failed } {
+    let at = Sys.dlsym(lib, c_text(name).view_of())
+    if at == 0 { fail Failed { why: "The installed libraries are too old, $name is missing" } }
+    at
+}
+
+/// The bytes until the zero.
+pub fn text_at(at: u64) -> str needs { std.Unsafe } {
+    if at == 0 { return "" }
+    let from = std.ffi.Ptr.from_raw<u8>(at)
+    let bytes: Vec<u8> = []
+    loop {
+        let b = from.read_at(bytes.len())
+        if b == 0 { break }
+        bytes.push(b)
+    }
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+/// Seconds, only for differences.
+pub fn seconds() -> f64 needs { Sys } {
+    let now = TimeSpec {}
+    let _ = Sys.clock_gettime(1, mut now)
+    now.secs.to_f64() + now.nanos.to_f64() / 1e9
+}
+
+/// Opens an address with the user's browser, mail program and so on. The shell in between ends at once and leaves
+/// what it started to the system.
+pub fn open_url(url: str) needs { Native, std.Unsafe } {
+    // Not an option for xdg-open
+    if url.is_empty() || url.starts_with("-") { return }
+    let environ = Sys.dlsym(0, c_text("environ").view_of())
+    provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(url) ?? { return }
+        let args = [c"sh".as_ptr(), c"-c".as_ptr(), c"xdg-open \"$0\" > /dev/null 2>&1 &".as_ptr(), name.as_ptr(), 0]
+        let (pid, status) = (0i32, 0i32)
+        let env = if environ == 0 { 0 } else { std.ffi.Ptr.from_raw<u64>(environ).read() }
+        if Sys.posix_spawnp(mut pid, c_text("sh").view_of(), 0, 0, args, env) == 0 {
+            let _ = Sys.waitpid(pid, mut status, 0)
+        }
+    }
+}

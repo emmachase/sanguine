@@ -243,6 +243,34 @@ test "a view that changes by itself is found, and one rule can be asked for" {
     assert app.says(mut d, mut ui, "lint --rule nope").starts_with("refused: there's no rule nope. They are overflow, text-clipped,")
 }
 
+test "a finding in many windows is one, whatever its numbers" {
+    let f = Finding { rule: "overflow", id: 1, who: "a", what: "sticks out 36 to the side of e1b box #b2, 346 wide", fix: "" }
+    assert f.is_like(Finding { what: "sticks out 4 to the side of e1b box #b2, 314 wide", ..f.clone() })
+    assert !f.is_like(Finding { what: "sticks out 36 to the side of e1b box #b3, 346 wide", ..f.clone() })
+}
+
+test "a node with two faults of a kind has both once in a matrix" {
+    let d = Drive.new()
+    let ui = small_window()
+    hand_made(mut ui) { ui => ui.row(key: "bar") { ui =>
+        put_open(mut ui, 0.0, 0.0, 300.0, 40.0)
+        press(mut ui, "a", 0.0, 0.0, 200.0, 40.0)
+        press(mut ui, "b", 90.0, 0.0, 30.0, 40.0)
+        press(mut ui, "c", 150.0, 0.0, 30.0, 40.0)
+    } }
+    d.lint_pass(ui)
+    d.lint_pass(ui)
+    assert d.seen.len() == 2 && d.seen[0].at.len() == 2 && d.seen[1].at.len() == 2
+}
+
+test "very many findings are cut" {
+    let found: Vec<Finding> = []
+    for i in 0u64..25 { found.push(Finding { rule: "overlap", id: i, who: "n$i", what: "w$i", fix: "f" }) }
+    let text = findings_text(found, "")
+    assert text.contains("n19\n") && !text.contains("n20\n")
+    assert text.ends_with("… 5 more kinds, --rule <name> shows those of one rule\n25 findings\n")
+}
+
 test "a matrix says where something is wrong and puts the window back" {
     let app = Pretend {}
     let ui = small_window()

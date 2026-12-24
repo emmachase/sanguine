@@ -19,6 +19,7 @@ pub struct Texts {
     tick: u64 = 2
     boxes: Vec<LBox> = []
     flex: Vec<FlexItem> = []
+    grid: GridWork = .{}
     roots: Vec<u32> = []
     /// Something is aligned to its first line of text
     baselines: bool = false

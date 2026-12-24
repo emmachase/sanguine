@@ -1,0 +1,13 @@
+/// A view through every part of the library, without a window: `portrait out.png [secs] [scale] [light]`.
+Package {
+    name: "sanguine.examples.portrait"
+    src: "src"
+    entry: "portrait.main"
+    deps: [
+        Dep { name: "sanguine" },
+        Dep { name: "sanguine.com", allow_ffi: true },
+        Dep { name: "sanguine.dwrite", allow_ffi: true },
+        Dep { name: "sanguine.d3d12", allow_ffi: true },
+    ]
+    ffi: Ffi {}
+}

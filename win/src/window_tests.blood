@@ -1,0 +1,556 @@
+/// Real windows. They open on a desktop of their own that's never shown, so nobody sees them or loses the focus, and
+/// their input is posted to them.
+namespace sg.win
+
+@target(os: "windows")
+shareable extern service TestSys {
+    fn CreateDesktopW(@ptr name: [u16], device: u64, mode: u64, flags: u32, access: u32, sec: u64) -> u64 = "CreateDesktopW"
+    fn CloseDesktop(h: u64) -> i32 = "CloseDesktop"
+    fn GetCurrentProcess() -> u64 = "GetCurrentProcess"
+    fn GetProcessHandleCount(process: u64, mut n: u32) -> i32 = "GetProcessHandleCount"
+    fn GetGuiResources(process: u64, what: u32) -> u32 = "GetGuiResources"
+    fn IsWindow(w: u64) -> i32 = "IsWindow"
+    fn SendMessageW(w: u64, msg: u32, a: u64, b: i64) -> i64 = "SendMessageW"
+    fn CreateWindowStationW(name: u64, flags: u32, access: u32, sec: u64) -> u64 = "CreateWindowStationW"
+    fn SetProcessWindowStation(h: u64) -> i32 = "SetProcessWindowStation"
+    fn GetProcessWindowStation() -> u64 = "GetProcessWindowStation"
+    fn CloseWindowStation(h: u64) -> i32 = "CloseWindowStation"
+    fn RegDeleteTreeW(root: u64, @ptr key: [u16]) -> i32 = "RegDeleteTreeW"
+    fn GetProcessTimes(process: u64, mut made: u64, mut ended: u64, mut kernel: u64, mut user: u64) -> i32 = "GetProcessTimes"
+}
+
+bundle TestAll = { Sys, TestSys }
+
+/// The desktop is made once and shared, the last window on it takes it along.
+priv fn hidden_desktop() -> u64 needs { TestSys } {
+    TestSys.CreateDesktopW(wide("sanguine-tests"), 0, 0, 0, 0x1000_0000, 0)
+}
+
+priv fn open_hidden(desktop: u64, move options: Options) -> Window needs { Sys, std.Unsafe } fails { NotOpened } {
+    options.desktop = desktop
+    let w = open(options)?
+    w.show(.Quiet)
+    w
+}
+
+/// Events until one is `last` or 3 seconds are over.
+priv fn events_until(w: Window, last: (sg.Event) -> bool) -> Vec<sg.Event> needs { Kernel, std.Unsafe } {
+    let all: Vec<sg.Event> = []
+    let until = seconds() + 3.0
+    while seconds() < until {
+        for e in w.events() {
+            let done = last(e)
+            all.push(e.clone())
+            if done { return all }
+        }
+        let _ = wait([w], [], 100)
+    }
+    assert false
+    all
+}
+
+/// Answers sizes until `w` by `h` points came, like an app that presents every frame. Returns how many came.
+priv fn present_until(w: Window, width: f32, height: f32) -> u32 needs { Kernel, std.Unsafe } {
+    let sizes: u32 = 0
+    let until = seconds() + 3.0
+    while seconds() < until {
+        for e in w.events() {
+            if e is .Resize { w: got_w, h: got_h, scale } {
+                sizes += 1
+                w.presented((got_w * scale).round().to_u32(), (got_h * scale).round().to_u32())
+                if (got_w - width).abs() < 1.0 && (got_h - height).abs() < 1.0 { return sizes }
+            }
+        }
+        let _ = wait([w], [], 100)
+    }
+    assert false
+    0
+}
+
+/// An `lParam` with a position.
+priv fn lparam_at(x: i32, y: i32) -> i64 { (x.to_i64() & 0xffff) | ((y.to_i64() & 0xffff) << 16) }
+
+test "a window opens with the size that was asked for and closes" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        assert desktop != 0
+        let w = open_hidden(desktop, Options { title: "Größe 😀", w: 400.0, h: 300.0 })?
+        let window = w.handle()
+        assert TestSys.IsWindow(window) != 0
+        assert present_until(w, 400.0, 300.0) > 0
+        w.close()
+        assert !w.is_open() && TestSys.IsWindow(window) == 0
+        // Nothing of this does anything any more
+        w.title("late")
+        assert w.events().len() == 0
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "keys come with their characters, also in two halves" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, .{})?
+        let h = w.handle()
+        // B, held down. Its characters go to the end of the queue, so each has to arrive before the next is posted.
+        let _ = User.PostMessageW(h, WM_KEYDOWN, 0x42, 0x0030_0001)
+        let first = events_until(w, { e => e is .Text(_) })
+        let _ = User.PostMessageW(h, WM_KEYDOWN, 0x42, 0x4030_0001)
+        let second = events_until(w, { e => e is .Text(_) })
+        let _ = User.PostMessageW(h, WM_KEYUP, 0x42, 0xc030_0001)
+        let _ = User.PostMessageW(h, WM_CHAR, 0xd83d, 0)
+        let _ = User.PostMessageW(h, WM_CHAR, 0xde00, 0)
+        // Enter isn't text
+        let _ = User.PostMessageW(h, WM_CHAR, 13, 0)
+        let _ = User.PostMessageW(h, WM_CLOSE, 0, 0)
+        let third = events_until(w, { e => e is .Close })
+        let downs: Vec<bool> = []
+        let ups: u32 = 0
+        let text = ""
+        for all in [first, second, third] { for e in all {
+            match e {
+                .KeyDown { key, repeat, .. } => if key == .B { downs.push(repeat) },
+                .KeyUp { key, .. } => if key == .B { ups += 1 },
+                .Text(t) => text.push(t),
+                _ => {},
+            }
+        } }
+        assert downs == [false, true] && ups == 1
+        assert std.text.lower(text) == "bb😀"
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "presses, wheels and leaving" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, .{})?
+        let h = w.handle()
+        let scale = User.GetDpiForWindow(h).to_f32() / 96.0
+        let r = Box32 {}
+        let _ = User.GetWindowRect(h, mut r)
+        for i in 0u32..2 {
+            let _ = User.PostMessageW(h, WM_LBUTTONDOWN, 1, 0x0014_000a)
+            let _ = User.PostMessageW(h, WM_LBUTTONUP, 0, 0x0014_000a)
+        }
+        // Down 30 of 120, over the window's own corner on the screen
+        let _ = User.PostMessageW(h, WM_MOUSEWHEEL, 0xffe2_0000, lparam_at(r.l, r.t))
+        let _ = User.PostMessageW(h, WM_CLOSE, 0, 0)
+        let clicks: Vec<u32> = []
+        let ups: u32 = 0
+        let wheel: f32 = 0.0
+        for e in events_until(w, { e => e is .Close }) {
+            match e {
+                .Down { at, button, clicks: n, .. } => {
+                    assert button == .Left && (at.x * scale).round() == 10.0 && (at.y * scale).round() == 20.0
+                    clicks.push(n)
+                },
+                .Up { .. } => ups += 1,
+                .Wheel { dy, precise, .. } => {
+                    assert precise
+                    wheel += dy
+                },
+                _ => {},
+            }
+        }
+        assert clicks == [1, 2] && ups == 2
+        assert wheel > 0.0
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "a press that another window takes over ends outside" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, .{})?
+        let h = w.handle()
+        let _ = User.PostMessageW(h, WM_LBUTTONDOWN, 1, 0x0014_000a)
+        let _ = User.PostMessageW(h, WM_CAPTURECHANGED, 0, 0)
+        let _ = User.PostMessageW(h, WM_LBUTTONUP, 0, 0x0014_000a)
+        let _ = User.PostMessageW(h, WM_CLOSE, 0, 0)
+        let ups: Vec<sg.Vec2> = []
+        for e in events_until(w, { e => e is .Close }) { if e is .Up { at, .. } { ups.push(at) } }
+        assert ups.len() == 1 && ups[0].x == -1.0
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "resizing by code while the app presents" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, Options { w: 300.0, h: 200.0, min_w: 200.0, min_h: 100.0 })?
+        let _ = present_until(w, 300.0, 200.0)
+        for i in 1u32..40 {
+            w.move_to((i * 7).to_i32(), (i * 3).to_i32())
+            w.resize(300.0 + i.to_f32() * 10.0, 200.0 + i.to_f32() * 5.0)
+            let _ = present_until(w, 300.0 + i.to_f32() * 10.0, 200.0 + i.to_f32() * 5.0)
+        }
+        assert !shared(w.mem).late
+        let r = Box32 {}
+        let _ = User.GetWindowRect(w.handle(), mut r)
+        assert r.l == 273 && r.t == 117
+        // It's as big as asked, not smaller than the limit
+        w.resize(50.0, 50.0)
+        let _ = present_until(w, 200.0, 100.0)
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "a new size waits for its frame, but not for an app that's busy" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, Options { w: 300.0, h: 200.0, patience: 200 })?
+        let _ = present_until(w, 300.0, 200.0)
+        // Nobody answers this one, so the thread is back after its patience and not before
+        w.resize(400.0, 200.0)
+        let start = seconds()
+        while !shared(w.mem).late && seconds() - start < 3.0 { Kernel.Sleep(1) }
+        let took = seconds() - start
+        assert took > 0.19 && took < 1.0
+        // From now on it doesn't wait
+        w.resize(500.0, 200.0)
+        w.title("after")
+        let again = seconds()
+        while shared(w.mem).commands.len > 0 && seconds() - again < 3.0 { Kernel.Sleep(1) }
+        assert seconds() - again < 0.15
+        // Until the app is back
+        let _ = present_until(w, 500.0, 200.0)
+        assert !shared(w.mem).late
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "closing doesn't wait for a frame" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, Options { w: 300.0, h: 200.0, patience: 4000 })?
+        let _ = present_until(w, 300.0, 200.0)
+        w.resize(400.0, 200.0)
+        Kernel.Sleep(50)
+        let start = seconds()
+        w.close()
+        assert seconds() - start < 1.0
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "minimizing wakes the app and sends no size" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, Options { w: 300.0, h: 200.0 })?
+        let _ = present_until(w, 300.0, 200.0)
+        w.minimize()
+        let until = seconds() + 3.0
+        while !w.is_minimized() && seconds() < until {
+            let _ = wait([w], [], 50)
+            for e in w.events() { if e is .Resize { w: width, .. } { assert width > 1.0 } }
+        }
+        assert w.is_minimized()
+        for e in w.events() { if e is .Resize { w: width, .. } { assert width > 1.0 } }
+        w.restore()
+        while w.is_minimized() && seconds() < until {
+            let _ = wait([w], [], 50)
+            for e in w.events() { if e is .Resize { .. } { w.presented(0, 0) } }
+        }
+        assert !w.is_minimized()
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "a window without a title bar is as high as its inside" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, Options { w: 400.0, h: 300.0, own_bar: true })?
+        let _ = present_until(w, 400.0, 300.0)
+        let h = w.handle()
+        let outer = Box32 {}
+        let inner = Box32 {}
+        let _ = User.GetWindowRect(h, mut outer)
+        let _ = User.GetClientRect(h, mut inner)
+        let dpi = User.GetDpiForWindow(h)
+        let top = Point32 {}
+        let _ = User.ScreenToClient(h, mut top)
+        // The inside starts at the window's top and leaves a border on the other sides
+        assert 0 - top.y == outer.t && 0 - top.x > outer.l
+        assert outer.b - outer.t - inner.b > 0
+        w.areas([area(.Bar, sg.rect(0.0, 0.0, 400.0, 32.0)), area(.Maximize, sg.rect(300.0, 0.0, 50.0, 32.0))])
+        let at_bar = lparam_at(0 - top.x + pixels(100.0, dpi), 0 - top.y + pixels(20.0, dpi))
+        let at_max = lparam_at(0 - top.x + pixels(320.0, dpi), 0 - top.y + pixels(20.0, dpi))
+        let at_body = lparam_at(0 - top.x + pixels(100.0, dpi), 0 - top.y + pixels(200.0, dpi))
+        let at_side = lparam_at(outer.l + 1, 0 - top.y + pixels(100.0, dpi))
+        assert TestSys.SendMessageW(h, WM_NCHITTEST, 0, at_bar) == HTCAPTION
+        assert TestSys.SendMessageW(h, WM_NCHITTEST, 0, at_max) == HTMAXBUTTON
+        assert TestSys.SendMessageW(h, WM_NCHITTEST, 0, at_body) == HTCLIENT
+        // HTLEFT
+        assert TestSys.SendMessageW(h, WM_NCHITTEST, 0, at_side) == 10
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "a dead key's character comes once" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, .{})?
+        // WM_DEADCHAR, then what became of both keys
+        let _ = User.PostMessageW(w.handle(), 0x103, 0xb4, 0)
+        let _ = User.PostMessageW(w.handle(), WM_CHAR, 0xe9, 0)
+        let _ = User.PostMessageW(w.handle(), WM_CLOSE, 0, 0)
+        let text = ""
+        for e in events_until(w, { e => e is .Close }) { if e is .Text(t) { text.push(t) } }
+        assert text == "é"
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "files dropped on it" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, .{})?
+        // DROPFILES: where the paths start, the place, then wide characters
+        let paths: Vec<u16> = wide("C:\\a.txt")
+        paths.append_copy(wide("C:\\ä b"))
+        paths.push(0)
+        let drop = Kernel.GlobalAlloc(0x42, 20 + paths.len() * 2)
+        let at = Kernel.GlobalLock(drop)
+        poke(at, 20u32)
+        poke(at + 4, Point32 { x: 30, y: 40 })
+        poke(at + 16, 1u32)
+        write_units(at + 20, paths)
+        let _ = Kernel.GlobalUnlock(drop)
+        let _ = User.PostMessageW(w.handle(), WM_DROPFILES, drop, 0)
+        let got: Vec<str> = []
+        for e in events_until(w, { e => e is .Drop { .. } }) {
+            if e is .Drop { at, paths } {
+                assert (at.x * User.GetDpiForWindow(w.handle()).to_f32() / 96.0).round() == 30.0
+                got = paths.clone()
+            }
+        }
+        assert got == ["C:\\a.txt", "C:\\ä b"]
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "wakers, handles and time end a wait, and each window has its own events" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let a = open_hidden(desktop, .{})?
+        let b = open_hidden(desktop, .{})?
+        let _ = present_until(a, 800.0, 600.0)
+        let _ = present_until(b, 800.0, 600.0)
+        // Until both have said all they have to say at the start
+        while wait([a, b], [], 200) != .TimeOut {
+            let _ = a.events()
+            let _ = b.events()
+        }
+        let start = seconds()
+        assert wait([a, b], [], 50) == .TimeOut
+        assert seconds() - start > 0.03
+        b.waker().wake()
+        assert wait([a, b], [], 3000) == .Poked
+        let extra = Kernel.CreateEventW(0, 0, 1, 0)
+        assert wait([a, b], [extra], 3000) == .Handle(0)
+        let _ = Kernel.CloseHandle(extra)
+        let _ = User.PostMessageW(b.handle(), WM_CLOSE, 0, 0)
+        assert wait([a, b], [], 3000) == .Events
+        assert a.events().len() == 0
+        assert b.events().any({ e => e is .Close })
+        let waker = a.waker()
+        a.close()
+        // Late, but harmless
+        waker.wake()
+        b.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "100 windows leave nothing behind" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let process = TestSys.GetCurrentProcess()
+        // The first ones load what Windows keeps
+        for i in 0u32..5 {
+            let w = open_hidden(desktop, .{})?
+            w.close()
+        }
+        let before: u32 = 0
+        let _ = TestSys.GetProcessHandleCount(process, mut before)
+        let windows = TestSys.GetGuiResources(process, 1)
+        let drawing = TestSys.GetGuiResources(process, 0)
+        for i in 0u32..100 {
+            let w = open_hidden(desktop, Options { title: "one of many", w: 200.0, h: 100.0 })?
+            w.title("another")
+            w.close()
+        }
+        let after: u32 = 0
+        let _ = TestSys.GetProcessHandleCount(process, mut after)
+        assert after <= before + 4
+        assert TestSys.GetGuiResources(process, 1) <= windows + 2
+        assert TestSys.GetGuiResources(process, 0) <= drawing + 2
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "no CPU time at rest" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, .{})?
+        let _ = present_until(w, 800.0, 600.0)
+        while wait([w], [], 300) != .TimeOut { let _ = w.events() }
+        let before = cpu_time()
+        let _ = wait([w], [], 2000)
+        // It is 0.0 alone, but other tests can run beside this one in the same process
+        assert cpu_time() - before < 0.5
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+/// Seconds this process kept a processor busy.
+priv fn cpu_time() -> f64 needs { TestSys } {
+    let made: u64 = 0
+    let ended: u64 = 0
+    let kernel: u64 = 0
+    let user: u64 = 0
+    let _ = TestSys.GetProcessTimes(TestSys.GetCurrentProcess(), mut made, mut ended, mut kernel, mut user)
+    (kernel + user).to_f64() / 10_000_000.0
+}
+
+/// The clipboard belongs to a window station, so with a station of its own this never touches the user's.
+test "text goes to the clipboard and back" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let usual = TestSys.GetProcessWindowStation()
+        let station = TestSys.CreateWindowStationW(0, 0, 0x37f, 0)
+        assert station != 0
+        assert TestSys.SetProcessWindowStation(station) != 0
+        assert TestSys.GetProcessWindowStation() == station && station != usual
+        let desktop = hidden_desktop()
+        assert desktop != 0
+        let w = open_hidden(desktop, .{})?
+        // The station stays around between runs with what's on its clipboard
+        w.to_clipboard("before")
+        w.ask_clipboard()
+        let first = events_until(w, { e => e is .Paste(_) })
+        assert first.any({ e => e is .Paste(t) && t == "before" })
+        w.to_clipboard("one\ntwö 😀")
+        w.ask_clipboard()
+        let full = events_until(w, { e => e is .Paste(_) })
+        assert full.any({ e => e is .Paste(t) && t == "one\ntwö 😀" })
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+        let _ = TestSys.SetProcessWindowStation(usual)
+        let _ = TestSys.CloseWindowStation(station)
+    } }
+}
+
+test "Ctrl with the wheel zooms" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, .{})?
+        let _ = User.PostMessageW(w.handle(), WM_MOUSEWHEEL, 0x0078_0008, 0)
+        let got = events_until(w, { e => e is .Pinch { .. } })
+        assert got.any({ e => e is .Pinch { scale, phase, .. } && scale > 1.0999 && scale < 1.1001 && phase == .Notch })
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "hiding, showing and minimizing say so once each" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, Options { patience: 0 })?
+        let _ = events_until(w, { e => e is .Visible(true) })
+        assert User.IsWindowVisible(w.handle()) != 0
+        w.hide()
+        let _ = events_until(w, { e => e is .Visible(false) })
+        assert User.IsWindowVisible(w.handle()) == 0
+        w.show(.Quiet)
+        let _ = events_until(w, { e => e is .Visible(true) })
+        w.minimize()
+        let _ = events_until(w, { e => e is .Visible(false) })
+        // Hidden and minimized is no less gone
+        w.hide()
+        w.show()
+        let back = events_until(w, { e => e is .Visible(_) })
+        assert back.any({ e => e is .Visible(true) }) && !w.is_minimized()
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "a window comes back to where it was" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let place = Placement { x: 120, y: 130, w: 500, h: 400 }
+        let w = open_hidden(desktop, Options { placement: .Some(place) })?
+        assert w.placement() == place
+        w.close()
+        // The monitor it was on is gone
+        let far = open_hidden(desktop, Options { placement: .Some(Placement { x: 90000, y: -90000, w: 500, h: 400 }) })?
+        let p = far.placement()
+        assert p.w == 500 && p.h == 400 && p.x < 60000 && p.y > -60000
+        far.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+/// Dialogs and menus aren't opened for real here: they'd take the focus.
+test "a second dialog is cancelled at once" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, .{})?
+        // As if one were open
+        with(w.mem) { mut s => s.guest = 1 }
+        w.ask_file("pick", .PickFolder { title: "Where" })
+        let got = events_until(w, { e => e is .Answer { .. } })
+        assert got.any({ e => e is .Answer { key, answer } && key == "pick" && answer is .Cancelled })
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "what another instance hands over is an answer" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, .{})?
+        let units = wide(joined("app", ["C:\\ä", "--new"]))
+        let at = new_text(units.len())
+        write_units(at, units)
+        let data = CopyData { kind: HANDED, bytes: (units.len() * 2).to_u32(), at }
+        let out: u64 = 0
+        let _ = Desk.SendMessageTimeoutW(w.handle(), WM_COPYDATA, 0, data, 2, 3000, mut out)
+        assert out == 1
+        let got = events_until(w, { e => e is .Answer { .. } })
+        let paths: Vec<str> = []
+        for e in got { if e is .Answer { answer, .. } { if answer is .Paths(p) { paths = p.clone() } } }
+        assert paths == ["C:\\ä", "--new"]
+        // Not one of ours
+        let _ = Desk.SendMessageTimeoutW(w.handle(), WM_COPYDATA, 0, CopyData { kind: 5, ..data }, 2, 3000, mut out)
+        assert out == 0
+        let _ = Kernel.HeapFree(Kernel.GetProcessHeap(), 0, at)
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "the list of programs that start at login" {
+    provide { std.Unsafe } { provide { TestAll } {
+        // The real list stays alone
+        let key = "Software\\sanguine-tests"
+        assert !has_login(key, "app")
+        assert set_login(key, "app", true, "--hidden")
+        assert has_login(key, "app")
+        assert set_login(key, "app", false, "") && !has_login(key, "app")
+        assert set_login(key, "app", false, "")
+        assert TestSys.RegDeleteTreeW(CURRENT_USER, wide(key)) == 0
+    } }
+}

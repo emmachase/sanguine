@@ -1,0 +1,52 @@
+/// Reading lines from a socket without ever waiting longer than asked.
+namespace sg.tool
+
+pub const SECOND: u64 = 1_000_000_000
+
+/// Takes the first whole line out of `bytes`. `from` is how far was searched already, for long lines in many pieces.
+pub fn take_line(mut bytes: std.bytes.Bytes, mut from: u64) -> Option<str> {
+    let at = from
+    while at < bytes.len() && bytes.byte(at) != '\n' { at += 1 }
+    from = at
+    if at == bytes.len() { return .None }
+    let line = bytes.to_str_range(0, at) catch { _ => "" }
+    bytes.consume(at + 1)
+    from = 0
+    .Some(line)
+}
+
+/// Waits until `fd` can be read or accepted from.
+pub fn wait_readable(fd: std.os.Fd, ns: u64) -> bool needs { std.sys.Poll } fails { std.sys.IoError } {
+    let p = std.sys.Poll.open()?
+    let events: Vec<std.sys.PollEvent> = []
+    let got = try {
+        std.sys.Poll.register_fd(mut p, fd.borrow(), std.sys.Token { raw: 1 }, .of(.Readable))?
+        std.sys.Poll.wait(mut p, mut events, .Some(ns))?
+    }
+    let _ = try std.sys.Poll.close(mut p)
+    match got {
+        .Ok { value } => value > 0,
+        .Err { error } => fail error,
+    }
+}
+
+/// `None` when the other side closed, was too slow or sent more than `most` without a line's end.
+pub fn read_line(fd: std.os.Fd, mut bytes: std.bytes.Bytes, most: u64, ns: u64) -> Option<str>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError }
+{
+    let until = std.sys.Clock.now() + ns
+    let from: u64 = 0
+    loop {
+        if take_line(mut bytes, mut from) is .Some(line) { return .Some(line) }
+        let now = std.sys.Clock.now()
+        if bytes.len() > most || now >= until { return .None }
+        if !wait_readable(fd, until - now)? { continue }
+        let n = std.sys.Net.recv(fd, mut bytes) catch {
+            std.sys.IoError { kind, path } => {
+                if kind == .WouldBlock { continue }
+                fail std.sys.IoError { kind, path }
+            }
+        }
+        if n == 0 { return .None }
+    }
+}

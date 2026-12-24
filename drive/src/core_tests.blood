@@ -1,0 +1,117 @@
+/// A small app through the real input, layout and motion, as a test in an app does it. Only the font is made up.
+namespace sg.drive
+
+@derive(Copy)
+priv struct Notes { count: i64 = 0, asking: bool = false, picked: u64 = 0, toast_until: f64 = 0.0, spins: bool = false }
+
+priv fn notes_button(mut ui: sg.Ui, label: str, off: bool) -> bool {
+    let hit = false
+    ui.row(label: label.clone(), role: .Button, pressable: true, focusable: true, disabled: off, pad: 8.0, bg: ui.theme.panel) { ui =>
+        hit = ui.clicked()
+        ui.text(label)
+    }
+    hit
+}
+
+priv fn notes_view(mut app: Notes, mut ui: sg.Ui) {
+    ui.col(key: "all", w: .Fill, h: .Fill, gap: 16.0, pad: 20.0) { ui =>
+        ui.text("${app.count}", key: "count", size: 48.0)
+        ui.row(key: "bar", gap: 8.0) { ui =>
+            if notes_button(mut ui, "Less", app.count == 0) { app.count -= 1 }
+            if notes_button(mut ui, "More", false) { app.count += 1 }
+            if notes_button(mut ui, "Ask", false) { app.asking = true }
+            if notes_button(mut ui, "Save", false) { app.toast_until = ui.now + 2.0 }
+        }
+        ui.col(key: "lines", role: .List, label: "Lines", h: .Px(120.0), scroll_y: true) { ui =>
+            for i in 0u64..12 { ui.each(i) { ui =>
+                ui.row(role: .ListItem, label: "Line $i", pressable: true, h: .Px(30.0)) { ui => if ui.clicked() { app.picked = i } }
+            } }
+        }
+        if app.toast_until > ui.now {
+            ui.text("Saved", key: "toast", role: .Status)
+            ui.wake_in(app.toast_until - ui.now)
+        }
+        if app.asking {
+            ui.col(
+                key: "dlg", role: .Dialog, label: "Sure?", modal: true, pressable: true, place: .Center, w: .Px(500.0), h: .Px(400.0),
+                bg: ui.theme.panel, enter: .{ opacity: 0.0, y: 20.0 }, exit: .{ opacity: 0.0 },
+            ) { ui => if notes_button(mut ui, "Yes", false) { app.asking = false } }
+        }
+        if app.spins { ui.awake = true }
+    }
+}
+
+priv struct Desk { app: Notes = .{}, ui: sg.Ui, d: Drive }
+
+priv fn desk() -> Desk { Desk { ui: sg.Ui.new(), d: Drive.new() } }
+
+/// The answer without refs.
+priv fn tell(mut k: Desk, line: str) -> str {
+    // The closure can't hold a part of `k` while the rest is in use
+    let app = std.mem.replace(mut k.app, Notes {})
+    let text = provide { sg.Fonts.Mono } { k.d.tell(mut k.ui, line) { ui => notes_view(mut app, mut ui) } }
+    k.app = move app
+    for id in k.d.refs.known() { text = text.replace("${k.d.refs.name(id)} ", "") }
+    if k.d.ok { text } else { "refused: $text" }
+}
+
+test "real clicks change the app, and are refused where a person couldn't" {
+    let k = desk()
+    assert tell(mut k, "click More") == "~ text \"1\" #count (was \"0\")\n~ button \"Less\" (was [disabled])\nfocus button \"More\"\n"
+    assert k.app.count == 1
+    let _ = tell(mut k, "click Less")
+    assert tell(mut k, "click Less") == "refused: button \"Less\" is disabled"
+    assert k.app.count == 0
+}
+
+test "a real click scrolls there first" {
+    let k = desk()
+    let text = tell(mut k, "click 'Line 9'")
+    assert k.app.picked == 9
+    // 12 lines of 30 in 120
+    assert text.contains("list \"Lines\" #lines [scroll ") && text.contains(" of 240] (was [scroll 0 of 240])")
+    assert tell(mut k, "scroll '#lines' -500").contains("[scroll 0 of 240]")
+}
+
+test "a real dialog holds back what's behind it, and is gone after its exit" {
+    let k = desk()
+    assert tell(mut k, "click Ask").starts_with("+ dialog \"Sure?\" #dlg in box #all\n+   button \"Yes\"\n")
+    assert !k.ui.unsettled
+    assert tell(mut k, "click More").starts_with("refused: ")
+    assert k.app.count == 0
+    assert tell(mut k, "click Yes").starts_with("- dialog \"Sure?\" #dlg (+1 inside)\n")
+    assert !tell(mut k, "snap --all").contains("dialog")
+}
+
+test "keys reach a real button" {
+    let k = desk()
+    let _ = tell(mut k, "focus More")
+    let _ = tell(mut k, "key enter space")
+    assert k.app.count == 2
+}
+
+test "a real toast goes when its timer is due" {
+    let k = desk()
+    assert tell(mut k, "click Save").contains("+ status \"Saved\" #toast")
+    assert tell(mut k, "snap").contains("a timer waits, due in ")
+    let before = k.app.toast_until
+    assert tell(mut k, "timer").contains("- status \"Saved\" #toast")
+    assert k.ui.now >= before && k.ui.now < before + 0.5
+}
+
+test "an endless animation doesn't hold anything up" {
+    let k = desk()
+    k.app.spins = true
+    let _ = tell(mut k, "snap")
+    let before = k.ui.now
+    assert !tell(mut k, "click More").contains("still moving")
+    assert k.ui.now - before < 1.0
+}
+
+test "a real layout is linted in many sizes" {
+    let k = desk()
+    assert tell(mut k, "lint") == "nothing found\n"
+    // 82.4 is 20 + 57.6 + 16 + 32.8 + 16 + 120 + 20 - 200
+    let _ = tell(mut k, "resize 800 200")
+    assert tell(mut k, "lint --rule overflow").contains("overflow: box #all\n  sticks out 82.4 below window #window, 282.4 high from 0 in 200\n")
+}

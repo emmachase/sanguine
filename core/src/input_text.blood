@@ -12,7 +12,7 @@ fn para_of(ui: Ui, n: u32) -> u32 {
 /// From a point in the window to one in the text.
 fn in_text(ui: Ui, n: u32, at: Vec2) -> Vec2 {
     let pad = ui.nodes[n].style.padding()
-    at.sub(ui.shown_at(n)).sub(vec2(pad.l, pad.t))
+    ui.point_from(n, at).sub(vec2(pad.l, pad.t))
 }
 
 /// The link under a point, 0 for none.

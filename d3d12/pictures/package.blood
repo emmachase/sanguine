@@ -1,0 +1,19 @@
+/// Draws scenes made by hand into PNG files to look at, measures the renderer and tries it in a real window.
+Package {
+    name: "sanguine.d3d12.pictures"
+    src: "src"
+    entry: "sg.d3d12.pictures.main"
+    deps: [
+        Dep { name: "sanguine" },
+        Dep { name: "sanguine.com", allow_ffi: true },
+        Dep { name: "sanguine.dwrite", allow_ffi: true },
+        Dep { name: "sanguine.d3d12", allow_ffi: true },
+    ]
+    ffi: Ffi {
+        symbols: [
+            "CreateWindowExW", "DestroyWindow", "ShowWindow", "SetWindowPos", "GetClientRect", "PeekMessageW",
+            "DispatchMessageW", "GetForegroundWindow",
+        ]
+        windows: Link { libs: ["user32"] }
+    }
+}

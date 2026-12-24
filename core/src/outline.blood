@@ -13,7 +13,7 @@ pub struct OutlineOp { pub op: SdfOp, pub part: SdfOp }
 
 pub struct Outline { pub ops: Vec<OutlineOp> = [] }
 
-/// In points from the window's top left when the box is at `box`, both without scale.
+/// The operation for a box of this size, still in points from the box's top left. Where `box` is doesn't matter.
 pub fn OutlineOp.at(o: OutlineOp, box: Rect) -> SdfOp {
     let out = o.op
     for i in 0..4 {

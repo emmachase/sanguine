@@ -81,7 +81,9 @@ priv fn copy_ghost(mut ui: Ui, i: u64, parent: u32) -> u32 {
         style.outline = OutlineId { n: ui.outlines.len().to_u32() }
     }
     let marks_from = ui.marks.len().to_u32()
-    for m in ui.old_nodes[i].marks_from..ui.old_nodes[i].marks_to { ui.marks.push(ui.old_marks[m].clone()) }
+    let old_from = ui.old_nodes[i].marks_from
+    let old_to = ui.old_nodes[i].marks_to
+    ui.copy_marks(old_from, old_to)
     // Layout leaves ghosts alone, so their lines have to outlive it
     let para = ui.old_nodes[i].para
     ui.texts.hold(para)

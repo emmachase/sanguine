@@ -1,0 +1,185 @@
+/// These need the libraries and DejaVu Sans, which nearly every Linux has, and do nothing on other systems.
+namespace sg.freetype
+
+const DEJAVU: str = "DejaVu Sans"
+const ARABIC: str = "\u{645}\u{631}\u{62d}\u{628}\u{627}"
+
+test "features and axes are read like CSS and like fontconfig" {
+    let s = settings("tnum, 'ss01' 2,wdth 87.5, liga off, bad")
+    assert s.len() == 4 && s[0].tag == 0x746e756d && s[0].value == 1.0 && s[1].value == 2.0
+    assert s[2].tag == tag_of("wdth") && s[2].value == 87.5 && s[3].value == 0.0
+    let f = settings("wght=450,wdth=100")
+    assert f.len() == 2 && f[0].tag == tag_of("wght") && f[0].value == 450.0
+}
+
+test "a smaller picture has the average of its pixels" {
+    let i = sg.GlyphImage { w: 4, h: 2, left: 2, top: -2, pixels: [0, 200, 100, 100, 200, 0, 100, 100] }
+    shrink_image(mut i, 0.5)
+    assert i.w == 2 && i.h == 1 && i.left == 1 && i.top == -1
+    assert i.pixels[0] == 100 && i.pixels[1] == 100
+    // Moved by half a pixel, half of the first pixel is outside
+    let j = sg.GlyphImage { w: 2, h: 1, left: 1, top: 0, pixels: [80, 40], color: false }
+    shrink_image(mut j, 0.5)
+    // Left 0.5 to 1.5: 80 fills a quarter of the first pixel and 40 a quarter of the second
+    assert j.w == 2 && j.h == 1 && j.left == 0 && j.pixels[0] == 20 && j.pixels[1] == 10
+}
+
+test "emoji are told from symbols" {
+    assert is_emoji(0x1f600) && is_emoji(0x231a) && is_emoji(0x1f1e9) && is_emoji(0x2b50)
+    assert !is_emoji('1') && !is_emoji(0x2764) && !is_emoji(0x2192) && !is_emoji(0x4f60) && !is_emoji(0xa9)
+}
+
+priv fn shaped(text: str, spec: sg.TextSpec) -> sg.Shaped needs { sg.Fonts } {
+    let out = sg.Shaped {}
+    sg.Fonts.shape(text, spec, mut out)
+    out
+}
+
+priv fn width(s: sg.Shaped) -> f32 {
+    let sum: f32 = 0.0
+    for g in s.glyphs { sum += g.advance }
+    sum
+}
+
+priv fn near(a: f32, b: f32, by: f32) -> bool { (a - b).abs() <= by }
+
+/// Runs cover all bytes and glyphs in order, and clusters only go one way in each.
+priv fn is_sound(s: sg.Shaped, text: str) -> bool {
+    let (byte, glyph): (u32, u32) = (0, 0)
+    for r in s.runs {
+        if r.start != byte || r.first != glyph { return false }
+        for i in 0..r.count {
+            let c = s.glyphs[(r.first + i).to_u64()].cluster
+            if c < r.start || c >= r.end || !text.is_char_boundary(c.to_u64()) { return false }
+            if i == 0 { continue }
+            let before = s.glyphs[(r.first + i - 1).to_u64()].cluster
+            if (r.level % 2 == 0 && c < before) || (r.level % 2 == 1 && c > before) { return false }
+        }
+        byte = r.end
+        glyph += r.count
+    }
+    byte.to_u64() == text.len() && glyph.to_u64() == s.glyphs.len()
+}
+
+test "lines are as high and letters as wide as DejaVu says on Linux" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.Unsafe } { provide { Native } { provide { FreeType } {
+        // In 2048ths: 1901 up, 483 down, H is 1540 wide, i 569
+        let empty = shaped("", .{ font: DEJAVU, size: 100.0 })
+        assert empty.runs.len() == 1 && empty.glyphs.len() == 0
+        assert near(empty.runs[0].ascent, 92.822, 0.01) && near(empty.runs[0].descent, 23.584, 0.01)
+        assert near(width(shaped("H", .{ font: DEJAVU, size: 100.0 })), 75.195, 0.01)
+        assert near(width(shaped("i", .{ font: DEJAVU, size: 14.0 })), 3.89, 0.01)
+        assert LinuxFonts.failure() == ""
+    } } }
+}
+
+test "runs cover the text on Linux" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.Unsafe } { provide { Native } { provide { FreeType } {
+        let texts = [
+            "Hello, world", "a\u{301}e\u{308}x", ARABIC, "abc $ARABIC 12", "\u{5e9}\u{5dc}\u{5d5}\u{5dd} (abc) 12",
+            "\u{4f60}\u{597d}, a\tb\nc", "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}x \u{2764}\u{fe0f}", "\u{10fffd}", "\u{301}",
+        ]
+        for text in texts { assert is_sound(shaped(text, .{}), text) }
+        let right = shaped("$ARABIC abc", .{})
+        assert right.runs[0].level == 1 && right.runs[right.runs.len() - 1].level == 2
+        // The last letter is leftmost
+        assert right.glyphs[0].cluster == 8 || right.runs[0].count == 6
+        let left = shaped("abc $ARABIC", .{})
+        assert left.runs[0].level == 0 && left.runs[left.runs.len() - 1].level == 1
+        // Letters join, so in the middle they look different than alone
+        assert shaped("\u{628}", .{}).glyphs[0].id != shaped("\u{628}\u{628}", .{}).glyphs[0].id
+        // An accent is in its letter's cluster
+        let accent = shaped("e\u{301}x", .{})
+        assert accent.glyphs[accent.glyphs.len() - 1].cluster == 3 && accent.glyphs[0].cluster == 0
+        assert shaped("a\tb", .{}).glyphs[1].id == shaped(" ", .{}).glyphs[0].id
+    } } }
+}
+
+test "families, weights, slants and features matter on Linux" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.Unsafe } { provide { Native } { provide { FreeType } {
+        let mono = shaped("iiimmm", .{ font: sg.MONO })
+        assert near(mono.glyphs[0].advance, mono.glyphs[5].advance, 0.0001)
+        let usual = shaped("mmm", .{}).runs[0].font
+        assert mono.runs[0].font != usual && shaped("mmm", .{ font: sg.SERIF }).runs[0].font != usual
+        assert shaped("mmm", .{}).runs[0].font == usual
+        assert shaped("mmm", .{ weight: 700 }).runs[0].font != usual && shaped("mmm", .{ italic: true }).runs[0].font != usual
+        // Kerning can be turned off
+        let apart = width(shaped("AV", .{ font: DEJAVU, features: "kern off" }))
+        assert width(shaped("AV", .{ font: DEJAVU })) < apart - 0.2
+        assert near(width(shaped("Hamburg", .{ size: 110.0, font: DEJAVU })), width(shaped("Hamburg", .{ size: 11.0, font: DEJAVU })) * 10.0, 0.02)
+    } } }
+}
+
+test "axes of a variable font change it, with Ubuntu Sans on Linux" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.Unsafe } { provide { Native, std.sys.Host } { provide { FreeType } {
+        if !(try std.sys.Fs.stat("/usr/share/fonts/truetype/ubuntu/UbuntuSans[wdth,wght].ttf")).is_ok() { return }
+        let usual = shaped("mmm", .{ font: "Ubuntu Sans" })
+        assert width(shaped("mmm", .{ font: "Ubuntu Sans", features: "wdth 75" })) < width(usual) - 1.0
+        // Its named weights are 400 and 500, and what's between has to work too
+        let before: f32 = 0.0
+        for weight in [400u32, 450, 500, 700] {
+            let ink: f32 = 0.0
+            for c in image("m", 100.0, 0, .{ font: "Ubuntu Sans", weight }).pixels { ink += c.to_f32() }
+            assert ink > before * 1.02
+            before = ink
+        }
+        // An axis the app sets wins
+        assert shaped("m", .{ font: "Ubuntu Sans", features: "wght 700" }).runs[0].font != usual.runs[0].font
+    } } }
+}
+
+priv fn image(text: str, px: f32, sub: u32, spec: sg.TextSpec) -> sg.GlyphImage needs { sg.Fonts } {
+    let s = shaped(text, spec)
+    let out = sg.GlyphImage {}
+    sg.Fonts.raster(s.runs[0].font, s.glyphs[0].id, px, sub, mut out)
+    out
+}
+
+test "coverage has the size and place of the letter on Linux" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.Unsafe } { provide { Native } { provide { FreeType } {
+        let h = image("H", 200.0, 0, .{ font: DEJAVU })
+        // Capitals are 1493 of 2048 high: 145.8 of 200, and stand on the line
+        assert !h.color && h.h == 146 && h.top == -146 && h.pixels.len() == (h.w * h.h).to_u64()
+        assert h.pixels[(h.h / 2 * h.w + h.w / 2).to_u64()] == 255
+        assert image(" ", 200.0, 0, .{}).pixels.len() == 0
+        // Quarters of a pixel move the middle of the coverage by that much. A slanted line has edges everywhere in a pixel.
+        let first: f32 = 0.0
+        for sub in 0u32..4 {
+            let i = image("/", 20.0, sub, .{ font: DEJAVU })
+            let (sum, moment): (f32, f32) = (0.0, 0.0)
+            for y in 0..i.h {
+                for x in 0..i.w {
+                    let c = i.pixels[(y * i.w + x).to_u64()].to_f32()
+                    sum += c
+                    moment += c * (i.left.to_f32() + x.to_f32())
+                }
+            }
+            if sub == 0 { first = moment / sum }
+            assert near(moment / sum - first, sub.to_f32() * 0.25, 0.02)
+        }
+        let nothing = sg.GlyphImage {}
+        sg.Fonts.raster(1000, 1, 20.0, 0, mut nothing)
+        assert nothing.w == 0 && LinuxFonts.failure() == "There's no font 1000"
+    } } }
+}
+
+test "fonts come from bytes on Linux" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.Unsafe } { provide { Native, std.sys.Host } { provide { FreeType } {
+        assert !sg.Fonts.add([1, 2, 3])
+        // One that isn't installed, where WSL shows it
+        let file = "/mnt/c/Windows/Fonts/SegoeIcons.ttf"
+        if !(try std.sys.Fs.stat(file)).is_ok() { return }
+        let bytes = std.sys.Fs.read(file)?
+        let before = shaped("\u{e713}", .{ font: "Segoe Fluent Icons" })
+        assert sg.Fonts.add(bytes.view_of())
+        let s = shaped("\u{e713}", .{ font: "Segoe Fluent Icons" })
+        assert s.glyphs[0].id != 0 && s.runs[0].font != before.runs[0].font
+        assert image("\u{e713}", 40.0, 0, .{ font: "Segoe Fluent Icons" }).w > 20
+    } } }
+}

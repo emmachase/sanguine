@@ -1,0 +1,335 @@
+/// Direct3D 12 and DXGI as they are called here. Numbers of methods, ids and layouts: docs/research/platforms.md.
+namespace sg.d3d12
+
+const IID_FACTORY2: sg.com.Guid = sg.com.Guid { a: 0x50c83a1c, b: 0xe072, c: 0x4c48, d: [0x87, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0] }
+const IID_FACTORY4: sg.com.Guid = sg.com.Guid { a: 0x1bc6ea02, b: 0xef36, c: 0x464f, d: [0xbf, 0x0c, 0x21, 0xca, 0x39, 0xe5, 0x16, 0x8a] }
+const IID_FACTORY6: sg.com.Guid = sg.com.Guid { a: 0xc1b6694f, b: 0xff09, c: 0x44a9, d: [0xb0, 0x3c, 0x77, 0x90, 0x0a, 0x0a, 0x1d, 0x17] }
+const IID_ADAPTER1: sg.com.Guid = sg.com.Guid { a: 0x29038f61, b: 0x3839, c: 0x4626, d: [0x91, 0xfd, 0x08, 0x68, 0x79, 0x01, 0x1a, 0x05] }
+const IID_SWAPCHAIN3: sg.com.Guid = sg.com.Guid { a: 0x94d99bdb, b: 0xf1f8, c: 0x4ab0, d: [0xb2, 0x36, 0x7d, 0xa0, 0x17, 0x0e, 0xda, 0xb1] }
+const IID_DEVICE: sg.com.Guid = sg.com.Guid { a: 0x189819f1, b: 0x1db6, c: 0x4b57, d: [0xbe, 0x54, 0x18, 0x21, 0x33, 0x9b, 0x85, 0xf7] }
+const IID_DEVICE5: sg.com.Guid = sg.com.Guid { a: 0x8b4f173b, b: 0x2fea, c: 0x4b80, d: [0x8f, 0x58, 0x43, 0x07, 0x19, 0x1a, 0xb9, 0x5d] }
+const IID_QUEUE: sg.com.Guid = sg.com.Guid { a: 0x0ec870a6, b: 0x5d7e, c: 0x4c22, d: [0x8c, 0xfc, 0x5b, 0xaa, 0xe0, 0x76, 0x16, 0xed] }
+const IID_ALLOCATOR: sg.com.Guid = sg.com.Guid { a: 0x6102dee4, b: 0xaf59, c: 0x4b09, d: [0xb9, 0x99, 0xb4, 0x4d, 0x73, 0xf0, 0x9b, 0x24] }
+const IID_LIST: sg.com.Guid = sg.com.Guid { a: 0x5b160d0f, b: 0xac1b, c: 0x4185, d: [0x8b, 0xa8, 0xb3, 0xae, 0x42, 0xa5, 0xa4, 0x55] }
+const IID_FENCE: sg.com.Guid = sg.com.Guid { a: 0x0a753dcf, b: 0xc4d8, c: 0x4b91, d: [0xad, 0xf6, 0xbe, 0x5a, 0x60, 0xd9, 0x5a, 0x76] }
+const IID_RESOURCE: sg.com.Guid = sg.com.Guid { a: 0x696442be, b: 0xa72e, c: 0x4059, d: [0xbc, 0x79, 0x5b, 0x5c, 0x98, 0x04, 0x0f, 0xad] }
+const IID_HEAP: sg.com.Guid = sg.com.Guid { a: 0x8efb471d, b: 0x616c, c: 0x4f49, d: [0x90, 0xf7, 0x12, 0x7b, 0xb7, 0x63, 0xfa, 0x51] }
+const IID_ROOT: sg.com.Guid = sg.com.Guid { a: 0xc54a6b66, b: 0x72df, c: 0x4ee8, d: [0x8b, 0xe5, 0xa9, 0x46, 0xa1, 0x42, 0x92, 0x14] }
+const IID_PIPELINE: sg.com.Guid = sg.com.Guid { a: 0x765a30f3, b: 0xf624, c: 0x4c6f, d: [0xa8, 0x28, 0xac, 0xe9, 0x48, 0x62, 0x24, 0x45] }
+const IID_QUERIES: sg.com.Guid = sg.com.Guid { a: 0x0d9658ae, b: 0xed45, c: 0x469e, d: [0xa6, 0x1d, 0x97, 0x0e, 0xc5, 0x83, 0xca, 0xb4] }
+const IID_INFO: sg.com.Guid = sg.com.Guid { a: 0x0742a90b, b: 0xc387, c: 0x483f, d: [0xb9, 0x46, 0x30, 0xa7, 0xe4, 0xe6, 0x14, 0x58] }
+const IID_DEBUG: sg.com.Guid = sg.com.Guid { a: 0x344488b7, b: 0x6846, c: 0x474b, d: [0xb9, 0x89, 0xf0, 0x27, 0x44, 0x82, 0x45, 0xe0] }
+
+const FMT_NONE: u32 = 0
+const FMT_RGBA16F: u32 = 10
+const FMT_RGBA8: u32 = 28
+const FMT_R8: u32 = 61
+const FMT_BGRA8: u32 = 87
+
+const STATE_PRESENT: u32 = 0
+const STATE_TARGET: u32 = 4
+const STATE_READ: u32 = 0x80
+const STATE_COPY_DEST: u32 = 0x400
+const STATE_COPY_SOURCE: u32 = 0x800
+const STATE_GENERIC_READ: u32 = 0xac3
+/// Read by the vertex and the pixel shader
+const STATE_BUFFER: u32 = 0xc0
+
+const HEAP_DEFAULT: u32 = 1
+const HEAP_UPLOAD: u32 = 2
+const HEAP_READBACK: u32 = 3
+
+const DXGI_REMOVED: u32 = 0x887a0005
+const DXGI_HUNG: u32 = 0x887a0006
+const DXGI_RESET: u32 = 0x887a0007
+const DXGI_OCCLUDED: i32 = 0x087a0001
+
+@derive(Copy)
+@repr(C)
+pub struct QueueDesc { pub kind: u32 = 0, pub priority: i32 = 0, pub flags: u32 = 0, pub node: u32 = 0 }
+
+@derive(Copy)
+@repr(C)
+pub struct HeapDesc { pub kind: u32, pub count: u32, pub flags: u32 = 0, pub node: u32 = 0 }
+
+@derive(Copy)
+@repr(C)
+pub struct HeapProps { pub kind: u32, pub page: u32 = 0, pub pool: u32 = 0, pub create: u32 = 1, pub visible: u32 = 1 }
+
+@derive(Copy)
+@repr(C)
+pub struct ResourceDesc {
+    pub dimension: u32
+    pub align: u64 = 0
+    pub width: u64
+    pub height: u32
+    pub depth: u16 = 1
+    pub mips: u16 = 1
+    pub format: u32
+    pub samples: u32 = 1
+    pub quality: u32 = 0
+    pub layout: u32 = 0
+    pub flags: u32 = 0
+}
+
+@derive(Copy)
+@repr(C)
+pub struct Barrier {
+    pub kind: u32 = 0
+    pub flags: u32 = 0
+    pub resource: u64
+    pub sub: u32 = 0xffffffff
+    pub before: u32
+    pub after: u32
+    pub pad: u32 = 0
+}
+
+/// D3D12_TEXTURE_COPY_LOCATION. For kind 0 `offset` is the subresource.
+@derive(Copy)
+@repr(C)
+pub struct CopyPlace {
+    pub resource: u64
+    pub kind: u32
+    pub pad0: u32 = 0
+    pub offset: u64 = 0
+    pub format: u32 = 0
+    pub w: u32 = 0
+    pub h: u32 = 0
+    pub depth: u32 = 0
+    pub pitch: u32 = 0
+    pub pad1: u32 = 0
+}
+
+@derive(Copy)
+@repr(C)
+pub struct Box3 { pub l: u32, pub t: u32, pub front: u32 = 0, pub r: u32, pub b: u32, pub back: u32 = 1 }
+
+@derive(Copy)
+@repr(C)
+pub struct SrvDesc {
+    pub format: u32
+    pub dimension: u32 = 4
+    /// D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING
+    pub mapping: u32 = 5768
+    pub pad0: u32 = 0
+    pub first_mip: u32 = 0
+    pub mips: u32 = 0xffffffff
+    pub plane: u32 = 0
+    pub min_lod: f32 = 0.0
+    pub pad1: u64 = 0
+}
+
+@derive(Copy)
+@repr(C)
+pub struct RtvDesc {
+    pub format: u32
+    pub dimension: u32 = 4
+    pub mip: u32 = 0
+    pub plane: u32 = 0
+    pub pad: u64 = 0
+}
+
+@derive(Copy)
+@repr(C)
+pub struct Blend {
+    pub on: u32 = 0
+    pub logic: u32 = 0
+    pub src: u32 = 2
+    pub dest: u32 = 1
+    pub op: u32 = 1
+    pub src_a: u32 = 2
+    pub dest_a: u32 = 1
+    pub op_a: u32 = 1
+    pub logic_op: u32 = 4
+    pub mask: u32 = 15
+}
+
+/// ONE and INV_SRC_ALPHA, for color and alpha
+const OVER: Blend = Blend { on: 1, dest: 6, dest_a: 6 }
+const REPLACE: Blend = Blend {}
+
+/// D3D12_GRAPHICS_PIPELINE_STATE_DESC, 656 bytes.
+@derive(Copy)
+@repr(C)
+pub struct PipelineDesc {
+    pub root: u64
+    pub vs: u64
+    pub vs_len: u64
+    pub ps: u64
+    pub ps_len: u64
+    pub ds: [u64; 2] = [0, 0]
+    pub hs: [u64; 2] = [0, 0]
+    pub gs: [u64; 2] = [0, 0]
+    pub stream: [u64; 4] = [0, 0, 0, 0]
+    pub alpha_to_coverage: u32 = 0
+    pub independent: u32 = 0
+    pub blend: [Blend; 8]
+    pub sample_mask: u32 = 0xffffffff
+    // Rasterizer: solid, no culling
+    pub fill: u32 = 3
+    pub cull: u32 = 1
+    pub ccw: u32 = 0
+    pub bias: u32 = 0
+    pub bias_clamp: f32 = 0.0
+    pub bias_slope: f32 = 0.0
+    pub depth_clip: u32 = 1
+    pub multisample: u32 = 0
+    pub aa_line: u32 = 0
+    pub forced_samples: u32 = 0
+    pub conservative: u32 = 0
+    /// Depth and stencil, all off
+    pub depth: [u32; 14] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    pub layout: [u64; 2] = [0, 0]
+    pub strip_cut: u32 = 0
+    /// Triangles
+    pub topology: u32 = 3
+    pub targets: u32 = 1
+    pub format: [u32; 8]
+    pub depth_format: u32 = 0
+    pub samples: u32 = 1
+    pub quality: u32 = 0
+    pub node: u32 = 0
+    pub cached: [u64; 2] = [0, 0]
+    pub flags: u32 = 0
+    pub pad: u32 = 0
+}
+
+@derive(Copy)
+@repr(C)
+pub struct SwapDesc {
+    pub w: u32
+    pub h: u32
+    pub format: u32
+    pub stereo: u32 = 0
+    pub samples: u32 = 1
+    pub quality: u32 = 0
+    pub usage: u32
+    pub buffers: u32
+    pub scaling: u32
+    pub effect: u32
+    pub alpha: u32
+    pub flags: u32
+}
+
+@derive(Copy)
+@repr(C)
+pub struct Viewport { pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32, pub h: f32, pub near: f32 = 0.0, pub far: f32 = 1.0 }
+
+@derive(Copy)
+@repr(C)
+pub struct IntRect { pub l: i32, pub t: i32, pub r: i32, pub b: i32 }
+
+@derive(Copy)
+@repr(C)
+pub struct QueryDesc { pub kind: u32, pub count: u32, pub node: u32 = 0 }
+
+/// `struct Frame` in shaders/common.hlsl, 64 bytes.
+@derive(Copy)
+@repr(C)
+pub struct Constants {
+    pub origin_x: f32 = 0.0
+    pub origin_y: f32 = 0.0
+    pub scale_x: f32 = 0.0
+    pub scale_y: f32 = 0.0
+    pub first: u32 = 0
+    pub numbers: u32 = 0
+    pub px: f32 = 1.0
+    pub contrast: f32 = 0.0
+    pub gamma: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub pad: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+}
+
+/// D3D12_CLEAR_VALUE, for textures that are cleared to nothing
+@derive(Copy)
+@repr(C)
+pub struct ClearValue { pub format: u32, pub color: [f32; 4] = [0.0, 0.0, 0.0, 0.0] }
+
+/// What the system offers as plain functions.
+pub shareable extern service Sys {
+    fn create_device(adapter: u64, level: u32, iid: sg.com.Guid, mut out: u64) -> i32 = "D3D12CreateDevice"
+    fn debug_interface(iid: sg.com.Guid, mut out: u64) -> i32 = "D3D12GetDebugInterface"
+    fn create_factory(flags: u32, iid: sg.com.Guid, mut out: u64) -> i32 = "CreateDXGIFactory2"
+    fn create_event(security: u64, manual: i32, set: i32, name: u64) -> u64 = "CreateEventW"
+    fn close_handle(handle: u64) -> i32 = "CloseHandle"
+    fn wait(handle: u64, ms: u32) -> u32 = "WaitForSingleObject"
+    fn copy_quads(to: u64, @ptr from: [sg.Quad], bytes: u64) = "RtlMoveMemory"
+    fn copy_clips(to: u64, @ptr from: [sg.Clip], bytes: u64) = "RtlMoveMemory"
+    fn copy_affines(to: u64, @ptr from: [sg.Affine], bytes: u64) = "RtlMoveMemory"
+    fn copy_data(to: u64, @ptr from: [[f32; 4]], bytes: u64) = "RtlMoveMemory"
+    fn copy_bytes(to: u64, @ptr from: [u8], bytes: u64) = "RtlMoveMemory"
+    fn copy_out(@ptr mut to: [u8], from: u64, bytes: u64) = "RtlMoveMemory"
+    /// Moves nothing and returns `at`, which is how to get the address of bytes
+    fn address(@ptr at: [u8], from: u64, zero: u64) -> u64 = "memmove"
+}
+
+/// Methods of objects. The first two arguments are always `com.slot(object, n)` and the object.
+pub shareable extern service Calls {
+    // Factory, adapter
+    @indirect fn warp_adapter(f: u64, this: u64, iid: sg.com.Guid, mut out: u64) -> i32
+    @indirect fn adapter_by_preference(f: u64, this: u64, i: u32, preference: u32, iid: sg.com.Guid, mut out: u64) -> i32
+    @indirect fn swapchain_for_window(f: u64, this: u64, queue: u64, hwnd: u64, desc: SwapDesc, full: u64, output: u64, mut out: u64) -> i32
+    @indirect fn window_association(f: u64, this: u64, hwnd: u64, flags: u32) -> i32
+
+    // Swapchain
+    @indirect fn present(f: u64, this: u64, interval: u32, flags: u32) -> i32
+    @indirect fn get_buffer(f: u64, this: u64, i: u32, iid: sg.com.Guid, mut out: u64) -> i32
+    @indirect fn resize_buffers(f: u64, this: u64, n: u32, w: u32, h: u32, format: u32, flags: u32) -> i32
+    @indirect fn set_background(f: u64, this: u64, color: sg.Color) -> i32
+    @indirect fn set_latency(f: u64, this: u64, frames: u32) -> i32
+    @indirect fn get_u64(f: u64, this: u64) -> u64
+    @indirect fn get_u32(f: u64, this: u64) -> u32
+
+    // Device
+    @indirect fn create_queue(f: u64, this: u64, desc: QueueDesc, iid: sg.com.Guid, mut out: u64) -> i32
+    @indirect fn create_allocator(f: u64, this: u64, kind: u32, iid: sg.com.Guid, mut out: u64) -> i32
+    @indirect fn create_pipeline(f: u64, this: u64, desc: PipelineDesc, iid: sg.com.Guid, mut out: u64) -> i32
+    @indirect fn create_list(f: u64, this: u64, node: u32, kind: u32, allocator: u64, pipeline: u64, iid: sg.com.Guid, mut out: u64) -> i32
+    @indirect fn create_heap(f: u64, this: u64, desc: HeapDesc, iid: sg.com.Guid, mut out: u64) -> i32
+    @indirect fn increment(f: u64, this: u64, kind: u32) -> u32
+    @indirect fn create_root(f: u64, this: u64, node: u32, @ptr code: [u8], len: u64, iid: sg.com.Guid, mut out: u64) -> i32
+    @indirect fn create_srv(f: u64, this: u64, resource: u64, desc: SrvDesc, at: u64)
+    @indirect fn create_rtv(f: u64, this: u64, resource: u64, desc: RtvDesc, at: u64)
+    @indirect fn create_resource(f: u64, this: u64, heap: HeapProps, flags: u32, desc: ResourceDesc, state: u32, clear: u64, iid: sg.com.Guid, mut out: u64) -> i32
+    @indirect fn create_target(f: u64, this: u64, heap: HeapProps, flags: u32, desc: ResourceDesc, state: u32, clear: ClearValue, iid: sg.com.Guid, mut out: u64) -> i32
+    @indirect fn create_fence(f: u64, this: u64, value: u64, flags: u32, iid: sg.com.Guid, mut out: u64) -> i32
+    @indirect fn create_queries(f: u64, this: u64, desc: QueryDesc, iid: sg.com.Guid, mut out: u64) -> i32
+    @indirect fn call_plain(f: u64, this: u64)
+    @indirect fn call_code(f: u64, this: u64) -> i32
+
+    // Queue, fence, heap, resource
+    @indirect fn execute(f: u64, this: u64, n: u32, @ptr lists: [u64])
+    @indirect fn signal(f: u64, this: u64, fence: u64, value: u64) -> i32
+    @indirect fn frequency(f: u64, this: u64, mut out: u64) -> i32
+    @indirect fn event_at(f: u64, this: u64, value: u64, event: u64) -> i32
+    @indirect fn heap_start(f: u64, this: u64, mut out: u64) -> u64
+    @indirect fn map(f: u64, this: u64, sub: u32, range: u64, mut out: u64) -> i32
+    @indirect fn unmap(f: u64, this: u64, sub: u32, range: u64)
+
+    // Command list
+    @indirect fn reset_list(f: u64, this: u64, allocator: u64, pipeline: u64) -> i32
+    @indirect fn draw(f: u64, this: u64, vertices: u32, instances: u32, first_vertex: u32, first_instance: u32)
+    @indirect fn copy_texture(f: u64, this: u64, to: CopyPlace, x: u32, y: u32, z: u32, from: CopyPlace, part: Box3)
+    @indirect fn set_u32(f: u64, this: u64, value: u32)
+    @indirect fn set_viewport(f: u64, this: u64, n: u32, view: Viewport)
+    @indirect fn set_scissor(f: u64, this: u64, n: u32, area: IntRect)
+    @indirect fn set_object(f: u64, this: u64, object: u64)
+    @indirect fn barriers(f: u64, this: u64, n: u32, @ptr list: [Barrier])
+    @indirect fn set_heaps(f: u64, this: u64, n: u32, @ptr heaps: [u64])
+    @indirect fn set_root_u64(f: u64, this: u64, slot: u32, value: u64)
+    @indirect fn set_u32_at(f: u64, this: u64, slot: u32, value: u32, at: u32)
+    @indirect fn set_constants(f: u64, this: u64, slot: u32, n: u32, values: Constants, at: u32)
+    @indirect fn set_targets(f: u64, this: u64, n: u32, @ptr views: [u64], single: i32, depth: u64)
+    @indirect fn clear_target(f: u64, this: u64, view: u64, color: sg.Color, n: u32, area: IntRect)
+    @indirect fn end_query(f: u64, this: u64, heap: u64, kind: u32, i: u32)
+    @indirect fn resolve_queries(f: u64, this: u64, heap: u64, kind: u32, first: u32, n: u32, to: u64, at: u64)
+
+    // Messages of the debug layer
+    @indirect fn get_message(f: u64, this: u64, i: u64, @ptr mut out: [u8], mut len: u64) -> i32
+    @indirect fn message_size(f: u64, this: u64, i: u64, nothing: u64, mut len: u64) -> i32
+}
+
+/// Everything a program has to provide around its use of the renderer, inside of `std.Unsafe`.
+pub bundle Native = { Sys, Calls, sg.com.Unknown }
+
+/// Without [[sg.com.Unknown]], for a bundle that has it from elsewhere
+pub bundle Parts = { Sys, Calls }

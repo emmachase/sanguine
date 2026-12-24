@@ -366,7 +366,7 @@ fn mark_states(mut ui: Ui, hot: u32) {
         if id == held { counts = true }
         if counts {
             mark = id_nth(mark, id, 0)
-            let at = ui.input.pointer.sub(ui.shown_at(n))
+            let at = ui.point_from(n, ui.input.pointer)
             ui.input.signal(id) { mut s =>
                 s.hovered = true
                 s.at = at
@@ -377,7 +377,7 @@ fn mark_states(mut ui: Ui, hot: u32) {
     ui.input.hover_mark = mark
     let holds = ui.find_node(held)
     if holds != NIL {
-        let at = ui.input.pointer.sub(ui.shown_at(holds))
+        let at = ui.point_from(holds, ui.input.pointer)
         ui.input.signal(held) { mut s =>
             s.pressed = true
             s.at = at

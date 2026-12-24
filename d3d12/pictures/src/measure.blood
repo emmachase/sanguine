@@ -1,0 +1,67 @@
+/// How long frames take, on the CPU and on the card.
+namespace sg.d3d12.pictures
+
+/// Like a window full of rows of text: mostly glyphs, some boxes with corners, borders and shadows.
+fn busy(w: u32, h: u32, count: u32, move glyphs: sg.Scene) -> sg.Scene {
+    let s = blank(w, h, 0x202428)
+    s.atlas = move glyphs.atlas
+    let e = round_ext(mut s, even(6.0), even(1.0), sg.rgb(0x556677))
+    let texts = glyphs.quads.len().to_u32()
+    let across = w / 12
+    for i in 0..count {
+        let x = ((i % across) * 12).to_f32()
+        let y = ((i / across) * 20 % (h - 20)).to_f32()
+        if i % 10 == 0 {
+            let _ = draw(mut s, sg.Quad { rect: sg.rect(x, y, 60.0, 18.0), color: hex(0x303840), a: e })
+        } else {
+            let g = glyphs.quads[i % texts]
+            let _ = draw(mut s, sg.Quad { rect: sg.rect(x + 1.0, y + 2.0, g.rect.w, g.rect.h), ..g })
+        }
+    }
+    s
+}
+
+@derive(Copy)
+struct Times { cpu: f32, least: f32, card: f32 }
+
+/// The middle of many frames
+fn frames(mut gpu: sg.d3d12.Gpu, mut s: sg.Scene, n: u64) -> Times
+needs { sg.d3d12.Native, std.Unsafe } fails { sg.com.Failed } {
+    let cpu: Vec<f32> = []
+    let card: Vec<f32> = []
+    for i in 0..n + 4 {
+        // Never more than a frame ahead, or the wait for the card would be measured too
+        gpu.finish()?
+        let start = std.perf.now_ns()
+        let _ = gpu.render(s)?
+        let took = (std.perf.now_ns() - start).to_f32() / 1e6
+        s.atlas.clear()
+        s.images.clear()
+        if i >= 4 {
+            cpu.push(took)
+            card.push(gpu.gpu_ms)
+        }
+    }
+    std.slice.sort_f32(mut cpu.view_of_mut())
+    std.slice.sort_f32(mut card.view_of_mut())
+    Times { cpu: cpu[n / 2], least: cpu[0], card: card[n / 2] }
+}
+
+fn measure(warp: bool) needs { sg.d3d12.Native, std.Unsafe, sg.Fonts, std.sys.Stdio } fails { sg.com.Failed } {
+    let card: sg.d3d12.Card = if warp { .Warp } else { .Display }
+    let gpu = sg.d3d12.open_headless(3840, 2160, .{ card, timing: true })?
+    gpu.use_blur()
+    for count in [1000u32, 10000, 100000] {
+        let s = busy(3840, 2160, count, text())
+        let t = frames(mut gpu, mut s, if warp { 20 } else { 200 })?
+        std.sys.Stdio.eprintln("$count quads: CPU ${t.cpu} ms (least ${t.least}), card ${t.card} ms")
+    }
+    for sigma in [2.0f32, 8.0, 20.0, 60.0] {
+        let s = busy(3840, 2160, 1000, text())
+        let q = aside(mut s, sg.Quad { rect: sg.rect(0.0, 0.0, 3840.0, 2160.0), color: hex(0xffffff) })
+        s.steps.push(.Backdrop { quad: q, blur: sigma })
+        let t = frames(mut gpu, mut s, if warp { 5 } else { 100 })?
+        std.sys.Stdio.eprintln("blur of $sigma behind everything: CPU ${t.cpu} ms, card ${t.card} ms")
+    }
+    gpu.close()
+}
