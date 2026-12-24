@@ -178,6 +178,59 @@ pub fn Ui.stepper(mut ui: Ui, label: str, mut value: f32, r: Range, move style: 
     ui.changed_from(was, value)
 }
 
+/// A dial: `ui.knob("Gain", mut app.gain, range(-24.0, 24.0))`. Dragging up or to the right turns it up, 200 points for all
+/// of it, and four times as fine with Shift. As high as two controls, `w` makes it another size.
+pub fn Ui.knob(mut ui: Ui, label: str, mut value: f32, r: Range, move style: Style = .{}) -> bool {
+    let t = ui.theme
+    let fill = t.of(if style.tone == .Plain { .Accent } else { style.tone })
+    let side = if style.w is .Px(w) { w } else if style.h is .Px(h) { h } else { t.height(ui.text_size(style.size)) * 1.5 }
+    let _ = ui.start(ui.dress(Style {
+        key: label.clone(), label: label.clone(), role: .Slider, w: .Px(side), h: .Px(side), radius: side * 0.5, cursor: .ResizeY,
+        focus: t.ring_look(), focusable: true,
+    }, move style))
+    let was = value
+    let s = ui.signals()
+    let by = ui.drag()
+    if s.pressed {
+        let going = ui.input.dragging
+        let fine: f32 = if ui.mods().shift { 0.25 } else { 1.0 }
+        ui.state(Sliding {}) { mut now =>
+            if s.press_started || s.drag_started { now.exact = value }
+            now.exact = (now.exact + (by.x - by.y) * (r.to - r.from) / 200.0 * fine).clamp(r.low(), r.high())
+            if going { value = r.snap(now.exact) }
+        }
+    }
+    let _ = ui.slide_by_keys(mut value, r)
+    let _ = ui.slide_by_wheel(mut value, r)
+    ui.tell_value(value, r)
+
+    let at = ui.animate("part", r.part(value), if s.pressed { Motion.None } else { SNAPPY })
+    // From 0 when that's inside, so left and right of the middle look different
+    let zero = r.part(0.0f32.clamp(r.low(), r.high()))
+    let cap = if s.pressed { t.line } else if ui.hovered() { t.hover } else { t.raised }
+    ui.canvas(w: .Fill, h: .Fill, role: .Group) { mut p =>
+        let (middle, radius, width) = ring_in(p.size)
+        p.arc(middle, radius, KNOB_FROM, KNOB_SWEEP, color: t.muted.alpha(0.35), width: width, cap: .Round)
+        if at != zero {
+            p.arc(middle, radius, KNOB_FROM + zero * KNOB_SWEEP, (at - zero) * KNOB_SWEEP, color: fill, width: width, cap: .Round)
+        }
+        let inner = (radius - width * 1.4).max(1.0)
+        p.circle(middle, inner, color: cap)
+        let turn = (KNOB_FROM + at * KNOB_SWEEP) * std.f32.TAU
+        let way = vec2(turn.cos(), turn.sin())
+        p.line(
+            middle.add(way.scale(inner * 0.45)), middle.add(way.scale(inner * 0.85)), color: t.text, width: (width * 0.7).max(1.5),
+            cap: .Round, snap: false,
+        )
+    }
+    ui.shut()
+    ui.changed_from(was, value)
+}
+
+/// A dial begins at the lower left and ends at the lower right, in turns.
+const KNOB_FROM: f32 = 0.375
+const KNOB_SWEEP: f32 = 0.75
+
 /// A minus or plus. `true` when it's pressed, and again and again while it's held.
 priv fn Ui.step_button(mut ui: Ui, key: str, h: f32, minus: bool, at_end: bool) -> bool {
     let t = ui.theme

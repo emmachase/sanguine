@@ -184,6 +184,7 @@ priv fn under_behavior(base: Style, mut s: Style) {
     s.ghost = s.ghost || base.ghost
     s.modal = s.modal || base.modal
     if s.arrows == .None { s.arrows = base.arrows }
+    if s.keep == 0 { s.keep = base.keep }
 }
 
 priv fn same_paint(a: Color, b: Color) -> bool { a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a }

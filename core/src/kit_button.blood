@@ -26,6 +26,24 @@ pub fn Ui.toggle_button(mut ui: Ui, label: str, mut on: bool, move style: Style 
     hit
 }
 
+/// A square button with a picture from SVG path text made for 24 x 24: `ui.icon_button("Star", STAR_PATH, tone: .Quiet)`.
+/// The label isn't shown, it's the name for screen readers.
+pub fn Ui.icon_button(mut ui: Ui, label: str, svg: str, move style: Style = .{}) -> bool {
+    let _ = ui.start_button(label, false, true, move style)
+    ui.icon(svg)
+    ui.end_button()
+}
+
+/// An icon button that stays down while `on`.
+pub fn Ui.icon_toggle(mut ui: Ui, label: str, svg: str, mut on: bool, move style: Style = .{}) -> bool {
+    let _ = ui.start_button(label, on, true, move style)
+    ui.describe(checked: if on { .On } else { .Off })
+    ui.icon(svg)
+    let hit = ui.end_button()
+    if hit { on = !on }
+    hit
+}
+
 /// Text that's pressed, in a paragraph's size: `if ui.link("Read more") { .. }`
 pub fn Ui.link(mut ui: Ui, label: str, move style: Style = .{}) -> bool {
     let t = ui.theme

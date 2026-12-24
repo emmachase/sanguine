@@ -151,3 +151,17 @@ test "a stepper steps, is dragged, and repeats while it's held" {
     }
     assert v == 22.0 && ui.now - start > 0.4 && ui.now - start < 0.7
 }
+
+test "a knob is turned by dragging up or right, and doesn't jump when it's pressed" {
+    let ui = Ui.new()
+    let v: f32 = 0.0
+    let r = range(-10.0, 10.0)
+    kit_run(mut ui, []) { mut ui => ui.row { ui => let _ = ui.knob("Gain", mut v, r) } }
+    assert kit_sem(ui, .Slider, "Gain").bounds == rect(0.0, 0.0, 48.0, 48.0)
+    for e in [press_at(5.0, 40.0), Event.Move(vec2(15.0, 0.0)), release_at(15.0, 0.0), type_key(.Right)] {
+        kit_run(mut ui, [e.clone()]) { mut ui => ui.row { ui => let _ = ui.knob("Gain", mut v, r) } }
+        // 50 of 200 points are a quarter of the way
+        if e is .Down { .. } { assert v == 0.0 } else if e is .Move(_) { assert near(v, 5.0, 0.001) }
+    }
+    assert near(v, 5.2, 0.001) && kit_sem(ui, .Slider, "Gain").focused
+}

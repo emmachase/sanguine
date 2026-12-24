@@ -168,6 +168,42 @@ priv fn card_style(t: Theme) -> Style {
     Style { role: .Group, bg: t.panel, border: 1.0, border_color: t.line, radius: t.radius * 1.5, pad: t.gap * 2.0, gap: t.gap }
 }
 
+/// Stars, 0 to `most` of them: `ui.rating("Quality", mut app.stars, 5)`. Pressing the last one again takes it back, and so
+/// do arrow keys. `true` when it changed.
+pub fn Ui.rating(mut ui: Ui, label: str, mut stars: u64, most: u64, move style: Style = .{}) -> bool {
+    let t = ui.theme
+    let side = (ui.text_size(style.size) * 1.5).round()
+    let fill = t.of(if style.tone == .Plain { .Accent } else { style.tone })
+    let _ = ui.start(ui.dress(Style {
+        key: label.clone(), label: label.clone(), role: .Slider, flow: .Row, h: .Px(side), radius: 4.0, cursor: .Pointer,
+        focus: t.ring_look(), focusable: true,
+    }, move style))
+    let was = stars
+    let r = range(0.0, most.to_f32(), step: 1.0)
+    let value = stars.to_f32()
+    if ui.slide_by_keys(mut value, r) || ui.slide_by_wheel(mut value, r) { stars = value.to_u64() }
+    // Which one the pointer is on, from 1
+    let over: u64 = 0
+    for i in 0..most {
+        let _ = ui.start(w: .Px(side), h: .Px(side), flow: .Stack, align: .Center, justify: .Center)
+        if ui.clicked() { stars = if stars == i + 1 { i } else { i + 1 } }
+        if ui.hovered() { over = i + 1 }
+        let held = ui.pressed()
+        let full = i < stars
+        ui.icon(
+            STAR_PATH, w: .Px(side * 0.86), h: .Px(side * 0.86), fg: if full { fill } else { t.muted.alpha(0.35) },
+            scale: if held { 0.85 } else if over == i + 1 { 1.15 } else { 1.0 }, role: .Group,
+        )
+        ui.shut()
+    }
+    ui.tell_value(stars.to_f32(), r)
+    ui.shut()
+    stars != was
+}
+
+/// For [[Ui.icon]], as all of these made for 24 x 24
+pub const STAR_PATH: str = "M12 2.5l2.94 5.96 6.56.95-4.75 4.63 1.12 6.55L12 17.5l-5.87 3.09 1.12-6.55L2.5 9.41l6.56-.95z"
+
 /// Which keys to press: `ui.key_hint("Ctrl+Shift+P")`
 pub fn Ui.key_hint(mut ui: Ui, keys: str, move style: Style = .{}) {
     let t = ui.theme

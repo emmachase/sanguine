@@ -119,3 +119,11 @@ test "a link is pressed like a button, can be read, and has the hand" {
         }
     }
 }
+
+test "an icon button is square and has a name" {
+    let ui = Ui.new()
+    let on = false
+    kit_click(mut ui, vec2(16.0, 16.0)) { mut ui => ui.row { ui => let _ = ui.icon_toggle("Star", STAR_PATH, mut on) } }
+    let b = kit_sem(ui, .Button, "Star").bounds
+    assert on && b.w == 32.0 && b.h == 32.0 && kit_said(ui, .Button, "Star").checked == .On
+}

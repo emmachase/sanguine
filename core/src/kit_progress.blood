@@ -3,11 +3,11 @@ namespace sg
 
 /// A bar that's filled up to `part`, 0 to 1: `ui.progress("Download", app.loaded / app.total)`. It moves there by itself.
 pub fn Ui.progress(mut ui: Ui, label: str, part: f32, move style: Style = .{}) {
-    let part = if part.is_nan() { 0.0 } else { part.clamp(0.0, 1.0) }
+    let to = if part.is_nan() { 0.0 } else { part.clamp(0.0, 1.0) }
     let fill = ui.start_bar(label, move style)
-    ui.tell_part(part)
-    ui.block(w: .Share(part), radius: 999.0, bg: fill)
-    ui.block(w: .Share(1.0 - part))
+    ui.tell_part(to)
+    ui.block(w: .Share(to), radius: 999.0, bg: fill)
+    ui.block(w: .Share(1.0 - to))
     ui.shut()
 }
 
@@ -30,6 +30,53 @@ pub fn Ui.progress_busy(mut ui: Ui, label: str, move style: Style = .{}) {
         ui.block(w: .Share(1.0 - soft(to)))
     }
     ui.shut()
+}
+
+/// The same as [[Ui.progress]] as a ring, as high as a control: `ui.progress_ring("Battery", 0.8, w: .Px(48.0))`
+pub fn Ui.progress_ring(mut ui: Ui, label: str, part: f32, move style: Style = .{}) {
+    let to = if part.is_nan() { 0.0 } else { part.clamp(0.0, 1.0) }
+    let t = ui.theme
+    let fill = t.of(if style.tone == .Plain { .Accent } else { style.tone })
+    let _ = ui.start(ui.dress(ring_style(label, style, t.height(ui.text_size(style.size))), move style))
+    ui.tell_part(to)
+    let at = ui.animate("part", to, SMOOTH)
+    ui.canvas(w: .Fill, h: .Fill, role: .Group) { mut p =>
+        let (middle, radius, width) = ring_in(p.size)
+        p.circle(middle, radius, color: t.muted.alpha(0.25), width: width)
+        if at > 0.0 { p.arc(middle, radius, -0.25, at, color: fill, width: width, cap: .Round) }
+    }
+    ui.shut()
+}
+
+/// Something is going on: a turning arc, a little larger than the text. In a button: `ui.spinner("Saving")` instead of
+/// its icon.
+pub fn Ui.spinner(mut ui: Ui, label: str, move style: Style = .{}) {
+    let tone = style.tone
+    let ink = if tone == .Plain { NO_COLOR } else { ui.theme.of(tone) }
+    let _ = ui.start(ui.dress(ring_style(label, style, (ui.text_size(style.size) * 1.25).round()), move style))
+    ui.describe(busy: true)
+    // With reduced motion it only breathes
+    let calm = ui.reduced_motion
+    let turn = if calm { 0.0 } else { ui.cycle(0.9, 60.0) }
+    let long = if calm { 0.75 } else { 0.25 + 0.4 * ui.pulse(1.8, 60.0) }
+    let faint = if calm { 0.4 + 0.6 * ui.pulse(2.4, 15.0) } else { 1.0 }
+    ui.canvas(w: .Fill, h: .Fill, role: .Group, opacity: faint, motion: .None) { mut p =>
+        let (middle, radius, width) = ring_in(p.size)
+        p.arc(middle, radius, turn, long, color: ink, width: width, cap: .Round)
+    }
+    ui.shut()
+}
+
+priv fn ring_style(label: str, own: Style, side: f32) -> Style {
+    let side = if own.w is .Px(w) { w } else if own.h is .Px(h) { h } else { side }
+    Style { key: label.clone(), label: label.clone(), role: .Progress, w: .Px(side), h: .Px(side) }
+}
+
+/// The middle, radius and width of a ring that just fits.
+fn ring_in(size: Vec2) -> (Vec2, f32, f32) {
+    let side = size.x.min(size.y)
+    let width = (side * 0.11).max(1.75)
+    (vec2(size.x * 0.5, size.y * 0.5), ((side - width) * 0.5).max(0.0), width)
 }
 
 /// Slow at both ends
