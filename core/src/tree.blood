@@ -81,6 +81,8 @@ pub struct Kept {
     pub scroll: Vec2 = .{}
     pub scroll_to: Vec2 = .{}
     pub scroll_max: Vec2 = .{}
+    /// What a canvas was last drawn for, see [[Ui.canvas]]
+    pub drawn: Drawn = .{}
     /// For a group, which node in it had the focus last
     pub last_focus: u64 = 0
     /// Set it, or call [[Ui.snap]], and for one frame position and size jump, here and in everything inside.
@@ -93,6 +95,18 @@ pub struct Kept {
     pub motion: Moving = .{}
     /// Whatever [[Ui.state]] keeps here, packed
     pub state: Vec<u8> = []
+}
+
+/// When and for what a canvas was drawn. Only passes that got to layout count, as only those become `Ui.old_marks`.
+@derive(Copy)
+pub struct Drawn {
+    /// In points, from the last layout
+    pub size: Vec2 = .{}
+    pub keep: u64 = 0
+    pub frame: u64 = 0
+    /// Its range in that frame's [[Ui.marks]]
+    pub from: u32 = 0
+    pub to: u32 = 0
 }
 
 /// Scrolling for a node to use as it likes: paging, zooming, pulling to refresh.

@@ -1,0 +1,199 @@
+/// From text to runs of glyphs.
+namespace sg.freetype
+
+/// One character on its way to a run.
+@derive(Copy)
+struct Letter { byte: u32, c: u32, level: u8 = 0, script: u32 = 0, font: u32 = 0 }
+
+const COMMON: u32 = 0x5a797979
+const INHERITED: u32 = 0x5a696e68
+const UNKNOWN: u32 = 0x5a7a7a7a
+const RIGHT_TO_LEFT: u64 = 5
+
+pub fn shape_text(mut e: Engine, text: str, spec: sg.TextSpec, mut out: sg.Shaped) needs { Native, std.Unsafe } fails { Failed } {
+    let choice = choose(mut e, spec)?
+    let base = candidate_face(mut e, choice, 0, spec)?
+    // Control characters are spaces, a tab too
+    let bytes: Vec<u8> = Vec.with_capacity(text.len() + 1)
+    let ascii = true
+    for b in std.bytes.of_str(text) {
+        bytes.push(if b < 32 || b == 127 { ' ' } else { b })
+        ascii = ascii && b < 128
+    }
+    let features = shape_features(spec.features)
+    if text.len() == 0 {
+        out.runs.push(empty_run(e.faces[base.to_u64()], base, spec.size))
+        return
+    }
+    if ascii && e.choices[choice].ascii {
+        shape_run(e, bytes.view_of(), Letter { byte: 0, c: 0, font: base }, text.len().to_u32(), spec.size, features, mut out)
+        return
+    }
+    let letters: Vec<Letter> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let c = std.text.decode_char(text, at)
+        letters.push(Letter { byte: at.to_u32(), c: if c.c < 32 || c.c == 127 { 32 } else { c.c } })
+        at += c.len
+    }
+    find_scripts(e, mut letters)
+    find_levels(e, mut letters)
+    find_fonts(mut e, choice, text, spec, mut letters)?
+    let start: u64 = 0
+    while start < letters.len() {
+        let end = start + 1
+        while end < letters.len() && letters[end].level == letters[start].level && letters[end].font == letters[start].font
+            && letters[end].script == letters[start].script { end += 1 }
+        let stop = if end < letters.len() { letters[end].byte } else { text.len().to_u32() }
+        shape_run(e, bytes.view_of(), letters[start], stop, spec.size, features, mut out)
+        start = end
+    }
+}
+
+/// Axes are among them too, which HarfBuzz doesn't mind.
+priv fn shape_features(list: str) -> Vec<Feature> {
+    [Feature { tag: s.tag, value: s.value.to_u32() } for s in settings(list)]
+}
+
+/// Punctuation, spaces and marks belong to the script before them, at the start to the one after.
+priv fn find_scripts(e: Engine, mut letters: Vec<Letter>) needs { Call } {
+    let before = COMMON
+    for i in 0..letters.len() {
+        let s = Call.p2(e.api.script, e.unicode, letters[i].c.to_u64()).to_u32()
+        if s != COMMON && s != INHERITED && s != UNKNOWN {
+            if before == COMMON { for k in 0..i { letters[k].script = s } }
+            before = s
+        }
+        letters[i].script = before
+    }
+}
+
+priv fn find_levels(e: Engine, mut letters: Vec<Letter>) needs { Call } {
+    let text: Vec<u32> = []
+    let classes: Vec<Bidi> = []
+    let plain = true
+    for l in letters {
+        let class = class_of(e, l.c)
+        plain = plain && class != .R && class != .AL && class != .AN
+        text.push(l.c)
+        classes.push(class)
+    }
+    if plain { return }
+    let list = levels(text.view_of(), classes.view_of())
+    for i in 0..letters.len() { letters[i].level = list[i] }
+}
+
+priv fn class_of(e: Engine, c: u32) -> Bidi needs { Call } {
+    if fixed_class(c) is .Some(class) { return class }
+    let category = Call.p2(e.api.category, e.unicode, c.to_u64()).to_u32()
+    // Marks that take no room, then punctuation and symbols
+    if category == 11 || category == 12 { return .NSM }
+    if category >= 15 && category <= 29 { return .ON }
+    let script = Call.p2(e.api.script, e.unicode, c.to_u64())
+    if Call.p1(e.api.script_direction, script) & 0xffffffff != RIGHT_TO_LEFT { return .L }
+    // Arabic, Syriac, Thaana
+    if c >= 0x600 && c < 0x7c0 || c >= 0x860 && c < 0x900 || c >= 0xfb50 && c < 0xff00 { .AL } else { .R }
+}
+
+/// Every cluster goes to the first font that has all of it, so letters stay with their accents.
+priv fn find_fonts(mut e: Engine, choice: u64, text: str, spec: sg.TextSpec, mut letters: Vec<Letter>)
+    needs { Native, std.Unsafe } fails { Failed } {
+    let i: u64 = 0
+    while i < letters.len() {
+        let stop = std.text.next_grapheme(text, letters[i].byte.to_u64())
+        let end = i + 1
+        while end < letters.len() && letters[end].byte.to_u64() < stop { end += 1 }
+        let font = cluster_font(mut e, choice, letters.view_of()[i..end], spec)?
+        for k in i..end {
+            letters[k].font = font
+            // A cluster is never cut
+            letters[k].script = letters[i].script
+            letters[k].level = letters[i].level
+        }
+        i = end
+    }
+}
+
+priv fn cluster_font(mut e: Engine, choice: u64, cluster: [Letter], spec: sg.TextSpec) -> u32
+    needs { Native, std.Unsafe } fails { Failed } {
+    if wants_color(cluster) {
+        let emoji = choose_emoji(mut e)?
+        if first_with(e, emoji, cluster) is .Some(i) { return candidate_face(mut e, emoji, i, .{})? }
+    }
+    if first_with(e, choice, cluster) is .Some(i) { return candidate_face(mut e, choice, i, spec)? }
+    // Nobody has all of it, so the letter without its marks, or the family's own box for missing characters
+    if first_with(e, choice, cluster[0..1]) is .Some(i) { return candidate_face(mut e, choice, i, spec)? }
+    candidate_face(mut e, choice, 0, spec)?
+}
+
+priv fn first_with(e: Engine, choice: u64, cluster: [Letter]) -> Option<u64> needs { Call } {
+    let fonts = e.choices[choice].fonts.view_of()
+    for i in 0..fonts.len() {
+        let all = for l in cluster { if !is_invisible(l.c) && !covers(e, fonts[i], l.c) { break false } } else { true }
+        if all { return .Some(i) }
+    }
+    .None
+}
+
+/// Joiners, variation selectors and tags, which fonts needn't have.
+priv fn is_invisible(c: u32) -> bool {
+    (c >= 0x200b && c <= 0x200f) || (c >= 0xfe00 && c <= 0xfe0f) || (c >= 0xe0000 && c <= 0xe0fff) || c == 0x2060 || c == 0xfeff
+}
+
+/// Emoji, unless U+FE0E says they should look like text. Older symbols need U+FE0F for color.
+priv fn wants_color(cluster: [Letter]) -> bool {
+    for l in cluster {
+        if l.c == 0xfe0f || l.c == 0x20e3 { return true }
+        if l.c == 0xfe0e { return false }
+    }
+    is_emoji(cluster[0].c)
+}
+
+/// Unicode's Emoji_Presentation, with all of the blocks that are nearly nothing else.
+pub fn is_emoji(c: u32) -> bool {
+    if c < 0x231a { return false }
+    if c >= 0x1f300 { return c <= 0x1faff }
+    match c {
+        0x231a | 0x231b | 0x23e9 | 0x23ea | 0x23eb | 0x23ec | 0x23f0 | 0x23f3 | 0x25fd | 0x25fe | 0x2614 | 0x2615 | 0x267f
+            | 0x2693 | 0x26a1 | 0x26aa | 0x26ab | 0x26bd | 0x26be | 0x26c4 | 0x26c5 | 0x26ce | 0x26d4 | 0x26ea | 0x26f2
+            | 0x26f3 | 0x26f5 | 0x26fa | 0x26fd | 0x2705 | 0x270a | 0x270b | 0x2728 | 0x274c | 0x274e | 0x2753 | 0x2754
+            | 0x2755 | 0x2757 | 0x2795 | 0x2796 | 0x2797 | 0x27b0 | 0x27bf | 0x2b1b | 0x2b1c | 0x2b50 | 0x2b55 | 0x1f004
+            | 0x1f0cf | 0x1f18e | 0x1f201 | 0x1f21a | 0x1f22f | 0x1f250 | 0x1f251 => true,
+        _ => (c >= 0x2648 && c <= 0x2653) || (c >= 0x1f191 && c <= 0x1f19a) || (c >= 0x1f1e6 && c <= 0x1f1ff)
+            || (c >= 0x1f232 && c <= 0x1f23a),
+    }
+}
+
+/// A run without glyphs yet
+priv fn empty_run(face: Face, font: u32, size: f32) -> sg.TextRun {
+    .{
+        font, first: 0, count: 0, start: 0, end: 0, ascent: face.ascent * size, descent: face.descent * size,
+        line_gap: face.line_gap * size,
+    }
+}
+
+/// Shapes from `first` to the byte `end`. HarfBuzz sees the text around it too, because letters join.
+priv fn shape_run(e: Engine, text: [u8], first: Letter, end: u32, size: f32, features: Vec<Feature>, mut out: sg.Shaped)
+    needs { Native, std.Unsafe } {
+    let a = e.api
+    let face: view Face = e.faces[first.font.to_u64()]
+    let _ = Call.p1(a.buffer_reset, e.buffer)
+    Call.add_utf8(a.buffer_text, e.buffer, text, text.len().to_i32(), first.byte, (end - first.byte).to_i32())
+    // The script and language, and a direction that the level knows better
+    let _ = Call.p1(a.buffer_guess, e.buffer)
+    let _ = Call.p2(a.buffer_direction, e.buffer, if first.level % 2 == 1 { 5 } else { 4 })
+    Call.shape(a.shape, face.hb, e.buffer, features.view_of(), features.len().to_u32())
+    let count: u32 = 0
+    let infos = std.ffi.Ptr.from_raw<GlyphInfo>(Call.counted(a.infos, e.buffer, mut count))
+    let places = std.ffi.Ptr.from_raw<GlyphPlace>(Call.counted(a.places, e.buffer, mut count))
+    let k = size / face.em
+    let from = out.glyphs.len().to_u32()
+    for i in 0..count.to_u64() {
+        let (info, place) = (infos.read_at(i), places.read_at(i))
+        out.glyphs.push(.{
+            id: info.id, advance: place.advance.to_f32() * k, dx: place.dx.to_f32() * k, dy: 0.0 - place.dy.to_f32() * k,
+            cluster: info.cluster,
+        })
+    }
+    out.runs.push(.{ first: from, count, start: first.byte, end, level: first.level, ..empty_run(face, first.font, size) })
+}

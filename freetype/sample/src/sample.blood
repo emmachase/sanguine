@@ -1,0 +1,203 @@
+/// `sample picture.png` writes the picture, `sample` alone measures. The lines are those of `dwrite/sample`, to compare.
+namespace sg.freetype.sample
+
+struct Picture { w: u64, h: u64, rgb: Vec<u8> }
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let path = std.sys.Env.arg(0)
+    provide { std.Unsafe } { provide { sg.freetype.Native } {
+        try {
+            provide { sg.freetype.FreeType } {
+                if path is .Some(p) { draw_samples(p)? } else { measure() }
+                std.sys.Stdio.eprintln("failure: '${sg.freetype.LinuxFonts.failure()}'")
+            }
+        } catch {
+            sg.freetype.Failed { why } => std.sys.Stdio.eprintln("failed: $why"),
+            _ => ?
+        }
+    } }
+}
+
+const FAMILY: str = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}"
+const ARABIC: str = "\u{627}\u{644}\u{633}\u{64e}\u{651}\u{644}\u{627}\u{645} \u{639}\u{644}\u{64a}\u{643}\u{645}"
+const HEBREW: str = "\u{5e9}\u{5dc}\u{5d5}\u{5dd} (abc) 12"
+const CJK: str = "\u{4f60}\u{597d}\u{4e16}\u{754c} \u{3053}\u{3093}\u{306b}\u{3061}\u{306f} \u{c548}\u{b155}"
+const HINDI: str = "\u{928}\u{92e}\u{938}\u{94d}\u{924}\u{947} \u{915}\u{93f}"
+
+fn draw_samples(path: str) needs { sg.Fonts, std.sys.Fs } fails { std.sys.IoError } {
+    let p = Picture { w: 1000, h: 860, rgb: Vec.filled<u8>(1000 * 860 * 3, 255) }
+    let lines = [
+        "Hamburgefonstiv AVATAR Type 0123456789", "office nation a\u{301}e\u{308}o\u{302}\u{323} ${FAMILY} \u{1f44d}\u{1f3fd} \u{1f1e9}\u{1f1ea} \u{2764}\u{fe0f}",
+        "abc $ARABIC def", "$ARABIC abc 123", HEBREW, "$CJK $HINDI",
+    ]
+    let y: f32 = 50.0
+    for line in lines {
+        draw_line(mut p, line, .{ size: 36.0 }, 20.0, y)
+        y += 54.0
+    }
+    draw_line(mut p, "ti ft office nation (serif)", .{ font: sg.SERIF, size: 36.0 }, 20.0, y)
+    draw_line(mut p, "Italic", .{ size: 36.0, italic: true }, 520.0, y)
+    draw_line(mut p, "Bold", .{ size: 36.0, weight: 700 }, 660.0, y)
+    draw_line(mut p, "Mono 0O", .{ font: sg.MONO, size: 36.0 }, 780.0, y)
+    y += 40.0
+    for line in lines {
+        draw_line(mut p, line, .{}, 20.0, y)
+        draw_line(mut p, line, .{ weight: 600 }, 520.0, y)
+        y += 22.0
+    }
+    draw_line(mut p, "0123456789 tnum 111", .{ features: "tnum" }, 520.0, y + 24.0)
+    draw_line(mut p, "Narrow, by its axis", .{ features: "wdth 75" }, 720.0, y + 24.0)
+    let x: f32 = 20.0
+    for weight in [300u32, 400, 450, 500, 600, 700] {
+        draw_line(mut p, "Weight $weight", .{ weight }, x, y)
+        x += 100.0
+    }
+    draw_line(mut p, "Small twelve", .{ size: 12.0 }, x, y)
+    draw_line(mut p, "\u{1f600}\u{643}\u{64e}\u{62a}\u{64e}\u{628}\u{64e}g", .{ size: 200.0 }, 20.0, y + 220.0)
+    std.sys.Fs.write_atomic(path, png(p).view_of())?
+}
+
+/// Runs from left to right: rule L2 of the bidi algorithm.
+fn visual_order(runs: Vec<sg.TextRun>) -> Vec<u64> {
+    let order = Vec.from_fn(runs.len(), { i => i })
+    let top: u8 = 0
+    for r in runs { if r.level > top { top = r.level } }
+    while top > 0 {
+        let i: u64 = 0
+        while i < order.len() {
+            let end = i
+            while end < order.len() && runs[order[end]].level >= top { end += 1 }
+            if end == i {
+                i += 1
+                continue
+            }
+            let (a, b) = (i, end - 1)
+            while a < b {
+                order.swap(a, b)
+                a += 1
+                b -= 1
+            }
+            i = end
+        }
+        top -= 1
+    }
+    order
+}
+
+fn draw_line(mut p: Picture, text: str, spec: sg.TextSpec, x: f32, y: f32) needs { sg.Fonts } {
+    let s = sg.Shaped {}
+    sg.Fonts.shape(text, spec, mut s)
+    let pen = x
+    for i in visual_order(s.runs) {
+        let r = s.runs[i]
+        for g in r.first..r.first + r.count {
+            let glyph = s.glyphs[g.to_u64()]
+            let quarters = ((pen + glyph.dx) * 4.0 + 0.5).floor().to_u32()
+            let image = sg.GlyphImage {}
+            sg.Fonts.raster(r.font, glyph.id, spec.size, quarters & 3, mut image)
+            blend(mut p, image, (quarters >> 2).to_i32(), (y + glyph.dy + 0.5).floor().to_i32())
+            pen += glyph.advance
+        }
+    }
+}
+
+/// Black text on white, with the correction a shader makes for gamma 1.8 and contrast 1.
+fn blend(mut p: Picture, image: sg.GlyphImage, x: i32, y: i32) {
+    for row in 0..image.h {
+        for column in 0..image.w {
+            let to_x = x + image.left + column.to_i32()
+            let to_y = y + image.top + row.to_i32()
+            if to_x < 0 || to_y < 0 || to_x.to_u64() >= p.w || to_y.to_u64() >= p.h { continue }
+            let from = (row * image.w + column).to_u64()
+            let to = (to_y.to_u64() * p.w + to_x.to_u64()) * 3
+            let coverage = if image.color { 0.0 } else { corrected(image.pixels[from].to_f32() / 255.0) }
+            for i in 0u64..3 {
+                let below = p.rgb[to + i].to_f32()
+                p.rgb[to + i] = if image.color {
+                    image.pixels[from * 4 + 2 - i] + (below * (1.0 - image.pixels[from * 4 + 3].to_f32() / 255.0)).to_u8()
+                } else {
+                    (below * (1.0 - coverage) + 0.5).to_u8()
+                }
+            }
+        }
+    }
+}
+
+fn corrected(a: f32) -> f32 {
+    let strong = a * 2.0 / (a + 1.0)
+    strong + strong * (1.0 - strong) * (-0.894594550 * strong - 0.324668258)
+}
+
+fn png(p: Picture) -> Vec<u8> {
+    let rows: Vec<u8> = []
+    for y in 0..p.h {
+        rows.push(0)
+        rows.push_bytes(p.rgb.view_range(y * p.w * 3, (y + 1) * p.w * 3))
+    }
+    let out: Vec<u8> = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+    let head: Vec<u8> = []
+    head.push_u32_be(p.w.to_u32())
+    head.push_u32_be(p.h.to_u32())
+    head.push_bytes([8, 2, 0, 0, 0])
+    png_part(mut out, "IHDR", head)
+    png_part(mut out, "IDAT", std.compress.deflate.deflate_zlib(rows.view_of()))
+    png_part(mut out, "IEND", [])
+    out
+}
+
+fn png_part(mut out: Vec<u8>, name: str, data: Vec<u8>) {
+    out.push_u32_be(data.len().to_u32())
+    let start = out.len()
+    out.push_str(name)
+    out.push_bytes(data.view_of())
+    let sum = std.hash.crc32(out.view_range(start, out.len()))
+    out.push_u32_be(sum)
+}
+
+/// Prints the best of some rounds, the first being without anything warm.
+fn measure() needs { sg.Fonts, std.sys.Stdio } {
+    let words = ["Save", "Open file", "Cancel", "Preferences", "Zoom in", "Undo typing", "Close tab", "New window"]
+    let plain = Vec.from_fn(1000, { i => "${words[i % 8]} $i" })
+    let mixed = Vec.from_fn(1000, { i => "${words[i % 8]} \u{2192} \u{4f60}\u{597d} \u{1f600} $i" })
+    time_shaping("first 1000 labels", plain, 1)
+    time_shaping("1000 labels", plain, 20)
+    time_shaping("1000 labels with CJK and emoji", mixed, 20)
+    let s = sg.Shaped {}
+    let text = Vec.from_fn(126, { i => (i + 33).to_u8() })
+    text.truncate(94)
+    sg.Fonts.shape(text.to_str() ?? "", .{}, mut s)
+    let font = s.runs[0].font
+    time_glyphs("500 glyphs at 14 px", s, font, 14.0)
+    time_glyphs("500 glyphs at 28 px", s, font, 28.0)
+    let faces = sg.Shaped {}
+    sg.Fonts.shape("\u{1f600}\u{1f601}\u{1f602}\u{1f603}\u{1f604}\u{1f605}", .{}, mut faces)
+    time_glyphs("500 emoji at 28 px", faces, faces.runs[0].font, 28.0)
+}
+
+fn time_shaping(what: str, labels: Vec<str>, rounds: u64) needs { sg.Fonts, std.sys.Stdio } {
+    let best: u64 = 0xffffffffffff
+    let glyphs: u64 = 0
+    for round in 0..rounds {
+        let start = std.perf.now_ns()
+        for label in labels {
+            let s = sg.Shaped {}
+            sg.Fonts.shape(label, .{}, mut s)
+            glyphs += s.glyphs.len()
+        }
+        best = std.num.min(best, std.perf.now_ns() - start)
+    }
+    std.sys.Stdio.eprintln("$what: ${best / 1000} us, ${glyphs / rounds} glyphs")
+}
+
+fn time_glyphs(what: str, s: sg.Shaped, font: u32, px: f32) needs { sg.Fonts, std.sys.Stdio } {
+    let best: u64 = 0xffffffffffff
+    for round in 0u64..20 {
+        let start = std.perf.now_ns()
+        for i in 0u64..500 {
+            let image = sg.GlyphImage {}
+            sg.Fonts.raster(font, s.glyphs[i % s.glyphs.len()].id, px, (i & 3).to_u32(), mut image)
+        }
+        best = std.num.min(best, std.perf.now_ns() - start)
+    }
+    std.sys.Stdio.eprintln("$what: ${best / 1000} us")
+}

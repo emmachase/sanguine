@@ -1,0 +1,11 @@
+/// Opens a small window for a few seconds, filled from memory, and prints the events it gets. For Linux.
+Package {
+    name: "sanguine.wayland.sample"
+    src: "src"
+    entry: "sg.wayland.sample.main"
+    deps: [
+        Dep { name: "sanguine" },
+        Dep { name: "sanguine.wayland", allow_ffi: true },
+    ]
+    ffi: Ffi {}
+}

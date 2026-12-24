@@ -1,0 +1,61 @@
+/// From Linux's key codes and XKB's symbols to [[sg.Key]].
+namespace sg.wayland
+
+const LETTERS: [sg.Key; 26] = [
+    .A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V, .W, .X, .Y, .Z,
+]
+const DIGITS: [sg.Key; 10] = [.D0, .D1, .D2, .D3, .D4, .D5, .D6, .D7, .D8, .D9]
+/// Codes 1 to 88, from Escape to F12, where they are on a US keyboard
+const BY_CODE: [sg.Key; 89] = [
+    .Unknown, .Escape, .D1, .D2, .D3, .D4, .D5, .D6, .D7, .D8, .D9, .D0, .Minus, .Equal, .Backspace, .Tab,
+    .Q, .W, .E, .R, .T, .Y, .U, .I, .O, .P, .BracketLeft, .BracketRight, .Enter, .Unknown, .A, .S,
+    .D, .F, .G, .H, .J, .K, .L, .Semicolon, .Quote, .Backquote, .Unknown, .Backslash, .Z, .X, .C, .V,
+    .B, .N, .M, .Comma, .Period, .Slash, .Unknown, .Unknown, .Unknown, .Space, .Unknown, .F1, .F2, .F3, .F4, .F5,
+    .F6, .F7, .F8, .F9, .F10, .Unknown, .Unknown, .D7, .D8, .D9, .Minus, .D4, .D5, .D6, .Unknown, .D1,
+    .D2, .D3, .D0, .Period, .Unknown, .Unknown, .Backslash, .F11, .F12,
+]
+
+/// `plain` is what the key types without modifiers in the user's layout, `now` with them, `code` where it is.
+/// Letters and digits go by the layout, so Ctrl Z is where the user's Z is, like on Windows. Layouts without
+/// Latin letters go by the place, so shortcuts work there too.
+pub fn key_of(plain: u32, now: u32, code: u32) -> sg.Key {
+    if plain >= 'a' && plain <= 'z' { return LETTERS[plain - 'a'] }
+    if plain >= '0' && plain <= '9' { return DIGITS[plain - '0'] }
+    match plain {
+        '-' => return .Minus,
+        '=' => return .Equal,
+        '[' => return .BracketLeft,
+        ']' => return .BracketRight,
+        '\\' => return .Backslash,
+        ';' => return .Semicolon,
+        '\'' => return .Quote,
+        ',' => return .Comma,
+        '.' => return .Period,
+        '/' => return .Slash,
+        '`' => return .Backquote,
+        _ => {},
+    }
+    // Keys that do something, the number pad's without Num Lock among them
+    match now {
+        0xff08 => return .Backspace,
+        0xff09 | 0xfe20 => return .Tab,
+        0xff0d | 0xff8d => return .Enter,
+        0xff1b => return .Escape,
+        0xff50 | 0xff95 => return .Home,
+        0xff51 | 0xff96 => return .Left,
+        0xff52 | 0xff97 => return .Up,
+        0xff53 | 0xff98 => return .Right,
+        0xff54 | 0xff99 => return .Down,
+        0xff55 | 0xff9a => return .PageUp,
+        0xff56 | 0xff9b => return .PageDown,
+        0xff57 | 0xff9c => return .End,
+        0xff63 | 0xff9e => return .Insert,
+        0xffff | 0xff9f => return .Delete,
+        0xff67 => return .Menu,
+        _ => {},
+    }
+    if code < 89 { BY_CODE[code] } else { .Unknown }
+}
+
+/// Whether what a key typed is text, not one of the control characters that Ctrl makes.
+pub fn is_typed(text: str) -> bool { text.len() > 0 && text.byte(0) >= 0x20 && text.byte(0) != 0x7f }

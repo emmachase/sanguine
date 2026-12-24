@@ -1,0 +1,7 @@
+/// Shapes and rasterizes text on Linux with fontconfig, HarfBuzz and FreeType, which are loaded when a program starts.
+Package {
+    name: "sanguine.freetype"
+    src: "src"
+    deps: [Dep { name: "sanguine" }]
+    ffi: Ffi { symbols: ["dlopen", "dlsym", "memfd_create", "write", "close", "@indirect"] }
+}

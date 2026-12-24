@@ -1,0 +1,85 @@
+namespace sg.wayland
+
+test "Wayland's protocol tables have what the code counts on" {
+    let list = protocols()
+    assert list.len() == 15
+    // The numbers that Window sends are places in these lists
+    assert list[1].name == "xdg_surface" && list[1].requests[4].name == "ack_configure"
+    assert list[2].name == "xdg_toplevel" && list[2].version == 6 && list[2].requests.len() == 14
+    assert list[2].requests[13].name == "set_minimized" && list[2].requests[13].signature == ""
+    assert list[2].events[0].signature == "iia" && list[3].events.len() == 0
+}
+
+test "keys go by the layout, and by place where it has no Latin letters" {
+    // The key right of T, which types z on a German keyboard and y on an American one
+    assert key_of('z', 'z', 21) == .Z && key_of('y', 'y', 21) == .Y
+    // Russian, where the same key types a letter outside of ASCII
+    assert key_of(0x6ce, 0x6ce, 21) == .Y
+    // French digits need Shift, but the key is the digit's
+    assert key_of('&', '1', 2) == .D1
+    assert key_of(0xff51, 0xff51, 105) == .Left
+    // 4 on the number pad, without and with Num Lock
+    assert key_of(0xff96, 0xff96, 75) == .Left && key_of(0xff96, 0xffb4, 75) == .D4
+    assert key_of(0xffc9, 0xffc9, 88) == .F12 && key_of(0xffc8, 0xffc8, 87) == .F11
+    assert key_of(0xffe1, 0xffe1, 42) == .Unknown && key_of(0, 0, 500) == .Unknown
+    assert BY_CODE[57] == .Space && BY_CODE[44] == .Z && BY_CODE[53] == .Slash && BY_CODE[68] == .F10
+}
+
+test "Ctrl's control characters aren't text" {
+    assert is_typed("a") && is_typed("\u{e9}") && is_typed(" ")
+    assert !is_typed("\u{16}") && !is_typed("\u{7f}") && !is_typed("")
+}
+
+test "edges are where a press resizes" {
+    let size = sg.vec2(300.0, 200.0)
+    assert edge_at(sg.vec2(100.0, 100.0), size) == 0
+    assert edge_at(sg.vec2(2.0, 100.0), size) == 4 && edge_at(sg.vec2(299.0, 100.0), size) == 8
+    assert edge_at(sg.vec2(0.0, 0.0), size) == 5 && edge_at(sg.vec2(299.0, 199.0), size) == 10
+    assert shape_of(.Default, 5) == 29 && shape_of(.Default, 6) == 28 && shape_of(.Text, 0) == 9
+}
+
+test "half pixels are rounded up" {
+    // 101 x 1.5 is 151.5
+    assert to_pixels(101.0, 1.5) == 152 && to_pixels(100.0, 1.25) == 125 && to_pixels(0.1, 1.0) == 1
+}
+
+test "a touchpad runs out in the same way at any rate" {
+    let whole = glide_step(sg.vec2(0.0, 1000.0), 0.1)
+    let half = glide_step(sg.vec2(0.0, 1000.0), 0.05)
+    let rest = glide_step(half.1, 0.05)
+    assert (whole.0.y - (half.0.y + rest.0.y)).abs() < 0.01 && (whole.1.y - rest.1.y).abs() < 0.01
+    // Forever, it goes speed x 0.325 s
+    assert (glide_step(sg.vec2(0.0, 1000.0), 100.0).0.y - 325.0).abs() < 0.01
+    // 10 points in 10 ms are 1000 a second, of which two fifths count
+    assert (speed_after(.{}, sg.vec2(0.0, 10.0), 0.01).y - 400.0).abs() < 0.01
+    assert speed_after(sg.vec2(0.0, 900.0), sg.vec2(0.0, 10.0), 0.5).y == 0.0
+    // A notch up zooms in by a tenth
+    assert (zoom_of(-48.0) - 1.1).abs() < 0.0001 && zoom_of(0.0) == 1.0
+}
+
+test "moves right after each other become one" {
+    let events: Vec<sg.Event> = [.Move(sg.vec2(1.0, 1.0)), .Move(sg.vec2(2.0, 2.0)), .Leave, .Move(sg.vec2(3.0, 3.0))]
+    let joined = join_moves(move events)
+    assert joined.len() == 3 && joined[0] is .Move(p) && p.x == 2.0 && joined[1] is .Leave
+}
+
+test "files come out of a list of addresses" {
+    let paths = file_paths("# comment\r\nfile:///home/me/a%20b.txt\r\nfile://computer/%C3%BC\r\nhttp://x.y/z\r\nfile://\r\n")
+    assert paths.len() == 2 && paths[0] == "/home/me/a b.txt" && paths[1] == "/\u{fc}"
+}
+
+test "another thread wakes a wait" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.tasks.PoolTasks } { provide { std.Unsafe } { provide { Sys } {
+        let fd = Sys.eventfd(0, 0x80800)
+        let waker = Waker { fd }
+        let quiet: Vec<PollFd> = [PollFd { fd, events: 1 }]
+        assert Sys.poll(mut quiet.view_of_mut(), 0) == 0
+        scope {
+            let t = fork { waker.wake() }
+            assert Sys.poll(mut quiet.view_of_mut(), 2000) == 1
+            std.tasks.Task.join_ok(move t)
+        }
+        let _ = Sys.close(fd)
+    } } }
+}
