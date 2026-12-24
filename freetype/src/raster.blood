@@ -1,0 +1,146 @@
+/// From a glyph to pixels.
+namespace sg.freetype
+
+const LOAD_NO_HINTING: u64 = 0x2
+const LOAD_NO_BITMAP: u64 = 0x8
+const LOAD_LIGHT: u64 = 0x10000
+const LOAD_COLOR: u64 = 0x100000
+/// Pixels from which letters aren't fitted to rows of pixels anymore
+const HINTED: f32 = 48.0
+
+// Where things are in FT_FaceRec and FT_GlyphSlotRec on 64-bit Linux
+const FACE_STRIKES: u64 = 56
+const FACE_STRIKE_LIST: u64 = 64
+const FACE_FLAGS: u64 = 16
+const FACE_SLOT: u64 = 152
+const SLOT_FORMAT: u64 = 144
+const SLOT_ROWS: u64 = 152
+const SLOT_WIDTH: u64 = 156
+const SLOT_PITCH: u64 = 160
+const SLOT_PIXELS: u64 = 168
+const SLOT_MODE: u64 = 178
+const SLOT_LEFT: u64 = 192
+const SLOT_TOP: u64 = 196
+const SLOT_OUTLINE: u64 = 200
+const OUTLINE_FORMAT: u32 = 0x6f75746c
+
+pub fn raster_glyph(mut e: Engine, font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage)
+    needs { Native, std.Unsafe } fails { Failed } {
+    // `out` may be used again from another glyph
+    out.w = 0
+    out.h = 0
+    out.color = false
+    out.scale = 1.0
+    out.pixels.clear()
+    let a = e.api
+    let f = font.to_u64()
+    if f >= e.faces.len() { fail Failed { why: "There's no font $font" } }
+    let ft = e.faces[f].ft
+    // 1 is for outlines. Fonts without only have pictures in some sizes.
+    let scalable = (word(ft + FACE_FLAGS) & 1) != 0
+    let want = (px * 64.0 + 0.5).to_i64()
+    let shrink: f32 = 1.0
+    if scalable {
+        if e.faces[f].px != want && Call.i5(a.ft_size, ft, 0, want.to_u64(), 72, 72) != 0 { fail Failed { why: "No size $px" } }
+    } else {
+        let (strike, has) = best_strike(ft, px)
+        if Call.p2(a.ft_strike, ft, strike).to_i32() != 0 { fail Failed { why: "No size $px" } }
+        shrink = px / has
+    }
+    e.faces[f].px = want
+    // 16.16: xx, xy, yx, yy, and 26.6: x, y
+    let matrix: [i64; 4] = [65536, if e.faces[f].slanted { 13107 } else { 0 }, 0, 65536]
+    let delta: [i64; 2] = [(sub & 3).to_i64() * 16, 0]
+    Call.transform(a.ft_transform, ft, matrix, delta)
+    let hint = if px < HINTED { LOAD_LIGHT } else { LOAD_NO_HINTING }
+    let flags = LOAD_COLOR | hint | (if scalable { LOAD_NO_BITMAP } else { 0 })
+    if Call.i3(a.ft_load, ft, glyph.to_u64(), flags) != 0 { fail Failed { why: "Glyph $glyph can't be read" } }
+    let slot = word(ft + FACE_SLOT)
+    if half(slot + SLOT_FORMAT) == OUTLINE_FORMAT && e.faces[f].bold {
+        // What FreeType's own function for this adds: a 24th of the size
+        let _ = Call.p2(a.ft_embolden, slot + SLOT_OUTLINE, (want / 24).to_u64())
+    }
+    if Call.p2(a.ft_render, slot, 0).to_i32() != 0 { fail Failed { why: "Glyph $glyph can't be drawn" } }
+    take_bitmap(slot, mut out)
+    if shrink != 1.0 && out.w > 0 { shrink_image(mut out, shrink) }
+}
+
+priv fn word(at: u64) -> u64 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u64>(at).read() }
+priv fn half(at: u64) -> u32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u32>(at).read() }
+
+/// The smallest picture that's big enough, or the biggest, and how many pixels an em has in it.
+priv fn best_strike(ft: u64, px: f32) -> (u64, f32) needs { std.Unsafe } {
+    let n = half(ft + FACE_STRIKES).to_u64()
+    let list = word(ft + FACE_STRIKE_LIST)
+    let (best, size): (u64, f32) = (0, 0.0)
+    for i in 0..n {
+        // FT_Bitmap_Size has 32 bytes, y_ppem in 26.6 is the last
+        let s = word(list + i * 32 + 24).to_i64().to_f32() / 64.0
+        if size == 0.0 || (size < px && s > size) || (s >= px && s < size) {
+            best = i
+            size = s
+        }
+    }
+    (best, std.f32.max(size, 1.0))
+}
+
+priv fn take_bitmap(slot: u64, mut out: sg.GlyphImage) needs { std.Unsafe } {
+    let (w, h) = (half(slot + SLOT_WIDTH), half(slot + SLOT_ROWS))
+    let pixels = word(slot + SLOT_PIXELS)
+    if w == 0 || h == 0 || pixels == 0 { return }
+    let pitch = half(slot + SLOT_PITCH).to_i32().to_i64()
+    let mode = std.ffi.Ptr.from_raw<u8>(slot + SLOT_MODE).read()
+    out.w = w
+    out.h = h
+    out.left = half(slot + SLOT_LEFT).to_i32()
+    out.top = 0 - half(slot + SLOT_TOP).to_i32()
+    // 1 is a bit per pixel, 2 a byte, 7 premultiplied BGRA
+    out.color = mode == 7
+    let bytes = if out.color { w.to_u64() * 4 } else { w.to_u64() }
+    for y in 0..h.to_u64() {
+        let row = std.ffi.Ptr.from_raw<u8>((pixels.to_i64() + y.to_i64() * pitch).to_u64())
+        if mode == 1 {
+            for x in 0..bytes { out.pixels.push(if (row.read_at(x / 8).to_u64() >> (7 - x % 8)) & 1 == 1 { 255 } else { 0 }) }
+        } else {
+            for x in 0..bytes { out.pixels.push(row.read_at(x)) }
+        }
+    }
+}
+
+/// Makes a picture `k` times as big, below 1 by the average of what a pixel covers. Its place moves with it.
+pub fn shrink_image(mut image: sg.GlyphImage, k: f32) {
+    let channels: u64 = if image.color { 4 } else { 1 }
+    let left = (image.left.to_f32() * k).floor()
+    let top = (image.top.to_f32() * k).floor()
+    let right = ((image.left.to_f32() + image.w.to_f32()) * k).ceil()
+    let bottom = ((image.top.to_f32() + image.h.to_f32()) * k).ceil()
+    let (w, h) = ((right - left).to_u64(), (bottom - top).to_u64())
+    let pixels: Vec<u8> = Vec.with_capacity(w * h * channels)
+    for y in 0..h {
+        let y0 = (top + y.to_f32()) / k - image.top.to_f32()
+        for x in 0..w {
+            let x0 = (left + x.to_f32()) / k - image.left.to_f32()
+            for c in 0..channels { pixels.push(average(image, x0, y0, 1.0 / k, channels, c)) }
+        }
+    }
+    image.left = left.to_i32()
+    image.top = top.to_i32()
+    image.w = w.to_u32()
+    image.h = h.to_u32()
+    image.pixels = move pixels
+}
+
+/// The mean of a square of `size` from `x0`, `y0`, nothing being outside.
+priv fn average(image: sg.GlyphImage, x0: f32, y0: f32, size: f32, channels: u64, c: u64) -> u8 {
+    let sum: f32 = 0.0
+    let (first_y, last_y) = (y0.max(0.0).to_u64(), (y0 + size).min(image.h.to_f32()).ceil().to_u64())
+    let (first_x, last_x) = (x0.max(0.0).to_u64(), (x0 + size).min(image.w.to_f32()).ceil().to_u64())
+    for y in first_y..last_y {
+        let tall = (y0 + size).min(y.to_f32() + 1.0) - y0.max(y.to_f32())
+        for x in first_x..last_x {
+            let wide = (x0 + size).min(x.to_f32() + 1.0) - x0.max(x.to_f32())
+            sum += tall * wide * image.pixels[(y * image.w.to_u64() + x) * channels + c].to_f32()
+        }
+    }
+    (sum / (size * size) + 0.5).to_u8()
+}

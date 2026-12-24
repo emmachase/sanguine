@@ -116,7 +116,9 @@ in the core, so text behaves the same everywhere. `ui.rich` makes one paragraph 
 | `sanguine.win` | `win` | Win32 window, input, clipboard, IME | yes |
 | `sanguine.d3d12` | `d3d12` | The renderer for Windows, also without a window | yes |
 | `sanguine.dwrite` | `dwrite` | `Fonts` with DirectWrite | yes |
-| `sanguine.linux` | `linux` | Wayland, Vulkan, FreeType and HarfBuzz | yes |
+| `sanguine.wayland` | `wayland` | Wayland window, input, clipboard | yes |
+| `sanguine.freetype` | `freetype` | `Fonts` with fontconfig, HarfBuzz and FreeType | yes |
+| `sanguine.vulkan` | `vulkan` | The renderer for Linux | yes |
 | `sanguine.mac` | `mac` | AppKit, Metal, Core Text | yes |
 | `sanguine.drive` | `drive` | Agent protocol, snapshots, lint, record and replay | no |
 | `sanguine.run` | `run` | `sg.open`, the loop, choosing the platform | no |

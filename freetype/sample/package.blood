@@ -1,0 +1,11 @@
+/// Draws lines of mixed text into a picture. For Linux, best with fonts for many scripts, see `tools/linux/fonts.conf`.
+Package {
+    name: "sanguine.freetype.sample"
+    src: "src"
+    entry: "sg.freetype.sample.main"
+    deps: [
+        Dep { name: "sanguine" },
+        Dep { name: "sanguine.freetype", allow_ffi: true },
+    ]
+    ffi: Ffi {}
+}

@@ -1,0 +1,481 @@
+/// A window on Wayland. Everything happens on the thread that opened it, resizing too: the compositor never holds up
+/// the program, so there's no thread of its own as on Windows.
+///
+///     let win = open(.{ title: "Counter", w: 420.0, h: 280.0 })?
+///     loop {
+///         let events = win.wait(if ui.awake { 0.0 } else { FOREVER })?
+///         ... declare, then if something changed and win.frame_due:
+///         win.begin_frame()?        // before what commits: vkQueuePresentKHR or [[Canvas.show]]
+///         ... draw win.px_w x win.px_h and present
+///         win.apply(move ui.requests)
+///     }
+namespace sg.wayland
+
+/// For [[Window.wait]]: until something happens.
+pub const FOREVER: f64 = 1e18
+
+pub struct Options {
+    pub title: str = ""
+    /// The name of the program's `.desktop` file, for its icon and for grouping windows
+    pub app_id: str = "sanguine"
+    /// Points, a maximized window gets what the compositor says
+    pub w: f32 = 800.0
+    pub h: f32 = 600.0
+    pub min_w: f32 = 0.0
+    pub min_h: f32 = 0.0
+    /// The app draws its title bar even where the system would
+    pub own_title_bar: bool = false
+    /// What's behind the window shows where it isn't painted
+    pub see_through: bool = false
+}
+
+@derive(Copy)
+struct Output { name: u32, at: u64, scale: u32 = 1, shows: bool = false }
+
+pub struct Window {
+    wire: Wire
+    /// `wl_display` and `wl_surface`, for `VkWaylandSurfaceCreateInfoKHR`. The swapchain and the VkSurface have to be
+    /// gone before [[Window.close]].
+    pub display: u64 = 0
+    pub surface: u64 = 0
+
+    /// Points
+    pub size: sg.Vec2
+    /// Pixels per point
+    pub scale: f32 = 1.0
+    pub px_w: u32 = 0
+    pub px_h: u32 = 0
+    /// The app has to draw a title bar with its buttons, because nobody else does. The edges for resizing work by themselves.
+    pub own_title_bar: bool = true
+    /// It has the keyboard
+    pub active: bool = false
+    pub maximized: bool = false
+    pub fullscreen: bool = false
+    /// The compositor is ready for the next frame. Not true again after [[Window.begin_frame]] until it has shown that
+    /// one, and it stays false while the window can't be seen.
+    pub frame_due: bool = true
+
+    // What the compositor offers, 0 for what it doesn't
+    compositor: u64 = 0
+    shell: u64 = 0
+    shm: u64 = 0
+    seat: u64 = 0
+    seat_version: u32 = 0
+    viewporter: u64 = 0
+    scales: u64 = 0
+    decorations: u64 = 0
+    gestures: u64 = 0
+    outputs: Vec<Output> = []
+
+    // This window's objects
+    shell_surface: u64 = 0
+    toplevel: u64 = 0
+    decoration: u64 = 0
+    viewport: u64 = 0
+    exact_scale: u64 = 0
+    frame: u64 = 0
+
+    // Sizes from the compositor, taken over with the `configure` that ends them
+    next_w: i32 = 0
+    next_h: i32 = 0
+    bound_w: i32 = 0
+    bound_h: i32 = 0
+    /// To answer with the next frame, 0 for none
+    serial: u32 = 0
+    configured: bool = false
+    /// Said with [[sg.Event.Visible]]
+    hidden: bool = false
+    /// Tiled or otherwise not free to be resized at the edges
+    stuck: bool = false
+    /// The size isn't told to the compositor yet
+    resized: bool = true
+    see_through: bool = false
+
+    /// For the next [[Window.wait]]
+    events: Vec<sg.Event> = []
+    /// Another thread writes here to wake this one
+    wake_fd: i32 = -1
+    /// Buffers the compositor is done with, for [[Canvas]]
+    released: Vec<u64> = []
+    woken: bool = false
+
+    mouse: Mouse = .{}
+    keys: Keyboard = .{}
+    typing: Typing = .{}
+    cursor: CursorState = .{}
+    clip: Clip = .{}
+}
+
+/// Opens a window. It shows up with its first frame.
+pub fn open(move options: Options) -> Window needs { Native, std.Unsafe } fails { Failed } {
+    let wire = connect()?
+    let w = Window { display: wire.display, wire: move wire, size: whole(options.w, options.h) }
+    // A clipboard whose reader is gone would end the program otherwise
+    let _ = Sys.signal(13, 1)
+    w.wake_fd = Sys.eventfd(0, 0x80800)
+    w.see_through = options.see_through
+    w.keys = Keyboard.load()?
+    w.wire.roundtrip()?
+    for e in w.wire.take()? { w.handle(e)? }
+    if w.compositor == 0 || w.shell == 0 { fail Failed { why: "The compositor has no windows (xdg_wm_base)" } }
+
+    w.surface = w.wire.make(w.compositor, 0, "wl_surface", w.wire.version_of(w.compositor), [0])?
+    w.shell_surface = w.wire.make(w.shell, 2, "xdg_surface", w.wire.version_of(w.shell), [0, w.surface])?
+    w.toplevel = w.wire.make(w.shell_surface, 1, "xdg_toplevel", w.wire.version_of(w.shell), [0])?
+    if w.viewporter != 0 {
+        w.viewport = w.wire.make(w.viewporter, 1, "wp_viewport", 1, [0, w.surface])?
+        if w.scales != 0 {
+            w.exact_scale = w.wire.make(w.scales, 1, "wp_fractional_scale_v1", 1, [0, w.surface])?
+        }
+    }
+    if w.decorations != 0 {
+        w.decoration = w.wire.make(w.decorations, 1, "zxdg_toplevel_decoration_v1", 1, [0, w.toplevel])?
+        w.wire.send(w.decoration, 1, [if options.own_title_bar { 1 } else { 2 }])
+    }
+    w.set_title(options.title)
+    w.wire.say(w.toplevel, 3, [], options.app_id)
+    if options.min_w > 0.0 || options.min_h > 0.0 {
+        w.wire.send(w.toplevel, 8, [options.min_w.to_u64(), options.min_h.to_u64()])
+    }
+    w.start_seat()?
+    w.start_typing()?
+    // Without contents, which asks for the size
+    w.wire.send(w.surface, 6, [])
+    while !w.configured {
+        w.wire.roundtrip()?
+        for e in w.wire.take()? { w.handle(e)? }
+    }
+    w.measure()
+    w
+}
+
+/// Closes the window. What draws into its surface has to be gone already.
+pub fn Window.close(mut w: Window) needs { Native, std.Unsafe } {
+    if w.surface == 0 { return }
+    w.clip.drop_all()
+    w.keys.unload()
+    w.cursor.unload()
+    w.wire.forget(mut w.frame)
+    w.wire.end(mut w.exact_scale, 0)
+    w.wire.end(mut w.viewport, 0)
+    w.wire.end(mut w.decoration, 0)
+    w.wire.end(mut w.toplevel, 0)
+    w.wire.end(mut w.shell_surface, 0)
+    w.wire.end(mut w.surface, 0)
+    let _ = w.wire.flush()
+    w.wire.close()
+    let _ = Sys.close(w.wake_fd)
+    w.display = 0
+}
+
+/// Sleeps until something happens, `most` seconds passed (0.0 only looks, [[FOREVER]]), the compositor wants a frame or
+/// another thread woke it, and returns what happened. Fails when the compositor is gone.
+pub fn Window.wait(mut w: Window, most: f64) -> Vec<sg.Event> needs { Native, std.Unsafe } fails { Failed } {
+    let end = seconds() + most
+    let due_before = w.frame_due
+    w.woken = false
+    loop {
+        for e in w.wire.take()? { w.handle(e)? }
+        let now = seconds()
+        w.repeat_keys(now)
+        w.glide(now)
+        if w.events.len() > 0 || w.woken || w.frame_due != due_before || now >= end { break }
+        w.sleep(std.f64.min(std.f64.min(end, w.keys.repeat_at), w.mouse.glide_at) - now)?
+    }
+    join_moves(std.mem.take(mut w.events))
+}
+
+/// Sleeps once for at most `most` seconds, then reads whatever is there.
+priv fn Window.sleep(mut w: Window, most: f64) needs { Native, std.Unsafe } fails { Failed } {
+    if !w.wire.prepare_read() { return }
+    let sent = w.wire.flush()
+    // Readable, and writable while not everything could be sent
+    let fds: Vec<PollFd> = [
+        PollFd { fd: w.wire.fd, events: if sent { 1 } else { 5 } },
+        PollFd { fd: w.wake_fd, events: 1 },
+    ]
+    w.clip.add_fds(mut fds)
+    // Milliseconds, rounded up so it doesn't wake too early and look again. -1 sleeps until something happens.
+    let _ = Sys.poll(mut fds.view_of_mut(), if most > 1e6 { -1 } else { (most * 1000.0).ceil().to_i32() })
+    w.wire.finish_read((fds[0].revents.to_i32() & ~4) != 0)?
+    if fds[1].revents != 0 {
+        let count: [u8; 8] = [0; 8]
+        let _ = Sys.read(w.wake_fd, mut count)
+        w.woken = true
+    }
+    w.move_pipes(fds.view_of()[2..])
+}
+
+/// Moves that nobody saw in between become one.
+fn join_moves(move events: Vec<sg.Event>) -> Vec<sg.Event> {
+    let out: Vec<sg.Event> = []
+    for e in move events {
+        if e is .Move(_) && out.len() > 0 && out[out.len() - 1] is .Move(_) { out.truncate(out.len() - 1) }
+        out.push(move e)
+    }
+    out
+}
+
+/// Wakes a window from any thread. Stays valid until the window is closed.
+@derive(Copy)
+pub struct Waker { fd: i32 }
+
+pub fn Window.waker(w: Window) -> Waker { Waker { fd: w.wake_fd } }
+
+pub fn Waker.wake(w: Waker) needs { Sys } {
+    let one: [u8; 8] = [1, 0, 0, 0, 0, 0, 0, 0]
+    let _ = Sys.write(w.fd, one)
+}
+
+/// Says that what's committed next is a frame of the current size, and asks for [[Window.frame_due]].
+pub fn Window.begin_frame(mut w: Window) needs { Native, std.Unsafe } fails { Failed } {
+    if w.serial != 0 {
+        w.wire.send(w.shell_surface, 4, [w.serial.to_u64()])
+        w.serial = 0
+    }
+    if w.resized {
+        w.resized = false
+        let (width, height) = (w.size.x.to_u64(), w.size.y.to_u64())
+        w.wire.send(w.shell_surface, 3, [0, 0, width, height])
+        if w.viewport != 0 {
+            w.wire.send(w.viewport, 2, [width, height])
+        } else {
+            w.wire.send(w.surface, 8, [w.scale.to_u64()])
+        }
+        if !w.see_through {
+            let area = w.wire.make(w.compositor, 1, "wl_region", 1, [0])?
+            w.wire.send(area, 1, [0, 0, width, height])
+            w.wire.send(w.surface, 4, [area])
+            w.wire.end(mut area, 0)
+        }
+    }
+    if w.frame == 0 { w.frame = w.wire.make(w.surface, 3, "wl_callback", 1, [0])? }
+    w.frame_due = false
+}
+
+/// Does what the tree asked for.
+pub fn Window.apply(mut w: Window, move requests: Vec<sg.Request>) needs { Native, std.Unsafe } fails { Failed } {
+    for r in move requests {
+        match move r {
+            .Copy(text) => w.put_on_clipboard(move text)?,
+            .Paste => w.paste(),
+            .Cursor(c) => w.set_cursor(c)?,
+            .Ime(caret) => w.set_caret(caret),
+            .OpenUrl(url) => open_url(url),
+            .Title(title) => w.set_title(title),
+            // Files are asked for through the desktop's portal, which speaks D-Bus: a package of its own, later
+            .Ask { key, .. } => w.events.push(.Answer { key: move key, answer: .Cancelled }),
+        }
+    }
+    let _ = w.wire.flush()
+}
+
+pub fn Window.set_title(w: Window, title: str) needs { Native, std.Unsafe } { w.wire.say(w.toplevel, 2, [], title) }
+
+// For a title bar the app draws. The first three need a button that's held.
+
+/// The window follows the pointer until the button is released.
+pub fn Window.drag(w: Window) needs { Native, std.Unsafe } {
+    if w.seat != 0 { w.wire.send(w.toplevel, 5, [w.seat, w.mouse.press_serial.to_u64()]) }
+}
+
+/// The same for a side or corner: 1 top, 2 bottom, 4 left, 8 right, added up for corners.
+pub fn Window.drag_edge(w: Window, edge: u32) needs { Native, std.Unsafe } {
+    if w.seat != 0 { w.wire.send(w.toplevel, 6, [w.seat, w.mouse.press_serial.to_u64(), edge.to_u64()]) }
+}
+
+/// The compositor's menu for windows.
+pub fn Window.show_menu(w: Window, at: sg.Vec2) needs { Native, std.Unsafe } {
+    if w.seat != 0 {
+        w.wire.send(w.toplevel, 4, [w.seat, w.mouse.press_serial.to_u64(), at.x.to_i32().to_u64(), at.y.to_i32().to_u64()])
+    }
+}
+
+pub fn Window.minimize(w: Window) needs { Native, std.Unsafe } { w.wire.send(w.toplevel, 13, []) }
+
+pub fn Window.toggle_maximized(w: Window) needs { Native, std.Unsafe } {
+    w.wire.send(w.toplevel, if w.maximized { 10 } else { 9 }, [])
+}
+
+pub fn Window.toggle_fullscreen(w: Window) needs { Native, std.Unsafe } {
+    if w.fullscreen { w.wire.send(w.toplevel, 12, []) } else { w.wire.send(w.toplevel, 11, [0]) }
+}
+
+fn whole(x: f32, y: f32) -> sg.Vec2 {
+    sg.vec2(std.f32.max((x + 0.5).floor(), 1.0), std.f32.max((y + 0.5).floor(), 1.0))
+}
+
+/// Halves are rounded up, as `wp_fractional_scale_v1` wants it.
+pub fn to_pixels(points: f32, scale: f32) -> u32 { std.num.max((points * scale + 0.5).to_u32(), 1) }
+
+/// Tells the tree about the size and scale, if they changed.
+fn Window.measure(mut w: Window) {
+    let (px_w, px_h) = (to_pixels(w.size.x, w.scale), to_pixels(w.size.y, w.scale))
+    if px_w == w.px_w && px_h == w.px_h { return }
+    w.px_w = px_w
+    w.px_h = px_h
+    w.resized = true
+    w.events.push(.Resize { w: w.size.x, h: w.size.y, scale: w.scale })
+}
+
+/// Everything the compositor says ends up here.
+fn Window.handle(mut w: Window, e: Incoming) needs { Native, std.Unsafe } fails { Failed } {
+    let from = e.from
+    if from == w.wire.registry {
+        if e.op == 0 { w.global(e.uint(0), e.text(), e.uint(2))? } else { w.global_gone(e.uint(0)) }
+    } else if from == w.shell {
+        // ping, or it thinks the program hangs
+        w.wire.send(w.shell, 3, [e.args[0]])
+    } else if from == w.surface {
+        w.surface_event(e)
+    } else if from == w.toplevel {
+        w.toplevel_event(e)
+    } else if from == w.shell_surface {
+        w.take_configure(e.uint(0))
+    } else if from == w.decoration {
+        w.own_title_bar = e.uint(0) != 2
+    } else if from == w.exact_scale {
+        w.set_scale(e.uint(0).to_f32() / 120.0)
+    } else if from == w.frame {
+        w.wire.forget(mut w.frame)
+        w.frame_due = true
+    } else if from == w.seat {
+        if e.op == 0 { w.seat_has(e.uint(0))? }
+    } else if from == w.mouse.at {
+        w.mouse_event(e)?
+    } else if from == w.mouse.pinch {
+        w.pinch_event(e)
+    } else if from == w.keys.at {
+        w.key_event(e)?
+    } else if from == w.typing.at {
+        w.typing_event(e)
+    } else if w.clip_event(e) {
+        // It was one of the clipboard's
+    } else if w.outputs.any({ o => o.at == from }) {
+        for o in mut w.outputs {
+            // scale
+            if o.at == from && e.op == 3 { o.scale = e.uint(0) }
+        }
+        w.guess_scale()
+    } else {
+        // Only pictures are left, which say one thing. A closed page's isn't found by anyone.
+        w.released.push(from)
+    }
+}
+
+priv fn Window.global(mut w: Window, name: u32, interface: str, version: u32) needs { Native, std.Unsafe } fails { Failed } {
+    match interface {
+        "wl_compositor" => w.compositor = w.wire.bind(name, interface, version, 6)?,
+        "wl_shm" => w.shm = w.wire.bind(name, interface, version, 1)?,
+        "wl_output" => {
+            let at = w.wire.bind(name, interface, version, 2)?
+            w.outputs.push(Output { name, at })
+        },
+        "wl_seat" => if w.seat == 0 {
+            w.seat_version = std.num.min(version, 8)
+            w.seat = w.wire.bind(name, interface, version, 8)?
+        },
+        "wl_data_device_manager" => w.clip.manager = w.wire.bind(name, interface, version, 3)?,
+        "xdg_wm_base" => w.shell = w.wire.bind(name, interface, version, 6)?,
+        "wp_viewporter" => w.viewporter = w.wire.bind(name, interface, version, 1)?,
+        "wp_fractional_scale_manager_v1" => w.scales = w.wire.bind(name, interface, version, 1)?,
+        "zxdg_decoration_manager_v1" => w.decorations = w.wire.bind(name, interface, version, 1)?,
+        "wp_cursor_shape_manager_v1" => w.cursor.manager = w.wire.bind(name, interface, version, 1)?,
+        "zwp_pointer_gestures_v1" => w.gestures = w.wire.bind(name, interface, version, 1)?,
+        "zwp_text_input_manager_v3" => w.typing.manager = w.wire.bind(name, interface, version, 1)?,
+        _ => {},
+    }
+}
+
+/// Only screens come and go while a program runs.
+priv fn Window.global_gone(mut w: Window, name: u32) needs { Native, std.Unsafe } {
+    for o in w.outputs {
+        let at = o.at
+        if o.name == name { w.wire.forget(mut at) }
+    }
+    w.outputs.retain({ o => o.name != name })
+    w.guess_scale()
+}
+
+priv fn Window.surface_event(mut w: Window, e: Incoming) needs { Call } {
+    if e.op == 2 {
+        // preferred_buffer_scale
+        if w.exact_scale == 0 { w.set_scale(e.uint(0).to_f32()) }
+        return
+    }
+    // enter and leave, with the screen
+    if e.op > 1 { return }
+    for o in mut w.outputs {
+        if o.at == e.args[0] { o.shows = e.op == 0 }
+    }
+    // Before version 6 nobody says that a window can't be seen, but then it's on no screen
+    if w.wire.version_of(w.shell) < 6 { w.set_hidden(!w.outputs.any({ o => o.shows })) }
+    w.guess_scale()
+}
+
+/// From the screens the window is on, when the compositor doesn't say what it wants.
+priv fn Window.guess_scale(mut w: Window) {
+    if w.surface == 0 || w.exact_scale != 0 { return }
+    let most: u32 = 0
+    for o in w.outputs {
+        if o.shows { most = std.num.max(most, o.scale) }
+    }
+    if most > 0 { w.set_scale(most.to_f32()) }
+}
+
+priv fn Window.set_scale(mut w: Window, scale: f32) {
+    if scale <= 0.0 || scale == w.scale { return }
+    w.scale = scale
+    if w.configured { w.measure() }
+}
+
+priv fn Window.set_hidden(mut w: Window, hidden: bool) {
+    if w.hidden == hidden { return }
+    w.hidden = hidden
+    w.events.push(.Visible(!hidden))
+}
+
+priv fn Window.toplevel_event(mut w: Window, e: Incoming) needs { Call } {
+    match e.op {
+        0 => {
+            w.next_w = e.int(0)
+            w.next_h = e.int(1)
+            w.maximized = false
+            w.fullscreen = false
+            w.stuck = false
+            let hidden = false
+            for i in 0..(e.data.len() / 4) {
+                match e.data[i * 4] {
+                    1 => w.maximized = true,
+                    2 => w.fullscreen = true,
+                    5 | 6 | 7 | 8 => w.stuck = true,
+                    9 => hidden = true,
+                    _ => {},
+                }
+            }
+            if w.wire.version_of(w.shell) >= 6 { w.set_hidden(hidden) }
+        },
+        1 => w.events.push(.Close),
+        2 => {
+            w.bound_w = e.int(0)
+            w.bound_h = e.int(1)
+        },
+        _ => {},
+    }
+}
+
+/// xdg_surface.configure: what the toplevel said since the last one counts now.
+priv fn Window.take_configure(mut w: Window, serial: u32) {
+    w.serial = serial
+    if !w.configured {
+        // Not bigger than the screen
+        if w.bound_w > 0 { w.size.x = std.f32.min(w.size.x, w.bound_w.to_f32()) }
+        if w.bound_h > 0 { w.size.y = std.f32.min(w.size.y, w.bound_h.to_f32()) }
+    }
+    // 0 leaves it to us
+    if w.next_w > 0 { w.size.x = w.next_w.to_f32() }
+    if w.next_h > 0 { w.size.y = w.next_h.to_f32() }
+    let first = !w.configured
+    w.configured = true
+    if !first { w.measure() }
+}

@@ -1,0 +1,197 @@
+/// Which font draws what.
+namespace sg.freetype
+
+/// The place in `Engine.choices` for a family, weight and so on.
+fn choose(mut e: Engine, spec: sg.TextSpec) -> u64 needs { Native, std.Unsafe } fails { Failed } {
+    for i in 0..e.choices.len() {
+        let c: view Choice = e.choices[i]
+        if c.weight == spec.weight && c.italic == spec.italic && c.family == spec.font && c.axes == spec.features { return i }
+    }
+    let families: Vec<str> = if spec.font.is_empty() { ["system-ui", "sans-serif"] } else { [spec.font.clone()] }
+    let c = look_up(e, spec.font, families, spec, false)?
+    e.choices.push(move c)
+    let at = e.choices.len() - 1
+    let first = e.choices[at].fonts[0]
+    let all = true
+    for ch in 32u32..127 { all = all && covers(e, first, ch) }
+    e.choices[at].ascii = all
+    at
+}
+
+/// The place of the fonts for emoji, which don't depend on the text around them.
+fn choose_emoji(mut e: Engine) -> u64 needs { Native, std.Unsafe } fails { Failed } {
+    for i in 0..e.choices.len() { if e.choices[i].family == EMOJI { return i } }
+    let c = look_up(e, EMOJI, ["emoji"], .{}, true)?
+    // Without a font in color the usual ones do
+    c.fonts.retain({ f => f.color })
+    e.choices.push(move c)
+    e.choices.len() - 1
+}
+
+/// Not a name that a family can have
+const EMOJI: str = "\0emoji"
+
+/// `name` is what the choice is remembered by.
+priv fn look_up(e: Engine, name: str, families: Vec<str>, spec: sg.TextSpec, color: bool) -> Choice
+    needs { Native, std.Unsafe } fails { Failed } {
+    let a = e.api
+    let p = Call.p0(a.pattern_new)
+    for f in families { let _ = Call.add_text(a.pattern_text, p, c_text("family").view_of(), c_text(f).view_of()) }
+    let weight = Call.real(a.weight, spec.weight.to_f64())
+    let _ = Call.add_real(a.pattern_real, p, c_text("weight").view_of(), weight)
+    if spec.italic { let _ = Call.add_number(a.pattern_number, p, c_text("slant").view_of(), 100) }
+    if color { let _ = Call.add_number(a.pattern_bool, p, c_text("color").view_of(), 1) }
+    // The user's rules for matching
+    let _ = Call.p3(a.substitute, e.config, p, 0)
+    let _ = Call.p1(a.defaults, p)
+    let result: i32 = 0
+    // Without those that have nothing the ones before don't
+    let set = Call.sort(a.sort, e.config, p, 1, 0, mut result)
+    let fonts: Vec<Candidate> = []
+    if set != 0 {
+        // FcFontSet: how many, room, the list
+        let n = std.ffi.Ptr.from_raw<i32>(set).read().to_u64()
+        let list = std.ffi.Ptr.from_raw<u64>(std.ffi.Ptr.from_raw<u64>(set).read_at(1))
+        for i in 0..n {
+            let pattern = list.read_at(i)
+            let (coverage, is_color): (u64, i32) = (0, 0)
+            let _ = Call.get_address(a.get_coverage, pattern, c_text("charset").view_of(), 0, mut coverage)
+            let _ = Call.get_number(a.get_bool, pattern, c_text("color").view_of(), 0, mut is_color)
+            if coverage != 0 { fonts.push(Candidate { pattern, coverage, color: is_color == 1 }) }
+        }
+    }
+    if fonts.len() == 0 && !color { fail Failed { why: "No fonts are installed" } }
+    Choice {
+        family: name.clone(), weight: spec.weight, italic: spec.italic, axes: spec.features.clone(),
+        set, asked: p, fonts: move fonts,
+    }
+}
+
+fn covers(e: Engine, c: Candidate, ch: u32) -> bool needs { Call } { Call.p2(e.api.covers, c.coverage, ch.to_u64()).to_i32() == 1 }
+
+/// The number of the font for candidate `i`, opened the first time.
+fn candidate_face(mut e: Engine, choice: u64, i: u64, spec: sg.TextSpec) -> u32 needs { Native, std.Unsafe } fails { Failed } {
+    // Fonts with an axis for the size change with it, others are the same font every time
+    let size = (spec.size + 0.5).to_u32()
+    for o in e.choices[choice].opened { if o.candidate == i && (o.size == 0 || o.size == size) { return o.face } }
+    let a = e.api
+    let found = e.choices[choice].fonts[i].pattern
+    // Adds what fontconfig wants done to it, like its weight on an axis
+    let p = Call.p3(a.prepare, e.config, e.choices[choice].asked, found)
+    let (file, variations, matrix): (u64, u64, u64) = (0, 0, 0)
+    let (index, bold): (i32, i32) = (0, 0)
+    let _ = Call.get_address(a.get_text, p, c_text("file").view_of(), 0, mut file)
+    let _ = Call.get_number(a.get_number, p, c_text("index").view_of(), 0, mut index)
+    let _ = Call.get_address(a.get_text, p, c_text("fontvariations").view_of(), 0, mut variations)
+    let _ = Call.get_number(a.get_bool, p, c_text("embolden").view_of(), 0, mut bold)
+    let has_matrix = Call.get_address(a.get_matrix, p, c_text("matrix").view_of(), 0, mut matrix) == 0
+    // FcMatrix: xx, xy, yx, yy. A slant is in xy.
+    let slanted = has_matrix && std.ffi.Ptr.from_raw<f64>(matrix).read_at(1) != 0.0
+    defer Call.p1(a.pattern_destroy, p)
+    let face = open_face(mut e, text_at(file), index.to_u32(), text_at(variations), spec, bold == 1, slanted)?
+    e.choices[choice].opened.push(Opened { candidate: i, size: if e.faces[face.to_u64()].sized { size } else { 0 }, face })
+    face
+}
+
+fn tag_of(name: str) -> u32 {
+    let tag: u32 = 0
+    for i in 0u64..4 { tag = (tag << 8) | (if i < name.len() { name.byte(i).to_u32() } else { 32 }) }
+    tag
+}
+
+/// One entry of `"tnum, ss01 2, wdth 90"` or of fontconfig's `"wght=450,wdth=100"`.
+@derive(Copy)
+pub struct Setting { pub tag: u32, pub value: f32 }
+
+pub fn settings(list: str) -> Vec<Setting> {
+    let out: Vec<Setting> = []
+    for part in std.text.split(list.replace("=", " "), ",") {
+        let words = std.text.split_whitespace(part)
+        if words.len() == 0 { continue }
+        let name = words[0].replace("\"", "").replace("'", "")
+        // CSS says on and off too
+        let value: f32 = if words.len() == 1 || words[1] == "on" { 1.0 }
+            else if words[1] == "off" { 0.0 }
+            else { (std.num.parse_f64(words[1]) ?? 1.0).to_f32() }
+        if name.len() == 4 { out.push(Setting { tag: tag_of(name), value }) }
+    }
+    out
+}
+
+/// The number of a font, the same one for the same file and shape.
+priv fn open_face(mut e: Engine, move file: str, index: u32, variations: str, spec: sg.TextSpec, embolden: bool, slanted: bool) -> u32
+    needs { Native, std.Unsafe } fails { Failed } {
+    let a = e.api
+    let blob = Call.open_text(a.blob_file, c_text(file).view_of())
+    let face = Call.p2(a.hb_face, blob, (index & 0xffff).to_u64())
+    let _ = Call.p1(a.blob_destroy, blob)
+    let info = Axis {}
+    // Where the weight is an axis it's enough
+    let bold = embolden && Call.find_axis(a.hb_axis, face, tag_of("wght"), mut info) == 0
+    let sized = Call.find_axis(a.hb_axis, face, tag_of("opsz"), mut info) != 0
+    let coords = axis_values(a, face, index >> 16, variations, spec)
+    for i in 0..e.faces.len() {
+        let f: view Face = e.faces[i]
+        if f.index == index && f.bold == bold && f.slanted == slanted && f.file == file && same(f.coords, coords) {
+            let _ = Call.p1(a.hb_face_destroy, face)
+            return i.to_u32()
+        }
+    }
+    let hb = Call.p1(a.hb_font, face)
+    // Finer than the font's own units, so advances of variable fonts keep their fractions
+    let units = Call.p1(a.upem, face).to_u32().to_u64() * 64
+    let _ = Call.p3(a.hb_scale, hb, units, units)
+    if coords.len() > 0 { Call.set_axes(a.hb_coords, hb, coords.view_of(), coords.len().to_u32()) }
+    let _ = Call.p1(a.hb_face_destroy, face)
+    let x = Extents {}
+    let _ = Call.extents(a.hb_extents, hb, mut x)
+    let em = units.to_f32()
+
+    let ft: u64 = 0
+    if Call.new_face(a.ft_face, e.library, c_text(file).view_of(), (index & 0xffff).to_i64(), mut ft) != 0 {
+        let _ = Call.p1(a.hb_font_destroy, hb)
+        fail Failed { why: "$file can't be read" }
+    }
+    if coords.len() > 0 {
+        let fixed = [(c * 65536.0).round().to_i64() for c in coords]
+        let _ = Call.fixed_list(a.ft_coords, ft, fixed.len().to_u32(), fixed.view_of())
+    }
+    e.faces.push(Face {
+        file: move file, index, coords: move coords, bold, slanted, sized, ft, hb, em, ascent: x.ascent.to_f32() / em,
+        descent: 0.0 - x.descent.to_f32() / em, line_gap: x.line_gap.to_f32() / em,
+    })
+    (e.faces.len() - 1).to_u32()
+}
+
+priv fn same(a: Vec<f32>, b: Vec<f32>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+/// A value for every axis: the usual one, the named instance's, fontconfig's, the weight and size of the text, then what
+/// the app says. Fontconfig likes named instances best, so it gives 400 for 450.
+priv fn axis_values(a: Api, face: u64, instance: u32, variations: str, spec: sg.TextSpec) -> Vec<f32>
+    needs { Native, std.Unsafe } {
+    let axes = Vec.filled<Axis>(16, .{})
+    let n: u32 = 16
+    let _ = Call.axes(a.hb_axes, face, 0, mut n, mut axes.view_of_mut())
+    axes.truncate(n.to_u64())
+    let out = [x.usual for x in axes]
+    if n == 0 { return out }
+    // 0x8000 is the font as a whole
+    if instance > 0 && instance < 0x8000 {
+        let count = n
+        let _ = Call.instance(a.hb_instance, face, instance - 1, mut count, mut out.view_of_mut())
+    }
+    let set = settings(variations)
+    set.push(Setting { tag: tag_of("wght"), value: spec.weight.to_f32() })
+    set.push(Setting { tag: tag_of("opsz"), value: spec.size })
+    set.append_move(settings(spec.features))
+    for s in set {
+        for i in 0..axes.len() {
+            if axes[i].tag == s.tag { out[i] = s.value.clamp(axes[i].least, axes[i].most) }
+        }
+    }
+    out
+}

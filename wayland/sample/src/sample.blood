@@ -1,0 +1,107 @@
+/// `sample [seconds]`, 3 if not given. Asks for a cursor, an input method and the clipboard on the way, and pastes on
+/// Ctrl V, which `tools/linux/fake_compositor.py` checks.
+namespace sg.wayland.sample
+
+pub fn main() needs { std.sys.Env, std.sys.Stdio } {
+    let secs = std.text.parse_u64(std.sys.Env.arg(0) ?? "3") ?? 3
+    provide { std.Unsafe } { provide { sg.wayland.Native } {
+        try { show(secs.to_f64())? } catch { sg.wayland.Failed { why } => std.sys.Stdio.eprintln("failed: $why") }
+    } }
+}
+
+fn show(secs: f64) needs { std.sys.Stdio, sg.wayland.Native, std.Unsafe } fails { sg.wayland.Failed } {
+    let w = sg.wayland.open(.{ title: "Sanguine", app_id: "sanguine-sample", w: 320.0, h: 200.0 })?
+    defer w.close()
+    let canvas = sg.wayland.Canvas {}
+    std.sys.Stdio.eprintln("opened ${w.px_w} x ${w.px_h}, own title bar: ${w.own_title_bar}")
+    let start = sg.wayland.seconds()
+    let requests: Vec<sg.Request> = [
+        .Title("Sanguine on Wayland"), .Cursor(.Text), .Ime(.Some(sg.rect(20.0, 30.0, 1.0, 16.0))),
+        .Ask { key: "file", question: .OpenFile {} },
+    ]
+    w.apply(move requests)?
+    let dirty = true
+    let (waits, frames): (u64, u64) = (0, 0)
+    loop {
+        if dirty && w.frame_due {
+            w.begin_frame()?
+            dirty = !canvas.show(mut w, picture(w.px_w, w.px_h).view_of())?
+            frames += 1
+        }
+        let left = start + secs - sg.wayland.seconds()
+        if left <= 0.0 { break }
+        let events = w.wait(left)?
+        waits += 1
+        let done = false
+        for e in events {
+            std.sys.Stdio.eprintln(describe(e))
+            match e {
+                .Resize { .. } => dirty = true,
+                .Close => done = true,
+                .Down { .. } => {
+                    let copied: Vec<sg.Request> = [.Copy("copied by the sample")]
+                    w.apply(move copied)?
+                },
+                .KeyDown { key, mods, .. } => if key == .V && mods.ctrl {
+                    let paste: Vec<sg.Request> = [.Paste]
+                    w.apply(move paste)?
+                },
+                _ => {},
+            }
+        }
+        if done { break }
+    }
+    canvas.close(w)
+    std.sys.Stdio.eprintln("closed after $waits waits and $frames frames")
+}
+
+/// Colors that show at a glance whether size, order of the channels and rows are right: red grows to the right, green
+/// down, with a white line around.
+fn picture(w: u32, h: u32) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
+    for y in 0..h {
+        for x in 0..w {
+            if x == 0 || y == 0 || x == w - 1 || y == h - 1 {
+                out.push_bytes([255, 255, 255, 255])
+            } else {
+                out.push_bytes([64, (y * 255 / h).to_u8(), (x * 255 / w).to_u8(), 255])
+            }
+        }
+    }
+    out
+}
+
+fn describe(e: sg.Event) -> str {
+    match e {
+        .Move(p) => "move ${p.x} ${p.y}",
+        .Leave => "leave",
+        .Down { at, clicks, button, .. } => "down ${at.x} ${at.y} left ${button == .Left} clicks $clicks",
+        .Up { at, .. } => "up ${at.x} ${at.y}",
+        .Wheel { dx, dy, precise, phase, .. } => "wheel $dx $dy precise $precise ${phase_name(phase)}",
+        .Pinch { scale, phase, .. } => "pinch $scale ${phase_name(phase)}",
+        .KeyDown { key, mods, repeat } => "key down ${key_name(key)} ctrl ${mods.ctrl} shift ${mods.shift} repeat $repeat",
+        .KeyUp { key, .. } => "key up ${key_name(key)}",
+        .Text(t) => "text $t",
+        .Compose { text, caret } => "compose '$text' $caret",
+        .Paste(t) => "paste $t",
+        .Resize { w, h, scale } => "resize $w $h scale $scale",
+        .Focus(on) => "focus $on",
+        .Visible(on) => "visible $on",
+        .Drop { at, paths } => "drop ${at.x} ${at.y} ${std.text.join(paths, "|")}",
+        .Close => "close",
+        .Answer { key, answer } => "answer $key cancelled ${answer is .Cancelled}",
+        .Dark(on) => "dark $on",
+        .ReducedMotion(on) => "reduced motion $on",
+    }
+}
+
+fn phase_name(p: sg.Phase) -> str {
+    match p { .Notch => "notch", .Moving => "moving", .Coasting => "coasting", .Ended => "ended" }
+}
+
+fn key_name(k: sg.Key) -> str {
+    match k {
+        .A => "A", .V => "V", .Z => "Z", .Y => "Y", .Left => "Left", .Enter => "Enter", .D1 => "D1", .Unknown => "unknown",
+        _ => "other",
+    }
+}

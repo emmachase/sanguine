@@ -1,0 +1,184 @@
+/// The functions of fontconfig, HarfBuzz and FreeType, looked up by name. Addresses are `u64`, 0 for none.
+namespace sg.freetype
+
+pub shareable extern service Sys {
+    fn dlopen(@ptr name: [u8], flags: i32) -> u64 = "dlopen"
+    fn dlsym(lib: u64, @ptr name: [u8]) -> u64 = "dlsym"
+    fn memfd_create(@ptr name: [u8], flags: u32) -> i32 = "memfd_create"
+    fn write(fd: i32, from: [u8]) -> i64 = "write"
+    fn close(fd: i32) -> i32 = "close"
+}
+
+/// Integers and addresses all go into 64-bit registers the same way, so a few shapes do for most functions.
+pub shareable extern service Call {
+    @indirect fn p0(f: u64) -> u64
+    @indirect fn p1(f: u64, a: u64) -> u64
+    @indirect fn p2(f: u64, a: u64, b: u64) -> u64
+    @indirect fn p3(f: u64, a: u64, b: u64, c: u64) -> u64
+    @indirect fn i5(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> i32
+    @indirect fn i3(f: u64, a: u64, b: u64, c: u64) -> i32
+    @indirect fn open_text(f: u64, @ptr text: [u8]) -> u64
+    @indirect fn out(f: u64, mut to: u64) -> i32
+    @indirect fn counted(f: u64, a: u64, mut n: u32) -> u64
+    @indirect fn add_text(f: u64, pattern: u64, @ptr name: [u8], @ptr value: [u8]) -> i32
+    @indirect fn add_number(f: u64, pattern: u64, @ptr name: [u8], value: i32) -> i32
+    @indirect fn add_real(f: u64, pattern: u64, @ptr name: [u8], value: f64) -> i32
+    @indirect fn get_number(f: u64, pattern: u64, @ptr name: [u8], n: i32, mut value: i32) -> i32
+    @indirect fn get_address(f: u64, pattern: u64, @ptr name: [u8], n: i32, mut value: u64) -> i32
+    @indirect fn sort(f: u64, config: u64, pattern: u64, trim: i32, coverage: u64, mut result: i32) -> u64
+    @indirect fn real(f: u64, x: f64) -> f64
+    @indirect fn file(f: u64, config: u64, @ptr name: [u8]) -> i32
+    @indirect fn new_face(f: u64, library: u64, @ptr name: [u8], index: i64, mut face: u64) -> i32
+    @indirect fn fixed_list(f: u64, face: u64, n: u32, @ptr list: [i64]) -> i32
+    @indirect fn transform(f: u64, face: u64, @ptr matrix: [i64], @ptr delta: [i64])
+    @indirect fn axes(f: u64, face: u64, first: u32, mut n: u32, @ptr mut list: [Axis]) -> u32
+    @indirect fn find_axis(f: u64, face: u64, tag: u32, mut found: Axis) -> i32
+    @indirect fn instance(f: u64, face: u64, instance: u32, mut n: u32, @ptr mut list: [f32]) -> u32
+    @indirect fn set_axes(f: u64, font: u64, @ptr list: [f32], n: u32)
+    @indirect fn extents(f: u64, font: u64, mut e: Extents) -> i32
+    @indirect fn add_utf8(f: u64, buffer: u64, @ptr text: [u8], length: i32, from: u32, count: i32)
+    @indirect fn shape(f: u64, font: u64, buffer: u64, @ptr features: [Feature], n: u32)
+}
+
+/// hb_ot_var_axis_info_t
+@derive(Copy)
+@repr(C)
+pub struct Axis {
+    pub index: u32 = 0
+    pub tag: u32 = 0
+    pub name: u32 = 0
+    pub flags: u32 = 0
+    pub least: f32 = 0.0
+    pub usual: f32 = 0.0
+    pub most: f32 = 0.0
+    pub pad: u32 = 0
+}
+
+/// hb_font_extents_t
+@derive(Copy)
+@repr(C)
+pub struct Extents { pub ascent: i32 = 0, pub descent: i32 = 0, pub line_gap: i32 = 0, pub rest: [i32; 9] = [0; 9] }
+
+/// hb_feature_t, for all of the text
+@derive(Copy)
+@repr(C)
+pub struct Feature { pub tag: u32, pub value: u32, pub from: u32 = 0, pub to: u32 = 0xffffffff }
+
+/// hb_glyph_info_t
+@derive(Copy)
+@repr(C)
+pub struct GlyphInfo { pub id: u32, pub mask: u32, pub cluster: u32, pub var1: u32, pub var2: u32 }
+
+/// hb_glyph_position_t
+@derive(Copy)
+@repr(C)
+pub struct GlyphPlace { pub advance: i32, pub down: i32, pub dx: i32, pub dy: i32, pub pad: u32 }
+
+@derive(Copy)
+pub struct Api {
+    // fontconfig
+    pub config_new: u64, pub config_destroy: u64, pub add_file: u64, pub pattern_new: u64, pub pattern_destroy: u64,
+    pub pattern_text: u64, pub pattern_number: u64, pub pattern_real: u64, pub pattern_bool: u64, pub substitute: u64,
+    pub defaults: u64, pub sort: u64, pub set_destroy: u64, pub prepare: u64, pub get_text: u64, pub get_number: u64,
+    pub get_bool: u64, pub get_coverage: u64, pub get_matrix: u64, pub covers: u64, pub weight: u64,
+    // HarfBuzz
+    pub blob_file: u64, pub blob_destroy: u64, pub hb_face: u64, pub hb_face_destroy: u64, pub upem: u64,
+    pub hb_font: u64, pub hb_font_destroy: u64, pub hb_scale: u64, pub hb_coords: u64, pub hb_axes: u64, pub hb_axis: u64,
+    pub hb_instance: u64, pub hb_extents: u64, pub buffer_new: u64, pub buffer_destroy: u64, pub buffer_reset: u64,
+    pub buffer_text: u64, pub buffer_guess: u64, pub buffer_direction: u64, pub shape: u64, pub infos: u64,
+    pub places: u64, pub unicode: u64, pub script: u64, pub category: u64, pub script_direction: u64,
+    // FreeType
+    pub ft_init: u64, pub ft_done: u64, pub ft_face: u64, pub ft_face_done: u64, pub ft_size: u64, pub ft_strike: u64,
+    pub ft_coords: u64, pub ft_transform: u64, pub ft_load: u64, pub ft_render: u64, pub ft_embolden: u64,
+}
+
+/// Why there's no text, for the user to read.
+pub struct Failed { pub why: str }
+
+pub fn c_text(text: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(text.len() + 1)
+    out.push_bytes(text)
+    out.push(0)
+    out
+}
+
+priv fn library(name: str) -> u64 needs { Sys } fails { Failed } {
+    // Known when compiling, so tests that contain the layer link on Windows
+    if std.os.target() is .Linux {
+        let lib = Sys.dlopen(c_text(name).view_of(), 2)
+        if lib == 0 { fail Failed { why: "$name isn't installed, and text needs it" } }
+        lib
+    } else { fail Failed { why: "This way to draw text is for Linux" } }
+}
+
+priv fn symbol(lib: u64, name: str) -> u64 needs { Sys } fails { Failed } {
+    let at = if std.os.target() is .Linux { Sys.dlsym(lib, c_text(name).view_of()) } else { 0 }
+    if at == 0 { fail Failed { why: "The installed libraries are too old, $name is missing" } }
+    at
+}
+
+pub fn load_api() -> Api needs { Sys } fails { Failed } {
+    let fc = library("libfontconfig.so.1")?
+    let hb = library("libharfbuzz.so.0")?
+    let ft = library("libfreetype.so.6")?
+    Api {
+        config_new: symbol(fc, "FcInitLoadConfigAndFonts")?,
+        config_destroy: symbol(fc, "FcConfigDestroy")?,
+        add_file: symbol(fc, "FcConfigAppFontAddFile")?,
+        pattern_new: symbol(fc, "FcPatternCreate")?,
+        pattern_destroy: symbol(fc, "FcPatternDestroy")?,
+        pattern_text: symbol(fc, "FcPatternAddString")?,
+        pattern_number: symbol(fc, "FcPatternAddInteger")?,
+        pattern_real: symbol(fc, "FcPatternAddDouble")?,
+        pattern_bool: symbol(fc, "FcPatternAddBool")?,
+        substitute: symbol(fc, "FcConfigSubstitute")?,
+        defaults: symbol(fc, "FcDefaultSubstitute")?,
+        sort: symbol(fc, "FcFontSort")?,
+        set_destroy: symbol(fc, "FcFontSetDestroy")?,
+        prepare: symbol(fc, "FcFontRenderPrepare")?,
+        get_text: symbol(fc, "FcPatternGetString")?,
+        get_number: symbol(fc, "FcPatternGetInteger")?,
+        get_bool: symbol(fc, "FcPatternGetBool")?,
+        get_coverage: symbol(fc, "FcPatternGetCharSet")?,
+        get_matrix: symbol(fc, "FcPatternGetMatrix")?,
+        covers: symbol(fc, "FcCharSetHasChar")?,
+        weight: symbol(fc, "FcWeightFromOpenTypeDouble")?,
+        blob_file: symbol(hb, "hb_blob_create_from_file")?,
+        blob_destroy: symbol(hb, "hb_blob_destroy")?,
+        hb_face: symbol(hb, "hb_face_create")?,
+        hb_face_destroy: symbol(hb, "hb_face_destroy")?,
+        upem: symbol(hb, "hb_face_get_upem")?,
+        hb_font: symbol(hb, "hb_font_create")?,
+        hb_font_destroy: symbol(hb, "hb_font_destroy")?,
+        hb_scale: symbol(hb, "hb_font_set_scale")?,
+        hb_coords: symbol(hb, "hb_font_set_var_coords_design")?,
+        hb_axes: symbol(hb, "hb_ot_var_get_axis_infos")?,
+        hb_axis: symbol(hb, "hb_ot_var_find_axis_info")?,
+        hb_instance: symbol(hb, "hb_ot_var_named_instance_get_design_coords")?,
+        hb_extents: symbol(hb, "hb_font_get_h_extents")?,
+        buffer_new: symbol(hb, "hb_buffer_create")?,
+        buffer_destroy: symbol(hb, "hb_buffer_destroy")?,
+        buffer_reset: symbol(hb, "hb_buffer_reset")?,
+        buffer_text: symbol(hb, "hb_buffer_add_utf8")?,
+        buffer_guess: symbol(hb, "hb_buffer_guess_segment_properties")?,
+        buffer_direction: symbol(hb, "hb_buffer_set_direction")?,
+        shape: symbol(hb, "hb_shape")?,
+        infos: symbol(hb, "hb_buffer_get_glyph_infos")?,
+        places: symbol(hb, "hb_buffer_get_glyph_positions")?,
+        unicode: symbol(hb, "hb_unicode_funcs_get_default")?,
+        script: symbol(hb, "hb_unicode_script")?,
+        category: symbol(hb, "hb_unicode_general_category")?,
+        script_direction: symbol(hb, "hb_script_get_horizontal_direction")?,
+        ft_init: symbol(ft, "FT_Init_FreeType")?,
+        ft_done: symbol(ft, "FT_Done_FreeType")?,
+        ft_face: symbol(ft, "FT_New_Face")?,
+        ft_face_done: symbol(ft, "FT_Done_Face")?,
+        ft_size: symbol(ft, "FT_Set_Char_Size")?,
+        ft_strike: symbol(ft, "FT_Select_Size")?,
+        ft_coords: symbol(ft, "FT_Set_Var_Design_Coordinates")?,
+        ft_transform: symbol(ft, "FT_Set_Transform")?,
+        ft_load: symbol(ft, "FT_Load_Glyph")?,
+        ft_render: symbol(ft, "FT_Render_Glyph")?,
+        ft_embolden: symbol(ft, "FT_Outline_Embolden")?,
+    }
+}
