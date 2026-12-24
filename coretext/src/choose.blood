@@ -36,10 +36,10 @@ fn choose(mut e: Engine, spec: sg.TextSpec) -> u64 needs { Native, std.Unsafe } 
             && c.features == spec.features { return i }
     }
     if e.choices.len() >= MOST_CHOICES { forget_choices(mut e) }
-    let font = make_font(e, spec)?
+    let (font, missing) = make_font(e, spec)?
     e.choices.push(Choice {
         family: spec.font.clone(), weight: spec.weight, italic: spec.italic, features: spec.features.clone(), size: spec.size,
-        font, plain: line_attributes(e.names, font, false), rtl: line_attributes(e.names, font, true),
+        font, missing, plain: line_attributes(e.names, font, false), rtl: line_attributes(e.names, font, true),
     })
     e.choices.len() - 1
 }
@@ -54,7 +54,8 @@ fn line_attributes(n: Names, font: u64, rtl: bool) -> u64 needs { Native, std.Un
 /// Core Text takes a size of 0 for its usual one.
 fn real_size(size: f32) -> f64 { std.num.max(size.to_f64(), 0.01) }
 
-fn make_font(e: Engine, spec: sg.TextSpec) -> u64 needs { Native, std.Unsafe } fails { Failed } {
+/// And whether nobody has its family.
+fn make_font(e: Engine, spec: sg.TextSpec) -> (u64, bool) needs { Native, std.Unsafe } fails { Failed } {
     let settings = parse_settings(spec.features)
     let weight = spec.weight.to_f32()
     for s in settings { if s.tag == WEIGHT_AXIS && s.value >= 1.0 && s.value <= 1000.0 { weight = s.value } }
@@ -73,7 +74,7 @@ fn make_font(e: Engine, spec: sg.TextSpec) -> u64 needs { Native, std.Unsafe } f
         if leaning != 0 { std.mem.swap(mut font, mut leaning) }
         let_go(mut leaning)
     }
-    font
+    (font, system && spec.font != "")
 }
 
 fn system_font(n: Names, size: f64, weight: f32, italic: bool) -> u64 needs { Native, std.Unsafe } {
@@ -98,7 +99,7 @@ fn font_of_family(e: Engine, family: str, size: f64, weight: f32, italic: bool) 
     let own: Vec<u64> = []
     for i in 0..e.added.len() {
         let a: view Added = e.added[e.added.len() - 1 - i]
-        if same_name(a.family, family) { own.push(a.desc) }
+        if a.names.any({ n => same_name(n, family) }) { own.push(a.desc) }
     }
     if own.len() > 0 { return best_font(e.names, own.view_of(), size, weight, italic) }
     let n = e.names
@@ -214,22 +215,35 @@ fn varied(n: Names, font: u64, changes: Vec<Setting>) -> u64 needs { Native, std
     made
 }
 
-/// Makes the fonts in a file known. Nobody but this engine sees them.
-fn add_fonts(mut e: Engine, file: [u8]) -> bool needs { Native, std.Unsafe } {
+/// Makes the fonts in a file known and returns the names of their families. Nobody but this engine sees them.
+fn add_fonts(mut e: Engine, file: [u8]) -> Vec<str> needs { Native, std.Unsafe } {
     let data = Cf.CFDataCreate(0, file, file.len.to_i64())
-    if data == 0 { return false }
+    if data == 0 { return [] }
     let found = Ct.CTFontManagerCreateFontDescriptorsFromData(data)
     let_go(mut data)
-    if found == 0 { return false }
+    if found == 0 { return [] }
     let count = Cf.CFArrayGetCount(found)
+    // Core Text only tells the first name. A variable font has one entry for each of its named styles.
+    let written = sg.font_names(file)
+    let out: Vec<str> = []
     for i in 0..count {
         let desc = Cf.CFRetain(Cf.CFArrayGetValueAtIndex(found, i))
         let name = Ct.CTFontDescriptorCopyAttribute(desc, e.names.family)
-        e.added.push(Added { family: read_string(name), desc })
+        let names = own_names(read_string(name), written, i.to_u64(), count.to_u64())
+        for n in names { if !out.contains(n) { out.push(n.clone()) } }
+        e.added.push(Added { names, desc })
         let_go(mut name)
     }
     let_go(mut found)
     // Families that were missing until now may be in it.
     forget_choices(mut e)
-    count > 0
+    out
+}
+
+/// The names of entry `i` of a file: what Core Text says, and what's written in the font it belongs to, if that's clear.
+fn own_names(told: str, written: Vec<Vec<str>>, i: u64, count: u64) -> Vec<str> {
+    let out: Vec<str> = [told.clone()]
+    let font = if written.len() == 1 { 0u64 } else if written.len() == count { i } else { return out }
+    for n in written[font] { if !out.contains(n) { out.push(n.clone()) } }
+    out
 }

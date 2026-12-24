@@ -213,12 +213,13 @@ test "features and axes change glyphs of the fonts of macOS" {
 @target(os: "macos")
 test "a font from bytes works next to the fonts of macOS" {
     provide { std.Unsafe } { provide { Native, std.sys.Host } { provide { CoreText } {
-        assert !sg.Fonts.add([1, 2, 3])
+        assert sg.Fonts.add([1, 2, 3]).len() == 0
         // Under its own name, which finds the app's before the system's
         let before = shaped("m", .{ font: "Courier New" }).runs[0].font
         let bytes = std.sys.Fs.read("/System/Library/Fonts/Supplemental/Courier New.ttf")?
-        assert sg.Fonts.add(bytes.view_of())
+        assert sg.Fonts.add(bytes.view_of()) == ["Courier New"]
         let s = shaped("m", .{ font: "courier new" })
-        assert s.glyphs[0].id != 0 && s.runs[0].font != before
+        assert s.glyphs[0].id != 0 && s.runs[0].font != before && !s.missing
+        assert shaped("m", .{ font: "Courier Nwe" }).missing
     } } }
 }

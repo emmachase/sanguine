@@ -41,3 +41,12 @@ test "the nearest style is the one CSS would take" {
     few.push(.{ weight: 500.0 })
     assert nearest_style(few.view_of(), 400.0, false) == 2
 }
+
+test "names written in a file go to the font they belong to" {
+    // A file with one font, which may be listed once for each named style
+    assert own_names("Inter", [["Inter", "Inter Thin"]], 3, 9) == ["Inter", "Inter Thin"]
+    // A collection
+    assert own_names("A", [["A"], ["A", "A Bold"]], 1, 2) == ["A", "A Bold"]
+    // Nobody can tell which is which
+    assert own_names("A", [["A"], ["A", "A Bold"]], 1, 5) == ["A"] && own_names("A", [], 0, 1) == ["A"]
+}

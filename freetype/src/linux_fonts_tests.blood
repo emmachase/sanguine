@@ -171,15 +171,41 @@ test "coverage has the size and place of the letter on Linux" {
 test "fonts come from bytes on Linux" {
     if !(std.os.target() is .Linux) { return }
     provide { std.Unsafe } { provide { Native, std.sys.Host } { provide { FreeType } {
-        assert !sg.Fonts.add([1, 2, 3])
+        assert sg.Fonts.add([1, 2, 3]).len() == 0
         // One that isn't installed, where WSL shows it
         let file = "/mnt/c/Windows/Fonts/SegoeIcons.ttf"
         if !(try std.sys.Fs.stat(file)).is_ok() { return }
         let bytes = std.sys.Fs.read(file)?
         let before = shaped("\u{e713}", .{ font: "Segoe Fluent Icons" })
-        assert sg.Fonts.add(bytes.view_of())
+        assert sg.Fonts.add(bytes.view_of()) == ["Segoe Fluent Icons"]
         let s = shaped("\u{e713}", .{ font: "Segoe Fluent Icons" })
         assert s.glyphs[0].id != 0 && s.runs[0].font != before.runs[0].font
         assert image("\u{e713}", 40.0, 0, .{ font: "Segoe Fluent Icons" }).w > 20
+    } } }
+}
+
+test "a family from one file for each weight, by both of its names on Linux" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.Unsafe } { provide { Native, std.sys.Host } { provide { FreeType } {
+        if !(try std.sys.Fs.stat("/mnt/c/Windows/Fonts/seguisb.ttf")).is_ok() { return }
+        assert shaped("H", .{ font: "Segoe UI" }).missing
+        let names: Vec<Vec<str>> = []
+        for file in ["segoeui", "seguisb", "segoeuib"] {
+            names.push(sg.Fonts.add(std.sys.Fs.read("/mnt/c/Windows/Fonts/$file.ttf")?.view_of()))
+        }
+        assert names == [["Segoe UI"], ["Segoe UI", "Segoe UI Semibold"], ["Segoe UI"]]
+        let text = "Hamburgefonts"
+        let got = [width(shaped(text, .{ font: "Segoe UI", weight: w, size: 100.0 })) for w in [400u32, 600, 700]]
+        assert got[0] < got[1] - 5.0 && got[1] < got[2] - 5.0
+        let semibold = shaped(text, .{ font: "Segoe UI Semibold", size: 100.0 })
+        assert width(semibold) == got[1] && !semibold.missing
+    } } }
+}
+
+test "names nobody has on Linux" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.Unsafe } { provide { Native } { provide { FreeType } {
+        for font in ["", sg.MONO, sg.SERIF, "dejavu sans"] { assert !shaped("H", .{ font: font.clone() }).missing }
+        assert shaped("H", .{ font: "DejaVu Snas" }).missing
     } } }
 }

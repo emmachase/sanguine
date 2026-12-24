@@ -15,7 +15,24 @@ fn choose(mut e: Engine, spec: sg.TextSpec) -> u64 needs { Native, std.Unsafe } 
     let all = true
     for ch in 32u32..127 { all = all && covers(e, first, ch) }
     e.choices[at].ascii = all
+    e.choices[at].missing = !is_generic(spec.font) && !is_family(e, first, spec.font)
     at
+}
+
+/// Names for whatever font there is of a kind, as in CSS
+priv fn is_generic(font: str) -> bool {
+    font.is_empty() || font == sg.MONO || font == sg.SERIF || font == "sans-serif" || font == "system-ui"
+}
+
+/// Whether the font has this name. Fontconfig always has some font to propose.
+priv fn is_family(e: Engine, c: Candidate, name: str) -> bool needs { Call, std.Unsafe } {
+    let wanted = std.text.lower(name)
+    let (n, at): (i32, u64) = (0, 0)
+    while Call.get_address(e.api.get_text, c.pattern, c_text("family").view_of(), n, mut at) == 0 {
+        if std.text.lower(text_at(at)) == wanted { return true }
+        n += 1
+    }
+    false
 }
 
 /// The place of the fonts for emoji, which don't depend on the text around them.

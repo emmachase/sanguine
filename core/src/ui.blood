@@ -74,6 +74,9 @@ pub struct Ui {
     /// Nodes in the order they're painted, which is also what's on top for the pointer, from the bottom. See [[arrange]].
     pub order: Vec<u32> = []
     pub theme: Theme = .{}
+    /// The family of all text without a `font` of its own, also in toasts, menus and canvases. Empty for the system's.
+    /// Not in the theme, which is copied all the time and replaced when the system goes dark.
+    pub font: str = ""
     /// What scrolling, lists, tables and tabs remember, see `scroll.blood` and `rows.blood`
     rolls: Rolls = .{}
     /// What menus, toasts, tooltips and the like remember

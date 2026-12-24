@@ -12,6 +12,7 @@ const RIGHT_TO_LEFT: u64 = 5
 
 pub fn shape_text(mut e: Engine, text: str, spec: sg.TextSpec, mut out: sg.Shaped) needs { Native, std.Unsafe } fails { Failed } {
     let choice = choose(mut e, spec)?
+    out.missing = e.choices[choice].missing
     let base = candidate_face(mut e, choice, 0, spec)?
     // Control characters are spaces, a tab too
     let bytes: Vec<u8> = Vec.with_capacity(text.len() + 1)

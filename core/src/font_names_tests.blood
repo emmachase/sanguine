@@ -1,0 +1,67 @@
+namespace sg
+
+priv fn push16(mut b: Vec<u8>, n: u64) {
+    b.push((n >> 8).to_u8())
+    b.push((n & 255).to_u8())
+}
+
+priv fn push32(mut b: Vec<u8>, n: u64) {
+    push16(mut b, n >> 16)
+    push16(mut b, n & 0xffff)
+}
+
+/// A font with nothing but names: system, language, number and text. `base` is where it will be in the file.
+priv fn only_names(base: u64, names: Vec<(u64, u64, u64, str)>) -> Vec<u8> {
+    let b: Vec<u8> = []
+    push32(mut b, 0x10000)
+    push16(mut b, 1)
+    for i in 0u32..3 { push16(mut b, 0) }
+    push32(mut b, 0x6e616d65)
+    push32(mut b, 0)
+    push32(mut b, base + 28)
+    push32(mut b, 0)
+    push16(mut b, 0)
+    push16(mut b, names.len())
+    push16(mut b, 6 + names.len() * 12)
+    let texts: Vec<u8> = []
+    for n in names {
+        let from = texts.len()
+        if n.0 == 1 { texts.push_bytes(n.3) } else { for u in std.utf16.utf8_to_utf16(n.3) { push16(mut texts, u.to_u64()) } }
+        push16(mut b, n.0)
+        push16(mut b, 1)
+        push16(mut b, n.1)
+        push16(mut b, n.2)
+        push16(mut b, texts.len() - from)
+        push16(mut b, from)
+    }
+    b.push_bytes(texts)
+    b
+}
+
+test "a font's families, the typographic one first" {
+    let file = only_names(0, [
+        (1u64, 0u64, 1u64, "Old Mac"), (3u64, 0x407u64, 1u64, "Möwe Halbfett"), (3u64, 0x409u64, 1u64, "Gull SemiBold"),
+        (3u64, 0x409u64, 2u64, "Regular"), (3u64, 0x409u64, 16u64, "Gull"),
+    ])
+    assert font_families(file) == ["Gull", "Gull SemiBold"]
+    // Any language before none, and once when both are the same
+    assert font_families(only_names(0, [(3u64, 0x407u64, 1u64, "Möwe"), (3u64, 0x407u64, 16u64, "Möwe")])) == ["Möwe"]
+    assert font_families(only_names(0, [(1u64, 0u64, 1u64, "Old Mac")])) == ["Old Mac"]
+}
+
+test "a file with several fonts, and files that aren't fonts" {
+    let first = only_names(20, [(3u64, 0x409u64, 1u64, "One")])
+    let second = only_names(20 + first.len(), [(3u64, 0x409u64, 1u64, "Two"), (3u64, 0x409u64, 16u64, "One")])
+    let file: Vec<u8> = []
+    push32(mut file, 0x74746366)
+    push32(mut file, 0x10000)
+    push32(mut file, 2)
+    push32(mut file, 20)
+    push32(mut file, 20 + first.len())
+    file.push_bytes(first)
+    file.push_bytes(second)
+    assert font_names(file) == [["One"], ["One", "Two"]] && font_families(file) == ["One", "Two"]
+    assert font_families([]).len() == 0 && font_families([1, 2, 3]).len() == 0
+    // Cut off anywhere it's still no crash
+    for n in 0..file.len() { let _ = font_families(file.view_range(0, n)) }
+}

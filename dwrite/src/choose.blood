@@ -1,15 +1,13 @@
 /// Which face draws what: families by name, fallback, weights of variable fonts and the app's own fonts.
 namespace sg.dwrite
 
-/// The families to try, best first. Segoe UI Variable came with Windows 11. In the list of families it is three, for
-/// small, usual and large text, but each has the `opsz` axis and so all of them.
+/// The names to look for before the system's font, best first. In the list of families Segoe UI Variable is three, for small,
+/// usual and large text, but each has the `opsz` axis and so all of them.
 fn families(font: str) -> Vec<str> {
-    let own: Vec<str> = if font == "" { [] }
+    if font == "" { [] }
         else if font == sg.MONO { ["Cascadia Mono", "Consolas", "Courier New"] }
         else if font == sg.SERIF { ["Georgia", "Times New Roman"] }
         else { [font.clone(), "$font Text"] }
-    own.append_move(["Segoe UI Variable Text", "Segoe UI"])
-    own
 }
 
 /// Optical sizes are points and come in quarters, so that whole pixels are exact and there aren't too many faces.
@@ -52,23 +50,79 @@ fn choose(mut e: Engine, mut choices: Vec<FontChoice>, spec: sg.TextSpec) -> u64
             return i
         }
     }
-    for family in families(spec.font) {
-        let name = wide(family)
-        for i in 0..=e.added.len() {
-            // The app's own come first, the newest before the others.
-            let collection = if i < e.added.len() { e.added[e.added.len() - 1 - i] } else { e.system }
-            let index: u32 = 0
-            let exists: i32 = 0
-            let code = Dw.find_family(sg.com.slot(collection, 5), collection, name.view_of(), mut index, mut exists)
+    // The app's own come before the others, and Segoe UI Variable, which came with Windows 11, before the older one.
+    let names = families(spec.font)
+    let own = names.len()
+    names.append_move(["Segoe UI Variable Text", "Segoe UI"])
+    for i in 0..names.len() {
+        let name = wide(names[i])
+        for from in [e.own, e.system] {
+            let (collection, index, exists): (u64, u32, i32) = (from, 0, 0)
+            if from == 0 { continue }
+            let code = Dw.find_family(sg.com.slot(from, 5), from, name.view_of(), mut index, mut exists)
             sg.com.check(code, "FindFamilyName")?
-            if exists == 0 { continue }
+            if exists == 0 {
+                if from == e.system { continue }
+                let at = e.parts.find_index({ p => p.name == names[i] }) ?? continue
+                collection = e.parts[at].collection
+                index = 0
+                name = wide(e.parts[at].family)
+            }
             let c = make_choice(mut e, collection, index, move name, spec, steps)?
+            c.missing = i >= own && own > 0
             choices.push(move c)
             e.last = choices.len() - 1
             return e.last
         }
     }
     fail sg.com.Failed { code: 0x80070002, what: "no interface font" }
+}
+
+/// The fonts of the app's own whose family has another name in DirectWrite, which sorts fonts into families by weight, width
+/// and slant alone: `Inter SemiBold`, one of its own to old programs, is `Inter` there. The rest looks for families in
+/// `family`, the name the fonts have in `collection`.
+struct Part { name: str, collection: u64, family: str }
+
+/// Finds the fonts for a name DirectWrite doesn't know as a family.
+fn add_part(mut e: Engine, name: str) needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    let (index, exists): (u32, i32) = (0, 0)
+    let code = Dw.find_family(sg.com.slot(e.own, 5), e.own, wide(name).view_of(), mut index, mut exists)
+    sg.com.check(code, "FindFamilyName")?
+    if exists != 0 { return }
+    let own = sg.com.query(e.own, IID_COLLECTION1, "IDWriteFontCollection1")?
+    defer sg.com.release(mut own)
+    let set: u64 = 0
+    sg.com.check(Dw.create_object(sg.com.slot(own, 7), own, mut set), "GetFontSet")?
+    defer sg.com.release(mut set)
+    // The typographic name and the one for Windows
+    for property in [2u32, 5] {
+        let some = fonts_named(set, property, name)?
+        defer sg.com.release(mut some)
+        if Dw.number(sg.com.slot(some, 3), some) == 0 { continue }
+        let collection: u64 = 0
+        let code = Dw.create_from(sg.com.slot(e.factory, 37), e.factory, some, mut collection)
+        sg.com.check(code, "CreateFontCollectionFromFontSet")?
+        e.parts.push(Part { name: name.clone(), collection, family: first_family(collection)? })
+        return
+    }
+}
+
+/// `DWRITE_FONT_PROPERTY`
+@derive(Copy)
+@repr(C)
+struct Property { id: u32, value: u64, locale: u64 }
+
+/// The fonts of a set with this name.
+fn fonts_named(set: u64, property: u32, name: str) -> u64
+    needs { Dw, Kernel, std.Unsafe } fails { sg.com.Failed } {
+    let units = wide(name)
+    let at = reserve(24 + units.len() * 2)
+    defer unreserve(mut at)
+    std.ffi.MutPtr.from_raw<Property>(at).write(.{ id: property, value: at + 24, locale: 0 })
+    for i in 0..units.len() { std.ffi.MutPtr.from_raw<u16>(at + 24).write_at(i, units[i]) }
+    let out: u64 = 0
+    sg.com.check(Dw.matching_fonts(sg.com.slot(set, 12), set, at, 1, mut out), "GetMatchingFonts")?
+    out
 }
 
 fn make_choice(mut e: Engine, collection: u64, index: u32, move name: Vec<u16>, spec: sg.TextSpec, steps: u32) -> FontChoice
@@ -101,7 +155,7 @@ fn make_choice(mut e: Engine, collection: u64, index: u32, move name: Vec<u16>, 
     let ascii = has_ascii(mut e, collection, name.view_of(), look, base)?
     .{
         family: spec.font.clone(), weight: spec.weight, italic: spec.italic, features: spec.features.clone(), low, high,
-        look, name, collection, base, ascii, given, fallback: Map.new<str, u32>(),
+        look, name, collection, base, ascii, given, missing: false, fallback: Map.new<str, u32>(),
     }
 }
 
@@ -236,23 +290,49 @@ fn with_axes(face: u64, look: Look) -> u64 needs { Dw, sg.com.Unknown, std.Unsaf
     new
 }
 
-/// Makes a font file known and returns the name of its first family.
-pub fn add_fonts(mut e: Engine, move file: u64) -> str needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
-    defer sg.com.release(mut file)
-    let f = e.factory
+/// Makes a font file known and returns the names of its families.
+pub fn add_fonts(mut e: Engine, move file: u64, names: Vec<str>) -> Vec<str>
+    needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    // By itself first, so that one that can't be read changes nothing
+    let alone = try { collect_files(e.factory, [file])? } catch { sg.com.Failed { code, what } => {
+        sg.com.release(mut file)
+        fail sg.com.Failed { code, what: what.clone() }
+    } }
+    defer sg.com.release(mut alone)
+    e.files.push(file)
+    // One collection of all, as a family can come as a file for each weight
+    let all = collect_files(e.factory, e.files)?
+    std.mem.swap(mut e.own, mut all)
+    sg.com.release(mut all)
+    // Families that were missing until now may be in it.
+    e.choices.clear()
+    if names.len() == 0 { return [first_family(alone)?] }
+    let others = [p.name.clone() for p in e.parts]
+    for name in names { if !others.contains(name) { others.push(name.clone()) } }
+    forget_parts(mut e)
+    for name in others { add_part(mut e, name)? }
+    names.clone()
+}
+
+fn forget_parts(mut e: Engine) needs { sg.com.Unknown, std.Unsafe } {
+    for p in mut e.parts { sg.com.release(mut p.collection) }
+    e.parts.clear()
+}
+
+/// A collection of what's in the files, the last first, because the first of two that are alike counts.
+fn collect_files(f: u64, files: [u64]) -> u64 needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
     let builder: u64 = 0
     sg.com.check(Dw.create_object(sg.com.slot(f, 43), f, mut builder), "CreateFontSetBuilder")?
     defer sg.com.release(mut builder)
-    sg.com.check(Dw.use_object(sg.com.slot(builder, 7), builder, file), "AddFontFile")?
+    for i in 0..files.len() {
+        sg.com.check(Dw.use_object(sg.com.slot(builder, 7), builder, files[files.len() - 1 - i]), "AddFontFile")?
+    }
     let set: u64 = 0
     sg.com.check(Dw.create_object(sg.com.slot(builder, 6), builder, mut set), "CreateFontSet")?
     defer sg.com.release(mut set)
     let collection: u64 = 0
     sg.com.check(Dw.create_from(sg.com.slot(f, 37), f, set, mut collection), "CreateFontCollectionFromFontSet")?
-    // Families that were missing until now may be in it.
-    e.added.push(collection)
-    e.choices.clear()
-    first_family(collection)?
+    collection
 }
 
 fn first_family(collection: u64) -> str needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {

@@ -42,7 +42,7 @@ pub struct TextLook {
     pub line_height: f32 = UNSET
     pub spacing: f32 = 0.0
     pub fg: Color
-    /// The nodes whose `font` and `features` count, or [[NIL]] for none
+    /// The nodes whose `font` and `features` count, or [[NIL]] for [[Ui.font]] and none
     pub font_node: u32 = NIL
     pub features_node: u32 = NIL
     /// A hash of everything but `fg`
@@ -176,20 +176,20 @@ fn weight_number(w: Weight, inherited: u32) -> u32 {
     }
 }
 
-/// With its `key`. `nodes` has the fonts and features.
-fn TextLook.keyed(look: TextLook, nodes: Vec<Node>) -> TextLook {
+/// With its `key`. `nodes` has the fonts and features, `usual` is [[Ui.font]].
+fn TextLook.keyed(look: TextLook, nodes: Vec<Node>, usual: str) -> TextLook {
     let h = stir(look.size.to_bits().to_u64(), look.weight.to_u64() * 2 + (if look.italic { 1 } else { 0 }))
     h = stir(h, look.line_height.to_bits().to_u64())
     h = stir(h, look.spacing.to_bits().to_u64())
-    if look.font_node != NIL { h = hash_text(nodes[look.font_node].style.font, h) }
+    if look.font_node != NIL { h = hash_text(nodes[look.font_node].style.font, h) } else if !usual.is_empty() { h = hash_text(usual, h) }
     if look.features_node != NIL { h = hash_text(nodes[look.features_node].style.features, h + 1) }
     TextLook { key: h, ..look }
 }
 
-fn theme_look(t: Theme) -> TextLook { TextLook { size: t.size, fg: t.text }.keyed([]) }
+fn theme_look(t: Theme, usual: str) -> TextLook { TextLook { size: t.size, fg: t.text }.keyed([], usual) }
 
 /// The look of node `n`, whose parent has `above`, or nothing when it's the same.
-fn own_look(s: Style, above: TextLook, n: u32, nodes: Vec<Node>) -> Option<TextLook> {
+fn own_look(s: Style, above: TextLook, n: u32, nodes: Vec<Node>, usual: str) -> Option<TextLook> {
     let font = !s.font.is_empty()
     let features = !s.features.is_empty()
     if !(is_set(s.size) || s.weight != .Theme || s.italic || font || features || is_set(s.line_height)
@@ -204,12 +204,12 @@ fn own_look(s: Style, above: TextLook, n: u32, nodes: Vec<Node>) -> Option<TextL
         font_node: if font { n } else { above.font_node },
         features_node: if features { n } else { above.features_node },
     }
-    .Some(look.keyed(nodes))
+    .Some(look.keyed(nodes, usual))
 }
 
-fn TextLook.spec(look: TextLook, nodes: Vec<Node>) -> TextSpec {
+fn TextLook.spec(look: TextLook, nodes: Vec<Node>, usual: str) -> TextSpec {
     TextSpec {
-        font: if look.font_node == NIL { "" } else { nodes[look.font_node].style.font.clone() },
+        font: if look.font_node == NIL { usual.clone() } else { nodes[look.font_node].style.font.clone() },
         size: look.size, weight: look.weight, italic: look.italic,
         features: if look.features_node == NIL { "" } else { nodes[look.features_node].style.features.clone() },
     }

@@ -62,6 +62,7 @@ pub fn shape_text(mut e: Engine, text: str, spec: sg.TextSpec, mut out: sg.Shape
     let choices = std.mem.take(mut e.choices)
     defer std.mem.swap(mut e.choices, mut choices)
     let choice = choose(mut e, mut choices, spec)?
+    out.missing = choices[choice].missing
     shape_with(mut e, mut choices[choice], text, spec.size, mut out)?
 }
 

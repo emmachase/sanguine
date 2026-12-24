@@ -54,6 +54,8 @@ struct Choice {
     opened: Vec<Opened> = []
     /// It has all of ASCII, which then needs no search
     ascii: bool = false
+    /// Nobody has `family`, so it's what fontconfig gives instead
+    missing: bool = false
 }
 
 pub struct Engine {
@@ -101,10 +103,10 @@ fn forget_choices(mut e: Engine) needs { Native, std.Unsafe } {
 }
 
 /// Makes the fonts in a file known by their families. Fontconfig only reads files, so the bytes become one that has no
-/// place in any folder.
-pub fn add_font(mut e: Engine, bytes: [u8]) -> bool needs { Native, std.Unsafe } {
+/// place in any folder. Returns the names of the families, none when it can't be read.
+pub fn add_font(mut e: Engine, bytes: [u8]) -> Vec<str> needs { Native, std.Unsafe } {
     let fd: i32 = if std.os.target() is .Linux { Sys.memfd_create(c_text("sanguine font").view_of(), 1) } else { -1 }
-    if fd < 0 { return false }
+    if fd < 0 { return [] }
     let at: u64 = 0
     while at < bytes.len() {
         let n = Sys.write(fd, bytes[at..])
@@ -113,12 +115,12 @@ pub fn add_font(mut e: Engine, bytes: [u8]) -> bool needs { Native, std.Unsafe }
     }
     if at < bytes.len() || Call.file(e.api.add_file, e.config, c_text("/proc/self/fd/$fd").view_of()) != 1 {
         let _ = Sys.close(fd)
-        return false
+        return []
     }
     e.added.push(fd)
     // Families that were missing until now may be in it
     forget_choices(mut e)
-    true
+    sg.font_families(bytes)
 }
 
 /// The bytes until the zero.

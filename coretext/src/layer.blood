@@ -48,7 +48,7 @@ pub layer CoreText: sg.Fonts, MacFonts needs { Native, std.Unsafe } {
         }
     }
 
-    fn add(file: [u8]) -> bool {
+    fn add(file: [u8]) -> Vec<str> {
         let pool = Sys.push_pool()
         defer Sys.pop_pool(pool)
         std.sync.Shared.with_mutex(state) { mut e => add_fonts(mut e, file) }

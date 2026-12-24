@@ -102,6 +102,7 @@ pub shareable extern service Dw {
 
     // Collections, families and fonts
     @indirect fn find_family(f: u64, this: u64, @ptr name: [u16], mut index: u32, mut exists: i32) -> i32
+    @indirect fn matching_fonts(f: u64, this: u64, properties: u64, count: u32, mut out: u64) -> i32
     @indirect fn item(f: u64, this: u64, index: u32, mut out: u64) -> i32
     @indirect fn first_font(f: u64, this: u64, weight: u32, stretch: u32, style: u32, mut out: u64) -> i32
     @indirect fn string_length(f: u64, this: u64, index: u32, mut length: u32) -> i32
@@ -139,6 +140,8 @@ pub shareable extern service Dw {
 
 const IID_FACTORY5: sg.com.Guid =
     sg.com.Guid { a: 0x958db99a, b: 0xbe2a, c: 0x4f09, d: [0xaf, 0x7d, 0x65, 0x18, 0x98, 0x03, 0xd1, 0xd3] }
+const IID_COLLECTION1: sg.com.Guid =
+    sg.com.Guid { a: 0x53585141, b: 0xd9f8, c: 0x4095, d: [0x83, 0x21, 0xd7, 0x3c, 0xf6, 0xbd, 0x11, 0x6c] }
 const IID_FACE2: sg.com.Guid =
     sg.com.Guid { a: 0xd8b768ff, b: 0x64bc, c: 0x4e66, d: [0x98, 0x2b, 0xec, 0x8e, 0x87, 0xf6, 0x93, 0xf7] }
 const IID_FACE5: sg.com.Guid =

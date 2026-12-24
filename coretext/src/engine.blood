@@ -28,13 +28,15 @@ struct Choice {
     features: str
     size: f32
     font: u64
+    /// Nobody has `family`, so this is the system's font
+    missing: bool
     /// Attributes for text that starts from left to right, and from right to left
     plain: u64
     rtl: u64
 }
 
-/// A font of the app's own
-struct Added { family: str, desc: u64 }
+/// A font of the app's own, with all names of its family
+struct Added { names: Vec<str>, desc: u64 }
 
 @derive(Copy)
 struct KnownFont { font: u64, face: u32 }

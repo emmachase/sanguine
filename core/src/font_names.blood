@@ -1,0 +1,82 @@
+/// The family names written in a font file, read the same way on every system.
+///
+/// A font has up to two. `Inter SemiBold` is of the family `Inter` to designers and browsers (number 16 in its table of
+/// names), and one of its own to old Windows programs (number 1), where a family has only regular, bold and italics.
+namespace sg
+
+/// The names of the families in a TTF, OTF or TTC file, all of which are good for [[Style.font]]. The first is the one to
+/// take, usually: with it the weight chooses among the files of a family. Empty when it's no such file.
+pub fn font_families(file: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    for names in font_names(file) {
+        for name in names { if !out.contains(name) { out.push(name.clone()) } }
+    }
+    out
+}
+
+/// The same for each font in the file.
+pub fn font_names(file: [u8]) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    // "ttcf", a version, then how many and where
+    if be32(file, 0) != 0x74746366 { return [names_at(file, 0)] }
+    for i in 0..std.num.min(be32(file, 8), 1000).to_u64() { out.push(names_at(file, be32(file, 12 + i * 4).to_u64())) }
+    out
+}
+
+/// 0 behind the end, so that broken files need no care.
+priv fn be16(b: [u8], at: u64) -> u32 {
+    if at + 2 > b.len { 0 } else { b[at].to_u32() << 8 | b[at + 1].to_u32() }
+}
+
+priv fn be32(b: [u8], at: u64) -> u32 { be16(b, at) << 16 | be16(b, at + 2) }
+
+/// The font whose list of tables is at `at`: its typographic family, if it has one, and the one for Windows.
+priv fn names_at(file: [u8], at: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let table: u64 = 0
+    for i in 0..be16(file, at + 4).to_u64() {
+        // "name"
+        if be32(file, at + 12 + i * 16) == 0x6e616d65 { table = be32(file, at + 20 + i * 16).to_u64() }
+    }
+    if table == 0 { return out }
+    for which in [16u32, 1] {
+        let name = name_in(file, table, which)
+        if !name.is_empty() && !out.contains(name) { out.push(move name) }
+    }
+    out
+}
+
+/// Name number `which`, in English if there's a choice.
+priv fn name_in(file: [u8], table: u64, which: u32) -> str {
+    let texts = table + be16(file, table + 4).to_u64()
+    let best: u32 = 0
+    let found: str = ""
+    for i in 0..be16(file, table + 2).to_u64() {
+        let r = table + 6 + i * 12
+        if be16(file, r + 6) != which { continue }
+        let system = be16(file, r)
+        // Windows in American English, Windows, Unicode, old Macs in English
+        let good: u32 = match system {
+            3 => if be16(file, r + 4) == 0x409 { 4 } else { 3 },
+            0 => 2,
+            1 => if be16(file, r + 4) == 0 { 1 } else { 0 },
+            _ => 0,
+        }
+        if good <= best { continue }
+        let from = texts + be16(file, r + 10).to_u64()
+        let to = from + be16(file, r + 8).to_u64()
+        if to > file.len { continue }
+        best = good
+        found = ""
+        if system == 1 {
+            // Only ASCII is the same there
+            let bytes = [if b < 128 { b } else { '?' } for b in file[from..to]]
+            found = std.text.from_utf8_lossy(bytes.view_of())
+        } else {
+            let units: Vec<u16> = []
+            for k in 0..(to - from) / 2 { units.push(be16(file, from + k * 2).to_u16()) }
+            found = std.utf16.utf16_to_utf8_lossy(units.view_of())
+        }
+    }
+    found
+}

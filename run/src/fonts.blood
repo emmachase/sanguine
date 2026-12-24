@@ -37,7 +37,7 @@ needs { sg.dwrite.Dw, sg.dwrite.Kernel, sg.com.Unknown, sg.freetype.Native, std.
         std.sync.Shared.with_mutex(state) { mut e => raster_here(mut e, font, glyph, px, sub, mut out) }
     }
 
-    fn add(file: [u8]) -> bool { std.sync.Shared.with_mutex(state) { mut e => add_font_here(mut e, file) } }
+    fn add(file: [u8]) -> Vec<str> { std.sync.Shared.with_mutex(state) { mut e => add_font_here(mut e, file) } }
 
     fn missing() -> str {
         std.sync.Shared.with_mutex(state) { mut e =>
@@ -102,21 +102,20 @@ needs { sg.dwrite.Dw, sg.dwrite.Kernel, sg.com.Unknown, sg.freetype.Native, std.
     } }
 }
 
-priv fn add_font_here(mut e: FontEngines, file: [u8]) -> bool
+priv fn add_font_here(mut e: FontEngines, file: [u8]) -> Vec<str>
 needs { sg.dwrite.Dw, sg.dwrite.Kernel, sg.com.Unknown, sg.freetype.Native, std.Unsafe } {
     open_fonts(mut e)
     if std.os.target() is .Windows { if !e.win.is_empty() {
         return try {
             let opened = sg.dwrite.open_bytes(mut e.win[0], file)?
-            let _ = sg.dwrite.add_fonts(mut e.win[0], opened)?
-            true
+            sg.dwrite.add_fonts(mut e.win[0], opened, font_families(file))?
         } catch { sg.com.Failed { code, what } => {
             e.failure = "$what: $code"
-            false
+            []
         } }
     } }
     if std.os.target() is .Linux { if !e.linux.is_empty() { return sg.freetype.add_font(mut e.linux[0], file) } }
-    false
+    []
 }
 
 priv fn contrast_here(mut e: FontEngines) -> Option<(f32, f32)>

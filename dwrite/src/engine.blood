@@ -57,6 +57,8 @@ struct FontChoice {
     ascii: bool
     /// The settings that aren't axes of the family
     given: Vec<Feature>
+    /// Nobody has `family`, so this is the system's font
+    missing: bool
     /// The font for each grapheme cluster seen so far. DirectWrite needs about 5 us to tell.
     fallback: Map<str, u32>
 }
@@ -85,8 +87,10 @@ pub struct Engine {
     faces: Vec<Face> = []
     /// Faces as fonts give them, held so that they come back the same, and their place in `faces`
     known: Map<KnownFace, u32>
-    /// Collections of the app's own fonts
-    added: Vec<u64> = []
+    /// The files of the app's own fonts, and the collection of all in them, 0 until there is one
+    files: Vec<u64> = []
+    own: u64 = 0
+    parts: Vec<Part> = []
     /// Coverage of one color layer
     layer: Vec<u8> = []
     failure: str = ""
@@ -109,7 +113,9 @@ pub fn close_engine(move e: Engine) needs { Dw, Kernel, sg.com.Unknown, std.Unsa
         sg.com.release(mut face)
     }
     for f in mut e.faces { sg.com.release(mut f.face) }
-    for collection in mut e.added { sg.com.release(mut collection) }
+    forget_parts(mut e)
+    sg.com.release(mut e.own)
+    for file in mut e.files { sg.com.release(mut file) }
     if e.loader != 0 { let _ = Dw.use_object(sg.com.slot(e.factory, 14), e.factory, e.loader) }
     sg.com.release(mut e.loader)
     sg.com.release(mut e.system)

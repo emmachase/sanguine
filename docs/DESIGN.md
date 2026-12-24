@@ -117,6 +117,17 @@ app.picture = ui.images.add(w, h, move pixels)
 The platform only shapes and rasterizes (`service Fonts`). Breaking lines, aligning, carets, selection and caching are
 in the core, so text behaves the same everywhere. `ui.rich` makes one paragraph of parts with their own style.
 
+Fonts of the app's own come from files, whose bytes the app reads. A family can be one file for each weight:
+
+```blood
+for file in ["Inter-Regular.ttf", "Inter-SemiBold.ttf"] { let names = sg.Fonts.add(std.sys.Fs.read(file)?) }
+win.ui.font = "Inter"
+```
+
+`add` returns the names that work as `font:`, first the family (`Inter`), then the name old Windows programs use for it
+(`Inter SemiBold`), and none when it can't read the file. `ui.font` counts for everything without a `font` of its own, also
+toasts, menus and canvases. A name nobody has falls back to the system's font, and the lint reports it (`no-font`).
+
 ## Packages
 
 | Package | Folder | What it has | FFI |

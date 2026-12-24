@@ -30,8 +30,8 @@ priv fn without_numbers(text: str) -> str {
 /// More than this isn't read anyway, and the first ones often cause the others.
 priv const MOST_FINDINGS: u64 = 20
 
-pub const RULES: [str; 13] = [
-    "overflow", "text-clipped", "overlap", "contrast", "target-size", "no-name", "no-alt", "no-role", "duplicate-key", "unkeyed-list",
+pub const RULES: [str; 14] = [
+    "overflow", "text-clipped", "no-font", "overlap", "contrast", "target-size", "no-name", "no-alt", "no-role", "duplicate-key", "unkeyed-list",
     "unreachable", "impure-view", "restless",
 ]
 
@@ -66,6 +66,7 @@ pub fn lint(ui: sg.Ui, mut refs: Refs) -> Vec<Finding> {
         lint_overflow(ui, n, mut l, mut refs)
         if ui.nodes[n].text_to > ui.nodes[n].text_from {
             lint_text(ui, n, mut l, mut refs)
+            lint_font(ui, n, mut l, mut refs)
             lint_contrast(ui, n, mut l, mut refs)
         }
     }
@@ -136,6 +137,25 @@ priv fn lint_text(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
         mut l, ui, mut refs, "text-clipped", n,
         "only ${num(visible.w)}x${num(visible.h)} of ${num(shown.w)}x${num(shown.h)} can be seen",
         "more room in what clips it, or lines: 1 for an ellipsis",
+    )
+}
+
+/// A wrong name looks like the right one with another font, so nobody else would tell.
+priv fn lint_font(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
+    let para = ui.nodes[n].para
+    if para == sg.NIL || para >= ui.texts.paras.len() { return }
+    if !ui.texts.paras[para].shaped.missing { return }
+    // Parts of a text can have their own
+    let names: Vec<str> = []
+    if !ui.texts.paras[para].spec.font.is_empty() { names.push("'${ui.texts.paras[para].spec.font}'") }
+    for i in ui.nodes[n].spans_from.to_u64()..ui.nodes[n].spans_to.to_u64() {
+        let own = "'${ui.spans[i].font}'"
+        if !ui.spans[i].font.is_empty() && !names.contains(own) { names.push(own) }
+    }
+    let which = if names.len() == 1 { "the font" } else { "one of the fonts" }
+    add(
+        mut l, ui, mut refs, "no-font", n, "nobody has $which ${std.text.join(names, " and ")}, so it's in the system's",
+        "one of the names that sg.Fonts.add(file) returns, before the first frame",
     )
 }
 
