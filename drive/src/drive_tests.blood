@@ -183,6 +183,8 @@ test "a strip shows an action as it goes on" {
 
         """
     assert b.app.pictures == 3
+    let r = Answered.parse(b.app.does(mut b.d, mut b.ui, "record"))?
+    assert r.text == "1 action\n" && r.save.to_str()?.contains("{\"do\":\"click '#ask'\",\"text\":\"+ e5xz")
 }
 
 test "a host that can't draw says why" {

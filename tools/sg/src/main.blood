@@ -1,0 +1,129 @@
+namespace sg.tool
+
+priv const HELP: str = r#"sg looks at and controls an app made with Sanguine, without a window.
+
+sg start <app.exe> [args ..]     runs it and shows what's in it
+sg stop                          ends it
+sg list                          the apps that run
+sg log                           what the app printed
+sg new <folder>                  a new app
+sg diff <a.png> <b.png> [out.png]  how two pictures differ, and where
+sg [-s name] [--json] <command>  -s when several apps run
+
+<sel> is #key, a ref like e4kd from snap, "Name", or role "Name". Quote it: '#save'
+"#
+
+/// What a call prints, and whether it went well.
+pub struct Reply { pub ok: bool, pub text: str }
+
+pub fn main()
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Stdio }
+{
+    let words: Vec<str> = []
+    while std.sys.Env.arg(words.len()) is .Some(a) { words.push(a) }
+    let reply = try { run(words)? } catch {
+        Trouble { why } => Reply { ok: false, text: why },
+        std.sys.IoError { kind, path } => Reply { ok: false, text: if path.is_empty() { kind.message() } else { "$path: ${kind.message()}" } },
+        std.os.Errno { code } => Reply { ok: false, text: (std.os.Errno { code }).message() },
+    }
+    let text = if reply.text.ends_with("\n") || reply.text.is_empty() { reply.text.clone() } else { "${reply.text}\n" }
+    if reply.ok { let _ = try std.sys.Stdio.write_out(text) } else {
+        let _ = try std.sys.Stdio.write_err_bytes(text)
+        std.sys.Process.exit(1)
+    }
+}
+
+priv fn run(all: Vec<str>) -> Reply
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random }
+    fails { Trouble, std.sys.IoError, std.os.Errno }
+{
+    if all.len() > 2 && all[0] == "__keep" {
+        let rest = all.clone()
+        rest.drop_front(3)
+        keep(all[1], all[2], rest)?
+        return Reply { ok: true, text: "" }
+    }
+    let args = Args.parse(all)?
+    let verb = if args.words.len() == 0 { "help" } else { args.words[0].clone() }
+    let rest = args.words.clone()
+    rest.drop_front(std.num.min(rest.len(), 1))
+    match verb {
+        "help" | "--help" | "-h" => return Reply { ok: true, text: "$HELP\nCommands for the app:\n${sg.drive.help_text()}" },
+        "new" => return Reply { ok: true, text: new_app(rest)? },
+        "diff" => return diff(rest)?,
+        _ => {}
+    }
+    let folder = sessions_folder()?
+    match verb {
+        "start" => {
+            if rest.len() == 0 { fail Trouble { why: "say which program: sg start path/to/app.exe" } }
+            let program = rest[0].clone()
+            rest.drop_front(1)
+            return Reply { ok: true, text: start(folder, args.session, program, rest)? }
+        }
+        "list" => return Reply { ok: true, text: list(folder) },
+        "log" => {
+            let s = choose(folder, args.session)?
+            return Reply { ok: true, text: std.sys.Fs.read_text(log_path(folder, s.name)) catch { _ => "" } }
+        }
+        _ => {}
+    }
+    pass_on(folder, args)?
+}
+
+priv fn list(folder: str) -> str needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let out: str = ""
+    for s in all_sessions(folder) {
+        if is_alive(s) { out.push("${s.name}  ${s.program}\n") } else { forget_session(folder, s.name) }
+    }
+    if out.is_empty() { "no app runs\n" } else { out }
+}
+
+/// Everything else is the app's business, only files are read and written here.
+priv fn pass_on(folder: str, args: Args) -> Reply
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Trouble, std.sys.IoError }
+{
+    let words = args.words.clone()
+    if words[0] == "stop" { words[0] = "quit" }
+    let files = take_file(mut words)?
+    // Mistakes are told even when no app runs
+    let _ = sg.drive.Command.parse(words) catch { sg.drive.Refused { why } => fail Trouble { why } }
+    let input = match files {
+        .Read(path) => std.sys.Fs.read_text(path) catch {
+            std.Malformed {..} => fail Trouble { why: "$path isn't a recording" },
+            std.sys.IoError { kind, .. } => fail Trouble { why: "$path: ${kind.message()}" },
+        },
+        _ => "",
+    }
+    let s = choose(folder, args.session)?
+    let line = call(s, sg.drive.ask_line(1, words, input))? ?? {
+        forget_session(folder, s.name)
+        if words[0] == "quit" { return Reply { ok: true, text: "'${s.name}' was gone already" } }
+        fail Trouble { why: "'${s.name}' is gone. Start it again: sg start '${s.program}'" }
+    }
+    let a = sg.drive.Answered.parse(line) catch { sg.drive.Refused { why } => fail Trouble { why } }
+    let text = if args.json { line } else { a.text.clone() }
+    if files is .Write(path) && a.ok {
+        std.sys.Fs.write(path, a.save)?
+        if !args.json { text = "$path: $text" }
+    }
+    Reply { ok: a.ok, text }
+}
+
+priv fn diff(words: Vec<str>) -> Reply needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    if words.len() < 2 || words.len() > 3 { fail Trouble { why: "sg diff <a.png> <b.png> [out.png]" } }
+    let a = load_picture(words[0])?
+    let b = load_picture(words[1])?
+    if a.w != b.w || a.h != b.h {
+        return Reply { ok: false, text: "different sizes: ${a.w}x${a.h} and ${b.w}x${b.h}" }
+    }
+    let d = a.compare(b, 2)
+    if d.pixels == 0 { return Reply { ok: true, text: "the same" } }
+    if words.len() == 3 { std.sys.Fs.write(words[2], a.differences(b, 2).to_png())? }
+    Reply { ok: false, text: "${d.pixels} pixels differ, all in ${d.w}x${d.h} at ${d.x},${d.y}" }
+}
+
+priv fn load_picture(path: str) -> sg.drive.Picture needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    sg.drive.from_png(bytes) catch { sg.drive.BadPng { why } => fail Trouble { why: "$path: $why" } }
+}

@@ -654,8 +654,13 @@ priv fn where_seen(all: Vec<Setting>, at: Vec<u64>) -> str {
     if parts.len() == 0 { "sometimes" } else { "only ${std.text.join(parts, ", ")}" }
 }
 
-/// Answers with what's different from what was told last.
 priv fn Drive.answer(mut d: Drive, ui: sg.Ui) {
+    let text = d.news(ui)
+    d.finish(true, move text, [])
+}
+
+/// What's different from what was told last, and what the app asked of the system.
+priv fn Drive.news(mut d: Drive, ui: sg.Ui) -> str {
     let page = d.page(ui, false)
     page.learn(mut d.refs)
     let lists = lists_of(ui)
@@ -669,7 +674,7 @@ priv fn Drive.answer(mut d: Drive, ui: sg.Ui) {
         text.push(diff)
     }
     d.last = move page
-    d.finish(true, move text, [])
+    text
 }
 
 /// Sends an answer, or when replaying compares it and goes on.
@@ -765,7 +770,7 @@ priv fn Drive.tell_about(mut d: Drive, ui: sg.Ui) fails { Refused } {
         }
         "record" => {
             let file = recording(d.start, d.log)
-            d.finish(true, "${d.log.len()} actions\n", file)
+            d.finish(true, "${d.log.len()} ${if d.log.len() == 1 { "action" } else { "actions" }}\n", file)
         }
         "help" => d.finish(true, help_text(), []),
         "quit" => {
@@ -825,10 +830,13 @@ priv fn Drive.tell_strip(mut d: Drive, ui: sg.Ui) fails { Refused } {
     let sheet = contact_sheet(cuts, d.times, 1600)
     let png = sheet.to_png()
     let text = "${cuts.len()} pictures on ${sheet.w}x${sheet.h} pixels, with their milliseconds\n"
-    let page = d.page(ui, false)
-    page.learn(mut d.refs)
-    text.push(changes(d.last, page, mut d.refs))
-    d.last = move page
+    let news = d.news(ui)
+    // A recording has only what was done, not that somebody watched
+    let from: u64 = if d.command.words.len() > 0 && !is_action(d.command.words[0]) { 1 } else { 0 }
+    let action: Vec<str> = []
+    for i in from..d.command.words.len() { action.push(d.command.words[i].clone()) }
+    if action.len() > 0 { d.log.push((join_words(action), news.clone())) }
+    text.push(news)
     d.finish(true, move text, png)
 }
 

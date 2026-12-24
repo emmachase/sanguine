@@ -1,0 +1,66 @@
+namespace sg.tool
+
+test "options of sg stand before the command" {
+    let a = Args.parse(["-s", "two", "--json", "click", "#a", "--double", "-s"])?
+    assert a.session == "two" && a.json && a.words == ["click", "#a", "--double", "-s"]
+    assert Args.parse([])?.words.len() == 0
+}
+
+test "a session's name can't leave its folder" {
+    assert is_name("my-app_2") && !is_name("../x") && !is_name("a b") && !is_name("")
+    assert (try Args.parse(["-s", "../x", "snap"])) is .Err
+    assert (try Args.parse(["-s"])) is .Err
+}
+
+test "a session is named after its program" {
+    assert name_of("C:\\apps\\My App.exe") == "My-App"
+    assert name_of("build/tasks") == "tasks"
+    assert name_of("x/") == "app"
+}
+
+test "files stay on this side" {
+    let words: Vec<str> = ["shot", "--of", "#a", "out/x.png", "--zoom=2"]
+    let files = take_file(mut words)?
+    assert files is .Write("out/x.png") && words == ["shot", "--of", "#a", "--zoom=2"]
+    let replay: Vec<str> = ["replay", "steps.jsonl"]
+    let read = take_file(mut replay)?
+    assert read is .Read("steps.jsonl") && replay == ["replay"]
+    let click: Vec<str> = ["click", "logo.png"]
+    let none = take_file(mut click)?
+    assert none is .None && click.len() == 2
+    let bare: Vec<str> = ["shot"]
+    assert (try take_file(mut bare)) is .Err
+}
+
+test "a session survives its file" {
+    let s = Session { name: "a", port: 51234, token: "00ff", pid: 77, program: "C:\\a b\\\"x\".exe" }
+    let back = Session.from_json("a", s.to_json()) ?? return assert false
+    assert back.port == 51234 && back.pid == 77 && back.token == "00ff" && back.program == s.program
+    assert Session.from_json("a", "{}") is .None
+    assert Session.from_json("a", "") is .None
+}
+
+test "lines come out whole, whatever pieces they came in" {
+    let bytes = std.bytes.Bytes.new()
+    let from: u64 = 0
+    bytes.push_str("on")
+    assert take_line(mut bytes, mut from) is .None
+    assert from == 2
+    bytes.push_str("e\ntwo\nth")
+    assert take_line(mut bytes, mut from) == .Some("one")
+    assert take_line(mut bytes, mut from) == .Some("two")
+    assert take_line(mut bytes, mut from) is .None
+}
+
+test "the end of a log has no empty lines" {
+    assert last_lines("a\n\nb\nc\n\n", 2) == "b\nc\n"
+    assert last_lines("", 2) == ""
+}
+
+test "a folder's name becomes a namespace" {
+    assert app_name("C:\\code\\My App-2") == "my_app_2"
+    assert app_name("2048") == "app_2048"
+    assert app_name("sg") == "sg_app"
+    assert workspace_text(["core", "run"]) == "Workspace {\n    members: [\"app\", \"sanguine/core\", \"sanguine/run\"]\n}\n"
+    assert filled("entry: \"@name.main\"", "x") == "entry: \"x.main\""
+}
