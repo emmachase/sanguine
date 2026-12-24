@@ -1,0 +1,306 @@
+/// Choosing colors: `ui.color_picker("Accent", mut app.accent)` with everything in view, or the same behind a button
+/// with `ui.color_field`.
+namespace sg
+
+/// How a color picker works, after its label and color.
+pub struct Coloring {
+    /// Lets the user make it see-through
+    pub alpha: bool = false
+    /// Colors to choose from with one press
+    pub swatches: Vec<Color> = []
+    pub words: ColorWords = .{}
+    pub style: Style = .{}
+}
+
+/// For other languages.
+pub struct ColorWords {
+    pub area: str = "Saturation and brightness"
+    pub hue: str = "Hue"
+    pub alpha: str = "Opacity"
+    pub hex: str = "Hex"
+}
+
+/// A color as people choose one. The hue is in turns, everything else 0 to 1.
+@derive(Copy, Eq)
+pub struct Hsv { pub h: f32, pub s: f32, pub v: f32 }
+
+/// Remembers what the color alone doesn't say: the hue of grey, and the saturation of black.
+@derive(bind.Pack)
+struct ColorPlace {
+    known: bool = false
+    h: f32 = 0.0
+    s: f32 = 0.0
+    v: f32 = 0.0
+    /// The color these are for
+    r: f32 = 0.0
+    g: f32 = 0.0
+    b: f32 = 0.0
+    /// What's in the hex field while it has the focus
+    text: str = ""
+}
+
+@derive(Copy, bind.Pack)
+struct ColorOpen { open: bool = false }
+
+const COLOR_AREA_H: f32 = 160.0
+
+/// An area for saturation and brightness, a strip for the hue, and the color as hex to type or paste. True when the
+/// user changed it. 240 wide when nothing else is said.
+pub fn Ui.color_picker(mut ui: Ui, label: str, mut color: Color, move how: Coloring = .{}) -> bool {
+    let t = ui.theme
+    let style = std.mem.replace(mut how.style, Style {})
+    if style.key.is_empty() { style.key = label.clone() }
+    let _ = ui.start(ui.dress(Style { label: label.clone(), role: .Group, w: .Px(240.0), gap: t.gap * 1.25 }, move style))
+    let was = color
+    let p = ColorPlace {}
+    ui.state(ColorPlace {}) { mut s => p = std.mem.replace(mut s, ColorPlace {}) }
+    if !p.known || p.r != color.r || p.g != color.g || p.b != color.b { p.learn(color) }
+    let c = Hsv { h: p.h, s: p.s, v: p.v }
+
+    color_area(mut ui, how.words.area, mut c)
+    let deg = c.h * 360.0
+    let pure = Hsv { h: c.h, s: 1.0, v: 1.0 }.color()
+    if (color_strip(mut ui, how.words.hue, mut deg, range(0.0, 360.0, step: 1.0), pure) { ui => hue_colors(mut ui) }) { c.h = deg / 360.0 }
+    if c != (Hsv { h: p.h, s: p.s, v: p.v }) {
+        color = Color { a: color.a, ..c.color() }
+        p.h = c.h
+        p.s = c.s
+        p.v = c.v
+    }
+    if how.alpha {
+        let part = (color.a * 100.0).round()
+        let solid = Color { a: 1.0, ..color }
+        let hit = color_strip(mut ui, how.words.alpha, mut part, range(0.0, 100.0, step: 1.0), color) { ui =>
+            checkers(mut ui)
+            ui.block(place: .Absolute, left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, gradient: linear(solid.alpha(0.0), solid, 0.0))
+        }
+        if hit { color.a = part / 100.0 }
+    }
+    let typed = hex_field(mut ui, how.words.hex, mut p.text, color, how.alpha)
+    if typed is .Some(k) {
+        color = k
+        p.learn(k)
+    }
+    if !how.swatches.is_empty() {
+        ui.row(wrap: true, gap: t.gap * 0.75, role: .Group, arrows: .X) { ui =>
+            for i in 0..how.swatches.len() {
+                if swatch(mut ui, how.swatches[i], i, same_paint(how.swatches[i], color)) {
+                    color = how.swatches[i]
+                    p.learn(color)
+                }
+            }
+        }
+    }
+    p.known = true
+    p.r = color.r
+    p.g = color.g
+    p.b = color.b
+    ui.state(ColorPlace {}) { mut s => s = std.mem.replace(mut p, ColorPlace {}) }
+    ui.shut()
+    if same_paint(was, color) { return false }
+    ui.declare_again()
+    true
+}
+
+/// A button that shows the color and opens a [[Ui.color_picker]]. True when the user changed the color.
+pub fn Ui.color_field(mut ui: Ui, label: str, mut color: Color, move how: Coloring = .{}) -> bool {
+    let t = ui.theme
+    let style = std.mem.replace(mut how.style, Style {})
+    let _ = ui.start(.{ key: "color ${if style.key.is_empty() { label } else { style.key }}", flow: .Row })
+    let open = false
+    ui.state(ColorOpen {}) { mut s => open = s.open }
+    let was = open
+    if style.label.is_empty() { style.label = label.clone() }
+    let shown = color
+    let alpha = how.alpha
+    let side = ui.text_size(style.size) * 1.3
+    if (ui.button_with(move style) { ui =>
+        ui.describe(value: color_hex(shown, alpha), expanded: if open { .Open } else { .Closed })
+        ui.stack(w: .Px(side), h: .Px(side), radius: side * 0.25, clip: true) { ui =>
+            if shown.a < 1.0 { checkers(mut ui) }
+            ui.block(place: .Absolute, left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, bg: shown, radius: side * 0.25, border: 1.0, border_color: t.text.alpha(0.25))
+        }
+        ui.text(color_hex(shown, alpha), lines: 1, features: "tnum")
+    }) { open = !open }
+    let changed = false
+    let anchor = ui.last_id()
+    let inside = std.mem.replace(mut how, Coloring {})
+    open = ui.popover(open, anchor: anchor) { ui => changed = ui.color_picker(label, mut color, std.mem.replace(mut inside, Coloring {})) }
+    if open != was { ui.state(ColorOpen {}) { mut s => s.open = open } }
+    ui.shut()
+    changed
+}
+
+priv fn ColorPlace.learn(mut p: ColorPlace, color: Color) {
+    let c = color.to_hsv()
+    if c.s > 0.0 && c.v > 0.0 { p.h = c.h }
+    if c.v > 0.0 { p.s = c.s }
+    p.v = c.v
+}
+
+/// The hue is 0 for greys.
+pub fn Color.to_hsv(c: Color) -> Hsv {
+    let most = c.r.max(c.g).max(c.b)
+    let wide = most - c.r.min(c.g).min(c.b)
+    if wide <= 0.0 { return Hsv { h: 0.0, s: 0.0, v: most } }
+    let six = if most == c.r { (c.g - c.b) / wide } else if most == c.g { (c.b - c.r) / wide + 2.0 } else { (c.r - c.g) / wide + 4.0 }
+    Hsv { h: (six / 6.0 + 1.0).fract(), s: wide / most, v: most }
+}
+
+pub fn Hsv.color(c: Hsv) -> Color {
+    Color { r: c.channel(5.0), g: c.channel(3.0), b: c.channel(1.0), a: 1.0 }
+}
+
+/// Red, green and blue are the same curve over the hue, `n` sixths apart.
+priv fn Hsv.channel(c: Hsv, n: f32) -> f32 {
+    let k = ((n + c.h * 6.0) / 6.0).fract() * 6.0
+    c.v - c.v * c.s * k.min(4.0 - k).clamp(0.0, 1.0)
+}
+
+/// `#d11f3a`, and with `alpha` `#d11f3a80` when it isn't solid.
+pub fn color_hex(c: Color, alpha: bool) -> str {
+    let out = "#"
+    for x in [c.r, c.g, c.b] { std.text.push_hex_u64(mut out, (x.clamp(0.0, 1.0) * 255.0).round().to_u64(), 2) }
+    if alpha && c.a < 1.0 { std.text.push_hex_u64(mut out, (c.a.clamp(0.0, 1.0) * 255.0).round().to_u64(), 2) }
+    out
+}
+
+/// Reads `#d11f3a`, with or without the `#`, with alpha at the end, or short like `#d13`.
+pub fn parse_color(text: str) -> Option<Color> {
+    let digits: Vec<f32> = []
+    let s = text.trim()
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 35 && digits.is_empty() { continue }
+        let d = if b >= 48 && b <= 57 { b - 48 } else if b >= 97 && b <= 102 { b - 87 } else if b >= 65 && b <= 70 { b - 55 } else { return .None }
+        digits.push(d.to_f32())
+    }
+    let n = digits.len()
+    let parts: Vec<f32> = [0.0f32, 0.0, 0.0, 1.0]
+    if n == 3 || n == 4 {
+        for i in 0..n { parts[i] = digits[i] / 15.0 }
+    } else if n == 6 || n == 8 {
+        for i in 0..n / 2 { parts[i] = (digits[i * 2] * 16.0 + digits[i * 2 + 1]) / 255.0 }
+    } else {
+        return .None
+    }
+    .Some(Color { r: parts[0], g: parts[1], b: parts[2], a: parts[3] })
+}
+
+// The parts
+
+/// Saturation to the right, brightness up.
+priv fn color_area(mut ui: Ui, label: str, mut c: Hsv) {
+    let t = ui.theme
+    let radius = t.radius * 0.75
+    let _ = ui.start(.{
+        key: "area", label: label.clone(), role: .Slider, h: .Px(COLOR_AREA_H), radius, focusable: true, cursor: .Crosshair, focus: t.ring_gap(),
+        bg: Hsv { h: c.h, s: 1.0, v: 1.0 }.color(),
+    })
+    let size = ui.laid()
+    let s = ui.signals()
+    let _ = ui.drag()
+    if (s.pressed || s.drag != vec2(0.0, 0.0)) && size.w > 0.0 && size.h > 0.0 {
+        c.s = (s.at.x / size.w).clamp(0.0, 1.0)
+        c.v = 1.0 - (s.at.y / size.h).clamp(0.0, 1.0)
+    }
+    let by: f32 = 0.01
+    let far: f32 = 0.1
+    if ui.key(.Left) { c.s -= by }
+    if ui.key(.Right) { c.s += by }
+    if ui.key(.Up) { c.v += by }
+    if ui.key(.Down) { c.v -= by }
+    if ui.key(.PageUp) { c.v += far }
+    if ui.key(.PageDown) { c.v -= far }
+    if ui.key(.Home) { c.s = 0.0 }
+    if ui.key(.End) { c.s = 1.0 }
+    c.s = c.s.clamp(0.0, 1.0)
+    c.v = c.v.clamp(0.0, 1.0)
+    ui.describe(value: "${fixed(c.s * 100.0, 0)}%, ${fixed(c.v * 100.0, 0)}%")
+    ui.block(place: .Absolute, left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, radius: radius, gradient: linear(WHITE, WHITE.alpha(0.0), 0.0))
+    ui.block(place: .Absolute, left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, radius: radius, gradient: linear(BLACK.alpha(0.0), BLACK, 0.25))
+    if size.w > 0.0 { color_thumb(mut ui, vec2(c.s * size.w, (1.0 - c.v) * size.h), c.color()) }
+    ui.shut()
+}
+
+const COLOR_THUMB: f32 = 16.0
+const COLOR_STRIP_H: f32 = 12.0
+
+/// White with a dark line around it, so it's seen on every color.
+priv fn color_thumb(mut ui: Ui, at: Vec2, color: Color) {
+    ui.block(
+        key: "thumb", place: .Absolute, left: at.x - COLOR_THUMB * 0.5, top: at.y - COLOR_THUMB * 0.5, w: .Px(COLOR_THUMB), h: .Px(COLOR_THUMB),
+        radius: COLOR_THUMB * 0.5, bg: Color { a: 1.0, ..color }, border: 2.5, border_color: WHITE, layout_motion: .None, motion: .None, ghost: true,
+        shadow: Shadow { color: BLACK.alpha(0.55), blur: 3.0, spread: 0.5 }, z: 1,
+    )
+}
+
+/// A slider over the colors that `body` puts on it.
+priv fn color_strip(mut ui: Ui, label: str, mut value: f32, r: Range, color: Color, body: (mut Ui) -> ()) -> bool {
+    let t = ui.theme
+    let _ = ui.start(.{
+        key: label.clone(), label: label.clone(), role: .Slider, h: .Px(COLOR_STRIP_H), radius: COLOR_STRIP_H * 0.5, focusable: true, cursor: .Pointer,
+        focus: t.ring_gap(),
+    })
+    let was = value
+    let size = ui.laid()
+    let s = ui.signals()
+    let _ = ui.drag()
+    if (s.pressed || s.drag != vec2(0.0, 0.0)) && size.w > 0.0 { value = r.at(s.at.x / size.w) }
+    let _ = ui.slide_by_keys(mut value, r)
+    let _ = ui.slide_by_wheel(mut value, r)
+    ui.tell_value(value, r)
+    let _ = ui.start(.{ flow: .Row, w: .Fill, h: .Fill, radius: COLOR_STRIP_H * 0.5, clip: true, ghost: true })
+    body(mut ui)
+    ui.shut()
+    if size.w > 0.0 { color_thumb(mut ui, vec2(r.part(value) * size.w, COLOR_STRIP_H * 0.5), color) }
+    ui.shut()
+    value != was
+}
+
+/// All hues, in two halves because a gradient has four colors at most.
+priv fn hue_colors(mut ui: Ui) {
+    let (red, yellow, green) = (rgb(0xff0000), rgb(0xffff00), rgb(0x00ff00))
+    let (cyan, blue, pink) = (rgb(0x00ffff), rgb(0x0000ff), rgb(0xff00ff))
+    ui.block(w: .Fill, h: .Fill, gradient: Gradient { kind: .Linear, angle: 0.0, c0: red, c1: yellow, c2: green, c3: cyan })
+    ui.block(w: .Fill, h: .Fill, gradient: Gradient { kind: .Linear, angle: 0.0, c0: cyan, c1: blue, c2: pink, c3: red })
+}
+
+/// What's behind colors that can be seen through.
+priv fn checkers(mut ui: Ui) {
+    ui.canvas(place: .Absolute, left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, bg: WHITE, keep: 1) { mut p =>
+        let side: f32 = 6.0
+        let grey = rgb(0xc4c4c4)
+        for y in 0u64..(p.size.y / side).ceil().to_u64() {
+            for x in 0u64..(p.size.x / side).ceil().to_u64() {
+                if (x + y) % 2 == 1 { p.rect(rect(x.to_f32() * side, y.to_f32() * side, side, side), color: grey) }
+            }
+        }
+    }
+}
+
+/// The color once what's typed is one.
+priv fn hex_field(mut ui: Ui, label: str, mut text: str, color: Color, alpha: bool) -> Option<Color> {
+    let id = ui.field_id(label)
+    ui.input.read_focus = true
+    if ui.focus != id { text = color_hex(color, alpha) }
+    let changed = ui.text_field(label, mut text, before: "", limit: 9, style: .{ w: .Fill, features: "tnum" })
+    if !changed { return .None }
+    let c = parse_color(text) ?? return .None
+    if !alpha { c.a = color.a }
+    .Some(c)
+}
+
+priv fn swatch(mut ui: Ui, c: Color, i: u64, on: bool) -> bool {
+    let t = ui.theme
+    let side = (t.control * 0.7).round()
+    let _ = ui.start(.{
+        key: "swatch $i", label: color_hex(c, true), role: .Radio, w: .Px(side), h: .Px(side), radius: side * 0.25, bg: c,
+        border: if on { 2.0 } else { 1.0 }, border_color: if on { t.text } else { t.text.alpha(0.25) }, pressable: true, focusable: true,
+        cursor: .Pointer, hover: .{ scale: 1.1 }, press: .{ scale: 0.95 }, focus: t.ring_gap(),
+    })
+    ui.describe(checked: if on { .On } else { .Off })
+    let hit = ui.clicked()
+    ui.shut()
+    hit && !on
+}
