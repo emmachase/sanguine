@@ -16,7 +16,7 @@ pub fn Ui.tiles(mut ui: Ui, key: str, count: u64, tile: Vec2, move how: Rows = .
     let area = take_area_style(mut style)
     area.stick_end = stick
     clear_padding(mut area)
-    let w = ui.start(ui.dress(Style { role: .List }, move style))
+    let w = ui.start(ui.dress(Style { role: .List, max_h: ui.size.y }, move style))
     let told = ui.id()
     let st = ListPlace {}
     ui.state(ListPlace {}) { mut s => st = s }
@@ -29,6 +29,7 @@ pub fn Ui.tiles(mut ui: Ui, key: str, count: u64, tile: Vec2, move how: Rows = .
     if ui.take_note(told, .Show) is .Some(note) { st.show = note.a.to_i64() / g.cols }
     let open = OpenList { node: w, first: 0, count, cursor: st.cursor, picks: st.picks, single: st.single }
     list_keys(mut ui, mut st, l, Items { first: 0, count: g.count, cols: g.cols }, told, how.reorder, mut open)
+    open.texts = list_texts(mut ui, TextList { node: w, told, first: 0, count: g.count, picks: st.picks })
     settle_drag(mut ui, mut st, l, told)
     let v = list_window(mut ui, mut st, l)
     if list_bars(mut ui, mut st, l, v, false) { v = list_window(mut ui, mut st, l) }

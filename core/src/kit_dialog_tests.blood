@@ -215,3 +215,59 @@ test "a drawer that isn't modal leaves the rest usable" {
         assert open
     }
 }
+
+/// A toolbar, 100 rows and a line below them.
+priv fn log_inside(mut ui: Ui) {
+    ui.row(key: "tools", h: .Px(30.0)) { ui => ui.text("Find") }
+    ui.list("log", 100, 20.0, style: .{ h: .Fill }) { ui, i => ui.text("Row $i") }
+    ui.block(key: "foot", h: .Px(10.0))
+}
+
+/// Two columns that scroll by themselves.
+priv fn columns_inside(mut ui: Ui) {
+    ui.row(key: "both", h: .Fill) { ui =>
+        for key in ["one", "two"] { ui.col(key: key.clone(), w: .Fill, scroll_y: true) { ui => ui.block(h: .Px(2000.0)) } }
+    }
+}
+
+test "without scroll the body of a sheet has the room there is" {
+    provide { Fonts.Mono } {
+        for from in [Edge.Right, .Bottom] {
+            let ui = Ui.new()
+            ui.size = vec2(800.0, 600.0)
+            let now: f64 = 0.0
+            float_go(mut ui, [], mut now) { ui =>
+                let _ = ui.sheet("Log", true, from: from, bare: true, scroll: false) { ui => log_inside(mut ui) }
+            }
+            // The bottom one is as high as what's in it, but not higher than the window
+            assert float_box(ui, "Log").h == 600.0
+            let gap = ui.theme.gap
+            assert float_box(ui, "tools").y == 20.0 && float_box(ui, "tools").h == 30.0
+            assert float_box(ui, "log").y == 50.0 + gap && float_box(ui, "log").bottom() == 570.0 - gap
+            assert float_box(ui, "foot").bottom() == 580.0
+            float_go(mut ui, [], mut now) { ui =>
+                let _ = ui.sheet("Log", true, from: from, bare: true, scroll: false) { ui => columns_inside(mut ui) }
+            }
+            for key in ["one", "two"] { assert float_box(ui, key).y == 20.0 && float_box(ui, key).h == 560.0 }
+            assert float_box(ui, "body").h == 600.0
+        }
+    }
+}
+
+test "without scroll a dialog is as high as what's in it, and its list shrinks to fit" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        ui.size = vec2(800.0, 400.0)
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => let _ = ui.dialog("Log", true, bare: true, scroll: false) { ui => log_inside(mut ui) } }
+        assert float_box(ui, "Log").y == 8.0 && float_box(ui, "Log").h == 384.0
+        assert float_box(ui, "foot").bottom() == 372.0 && float_box(ui, "tools").y == 28.0
+        // A small one stays small, and one with a height gives it on
+        float_go(mut ui, [], mut now) { ui => let _ = ui.dialog("Small", true, bare: true, scroll: false) { ui => ui.block(key: "it", h: .Px(50.0)) } }
+        assert float_box(ui, "Small").h == 90.0
+        float_go(mut ui, [], mut now) { ui =>
+            let _ = ui.dialog("Set", true, bare: true, scroll: false, style: .{ h: .Px(200.0) }) { ui => ui.block(key: "it", h: .Fill) }
+        }
+        assert float_box(ui, "it").h == 160.0
+    }
+}

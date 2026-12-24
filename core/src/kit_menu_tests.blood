@@ -211,6 +211,31 @@ test "a context menu opens at the pointer, on the other side of it near the edge
     }
 }
 
+test "an item of a context menu copies the text that's selected" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let now: f64 = 0.0
+        let copied: str = ""
+        // Two presses on the word at the top left, then the menu, then its item
+        for step in 0u64..4 {
+            let events: Vec<Event> = match step {
+                0 => []
+                1 => [press_at(3.0, 5.0, 2), release_at(3.0, 5.0)]
+                2 => float_right(vec2(3.0, 5.0))
+                _ => float_click(float_mid(ui, "Copy"))
+            }
+            float_go(mut ui, move events, mut now) { ui =>
+                ui.col(key: "page", w: .Fill, h: .Fill, selectable: true) { ui =>
+                    ui.text("some words")
+                    ui.context_menu { ui => if ui.menu_item("Copy", disabled: !ui.has_selected_text()) { copied.push("${ui.copy_selected()} ") } }
+                }
+            }
+            assert ui.selected_text() == (if step == 0 { "" } else { "some" })
+        }
+        assert copied == "true "
+    }
+}
+
 priv fn bar_view(mut app: MenuApp, mut ui: Ui) {
     ui.col(w: .Fill, h: .Fill) { ui =>
         ui.menu_bar { ui =>

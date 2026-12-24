@@ -332,3 +332,70 @@ priv fn ghost_shade(ui: Ui, list: u64, n: i64) -> f32 {
     if at == NIL { return -1.0 }
     ui.kept[ui.nodes[at].kept].channels.now[27]
 }
+
+/// Every fifth row is three lines high: 18 points, and 54.
+priv fn long_log(mut ui: Ui, count: u64, first: i64 = 0, h: f32 = 100.0) {
+    ui.list("log", count, 18.0, first: first, vary: true, stick_end: true, style: .{ w: .Fill, h: .Px(h) }) { ui, i =>
+        ui.block(h: .Px(if (first + i.to_i64()) % 5 == 0 { 54.0 } else { 18.0 }))
+    }
+}
+
+test "a list whose rows are higher than thought opens at its end" {
+    provide { Fonts.Mono } {
+        for height in [100.0f32, 590.0, 600.0] {
+            // Something in the window may want to declare again before there's a layout
+            for early in [false, true] {
+                let ui = kit_ui(400.0, 600.0)
+                let m = top_id("log")
+                let _ = kit_frame(mut ui, [], 0.0) { mut ui =>
+                    if early && ui.frame == 1 { ui.declare_again() }
+                    long_log(mut ui, 20000, 0, height)
+                }
+                assert near_to(row_seen(ui, m, 19999).bottom(), height)
+                // Row 19995 is a high one, and 4 of 18 come after it
+                assert near_to(row_seen(ui, m, 19995).y, height - 4.0 * 18.0 - 54.0)
+                let _ = kit_frame(mut ui, [], 0.1) { mut ui => long_log(mut ui, 20003, 0, height) }
+                assert near_to(row_seen(ui, m, 20002).bottom(), height)
+                assert near_to(row_seen(ui, m, 20000).y, height - 2.0 * 18.0 - 54.0)
+            }
+        }
+    }
+}
+
+priv fn laid_height(ui: Ui, id: u64) -> f32 { ui.nodes[ui.find_node(id)].rect.h }
+
+/// A list, a table and tiles without a height below each other, in a page that scrolls.
+priv fn page_of_lists(mut ui: Ui, count: u64) {
+    ui.col(key: "page", w: .Fill, h: .Fill, scroll_y: true) { ui =>
+        ui.list("rows", count, 20.0) { ui, i => ui.text("Row $i") }
+        ui.table("table", [column("A", 100.0)], count, 20.0) { ui, i => ui.cell_text("Row $i") }
+        ui.tiles("tiles", count, vec2(400.0, 20.0)) { ui, i => ui.text("Tile $i") }
+    }
+}
+
+test "a list without a height is as high as its rows, but not higher than the window" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let now: f64 = 0.0
+        for (count, high) in [(20000u64, 300.0f32), (5, 100.0), (15, 300.0), (16, 300.0), (20000, 300.0)] {
+            now += 0.1
+            let _ = kit_frame(mut ui, [], now) { mut ui => page_of_lists(mut ui, count) }
+            let page = top_id("page")
+            assert laid_height(ui, id_of(page, "rows")) == high && laid_height(ui, id_of(page, "tiles")) == high
+            assert laid_height(ui, id_of(id_of(page, "table"), TABLE_ROWS)) == high
+            // 15 that are seen, one at the edge and 2 beyond on both sides, in the list, the table and the tiles
+            assert rows_declared(ui) <= 60 && ui.nodes.len() < 160
+            let told = ui.list_without_height(ui.find_node(id_of(page, "rows")))
+            assert told == (if count > 15 { Option<u32>.Some(count.to_u32()) } else { Option<u32>.None })
+        }
+        // A height of its own is one, whatever it is
+        let _ = kit_frame(mut ui, [], 1.0) { mut ui =>
+            ui.col(key: "page", w: .Fill, h: .Fill, scroll_y: true) { ui =>
+                ui.list("rows", 100, 20.0, style: .{ h: .Px(300.0) }) { ui, i => ui.text("Row $i") }
+                ui.list("high", 100, 20.0, style: .{ h: .Px(500.0) }) { ui, i => ui.text("Row $i") }
+            }
+        }
+        assert ui.list_without_height(ui.find_node(id_of(top_id("page"), "rows"))) is .None
+        assert laid_height(ui, id_of(top_id("page"), "high")) == 500.0
+    }
+}

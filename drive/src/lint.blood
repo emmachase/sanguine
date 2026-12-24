@@ -30,9 +30,9 @@ priv fn without_numbers(text: str) -> str {
 /// More than this isn't read anyway, and the first ones often cause the others.
 priv const MOST_FINDINGS: u64 = 20
 
-pub const RULES: [str; 13] = [
+pub const RULES: [str; 15] = [
     "overflow", "text-clipped", "overlap", "contrast", "target-size", "no-name", "no-alt", "no-role", "duplicate-key", "unkeyed-list",
-    "unreachable", "impure-view", "restless",
+    "unreachable", "list-height", "list-copy", "impure-view", "restless",
 ]
 
 /// What the rules share.
@@ -64,6 +64,7 @@ pub fn lint(ui: sg.Ui, mut refs: Refs) -> Vec<Finding> {
     for n in 0..ui.nodes.len() {
         if ui.is_gone(n) { continue }
         lint_overflow(ui, n, mut l, mut refs)
+        lint_list(ui, n, mut l, mut refs)
         if ui.nodes[n].text_to > ui.nodes[n].text_from {
             lint_text(ui, n, mut l, mut refs)
             lint_contrast(ui, n, mut l, mut refs)
@@ -108,6 +109,24 @@ priv fn lint_overflow(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
             "scroll_y: true on what's around, or h: .Fit there",
         )
     }
+}
+
+/// A list nobody gave a height would be as high as all of its rows, and one whose text can be selected needs the app for
+/// copying it.
+priv fn lint_list(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
+    if ui.list_without_text(n.to_u32()) is .Some(rows) {
+        add(
+            mut l, ui, mut refs, "list-copy", n,
+            "has text to select in $rows rows, but only that of rows in view can be copied",
+            "ui.copy_rows(\"..\") { i => .. } beside it, with the text of row i",
+        )
+    }
+    let rows = ui.list_without_height(n.to_u32()) ?? return ()
+    add(
+        mut l, ui, mut refs, "list-height", n,
+        "has no height in something that scrolls, so it's as high as the window and its $rows rows scroll by themselves in there",
+        "h: .Px(..) in its style, or h: .Fill in something that has a height and doesn't scroll",
+    )
 }
 
 priv fn lint_text(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {

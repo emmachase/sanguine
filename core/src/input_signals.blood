@@ -101,13 +101,6 @@ pub fn Ui.at(ui: Ui) -> Vec2 { ui.point_from(ui.here(), ui.input.pointer) }
 /// Where the pointer is in the window.
 pub fn Ui.pointer(ui: Ui) -> Vec2 { ui.input.pointer }
 
-/// Scrolling over it that no scroll area inside took, for zooming, paging or pulling to refresh.
-pub fn Ui.wheel(mut ui: Ui) -> Wheel {
-    ui.wants_input(ASK_WHEEL)
-    let _ = ui.used(ui.input.wheel_told == ui.id())
-    ui.signals_here().wheel
-}
-
 /// How much bigger two fingers, or the wheel with Ctrl, made it since the last frame. 1 for not at all.
 pub fn Ui.pinch(mut ui: Ui) -> f32 {
     ui.wants_input(ASK_PINCH)

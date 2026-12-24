@@ -1,0 +1,315 @@
+namespace sg
+
+// Letters are 6 wide and lines 12 high
+
+priv fn copied_text(ui: Ui) -> str {
+    let out = "nothing"
+    for r in ui.requests { if r is .Copy(t) { out = t.clone() } }
+    out
+}
+
+/// Texts at y 0, 16 (two beside each other, at x 0 and 36), on a button at 32, and two lines at 48.
+priv fn report_view(mut ui: Ui, last: str) {
+    ui.col(key: "report", selectable: true, gap: 4.0, w: .Px(300.0)) { ui =>
+        ui.text("abcd", key: "one")
+        ui.row(key: "line", gap: 6.0) { ui =>
+            ui.text("12:40", key: "time")
+            ui.text("hello you", key: "said")
+        }
+        ui.row(key: "go", pressable: true) { ui => ui.text("Go") }
+        ui.text(last, key: "last")
+    }
+    ui.text("outside", key: "outside")
+}
+
+priv fn report_id(key: str) -> u64 { id_of(top_id("report"), key) }
+
+/// One frame, and what's selected then.
+priv fn report_after(mut ui: Ui, move events: Vec<Event>) -> str needs { Fonts } {
+    let _ = live_frame(mut ui, move events, ui.now + 0.01) { mut ui => report_view(mut ui, "end one\nend two") }
+    // One press or release for each frame
+    while ui.input.queue.len() > 0 { let _ = live_frame(mut ui, [], ui.now + 0.01) { mut ui => report_view(mut ui, "end one\nend two") } }
+    ui.selected_text()
+}
+
+test "a selection goes through all texts of a container" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        assert report_after(mut ui, []) == ""
+        // From after the a to after the en of the last line
+        assert report_after(mut ui, [press_at(7.0, 5.0), .Move(vec2(13.0, 65.0))]) == "bcd\n12:40 hello you\nend one\nen"
+        // A line break is selected after abcd and after the row, but not between what's beside each other
+        assert ui.selected_in(ui.find_node(report_id("one"))) == EditRange { from: 1, to: 5 }
+        assert ui.selected_in(ui.find_node(id_of(report_id("line"), "time"))) == EditRange { from: 0, to: 5 }
+        assert ui.selected_in(ui.find_node(id_of(report_id("line"), "said"))) == EditRange { from: 0, to: 10 }
+        assert ui.selected_in(ui.find_node(report_id("last"))) == EditRange { from: 0, to: 10 }
+        assert ui.selected_in(ui.find_node(top_id("outside"))).is_empty()
+        let _ = report_after(mut ui, [release_at(13.0, 65.0)])
+        let _ = live_frame(mut ui, [type_key(.C, Mods { ctrl: true })], ui.now) { mut ui => report_view(mut ui, "end one\nend two") }
+        assert copied_text(ui) == "bcd\n12:40 hello you\nend one\nen"
+        // The other way around, and over a place without text: the nearest
+        assert report_after(mut ui, [press_at(13.0, 65.0), .Move(vec2(7.0, 5.0))]) == "bcd\n12:40 hello you\nend one\nen"
+        assert report_after(mut ui, [.Move(vec2(200.0, 5.0))]) == "\n12:40 hello you\nend one\nen"
+        let _ = report_after(mut ui, [release_at(200.0, 5.0)])
+        // It begins beside a text too
+        assert report_after(mut ui, [press_at(200.0, 5.0), .Move(vec2(17.0, 20.0)), release_at(17.0, 20.0)]) == "\n12:"
+        // What's pressed there isn't for selecting
+        assert report_after(mut ui, [press_at(5.0, 37.0), .Move(vec2(5.0, 5.0)), release_at(5.0, 5.0)]) == ""
+    }
+}
+
+test "words, lines, Shift and everything, over several texts" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let _ = report_after(mut ui, [])
+        // The e of hello, then up into abcd and down into the last text
+        assert report_after(mut ui, [press_at(45.0, 20.0, 2)]) == "hello"
+        assert report_after(mut ui, [.Move(vec2(13.0, 5.0))]) == "abcd\n12:40 hello"
+        assert report_after(mut ui, [.Move(vec2(27.0, 53.0))]) == "hello you\nend one"
+        let _ = report_after(mut ui, [release_at(27.0, 53.0)])
+        assert report_after(mut ui, [press_at(45.0, 20.0, 3)]) == "hello you"
+        assert report_after(mut ui, [.Move(vec2(1.0, 53.0)), release_at(1.0, 53.0)]).starts_with("hello you\nend one")
+        // Shift moves the end that the pointer had, by letters
+        let shift = Mods { shift: true }
+        assert report_after(mut ui, [press_at(7.0, 20.0), release_at(7.0, 20.0)]) == ""
+        assert report_after(mut ui, [kit_press(13.0, 53.0, shift), kit_let_go(13.0, 53.0, shift)]) == "2:40 hello you\nen"
+        assert report_after(mut ui, [kit_press(13.0, 5.0, shift), kit_let_go(13.0, 5.0, shift)]) == "cd\n1"
+        assert report_after(mut ui, [type_key(.A, Mods { ctrl: true })]) == "abcd\n12:40 hello you\nend one\nend two"
+        assert report_after(mut ui, [press_at(5.0, 80.0), release_at(5.0, 80.0)]) == ""
+        // Then nothing is there to select all of
+        assert report_after(mut ui, [type_key(.A, Mods { ctrl: true })]) == ""
+    }
+}
+
+test "a selection stays when the text at its end gets longer, and ends when it's another one" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let said = ["end", "end", "end of it", "End of it"]
+        let seen = ["", "bcd\n12:40 hello you\nen", "bcd\n12:40 hello you\nen", ""]
+        for i in 0u64..4 {
+            let events: Vec<Event> = if i == 1 { [press_at(7.0, 5.0), .Move(vec2(13.0, 53.0)), release_at(13.0, 53.0)] } else { [] }
+            let _ = live_frame(mut ui, move events, i.to_f64()) { mut ui => report_view(mut ui, said[i]) }
+            while ui.input.queue.len() > 0 { let _ = live_frame(mut ui, [], i.to_f64()) { mut ui => report_view(mut ui, said[i]) } }
+            assert ui.selected_text() == seen[i]
+        }
+    }
+}
+
+test "a button copies what's selected, without losing it" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let batches: Vec<Vec<Event>> = [[], [press_at(1.0, 5.0, 2), release_at(1.0, 5.0)], [], [press_at(1.0, 105.0), release_at(1.0, 105.0)], []]
+        let copied: str = ""
+        let could: str = ""
+        for i in 0..batches.len() {
+            let _ = live_frame(mut ui, batches[i].clone(), i.to_f64()) { mut ui =>
+                // Before the text is declared
+                ui.row(key: "copy", place: .Absolute, top: 100.0, left: 0.0, w: .Px(50.0), h: .Px(20.0), pressable: true, keep_focus: true) { ui =>
+                    if ui.clicked() { could.push("${ui.copy_selected()} ") }
+                }
+                ui.text("some words", selectable: true, place: .Absolute, left: 0.0, top: 0.0)
+            }
+            for r in ui.requests { if r is .Copy(t) { copied.push(t) } }
+        }
+        assert could == "true " && copied == "some" && ui.has_selected_text()
+    }
+}
+
+/// Rows of 12, every fifth has two lines, from number `first` on.
+priv struct LogApp { lines: Vec<str> = [], first: i64 = 0, gives: bool = true }
+
+priv fn log_app(count: u64) -> LogApp {
+    let app = LogApp {}
+    for i in 0..count { app.lines.push(log_line(i)) }
+    app
+}
+
+priv fn log_line(i: u64) -> str { if i % 5 == 0 { "line $i\nmore" } else { "line $i" } }
+
+/// 100 points high at the top left, so 8 lines and a bit can be seen.
+priv fn log_shown(mut ui: Ui, app: LogApp) {
+    ui.list("log", app.lines.len(), 12.0, vary: true, first: app.first, style: .{ w: .Px(200.0), h: .Px(100.0), selectable: true }) { ui, i =>
+        ui.text(app.lines[i], key: "text")
+    }
+    if app.gives { ui.copy_rows("log") { i => app.lines[i].clone() } }
+}
+
+priv fn log_after(mut ui: Ui, app: LogApp, move events: Vec<Event>, dt: f64 = 0.01) needs { Fonts } {
+    let left = move events
+    loop {
+        let _ = live_frame(mut ui, std.mem.take(mut left), ui.now + dt) { mut ui => log_shown(mut ui, app) }
+        if ui.input.queue.is_empty() { return }
+    }
+}
+
+priv fn log_copied(mut ui: Ui, app: LogApp) -> str needs { Fonts } {
+    let _ = live_frame(mut ui, [type_key(.C, Mods { ctrl: true })], ui.now + 0.01) { mut ui => log_shown(mut ui, app) }
+    copied_text(ui)
+}
+
+/// Lines `from` to `to` as the app has them.
+priv fn log_lines(from: u64, to: u64) -> str {
+    let out: str = ""
+    for i in from..=to { out.push("${log_line(i)}\n") }
+    out
+}
+
+test "a selection in a list goes past what's in view, and outlives rows" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        ui.reduced_motion = true
+        let app = log_app(1000)
+        log_after(mut ui, app, [])
+        // Rows 0 and 5 have two lines, so row 2 is at 36 to 48. After "li".
+        log_after(mut ui, app, [press_at(13.0, 40.0), .Move(vec2(25.0, 65.0))])
+        // Row 4 is at 60, up to "line"
+        assert log_copied(mut ui, app) == "ne 2\nline 3\nline"
+        // Below the list it scrolls on: 100 points outside are 1000 a second
+        log_after(mut ui, app, [.Move(vec2(25.0, 200.0))])
+        for _ in 0u64..40 { log_after(mut ui, app, [], 0.05) }
+        let area = id_of(top_id("log"), AREA_KEY)
+        assert ui.scroll_now(area).at.y > 1900.0 && ui.scroll_now(area).at.y < 2100.0
+        log_after(mut ui, app, [release_at(25.0, 200.0)])
+        assert !row_is_declared(ui, ui.find_node(top_id("log")), 2)
+        let text = log_copied(mut ui, app)
+        // 14.4 points for a row: 2000 and the 100 in view are about 145
+        let last = ui.input.pick.caret.row.to_u64()
+        assert last > 138 && last < 152
+        assert text.starts_with("ne 2\n${log_lines(3, last - 1)}line") && text.len() < "ne 2\n${log_lines(3, last)}".len()
+        // Both ends out of view, and more rows
+        log_after(mut ui, app, [type_key(.End)])
+        for i in 1000u64..1100 { app.lines.push(log_line(i)) }
+        log_after(mut ui, app, [])
+        assert ui.selected_text() == "" && ui.has_selected_text() && log_copied(mut ui, app) == text
+        // Rows dropped from the start, at first some that aren't selected
+        app.lines.drop_front(2)
+        app.first = 2
+        log_after(mut ui, app, [])
+        assert log_copied(mut ui, app) == text
+        app.lines.drop_front(98)
+        app.first = 100
+        log_after(mut ui, app, [])
+        let rest = log_copied(mut ui, app)
+        assert rest.starts_with("line 100\nmore\nline 101\n") && text.ends_with(rest)
+        // And seen again when it comes back into view
+        log_after(mut ui, app, [type_key(.Home)])
+        assert ui.selected_text().starts_with("line 100\nmore\nline 101\n")
+        app.lines.drop_front(100)
+        app.first = 200
+        log_after(mut ui, app, [])
+        assert !ui.has_selected_text() && log_copied(mut ui, app) == "nothing"
+    }
+}
+
+test "in a list Shift reaches over rows that aren't declared, and Ctrl+A over all" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        ui.reduced_motion = true
+        let app = log_app(1000)
+        let shift = Mods { shift: true }
+        log_after(mut ui, app, [])
+        // Row 1 is at 24
+        log_after(mut ui, app, [press_at(13.0, 30.0), release_at(13.0, 30.0)])
+        log_after(mut ui, app, [type_key(.End)])
+        // The last row ends at 100
+        log_after(mut ui, app, [kit_press(25.0, 95.0, shift), kit_let_go(25.0, 95.0, shift)])
+        assert log_copied(mut ui, app) == "ne 1\n${log_lines(2, 998)}line"
+        log_after(mut ui, app, [type_key(.A, Mods { ctrl: true })])
+        assert "${log_copied(mut ui, app)}\n" == log_lines(0, 999)
+        // Rows that come later aren't in it
+        app.lines.push("late")
+        log_after(mut ui, app, [])
+        assert "${log_copied(mut ui, app)}\n" == log_lines(0, 999)
+        // From a word far below to the start: the whole word stays selected
+        log_after(mut ui, app, [type_key(.End)])
+        log_after(mut ui, app, [press_at(3.0, 80.0, 2)])
+        assert ui.selected_text() == "line"
+        log_after(mut ui, app, [type_key(.Home)])
+        log_after(mut ui, app, [.Move(vec2(13.0, 30.0)), release_at(13.0, 30.0)])
+        assert log_copied(mut ui, app) == "line 1\n${log_lines(2, 998)}line"
+    }
+}
+
+test "without copy_rows only declared rows are copied, and the lint hears of it" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = log_app(1000)
+        let log = top_id("log")
+        for gives in [true, false] {
+            app.gives = gives
+            log_after(mut ui, app, [])
+            log_after(mut ui, app, [press_at(1.0, 5.0), release_at(1.0, 5.0), type_key(.A, Mods { ctrl: true })])
+            assert ui.list_without_text(ui.find_node(log)) == (if gives { Option<u32>.None } else { .Some(1000) })
+        }
+        let text = log_copied(mut ui, app)
+        assert text.starts_with("line 0\nmore\nline 1\n") && text.len() < 120
+    }
+}
+
+test "cells are copied with tabs between them, and a list in a container is by itself" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let batches: Vec<Vec<Event>> = [
+            [], [press_at(3.0, 5.0), .Move(vec2(150.0, 200.0))], [release_at(150.0, 200.0)], [type_key(.A, Mods { ctrl: true })],
+        ]
+        for events in batches {
+            let _ = live_frame(mut ui, events.clone(), ui.now + 0.1) { mut ui =>
+                ui.col(key: "all", selectable: true, w: .Px(300.0)) { ui =>
+                    ui.text("Before")
+                    ui.table("t", [column("A", 100.0), column("B", 100.0)], 2, 20.0) { ui, i =>
+                        ui.cell_text("a$i")
+                        ui.cell { ui => ui.text("b$i") }
+                    }
+                    ui.text("After")
+                }
+            }
+        }
+        // With the names of the columns, but not what's in the rows
+        assert ui.selected_text() == "Before\nA\tB\nAfter"
+        let rows = id_of(id_of(top_id("all"), "t"), TABLE_ROWS)
+        let row = ui.kept[ui.index.lookup(rows) ?? 0].shown
+        let y = row.y + 10.0
+        let again: Vec<Event> = [press_at(10.0, y), .Move(vec2(290.0, y + 20.0)), release_at(290.0, y + 20.0)]
+        for events in [again, [], []] {
+            let _ = live_frame(mut ui, events.clone(), ui.now + 0.1) { mut ui =>
+                ui.col(key: "all", selectable: true, w: .Px(300.0)) { ui =>
+                    ui.text("Before")
+                    ui.table("t", [column("A", 100.0), column("B", 100.0)], 2, 20.0) { ui, i =>
+                        ui.cell_text("a$i")
+                        ui.cell { ui => ui.text("b$i") }
+                    }
+                    ui.text("After")
+                }
+            }
+        }
+        assert ui.selected_text() == "a0\tb0\na1\tb1"
+    }
+}
+
+test "a selected line break is seen after a text, as within one" {
+    provide { Fonts.Mono } {
+        // The same two lines as one text and as two
+        let boxes: Vec<Vec<Rect>> = []
+        for split in [false, true] {
+            let ui = Ui.new()
+            let batches: Vec<Vec<Event>> = [[], [press_at(7.0, 5.0), .Move(vec2(13.0, 17.0))], []]
+            for i in 0..batches.len() {
+                let _ = live_frame(mut ui, batches[i].clone(), i.to_f64()) { mut ui =>
+                    ui.col(key: "all", selectable: true, w: .Px(100.0)) { ui =>
+                        if split {
+                            ui.text("abc")
+                            ui.text("def")
+                        } else { ui.text("abc\ndef") }
+                    }
+                }
+            }
+            let found: Vec<Rect> = []
+            let chosen = ui.theme.accent.alpha(SELECTION_ALPHA).pack()
+            for q in ui.scene.quads { if q.shape == .Box && q.color == chosen { found.push(q.rect) } }
+            boxes.push(move found)
+        }
+        // bc and a quarter of the line's height, then de
+        assert boxes[0].len() == 2 && boxes[0][0].x == 6.0 && boxes[0][0].w == 15.0 && boxes[0][1].w == 12.0
+        assert boxes[0] == boxes[1]
+    }
+}

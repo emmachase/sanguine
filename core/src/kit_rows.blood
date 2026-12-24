@@ -199,7 +199,8 @@ fn list_window(mut ui: Ui, mut st: ListPlace, l: ListShape) -> ListView {
         p.y += shift
         m.shift(shift)
         v = rows_from(ui, l, st, p, m.at, sight)
-        m.max = (v.all - m.room).max(0.0)
+        // Without a size the way there is, or it wouldn't be at the end when it is and not stay there
+        m.max = (v.all - (if m.room > 0.0 { m.room } else { sight })).max(0.0)
         m.to = m.to.clamp(0.0, m.max)
         let inside = m.at.clamp(0.0, m.max)
         if inside == m.at || m.room <= 0.0 { break }

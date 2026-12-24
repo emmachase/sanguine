@@ -2,6 +2,11 @@ namespace gallery
 
 const WEIGHTS: [sg.Weight; 5] = [.Light, .Regular, .Medium, .Semibold, .Bold]
 
+const LINES: u64 = 5000
+const EVENTS: [str; 5] = ["donor signed in", "sample taken", "sample labeled", "stored at 4 degrees", "sent to the lab"]
+
+fn log_line(i: u64) -> str { "${i + 1}  ${EVENTS[i * 7 % EVENTS.len]}" }
+
 fn text_page(mut ui: sg.Ui) {
     let t = ui.theme
     panel(mut ui, "Paragraphs") { ui =>
@@ -19,6 +24,13 @@ fn text_page(mut ui: sg.Ui) {
             p.text(", it wraps, and all of it can be selected and copied.")
         }
         ui.text("One line that is much too long for the place it has gets an ellipsis at its end instead of running out of the window, however narrow that is made by whoever holds the mouse", lines: 1, fg: t.muted)
+    }
+    panel(mut ui, "A log to copy from") { ui =>
+        ui.text("Drag over several lines, also past the edge, then copy with Ctrl+C.", fg: t.muted, size: 13.0)
+        ui.list("log", LINES, 22.0, style: .{ w: .Fill, h: .Px(154.0), selectable: true, label: "Log" }) { ui, i =>
+            ui.text(log_line(i), font: sg.MONO, size: 13.0, lines: 1)
+        }
+        ui.copy_rows("log") { i => log_line(i) }
     }
     ui.grid(cols: 2, gap: 24.0) { ui =>
         panel(mut ui, "Scripts") { ui =>

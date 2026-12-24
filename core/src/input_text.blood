@@ -1,5 +1,4 @@
-/// The pointer on plain text: links in it, and selecting it with `selectable`. One text at a time has a selection. It
-/// goes away with a press anywhere else, except on what has `keep_focus`.
+/// The pointer on plain text: links in it, and what's for them and for selecting, which is in `input_text_select`.
 namespace sg
 
 /// The [[Para]] with the lines of a node's text, or [[NIL]] when it has no text or no layout yet.
@@ -44,21 +43,6 @@ pub fn Ui.clicked_span(mut ui: Ui) -> u32 {
     link
 }
 
-/// Which bytes of a node's text are selected, for painting. Empty for none.
-pub fn Ui.selected_in(ui: Ui, n: u32) -> EditRange {
-    if ui.input.selecting == 0 || ui.nodes[n].id != ui.input.selecting { return EditRange {} }
-    let s = ui.input.selection.selection()
-    let len = (ui.nodes[n].text_to - ui.nodes[n].text_from).to_u64()
-    if s.to > len { EditRange {} } else { s }
-}
-
-/// The plain text the user has selected.
-pub fn Ui.selected_text(ui: Ui) -> str {
-    let n = ui.find_node(ui.input.selecting)
-    if n == NIL { return "" }
-    ui.input.selection.selected(ui.text_of(n.to_u64()).to_owned())
-}
-
 /// The left button went down. `true` when a link took the press, so nothing around it gets it.
 fn press_text(mut ui: Ui, hit: u32, at: Vec2, clicks: u32, mods: Mods) -> bool {
     ui.input.select_held = false
@@ -69,50 +53,23 @@ fn press_text(mut ui: Ui, hit: u32, at: Vec2, clicks: u32, mods: Mods) -> bool {
         ui.input.link_held = link
         ui.input.link_node = ui.nodes[hit].id
     }
-    let para = para_of(ui, hit)
-    if ui.nodes[hit].style.selectable && para != NIL {
-        let id = ui.nodes[hit].id
-        let extend = mods.shift && ui.input.selecting == id
-        if ui.input.selecting != id {
-            ui.input.selecting = id
-            ui.input.selection = Editor { multiline: true }
-        }
-        let p = in_text(ui, hit, at)
-        let lines: view Para = ui.texts.paras[para]
-        ui.input.selection.press(lines.text, lines, lines.line_at(p.y), p.x, clicks, extend)
-        ui.input.select_held = true
-    } else if !keeps_focus(ui, hit) {
-        ui.input.selecting = 0
-    }
+    if !press_selectable(mut ui, hit, at, clicks, mods) && !keeps_selection(ui, hit) { ui.input.pick = TextPick {} }
     link != 0
 }
 
-priv fn keeps_focus(ui: Ui, n: u32) -> bool {
+/// What's pressed may be for the selected text, like an item of a menu that copies it.
+priv fn keeps_selection(ui: Ui, n: u32) -> bool {
     let at = n
     while at != NIL {
-        if ui.nodes[at].style.keep_focus { return true }
+        if ui.nodes[at].style.keep_focus || ui.nodes[at].style.role == .Menu { return true }
         at = ui.nodes[at].parent
     }
     false
 }
 
-/// `true` when the pointer is selecting, so it doesn't drag anything else.
-fn drag_selection(mut ui: Ui, to: Vec2) -> bool {
-    if !ui.input.select_held { return false }
-    let n = ui.find_node(ui.input.selecting)
-    if n == NIL { return false }
-    let para = para_of(ui, n)
-    if para != NIL {
-        let p = in_text(ui, n, to)
-        let lines: view Para = ui.texts.paras[para]
-        ui.input.selection.drag(lines.text, lines, lines.line_at(p.y), p.x)
-    }
-    true
-}
-
 /// The left button went up. `true` when something was selected, so it wasn't a click.
 fn release_text(mut ui: Ui, hit: u32, at: Vec2) -> bool {
-    let selected = ui.input.select_held && ui.input.selection.has_selection()
+    let selected = ui.input.select_held && ui.has_selected_text()
     let link = ui.input.link_held
     ui.input.select_held = false
     ui.input.link_held = 0
@@ -125,48 +82,6 @@ fn release_text(mut ui: Ui, hit: u32, at: Vec2) -> bool {
         }
     }
     selected
-}
-
-/// Ctrl+C and Ctrl+A for selected plain text, when no field has the keyboard.
-fn copies_selection(mut ui: Ui, key: Key, mods: Mods) -> bool {
-    let n = ui.find_node(ui.input.selecting)
-    if n == NIL || !mods.fit(WITH_COMMAND) { return false }
-    let text = ui.text_of(n.to_u64()).to_owned()
-    if key == .A {
-        ui.input.selection.select_all(text)
-        return true
-    }
-    let selected = ui.input.selection.selected(text)
-    if !(key == .C || key == .Insert) || selected.is_empty() { return false }
-    ui.copy_text(selected)
-    true
-}
-
-const WITH_COMMAND: Mods = Mods { ctrl: true }
-
-/// After layout: a selection ends with its node, and when the text becomes another one.
-fn settle_selection(mut ui: Ui) {
-    if ui.input.selecting == 0 { return }
-    let n = ui.find_node(ui.input.selecting)
-    if n != NIL {
-        let text = ui.text_of(n.to_u64()).to_owned()
-        if !ui.input.selection.sync(text) {
-            if ui.input.select_held { scroll_selecting(mut ui, n) }
-            return
-        }
-    }
-    ui.input.selecting = 0
-    ui.input.select_held = false
-}
-
-/// While the pointer selects and is outside of what the text scrolls in, that scrolls on.
-priv fn scroll_selecting(mut ui: Ui, n: u32) {
-    let at = n
-    while at != NIL && !(ui.nodes[at].style.scroll_x || ui.nodes[at].style.scroll_y) { at = ui.nodes[at].parent }
-    if at == NIL { return }
-    let to = ui.input.pointer
-    let kept = ui.nodes[at].kept
-    if scroll_past_edge(mut ui, kept, to) { let _ = drag_selection(mut ui, to) }
 }
 
 /// How many points a second an area scrolls for each point the pointer is outside of it.
@@ -194,5 +109,5 @@ fn scroll_past_edge(mut ui: Ui, kept: u32, to: Vec2) -> bool {
 /// What the pointer looks like over plain text, when its style doesn't say.
 fn text_cursor(ui: Ui, n: u32) -> Cursor {
     if link_at(ui, n, ui.input.pointer) != 0 { return .Pointer }
-    if ui.nodes[n].style.selectable && ui.nodes[n].text_to > ui.nodes[n].text_from { .Text } else { .Default }
+    if ui.nodes[n].text_to > ui.nodes[n].text_from && text_scope(ui, n) != NIL { .Text } else { .Default }
 }

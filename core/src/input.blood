@@ -73,18 +73,22 @@ pub struct Input {
     files_on: u64 = 0
 
     // See `scroll`
+    /// The node the gesture belongs to, 0 between gestures, and whether it reads the wheel instead of scrolling
     wheel_area: u64 = 0
+    wheel_reads: bool = false
     wheel_time: f64 = 0.0
     wheel_at: Vec2 = .{}
-    /// Who got [[Signals.wheel]] in this gesture, and in this pass
-    wheel_reader: u64 = 0
+    wheel_phase: Phase = .Notch
+    /// The system says when gestures end
+    wheel_phases: bool = false
+    /// Who got [[Signals.wheel]] in this pass, and that it was the end
     wheel_told: u64 = 0
+    wheel_done: bool = false
     reveal: Vec<u64> = []
 
     // See `input_text`
-    /// The text with something selected, and what
-    selecting: u64 = 0
-    selection: Editor
+    /// The plain text that's selected
+    pick: TextPick = .{}
     /// The button is down and changes the selection
     select_held: bool = false
     link_node: u64 = 0
@@ -106,7 +110,7 @@ pub struct Input {
     ime_node: u64 = 0
 }
 
-pub fn Input.new() -> Input { Input { signals: Map.new(), selection: Editor {} } }
+pub fn Input.new() -> Input { Input { signals: Map.new() } }
 
 /// Has the app declare again before anything is painted, or in another frame if it already did that often enough.
 pub fn Ui.declare_again(mut ui: Ui) {
@@ -143,6 +147,7 @@ fn route(mut ui: Ui, move events: Vec<Event>) {
     ui.input.files.clear()
     ui.input.files_on = 0
     ui.input.wheel_told = 0
+    ui.input.wheel_done = false
     ui.input.link_clicked = 0
     ui.input.link_path.clear()
     ui.input.want_ime = .None
@@ -166,14 +171,21 @@ fn route(mut ui: Ui, move events: Vec<Event>) {
         }
     }
     // Without a layout, nobody knows what's where, or who has the focus once a dialog opened
-    if laid_out && ui.input.pass < PASSES { deliver(mut ui) }
-    if ui.input.pass == 1 { scroll_on(mut ui) }
+    if laid_out && ui.input.pass < PASSES {
+        rest_wheel(mut ui)
+        deliver(mut ui)
+    }
+    if ui.input.pass == 1 {
+        scroll_on(mut ui)
+        if laid_out { scroll_selecting(mut ui) }
+    }
     // Of a tree without a layout nobody knows what's where, so what was under the pointer still is
     if laid_out { ui.input.over = drop_target_at(ui) }
     mark_states(mut ui, if laid_out { node_at(ui, ui.input.pointer) } else { ui.find_node(ui.input.hot) })
     // Those were of the last tree
     ui.input.shortcuts.clear()
     ui.input.targets.clear()
+    ui.rolls.forget_texts()
 }
 
 /// Hands out what's in the queue as far as this pass goes.
@@ -190,6 +202,8 @@ fn deliver(mut ui: Ui) {
             .Text(_) | .Compose { .. } => !full || typing
             // A drag that starts and ends at once: the app has to see it start
             .Up { .. } => !full && ui.input.dragging == was_dragging
+            // One gesture ended, and the next one isn't mixed with it
+            .Wheel { .. } => !full && !ui.input.wheel_done
             _ => !full
         }
         if !goes { break }

@@ -45,6 +45,47 @@ ui.list("log", app.lines.len(), 20.0) { ui, i => .. }         // only declares r
 - Every widget has a `role`, a name and a state (`ui.describe`), so screen readers, agents and the lint can use it.
 - Disabled things can't be pressed or focused and are drawn at 45% opacity.
 - Reduced motion comes for free if nothing is animated by hand.
+- A scroll with the wheel or a touchpad belongs to one node from its first turn to its end: the innermost that can scroll that
+  way when it begins, or that reads `ui.wheel()`. At its end a list keeps the rest of the scroll to itself, the page around
+  it only moves with the next one. A pager or carousel finds in `began` and `ended` of the wheel when to start and to settle.
+
+## Room
+
+What's in the block of a widget, its body, gets room in one of two ways:
+
+- `ui.scroll`, `ui.dialog` and `ui.sheet` scroll. Their body is as high as it wants to be, so `h: .Fill` in it is only as
+  high as its content. Put fields, text and buttons there.
+- `ui.dialog(.., scroll: false)` and `ui.sheet(.., scroll: false)` give the body the room there is: the rest of the window
+  for a sheet from the side, `h` from the style when it's set, otherwise as much as the content wants up to the height of the
+  window. `h: .Fill` works in it, so a list or columns scroll by themselves and a toolbar over them stays. What doesn't
+  fit and doesn't scroll is cut off.
+
+```blood
+app.log_open = ui.sheet("Log", app.log_open, scroll: false) { ui =>
+    let _ = ui.text_field("Find", mut app.find)
+    ui.list("log", app.lines.len(), 20.0, style: .{ h: .Fill }) { ui, i => ui.text(app.lines[i]) }
+}
+```
+
+A list, table or grid of tiles needs a height: `h: .Px(..)`, or `h: .Fill` in something that has one and doesn't scroll. Without, it's
+as high as its rows but never higher than the window, and scrolls by itself inside of what scrolls around it. `sg lint`
+finds that as `list-height`.
+
+## Selecting text
+
+- `selectable: true` on a text lets it be selected and copied by itself. On a container all text in it is one selection: a drag
+  goes from one to the next and past the edge, where it scrolls on, two and three clicks take words and lines, Shift
+  extends and Ctrl+A takes all. Buttons, fields and other things to press in it have no part in it.
+- Copied texts have a line break between them, a space when they're beside each other and a tab between cells of a table.
+- A list, table or grid of tiles is a selection of its own. Rows that aren't in view aren't declared, so the app gives their
+  text when it's needed. The selection stays with its rows when they leave the view or others are added, and also when
+  some are dropped from the start and `first` says how many.
+- `ui.copy_selected()` does what Ctrl+C does, for a menu.
+
+```blood
+ui.list("log", app.lines.len(), 20.0, first: app.dropped, style: .{ h: .Fill, selectable: true }) { ui, i => ui.text(app.lines[i]) }
+ui.copy_rows("log") { i => app.lines[i].clone() }
+```
 
 ## Cost
 
