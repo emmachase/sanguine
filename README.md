@@ -70,3 +70,7 @@ blood build sp.tool.main -o sp.exe           # the tool, `sp new my-app` makes a
 Windows works from end to end. On Linux (Vulkan, Wayland) windows, drawing, text, input, file dialogs, notifications and the
 tray work, so far only tested against stand-ins for a desktop. For macOS (Metal) everything is written and
 compiles, but it has never run on a Mac: [docs/macos.md](docs/macos.md) says how to try it.
+
+## License
+
+[MIT](LICENSE). [docs/third-party.md](docs/third-party.md) has the notice for what comes from others.
