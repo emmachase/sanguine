@@ -123,6 +123,15 @@ test "two buttons with one label can be pressed while something appears before t
     assert clicks == 2
 }
 
+test "cells may span all columns there can be, however many fit" {
+    let ui = Ui.new()
+    edge_frame(mut ui, [], 0.016) { mut ui => ui.grid(col_min: 100.0, w: .Px(350.0)) { ui =>
+        ui.block(key: "a", span: std.u32.MAX, h: .Px(10.0))
+        ui.block(key: "b", span: std.u32.MAX, h: .Px(10.0))
+    } }
+    assert edge_kept(ui, "b").shown == rect(0.0, 10.0, 350.0, 10.0)
+}
+
 test "an endless radius is reached and lets the app rest" {
     let ui = Ui.new()
     for i in 0u64..100 {
@@ -192,6 +201,12 @@ test "nothing is hovered once the pointer left, also when something is turned" {
         }
         assert on == (i == 0)
     }
+}
+
+test "a grid of tiny columns has a limit" {
+    let ui = Ui.new()
+    edge_frame(mut ui, [], 0.016) { mut ui => ui.grid(col_min: 0.0, w: .Px(100000000.0)) { ui => ui.block(key: "a", h: .Px(10.0)) } }
+    assert edge_kept(ui, "a").shown.w == 100000.0
 }
 
 /// A box that's 100 further right when `on`, and 10 more while the pointer is on what `on` puts under it.
