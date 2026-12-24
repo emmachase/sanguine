@@ -1,5 +1,5 @@
 /// The pictures. Each shows one part of the renderer.
-namespace sg.d3d12.pictures
+namespace sg.pictures
 
 fn v(x: f32, y: f32) -> sg.Vec2 { sg.Vec2 { x, y } }
 

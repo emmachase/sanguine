@@ -1,5 +1,5 @@
 /// Text as the core will send it: one patch of the atlas and one quad for each glyph.
-namespace sg.d3d12.pictures
+namespace sg.pictures
 
 /// Where the next glyph goes in each of the two atlases.
 @derive(Copy)

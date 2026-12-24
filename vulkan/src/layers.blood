@@ -38,6 +38,9 @@ needs { Native, std.Unsafe } fails { Failed } {
     }
     if best == NO_POOL {
         let t = gpu.make_texture((w + 63) / 64 * 64, (h + 63) / 64 * 64, 1, format, true)?
+        // Blurs also read around what they painted, times 0. New memory can have half floats in it that aren't numbers,
+        // and those stay what they are times 0.
+        gpu.clear_new(mut t)
         for i in 0..gpu.layers.len() { if gpu.layers[i].texture.image == 0 { best = i.to_u32() } }
         if best == NO_POOL {
             best = gpu.layers.len().to_u32()

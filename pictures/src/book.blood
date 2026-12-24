@@ -1,5 +1,5 @@
 /// Short ways to write the records of a scene by hand.
-namespace sg.d3d12.pictures
+namespace sg.pictures
 
 fn blank(w: u32, h: u32, clear: u32) -> sg.Scene {
     let s = sg.Scene { w, h, clear: sg.rgb(clear) }

@@ -1,5 +1,5 @@
 /// Pictures of what needs more than one draw: layers, blurs and custom shaders.
-namespace sg.d3d12.pictures
+namespace sg.pictures
 
 /// Something with edges and colors to blur.
 fn confetti(mut s: sg.Scene, r: sg.Rect) {

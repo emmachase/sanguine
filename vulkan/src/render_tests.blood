@@ -173,6 +173,38 @@ test "blur plans reach the variance asked for" {
     assert (blur_variance(2, 1.0) - 12.8333).abs() < 0.001
 }
 
+priv fn check_old_memory() needs { Native, std.Unsafe } fails { Failed } {
+    let gpu = open_headless(200, 200, TESTING)?
+    gpu.use_blur()
+    // White pictures. Their bytes are half floats that aren't numbers.
+    let s = page(200, 200, 0x000000)
+    for n in 1u32..4 {
+        s.images.push(.Add { id: sg.ImageId { n }, w: 512, h: 512, rgba: Vec.filled<u8>(512 * 512 * 4, 255) })
+    }
+    let _ = gpu.render(s)?
+    s.images.clear()
+    for n in 1u32..4 { s.images.push(.Drop(sg.ImageId { n })) }
+    let _ = gpu.render(s)?
+    s.images.clear()
+    gpu.finish()?
+    s.steps.push(.Begin { bounds: sg.rect(51.0, 51.0, 98.0, 98.0), opacity: 1.0, blur: 3.0 })
+    just(mut s, plain(60.0, 60.0, 80.0, 80.0, 0xffffff))
+    s.steps.push(.End)
+    let _ = gpu.render(s)?
+    let got = gpu.read_back()?
+    // The same from the top and from the bottom
+    for i in 0u32..12 {
+        let (top, bottom) = (red_at(got, 200, 100, 55 + i), red_at(got, 200, 100, 144 - i))
+        close_to("row $i", top.to_f32(), bottom.to_f32(), 1.0)?
+    }
+    assert red_at(got, 200, 100, 100) == 255
+    gpu.close()
+}
+
+test "what was in memory before doesn't show" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_old_memory()) == "" } }
+}
+
 priv fn check_opacity_once() needs { Native, std.Unsafe } fails { Failed } {
     let s = page(32, 16, 0x000000)
     s.steps.push(.Begin { bounds: sg.rect(0.0, 0.0, 32.0, 16.0), opacity: 0.5, blur: 0.0 })

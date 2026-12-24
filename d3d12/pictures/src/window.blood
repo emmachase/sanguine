@@ -62,7 +62,7 @@ fn present_many(hwnd: u64, warp: bool) needs { sg.d3d12.Native, User, std.Unsafe
         let _ = User.inside(hwnd, mut r)
         if !gpu.wait_for_frame() { late += 1 }
         if r.r.to_u32() != gpu.w || r.b.to_u32() != gpu.h { resized += 1 }
-        let d = gpu.render(moving(r.r.to_u32(), r.b.to_u32(), i.to_f32()))?
+        let d = gpu.render(sg.pictures.moving(r.r.to_u32(), r.b.to_u32(), i.to_f32()))?
         if d.hidden { hidden += 1 }
         assert !d.lost
     }
@@ -70,15 +70,4 @@ fn present_many(hwnd: u64, warp: bool) needs { sg.d3d12.Native, User, std.Unsafe
     std.sys.Stdio.eprintln("200 frames in $took ms, $late late, $hidden hidden, $resized resized, now ${gpu.w} x ${gpu.h}")
     for m in gpu.messages() { std.sys.Stdio.eprintln(m) }
     gpu.close()
-}
-
-fn moving(w: u32, h: u32, t: f32) -> sg.Scene {
-    let s = blank(w, h, 0x26303a)
-    confetti(mut s, sg.rect(10.0, 10.0, w.to_f32() - 20.0, h.to_f32() - 20.0))
-    let r = sg.rect(40.0 + (t * 0.05).sin() * 30.0 + 100.0, 60.0, 260.0, 200.0)
-    let e = round_ext(mut s, even(20.0), even(1.0), sg.WHITE.alpha(0.5))
-    let q = aside(mut s, sg.Quad { rect: r, color: hex(0xffffff), a: e })
-    s.steps.push(.Backdrop { quad: q, blur: 14.0 })
-    let _ = draw(mut s, sg.Quad { rect: r, color: hexa(0xffffff, 0.15), a: e })
-    s
 }

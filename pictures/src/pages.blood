@@ -1,0 +1,54 @@
+/// All pages, and scenes to measure with.
+namespace sg.pictures
+
+pub struct Page { pub name: str, pub scene: sg.Scene }
+
+/// `rings` is the renderer's id for [[rings_shader]] or [[rings_spirv]]. The pages belong to one renderer, in this order:
+/// what's in an atlas or a picture is only sent once.
+pub fn pages(rings: sg.ShaderId) -> Vec<Page> needs { sg.Fonts } {
+    [
+        Page { name: "boxes", scene: boxes() }, Page { name: "shadows", scene: shadows() },
+        Page { name: "strokes", scene: strokes() }, Page { name: "paths", scene: paths() },
+        Page { name: "gradients", scene: gradients() }, Page { name: "clips", scene: clips() },
+        Page { name: "images", scene: images() }, Page { name: "text", scene: text() },
+        Page { name: "layers", scene: layers() }, Page { name: "custom", scene: customs(rings) },
+    ]
+}
+
+/// Like a window full of rows of text: mostly glyphs, some boxes with corners, borders and shadows. With a
+/// `blur` all of it is blurred at the end.
+pub fn busy(w: u32, h: u32, count: u32, blur: f32 = 0.0) -> sg.Scene needs { sg.Fonts } {
+    let glyphs = text()
+    let s = blank(w, h, 0x202428)
+    s.atlas = move glyphs.atlas
+    let e = round_ext(mut s, even(6.0), even(1.0), sg.rgb(0x556677))
+    let texts = glyphs.quads.len().to_u32()
+    let across = w / 12
+    for i in 0..count {
+        let x = ((i % across) * 12).to_f32()
+        let y = ((i / across) * 20 % (h - 20)).to_f32()
+        if i % 10 == 0 {
+            let _ = draw(mut s, sg.Quad { rect: sg.rect(x, y, 60.0, 18.0), color: hex(0x303840), a: e })
+        } else {
+            let g = glyphs.quads[i % texts]
+            let _ = draw(mut s, sg.Quad { rect: sg.rect(x + 1.0, y + 2.0, g.rect.w, g.rect.h), ..g })
+        }
+    }
+    if blur > 0.0 {
+        let q = aside(mut s, sg.Quad { rect: sg.rect(0.0, 0.0, w.to_f32(), h.to_f32()), color: hex(0xffffff) })
+        s.steps.push(.Backdrop { quad: q, blur })
+    }
+    s
+}
+
+/// Things under glass that moves with `t`
+pub fn moving(w: u32, h: u32, t: f32) -> sg.Scene {
+    let s = blank(w, h, 0x26303a)
+    confetti(mut s, sg.rect(10.0, 10.0, w.to_f32() - 20.0, h.to_f32() - 20.0))
+    let r = sg.rect(40.0 + (t * 0.05).sin() * 30.0 + 100.0, 60.0, 260.0, 200.0)
+    let e = round_ext(mut s, even(20.0), even(1.0), sg.WHITE.alpha(0.5))
+    let q = aside(mut s, sg.Quad { rect: r, color: hex(0xffffff), a: e })
+    s.steps.push(.Backdrop { quad: q, blur: 14.0 })
+    let _ = draw(mut s, sg.Quad { rect: r, color: hexa(0xffffff, 0.15), a: e })
+    s
+}

@@ -1,0 +1,7 @@
+/// Scenes made by hand that show everything a renderer has to be able to do. Each renderer draws them into PNG files to
+/// look at, and vulkan/pictures compares what two of them make of them.
+Package {
+    name: "sanguine.pictures"
+    src: "src"
+    deps: [Dep { name: "sanguine", source: .Path { path: "../core" } }]
+}
