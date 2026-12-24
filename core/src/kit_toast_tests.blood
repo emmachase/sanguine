@@ -119,3 +119,21 @@ test "a toast is pushed away, and doesn't block what's beside it" {
         assert ui.floats.toasts.items.is_empty()
     }
 }
+
+priv fn nested_view(mut asking: bool, mut undone: u64, mut ui: Ui) {
+    let _ = ui.dialog("Outer", true) { ui => let _ = ui.confirm("Sure?", "", mut asking) }
+    if ui.toast_pressed("arch") { undone += 1 }
+}
+
+test "a toast is above everything, also a question in a dialog" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let now: f64 = 0.0
+        let asking = true
+        let undone: u64 = 0
+        ui.toast("Archived", key: "arch", action: "Undo")
+        float_go(mut ui, [], mut now) { ui => nested_view(mut asking, mut undone, mut ui) }
+        float_go(mut ui, float_click(float_mid(ui, "Undo")), mut now) { ui => nested_view(mut asking, mut undone, mut ui) }
+        assert undone == 1 && asking
+    }
+}

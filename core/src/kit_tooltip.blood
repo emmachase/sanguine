@@ -47,11 +47,14 @@ pub fn Ui.tip(mut ui: Ui, text: str, move options: TipOptions = .{}) {
     if text.is_empty() || !ui.tip_is_due(owner) { return }
     let t = ui.theme
     let base = Style {
-        key: "tip", role: .Tooltip, place, anchor: owner, self_align: .Some(.Center), ghost: true, disabled: true,
+        key: "tip", role: .Tooltip, place, anchor: owner, self_align: .Some(.Center), ghost: true,
         bg: t.text, fg: t.bg, radius: (t.radius - 2.0).max(0.0), pad_x: 8.0, pad_y: 5.0, offset: 6.0, max_w: TIP_WIDE,
         size: t.size * 0.92, motion: t.motion, enter: .{ opacity: 0.0, scale: 0.95 }, exit: .{ opacity: 0.0 },
     }
-    let _ = ui.start_float(ui.dress(move base, move style))
+    let s = ui.dress(move base, move style)
+    // Nothing in it gets the pointer. Only now, so it isn't made paler.
+    s.disabled = true
+    let _ = ui.start_float(move s)
     let id = ui.id()
     ui.text(text)
     ui.shut()

@@ -133,7 +133,7 @@ priv fn Ui.toast_box(mut ui: Ui, item: Toast) -> (bool, bool) {
     }
     ui.text(item.text, w: .Fill, pad_y: 6.0)
     let closes = false
-    if !item.action.is_empty() && ui.button(item.action, tone: .Quiet, fg: t.accent) {
+    if !item.action.is_empty() && ui.button(item.action, tone: .Quiet, fg: t.ink(.Accent)) {
         ui.floats.toasts.pressed = item.key.clone()
         ui.floats.toasts.pressed_in = ui.frame
         closes = true
