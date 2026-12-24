@@ -1,5 +1,5 @@
-/// The Metal in pretend/pretend.cpp, for tests on Windows.
-namespace sg.metal
+/// The Metal in pretend.cpp, for tests on Windows.
+namespace sg.metal.pretend
 
 @target(os: "windows")
 pub shareable extern service Pretend {
@@ -12,15 +12,15 @@ pub shareable extern service Pretend {
 }
 
 /// Without lists of cards and color spaces, which it doesn't have
-pub fn pretend_ways() -> Ways needs { Pretend } {
-    Ways {
+pub fn ways() -> sg.metal.Ways needs { Pretend } {
+    sg.metal.Ways {
         msg: Pretend.way(0), class: Pretend.way(1), sel: Pretend.way(2), push: Pretend.way(3), pop: Pretend.way(4),
         device: Pretend.way(5),
     }
 }
 
 /// What it didn't like since the last call
-pub fn pretend_trouble() -> str needs { Pretend } {
+pub fn trouble_so_far() -> str needs { Pretend } {
     let out: Vec<u8> = Vec.filled(4096, 0)
     let n = Pretend.trouble(mut out.view_of_mut(), 4096)
     std.text.from_utf8_lossy(out.view_of()[0..n.to_u64()])

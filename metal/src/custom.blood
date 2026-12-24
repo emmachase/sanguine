@@ -53,13 +53,13 @@ needs { Native, std.Unsafe } fails { Failed } {
 fn whole_shader(app: str) -> str fails { Failed } {
     let read = reading_params(app)?
     let mark = "    //@ u.name = d[0].x; ..\n"
-    let tail = CUSTOM_TAIL.clone()
+    let tail = shader_text([CUSTOM_TAIL])
     let at = tail.find(mark) ?? { fail Failed { what: "custom_tail.metal has no line for the numbers" } }
     let before: str = tail[0..at].clone()
     let after: str = tail[at + mark.len()..].clone()
     // `struct Params` has to exist for the reading, also when the app has no numbers
     let params = if app.contains("struct Params") { "" } else { "struct Params {};\n" }
-    "$COMMON$CUSTOM_HEAD$params$app$before$read$after"
+    "${shader_text([COMMON, CUSTOM_HEAD])}$params$app$before$read$after"
 }
 
 /// Lines that fill `struct Params` from the 16 floats, placed as tools/shaders does: in order, no field across a multiple

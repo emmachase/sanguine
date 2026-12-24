@@ -34,11 +34,13 @@ pub shareable extern service Callbacks {
 }
 
 fn method(class: u64, name: std.ffi.CStr, code: u64, types: std.ffi.CStr) needs { Objc } {
+    if !(std.os.target() is .MacOs) { return }
     let _ = Objc.class_addMethod(class, sel(name), code, types)
 }
 
 /// The class of the views, made at its first use.
 fn view_class() -> u64 needs { Native, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return 0 }
     let made = class(VIEW)
     if made != 0 { return made }
     let c = Objc.objc_allocateClassPair(class(c"NSView"), VIEW, 0)
@@ -72,6 +74,7 @@ fn view_class() -> u64 needs { Native, std.Unsafe } {
 
 /// The memory of a view, 0 when it isn't one of ours or its window is closed.
 fn memory_of(view: u64) -> u64 needs { Native } {
+    if !(std.os.target() is .MacOs) { return 0 }
     if view == 0 || !Msg.flag1(msg(), view, sel(c"isKindOfClass:"), class(VIEW)) { return 0 }
     let mem: u64 = 0
     let _ = Objc.object_getInstanceVariable(view, MEMORY, mut mem)
@@ -80,6 +83,7 @@ fn memory_of(view: u64) -> u64 needs { Native } {
 
 /// The app's delegate, which only knows how to quit.
 fn keeper_class() -> u64 needs { Native, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return 0 }
     let c = Objc.objc_allocateClassPair(class(c"NSObject"), KEEPER, 0)
     method(c, c"applicationShouldTerminate:", Callbacks.quit_address().raw(), c"Q@:@")
     Objc.objc_registerClassPair(c)

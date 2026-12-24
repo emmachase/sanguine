@@ -11,6 +11,8 @@ pub struct Drawn {
     pub lost: bool = false
     /// The layer had nothing to draw into, or nobody sees the window. There's no hurry to draw the next frame.
     pub hidden: bool = false
+    /// There was no texture to draw into. Glyphs and pictures arrived, but the scene has to come once more.
+    pub missed: bool = false
     /// Steps that weren't drawn as asked because the app hasn't turned on what they need
     pub needs_blur: u32 = 0
     pub needs_shader: u32 = 0
@@ -120,7 +122,7 @@ priv fn Gpu.draw_frame(mut gpu: Gpu, scene: sg.Scene) -> Drawn needs { Native, s
     if gpu.layer != 0 && !gpu.take_drawable() {
         // The window is covered or has no size. Pictures and glyphs did arrive.
         gpu.submit()
-        return Drawn { hidden: true }
+        return Drawn { hidden: true, missed: true }
     }
     let c = scene.clear
     gpu.frame.scale = scene.scale

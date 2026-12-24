@@ -11,24 +11,26 @@ namespace sg
 /// Apps that open the system's dialogs or menus put `provide { sg.Dialogs } { .. }` inside of that.
 pub bundle Native = {
     sg.win.Sys, sg.wayland.Native, sg.bus.Libc, FontParts, sg.d3d12.Parts, sg.vulkan.Native, NoDialogs, NotDriven,
+    MacParts,
 }
 
 /// The same for a build that agents and scripts can drive with `sg`, 700 KB bigger. Apps have a second entry point for it:
 /// `blood build app.dev`.
 pub bundle Dev = {
     sg.win.Sys, sg.wayland.Native, sg.bus.Libc, FontParts, sg.d3d12.Parts, sg.vulkan.Native, NoDialogs, Driven,
+    MacParts,
 }
 
 /// The platforms themselves
-pub bundle Basics = { sg.win.Sys, sg.wayland.Native, sg.bus.Libc, FontParts, sg.d3d12.Parts, sg.vulkan.Native }
+pub bundle Basics = { sg.win.Sys, sg.wayland.Native, sg.bus.Libc, FontParts, sg.d3d12.Parts, sg.vulkan.Native, MacParts }
 
 /// Windows, and what a program has without one
-pub bundle Systems = { sg.win.Sys, sg.wayland.Native }
+pub bundle Systems = { sg.win.Sys, sg.wayland.Native, sg.cocoa.Native }
 
-pub bundle FontParts = { sg.dwrite.Dw, sg.dwrite.Kernel, sg.com.Unknown, sg.freetype.Native, SystemFonts }
+pub bundle FontParts = { sg.dwrite.Dw, sg.dwrite.Kernel, sg.com.Unknown, sg.freetype.Native, sg.coretext.Native, SystemFonts }
 
 /// All that [[Waker.wake]] needs, so tasks can use it, which only reach services that can be shared.
-pub bundle Waking = { sg.win.Kernel, sg.wayland.Sys }
+pub bundle Waking = { sg.win.Kernel, sg.wayland.Sys, sg.cocoa.Waking }
 
 /// A window of the system's, or none. All functions do nothing without one.
 @derive(Default)
@@ -36,6 +38,7 @@ pub struct Host {
     priv win: sg.win.Window = sg.win.NO_WINDOW
     /// None or one: a `Vec` because that can be changed in place
     priv way: Vec<WaylandHost> = []
+    priv mac: sg.cocoa.Window = sg.cocoa.NO_WINDOW
     /// There is one
     priv open: bool = false
 }
@@ -55,7 +58,7 @@ pub layer NoDialogs: Asking {
     fn declare(mut host: Host, mut ui: Ui) {}
 }
 
-pub layer Dialogs: Asking needs { sg.win.Sys, sg.wayland.Native, sg.bus.Libc, std.Unsafe } {
+pub layer Dialogs: Asking needs { sg.win.Sys, sg.wayland.Native, sg.bus.Libc, sg.cocoa.Native, sg.cocoa.Dialogs, std.Unsafe } {
     fn ask(mut host: Host, key: str, question: Question) -> bool {
         match std.os.target() {
             .Windows => {
@@ -63,6 +66,7 @@ pub layer Dialogs: Asking needs { sg.win.Sys, sg.wayland.Native, sg.bus.Libc, st
                 true
             },
             .Linux => !host.way.is_empty() && host.way[0].ask(key, question),
+            .MacOs => mac_ask(host.mac, key, question),
             _ => false,
         }
     }
@@ -73,7 +77,7 @@ pub layer Dialogs: Asking needs { sg.win.Sys, sg.wayland.Native, sg.bus.Libc, st
 }
 
 @derive(Copy)
-struct HostWaker { win: Option<sg.win.Waker> = .None, way: Option<sg.wayland.Waker> = .None }
+struct HostWaker { win: Option<sg.win.Waker> = .None, way: Option<sg.wayland.Waker> = .None, mac: Option<sg.cocoa.Waker> = .None }
 
 const NO_PLATFORM: str = "Sanguine has no windows for this system yet"
 
@@ -90,6 +94,7 @@ fn host_open(o: WindowOptions) -> Host needs { Native, std.Unsafe } fails { Cant
             })? }
         } catch { sg.win.NotOpened { step, code } => fail CantOpen { why: windows_reason(step, code) } },
         .Linux => Host { open: true, way: [way_open(o)?] },
+        .MacOs => Host { open: true, mac: mac_open(o)? },
         _ => fail CantOpen { why: NO_PLATFORM },
     }
 }
@@ -117,6 +122,7 @@ fn host_surface(h: Host) -> (u64, u64) {
 fn host_close(mut h: Host) needs { Native, std.Unsafe } {
     if std.os.target() is .Windows { h.win.close() }
     if std.os.target() is .Linux { for w in mut h.way { w.close() } }
+    if std.os.target() is .MacOs { h.mac.close() }
     h = .{}
 }
 
@@ -124,6 +130,7 @@ fn host_events(mut h: Host) -> Vec<Event> needs { Native, std.Unsafe } {
     match std.os.target() {
         .Windows => h.win.events(),
         .Linux => if h.way.is_empty() { [] } else { h.way[0].events() },
+        .MacOs => h.mac.events(),
         _ => [],
     }
 }
@@ -162,26 +169,29 @@ fn host_wait(mut hosts: Vec<Host>, secs: f64) needs { Native, std.Unsafe } {
         let _ = sg.win.wait(windows, [], ms)
     }
     if std.os.target() is .Linux { way_wait(mut hosts, secs) }
+    if std.os.target() is .MacOs { mac_wait(hosts, secs) }
 }
 
 /// Seconds from anywhere.
 fn host_now() -> f64 needs { Native } {
-    match std.os.target() { .Windows => sg.win.seconds(), .Linux => sg.wayland.seconds(), _ => 0.0 }
+    match std.os.target() { .Windows => sg.win.seconds(), .Linux => sg.wayland.seconds(), .MacOs => sg.cocoa.seconds(), _ => 0.0 }
 }
 
 fn host_sleep(secs: f64) needs { Systems } {
     if std.os.target() is .Windows { sg.win.Kernel.Sleep((secs * 1000.0).to_u32()) }
     if std.os.target() is .Linux { sg.wayland.pause(secs) }
+    if std.os.target() is .MacOs { sg.cocoa.sleep(secs) }
 }
 
 fn host_refresh_rate(h: Host) -> u32 needs { Native, std.Unsafe } {
-    match std.os.target() { .Windows => h.win.refresh_rate(), _ => 60 }
+    match std.os.target() { .Windows => h.win.refresh_rate(), .MacOs => h.mac.refresh_rate(), _ => 60 }
 }
 
 fn host_maximized(h: Host) -> bool needs { Native, std.Unsafe } {
     match std.os.target() {
         .Windows => h.win.is_maximized(),
         .Linux => !h.way.is_empty() && h.way[0].win.maximized,
+        .MacOs => h.mac.is_maximized(),
         _ => false,
     }
 }
@@ -189,12 +199,14 @@ fn host_maximized(h: Host) -> bool needs { Native, std.Unsafe } {
 /// A frame of this size in pixels is on the screen.
 fn host_presented(h: Host, w: u32, height: u32) needs { Native, std.Unsafe } {
     if std.os.target() is .Windows { h.win.presented(w, height) }
+    if std.os.target() is .MacOs { h.mac.presented(w, height) }
 }
 
 /// On Wayland the first frame has shown it already, and the compositor decides whether it comes to the front.
 fn host_show(mut h: Host, quiet: bool, large: bool) needs { Native, std.Unsafe } {
     if std.os.target() is .Windows { h.win.show(if large { .Maximized } else if quiet { .Quiet } else { .Usual }) }
     if std.os.target() is .Linux { for w in mut h.way { w.come_forward(quiet) } }
+    if std.os.target() is .MacOs { h.mac.show(if large { .Maximized } else if quiet { .Quiet } else { .Usual }) }
 }
 
 /// It's hidden so that only a new frame brings it back, not the last one.
@@ -203,6 +215,7 @@ fn host_is_away(h: Host) -> bool { !h.way.is_empty() && h.way[0].win.is_away() }
 fn host_hide(mut h: Host) needs { Native, std.Unsafe } {
     if std.os.target() is .Windows { h.win.hide() }
     if std.os.target() is .Linux { for w in mut h.way { w.win.hide() } }
+    if std.os.target() is .MacOs { h.mac.hide() }
 }
 
 fn host_placement(h: Host) -> Placement needs { Native, std.Unsafe } {
@@ -212,6 +225,7 @@ fn host_placement(h: Host) -> Placement needs { Native, std.Unsafe } {
             Placement { x: p.x, y: p.y, w: p.w, h: p.h, maximized: p.maximized }
         },
         .Linux => if h.way.is_empty() { .{} } else { h.way[0].placement() },
+        .MacOs => mac_placement(h.mac),
         _ => .{},
     }
 }
@@ -238,6 +252,7 @@ fn host_notify(h: Host, title: str, text: str) needs { Native, std.Unsafe } {
 fn host_reveal(h: Host, path: str) needs { Native, std.Unsafe } {
     if std.os.target() is .Windows { h.win.reveal(path) }
     if std.os.target() is .Linux { for w in h.way { sg.bus.reveal(w.desk, path) } }
+    if std.os.target() is .MacOs { h.mac.reveal(path) }
 }
 
 fn host_single(h: Host, name: str) -> bool needs { Native, std.Unsafe } {
@@ -254,21 +269,25 @@ fn host_starts_at_login(name: str) -> bool needs { Native } {
 
 fn host_minimize(h: Host) needs { Native, std.Unsafe } {
     if std.os.target() is .Windows { h.win.minimize() }
+    if std.os.target() is .MacOs { h.mac.minimize() }
     if std.os.target() is .Linux { if !h.way.is_empty() { h.way[0].win.minimize() } }
 }
 
 fn host_maximize(h: Host) needs { Native, std.Unsafe } {
     if std.os.target() is .Windows { h.win.maximize() }
+    if std.os.target() is .MacOs { h.mac.maximize() }
     if std.os.target() is .Linux { if !h.way.is_empty() { h.way[0].win.toggle_maximized() } }
 }
 
 fn host_resize(mut h: Host, w: f32, height: f32) needs { Native, std.Unsafe } {
     if std.os.target() is .Windows { h.win.resize(w, height) }
+    if std.os.target() is .MacOs { h.mac.resize(w, height) }
     if std.os.target() is .Linux { for one in mut h.way { one.win.resize(vec2(w, height)) } }
 }
 
 fn host_dark(h: Host, dark: Option<bool>) needs { Native, std.Unsafe } {
     if std.os.target() is .Windows { h.win.look(match dark { .None => .System, .Some(true) => .Dark, .Some(false) => .Light }) }
+    if std.os.target() is .MacOs { h.mac.look(match dark { .None => .System, .Some(true) => .Dark, .Some(false) => .Light }) }
 }
 
 fn host_request(mut h: Host, request: Request) needs { Native, std.Unsafe } {
@@ -285,6 +304,7 @@ fn host_request(mut h: Host, request: Request) needs { Native, std.Unsafe } {
         }
     }
     if std.os.target() is .Linux { for w in mut h.way { w.request(request) } }
+    if std.os.target() is .MacOs { mac_request(h.mac, request) }
 }
 
 fn host_bar(mut h: Host, areas: [BarArea]) needs { Native, std.Unsafe } {
@@ -299,12 +319,14 @@ fn host_bar(mut h: Host, areas: [BarArea]) needs { Native, std.Unsafe } {
         h.win.areas(out)
     }
     if std.os.target() is .Linux { for w in mut h.way { w.bar = areas.to_vec() } }
+    if std.os.target() is .MacOs { mac_bar(h.mac, areas) }
 }
 
 fn host_waker(h: Host) -> HostWaker needs { Native, std.Unsafe } {
     match std.os.target() {
         .Windows => HostWaker { win: .Some(h.win.waker()) },
         .Linux => HostWaker { way: if h.way.is_empty() { .None } else { .Some(h.way[0].win.waker()) } },
+        .MacOs => HostWaker { mac: .Some(h.mac.waker()) },
         _ => .{},
     }
 }
@@ -312,30 +334,34 @@ fn host_waker(h: Host) -> HostWaker needs { Native, std.Unsafe } {
 fn host_wake(w: HostWaker) needs { Waking } {
     if std.os.target() is .Windows { if w.win is .Some(waker) { waker.wake() } }
     if std.os.target() is .Linux { if w.way is .Some(waker) { waker.wake() } }
+    if std.os.target() is .MacOs { if w.mac is .Some(waker) { waker.wake() } }
 }
 
 fn host_started_with(word: str) -> bool needs { Systems, std.Unsafe } {
-    match std.os.target() { .Windows => sg.win.started_with(word), .Linux => sg.wayland.started_with(word), _ => false }
+    match std.os.target() { .Windows => sg.win.started_with(word), .Linux => sg.wayland.started_with(word), .MacOs => sg.cocoa.started_with(word), _ => false }
 }
 
 /// Says why and ends the program.
 fn host_give_up(title: str, why: str) needs { Systems, std.Unsafe } {
     if std.os.target() is .Windows { sg.win.give_reason(title, why) }
     if std.os.target() is .Linux { sg.wayland.give_reason(title, why) }
+    if std.os.target() is .MacOs { mac_give_up(title, why) }
 }
 
 /// For whoever wrote the app.
 fn host_complain(text: str) needs { Systems, std.Unsafe } {
     if std.os.target() is .Windows { let _ = sg.win.complain(text) }
     if std.os.target() is .Linux { let _ = sg.wayland.complain(text) }
+    if std.os.target() is .MacOs { let _ = sg.cocoa.complain(text) }
 }
 
 /// Waits for something on the standard input and adds it. False at its end.
 fn host_read(mut to: Vec<u8>) -> bool needs { Systems, std.Unsafe } {
-    match std.os.target() { .Windows => sg.win.read_input(mut to), .Linux => sg.wayland.read_input(mut to), _ => false }
+    match std.os.target() { .Windows => sg.win.read_input(mut to), .Linux => sg.wayland.read_input(mut to), .MacOs => sg.cocoa.read_input(mut to), _ => false }
 }
 
 fn host_write(text: str) needs { Systems } {
     if std.os.target() is .Windows { let _ = sg.win.write_output(text) }
     if std.os.target() is .Linux { let _ = sg.wayland.write_output(text) }
+    if std.os.target() is .MacOs { let _ = sg.cocoa.write_output(text) }
 }

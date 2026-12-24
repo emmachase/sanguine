@@ -2,7 +2,7 @@
 namespace sg.metal
 
 /// Turns on layers with a blur and backdrops.
-pub fn Gpu.use_blur(mut gpu: Gpu) { if gpu.blur_code.is_empty() { gpu.blur_code = "$COMMON$BLUR" } }
+pub fn Gpu.use_blur(mut gpu: Gpu) { if gpu.blur_code.is_empty() { gpu.blur_code = shader_text([COMMON, BLUR]) } }
 
 /// Less can't be seen
 const LEAST_BLUR: f32 = 0.1

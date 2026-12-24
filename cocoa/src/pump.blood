@@ -12,11 +12,15 @@ const LEFT_DRAGGED: u64 = 6
 
 /// Seconds from anywhere, which go on while the Mac sleeps no more than frames do.
 pub fn seconds() -> f64 needs { Unix } {
+    if !(std.os.target() is .MacOs) { return 0.0 }
     // CLOCK_UPTIME_RAW
     Unix.clock_gettime_nsec_np(8).to_f64() / 1.0e9
 }
 
-pub fn sleep(secs: f64) needs { Unix } { if secs > 0.0 { let _ = Unix.usleep((secs * 1.0e6).to_u32()) } }
+pub fn sleep(secs: f64) needs { Unix } {
+    if !(std.os.target() is .MacOs) { return }
+    if secs > 0.0 { let _ = Unix.usleep((secs * 1.0e6).to_u32()) }
+}
 
 /// Why [[wait]] came back.
 @derive(Copy, Eq)
@@ -58,8 +62,8 @@ pub fn wait(windows: [Window], secs: f64) -> Woke needs { Native, std.Unsafe } {
 
 /// Handles everything there is, after waiting at most `secs` for the first. Returns what of our own was in it.
 fn pump(secs: f64) -> i64 needs { Native, std.Unsafe } {
-    let pool = Objc.objc_autoreleasePoolPush()
-    defer Objc.objc_autoreleasePoolPop(pool)
+    let pool = open_pool()
+    defer close_pool(pool)
     let dates = class(c"NSDate")
     let until = if secs <= 0.0 { get(dates, c"distantPast") }
         else { Msg.from_real(msg(), dates, sel(c"dateWithTimeIntervalSinceNow:"), secs) }
@@ -155,11 +159,11 @@ fn end_transaction(mem: u64) needs { Native, std.Unsafe } {
 
 /// Ends waiting. From any thread, as AppKit allows it for events.
 fn wake_app(application: u64, why: i64) needs { Objc, Msg } {
-    let pool = Objc.objc_autoreleasePoolPush()
+    let pool = open_pool()
     let make = sel(c"otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")
     let event = Msg.make_event(msg(), class(c"NSEvent"), make, APP_DEFINED, Pair {}, 0, 0.0, 0, 0, OURS, why, 0)
     if event != 0 { Msg.post_event(msg(), application, sel(c"postEvent:atStart:"), event, false) }
-    Objc.objc_autoreleasePoolPop(pool)
+    close_pool(pool)
 }
 
 /// Wakes [[wait]] from any thread. Good for as long as the program runs.

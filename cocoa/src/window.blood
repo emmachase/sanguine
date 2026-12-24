@@ -55,6 +55,9 @@ pub enum Step {
 @derive(Copy, Eq)
 pub struct Window { priv mem: u64 }
 
+/// One that isn't open
+pub const NO_WINDOW: Window = Window { mem: 0 }
+
 // NSWindowStyleMask
 const STYLE_USUAL: u64 = 7
 const STYLE_RESIZABLE: u64 = 8
@@ -62,8 +65,9 @@ const STYLE_WHOLE: u64 = 0x8000
 
 /// Opens it hidden, so there's something to see from the start: call [[Window.show]] after the first frame.
 pub fn open(options: Options) -> Window needs { Native, std.Unsafe } fails { NotOpened } {
-    let pool = Objc.objc_autoreleasePoolPush()
-    defer Objc.objc_autoreleasePoolPop(pool)
+    if !(std.os.target() is .MacOs) { fail NotOpened { step: .Window } }
+    let pool = open_pool()
+    defer close_pool(pool)
     if !on_first_thread() { fail NotOpened { step: .Thread } }
     start_app()
     let views = view_class()
@@ -190,8 +194,9 @@ fn make_menu(application: u64) needs { Native, std.Unsafe } {
 
 /// Closes the window. The renderer has to be gone by then.
 pub fn Window.close(mut w: Window) needs { Native, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
     if w.mem == 0 { return }
-    let pool = Objc.objc_autoreleasePoolPush()
+    let pool = open_pool()
     let mem = w.mem
     end_transaction(mem)
     left(mem)
@@ -213,7 +218,7 @@ pub fn Window.close(mut w: Window) needs { Native, std.Unsafe } {
     while ring_pop(mem + AT_EVENTS, mut ring) is .Some(rec) { if rec.text != 0 { tell(rec.text, c"release") } }
     // A dialog that didn't answer yet does so into this memory.
     if state(mem).panel == 0 { Unix.free(mem) } else { with(mem) { mut s => s.window = 0 } }
-    Objc.objc_autoreleasePoolPop(pool)
+    close_pool(pool)
     w = Window { mem: 0 }
 }
 
@@ -228,7 +233,7 @@ pub fn Window.events(w: Window) -> Vec<sg.Event> needs { Native, std.Unsafe } {
     if w.mem == 0 { return out }
     let _ = pump(0.0)
     settle(w.mem, seconds())
-    let pool = Objc.objc_autoreleasePoolPush()
+    let pool = open_pool()
     let ring = state(w.mem).events
     while ring_pop(w.mem + AT_EVENTS, mut ring) is .Some(rec) {
         let text = text_of(rec.text)
@@ -236,7 +241,7 @@ pub fn Window.events(w: Window) -> Vec<sg.Event> needs { Native, std.Unsafe } {
         if event_of(rec, text) is .Some(e) { out.push(e.clone()) }
     }
     with(w.mem) { mut s => s.events = ring }
-    Objc.objc_autoreleasePoolPop(pool)
+    close_pool(pool)
     out
 }
 
@@ -252,20 +257,20 @@ pub fn Window.is_resizing(w: Window) -> bool needs { std.Unsafe } { w.mem != 0 &
 
 /// Sleeps until the screen refreshes, at most `secs`. Events wait meanwhile for [[Window.events]]. False when that takes too
 /// long or before macOS 14, where only the renderer waits: it has three textures and gets the next when one is free.
+/// A refresh that came since the last call counts, so several windows can wait one after the other.
 pub fn Window.wait_for_refresh(w: Window, secs: f64) -> bool needs { Native, std.Unsafe } {
     if w.mem == 0 || state(w.mem).link == 0 { return false }
     end_transaction(w.mem)
-    with(w.mem) { mut s =>
-        s.ticked = false
-        s.tick_wanted = true
-    }
+    with(w.mem) { mut s => s.tick_wanted = true }
     turn(state(w.mem).link, c"setPaused:", false)
     let end = seconds() + secs
-    loop {
-        let _ = pump(end - seconds())
-        if state(w.mem).ticked { return true }
-        if seconds() >= end { return false }
+    while !state(w.mem).ticked {
+        let left = end - seconds()
+        if left <= 0.0 { return false }
+        let _ = pump(left)
     }
+    with(w.mem) { mut s => s.ticked = false }
+    true
 }
 
 /// Where a window is, in points of the desktop, whose y goes up. `x` to `h` are of the size it goes back to.
@@ -368,14 +373,9 @@ pub fn Window.ask_clipboard(w: Window) needs { Native, std.Unsafe } {
 
 /// Opens web and mail addresses. Anything else could start a program, so it's ignored.
 pub fn Window.open_url(w: Window, url: str) needs { Native, std.Unsafe } {
-    if w.mem == 0 || !is_safe_url(url) { return }
+    if w.mem == 0 || !sg.is_web_address(url) { return }
     let address = call(class(c"NSURL"), c"URLWithString:", string_of(url))
     if address != 0 { set(get(class(c"NSWorkspace"), c"sharedWorkspace"), c"openURL:", address) }
-}
-
-fn is_safe_url(url: str) -> bool {
-    let start = std.text.lower(url)
-    start.starts_with("https://") || start.starts_with("http://") || start.starts_with("mailto:")
 }
 
 /// Shows a file in the Finder.
@@ -464,21 +464,48 @@ pub fn started_with(word: str) -> bool needs { Native, std.Unsafe } {
 }
 
 /// Writes a line where the program was started, if that's a place that shows it.
-pub fn complain(text: str) -> bool needs { Unix } {
-    let bytes: [u8] = "$text\n"
-    Unix.write(2, bytes, bytes.len) == bytes.len.to_i64()
+pub fn complain(text: str) -> bool needs { Unix } { write_to(2, "$text\n") }
+
+/// Writes to the standard output.
+pub fn write_output(text: str) -> bool needs { Unix } { write_to(1, text) }
+
+/// A pipe may take less than all of it at once.
+priv fn write_to(file: i32, text: str) -> bool needs { Unix } {
+    if !(std.os.target() is .MacOs) { return false }
+    let bytes: [u8] = text
+    let at: u64 = 0
+    while at < bytes.len {
+        let wrote = Unix.write(file, bytes[at..], bytes.len - at)
+        if wrote <= 0 { return false }
+        at += wrote.to_u64()
+    }
+    true
 }
 
-/// Says why the program can't go on, where it was started and in a box, and ends it.
-pub fn give_reason(title: str, text: str) needs { Native, std.Unsafe } {
+/// Waits for something on the standard input and adds it. False at its end.
+pub fn read_input(mut to: Vec<u8>) -> bool needs { Unix } {
+    if !(std.os.target() is .MacOs) { return false }
+    let room = Vec.filled<u8>(4096, 0)
+    let read = Unix.read(0, mut room.view_of_mut(), 4096)
+    if read <= 0 { return false }
+    to.push_bytes(room.view_range(0, read.to_u64()))
+    true
+}
+
+/// Says why the program can't go on, where it was started, and ends it. `in_box` also shows it to the user, who has to
+/// close that first.
+pub fn give_reason(title: str, text: str, in_box: bool) needs { Native, std.Unsafe } {
     let _ = complain("$title: $text")
-    let pool = Objc.objc_autoreleasePoolPush()
-    start_app()
-    turn(app(), c"activateIgnoringOtherApps:", true)
-    let alert = get(class(c"NSAlert"), c"new")
-    set(alert, c"setMessageText:", string_of(title))
-    set(alert, c"setInformativeText:", string_of(text))
-    tell(alert, c"runModal")
-    Objc.objc_autoreleasePoolPop(pool)
-    Unix.exit(1)
+    // AppKit only works on the first thread, and that can be the reason
+    if in_box && on_first_thread() {
+        let pool = open_pool()
+        start_app()
+        turn(app(), c"activateIgnoringOtherApps:", true)
+        let alert = get(class(c"NSAlert"), c"new")
+        set(alert, c"setMessageText:", string_of(title))
+        set(alert, c"setInformativeText:", string_of(text))
+        tell(alert, c"runModal")
+        close_pool(pool)
+    }
+    if std.os.target() is .MacOs { Unix.exit(1) }
 }

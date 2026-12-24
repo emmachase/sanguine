@@ -26,7 +26,7 @@ pub fn Window.ask_file(w: Window, key: str, question: sg.Question) needs { Nativ
         give_answer(w.mem, key, 0, 0)
         return
     }
-    let pool = Objc.objc_autoreleasePoolPush()
+    let pool = open_pool()
     let panel = match question {
         .OpenFile { title, kinds, many, folder } => {
             let p = get(class(c"NSOpenPanel"), c"openPanel")
@@ -51,7 +51,7 @@ pub fn Window.ask_file(w: Window, key: str, question: sg.Question) needs { Nativ
         .Menu { .. } => 0,
     }
     if panel != 0 { open_panel(w.mem, panel, key) }
-    Objc.objc_autoreleasePoolPop(pool)
+    close_pool(pool)
 }
 
 fn ask_for(panel: u64, title: str, folder: str, kinds: [sg.FileKind]) needs { Native, std.Unsafe } {
@@ -82,6 +82,7 @@ fn endings_of(kinds: [sg.FileKind]) -> Vec<str> {
 }
 
 fn open_panel(mem: u64, panel: u64, key: str) needs { Native, Dialogs, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
     let at = mem + AT_BLOCK
     poke(at, Block {
         class: Unix.dlsym(-2, c"_NSConcreteGlobalBlock"), flags: BLOCK_GLOBAL, code: Dialogs.done_address().raw(),
@@ -130,8 +131,9 @@ pub fn sg_mac_done(block: u64, response: i64) {
 /// A menu at the pointer. Empty items are lines. The answer is an [[sg.Answer.Item]] or [[sg.Answer.Cancelled]]. The app
 /// stands still while it's open.
 pub fn Window.ask_menu(w: Window, key: str, items: [str]) needs { Native, Dialogs, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
     if w.mem == 0 { return }
-    let pool = Objc.objc_autoreleasePoolPush()
+    let pool = open_pool()
     let pick = sel(c"sanguinePick:")
     // Does nothing the second time
     let _ = Objc.class_addMethod(class(VIEW), pick, Dialogs.pick_address().raw(), c"v@:@")
@@ -156,7 +158,7 @@ pub fn Window.ask_menu(w: Window, key: str, items: [str]) needs { Native, Dialog
     // The desktop's place, as there's no view. [[sg_mac_pick]] answers if something was chosen.
     if !Msg.pop_up(msg(), menu, sel(c"popUpMenuPositioningItem:atLocation:inView:"), 0, at, 0) { give_answer(w.mem, key, 0, 0) }
     drop_object(mut menu)
-    Objc.objc_autoreleasePoolPop(pool)
+    close_pool(pool)
 }
 
 @target(os: "macos")

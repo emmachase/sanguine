@@ -121,21 +121,21 @@ static float derivative(float x, int bit) {
 // ---- The shaders ----
 
 namespace main_shader {
-#include "common.metal"
-#include "main.metal"
+#include "../shaders/common.metal"
+#include "../shaders/main.metal"
 }
 namespace blur_shader {
-#include "common.metal"
-#include "blur.metal"
+#include "../shaders/common.metal"
+#include "../shaders/blur.metal"
 }
 namespace mips_shader {
-#include "common.metal"
-#include "mips.metal"
+#include "../shaders/common.metal"
+#include "../shaders/mips.metal"
 }
 namespace rings_shader {
-#include "common.metal"
-#include "custom_head.metal"
-#include "rings.metal"
+#include "../shaders/common.metal"
+#include "../shaders/custom_head.metal"
+#include "../../pictures/src/rings.hlsl"
 #include "custom_tail_rings.inc"
 }
 #undef lerp
@@ -162,7 +162,7 @@ static const char HEAD[] = {
 #embed "../shaders/custom_head.metal"
     , 0 };
 static const char RINGS[] = {
-#embed "rings.metal"
+#embed "../../pictures/src/rings.hlsl"
     , 0 };
 static const char TAIL[] = {
 #embed "custom_tail_rings.inc"

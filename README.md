@@ -51,4 +51,5 @@ blood build sg.tool.main -o sg.exe           # the tool, `sg new my-app` makes a
 | [examples](examples) | a counter and the gallery |
 
 Windows works from end to end. On Linux (Vulkan, Wayland) windows, drawing, text, input, file dialogs, notifications and the
-tray work, so far only tested against stand-ins for a desktop. macOS (Metal) is being built.
+tray work, so far only tested against stand-ins for a desktop. For macOS (Metal) everything is written and
+compiles, but it has never run on a Mac: [docs/macos.md](docs/macos.md) says how to try it.

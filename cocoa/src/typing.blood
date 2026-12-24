@@ -3,6 +3,7 @@
 namespace sg.cocoa
 
 fn add_typing(c: u64) needs { Native, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
     let _ = Objc.class_addProtocol(c, Objc.objc_getProtocol(c"NSTextInputClient"))
     method(c, c"insertText:replacementRange:", Callbacks.insert_address().raw(), c"v@:@{_NSRange=QQ}")
     method(c, c"setMarkedText:selectedRange:replacementRange:", Callbacks.mark_address().raw(), c"v@:@{_NSRange=QQ}{_NSRange=QQ}")

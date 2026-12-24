@@ -190,7 +190,7 @@ priv fn Gpu.build_all(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed 
     // Its first use is to be cleared, see begin_commands
     for i in 0..TABLE_SIZE { gpu.describe(0, i) }
 
-    gpu.main = gpu.make_pipeline("$COMMON$MAIN", c"main_vs", c"main_ps", FMT_BGRA8, true)?
+    gpu.main = gpu.make_pipeline(shader_text([COMMON, MAIN]), c"main_vs", c"main_ps", FMT_BGRA8, true)?
     gpu.flights.clear()
     for _ in 0..IN_FLIGHT { gpu.flights.push(.{}) }
     gpu.flight = 0
@@ -216,6 +216,13 @@ priv fn Gpu.pick_device(gpu: Gpu) -> u64 needs { Native, std.Unsafe } {
 }
 
 /// Compiles a source and puts two of its functions together. `blend` is ONE and ONE_MINUS_SOURCE_ALPHA, or replacing.
+/// Parts of shaders.blood as one text
+fn shader_text(parts: [[u8]]) -> str {
+    let all: Vec<u8> = []
+    for p in parts { all.push_bytes(p) }
+    std.text.from_utf8_lossy(all.view_of())
+}
+
 fn Gpu.make_pipeline(gpu: Gpu, source: str, vs: std.ffi.CStr, ps: std.ffi.CStr, format: u32, blend: bool) -> u64
 needs { Native, std.Unsafe } fails { Failed } {
     let w = gpu.ways

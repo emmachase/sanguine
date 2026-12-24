@@ -4,7 +4,7 @@ Package {
     src: "src"
     deps: [Dep { name: "sanguine", source: .Path { path: "../core" } }]
     ffi: Ffi {
-        symbols: ["CF*", "CT*", "CG*", "dlsym", "memmove", "objc_autoreleasePool*"]
+        symbols: ["CF*", "CT*", "CG*", "dlsym", "memmove", "@indirect"]
         macos: Link { frameworks: ["CoreText", "CoreGraphics", "CoreFoundation"], libs: ["objc"] }
     }
 }

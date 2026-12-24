@@ -4,6 +4,7 @@ namespace sg.coretext
 const RUN_RTL: u32 = 1
 
 fn shape_text(mut e: Engine, text: str, spec: sg.TextSpec, mut out: sg.Shaped) needs { Native, std.Unsafe } fails { Failed } {
+    if !(std.os.target() is .MacOs) { fail Failed { what: NOT_HERE } }
     let at = choose(mut e, spec)?
     out.missing = e.choices[at].missing
     let size = real_size(spec.size).to_f32()
@@ -34,6 +35,7 @@ fn shape_text(mut e: Engine, text: str, spec: sg.TextSpec, mut out: sg.Shaped) n
 }
 
 fn read_line(mut e: Engine, line: u64) needs { Native, std.Unsafe } fails { Failed } {
+    if !(std.os.target() is .MacOs) { fail Failed { what: NOT_HERE } }
     e.line.pieces.clear()
     e.line.ids.clear()
     e.line.places.clear()

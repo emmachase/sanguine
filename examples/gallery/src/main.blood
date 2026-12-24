@@ -119,7 +119,7 @@ pub fn main() { provide { std.Unsafe } { provide { sg.Native } { run() } } }
 pub fn run() needs { sg.Native, std.Unsafe } {
     let app = App {}
     let win = sg.open(title: "Sanguine gallery", w: 1080.0, h: 760.0)
-    app.drawing.flow = win.add_shader(if std.os.target() is .Linux { flow_spirv() } else { flow_shader() })
+    app.drawing.flow = win.add_shader(flow_shader())
     app.drawing.photo = win.ui.images.add(PHOTO_W, PHOTO_H, photo())
     while win.frame() { view(mut app, mut win.ui) }
 }

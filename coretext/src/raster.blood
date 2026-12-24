@@ -11,6 +11,7 @@ const MOST_PIXELS: f32 = 4000000.0
 
 fn raster_glyph(mut e: Engine, font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage)
     needs { Native, std.Unsafe } fails { Failed } {
+    if !(std.os.target() is .MacOs) { fail Failed { what: NOT_HERE } }
     // `out` may be used again from another glyph.
     out.w = 0
     out.h = 0
@@ -41,6 +42,7 @@ fn raster_glyph(mut e: Engine, font: u32, glyph: u32, px: f32, sub: u32, mut out
 /// The font to draw with, and how much larger it has to be drawn. A new one for the size lets fonts made of pictures choose
 /// the right one, but where shapes depend on the size they have to stay those the text was shaped with.
 fn font_for(mut e: Engine, face: u32, px: f32) -> (u64, f64) needs { Native, std.Unsafe } fails { Failed } {
+    if !(std.os.target() is .MacOs) { fail Failed { what: NOT_HERE } }
     let f = e.faces[face.to_u64()]
     if f.optical { return (f.font, px.to_f64() / f.size) }
     if e.sized != 0 && e.sized_face == face && e.sized_px == px { return (e.sized, 1.0) }
@@ -54,6 +56,7 @@ fn font_for(mut e: Engine, face: u32, px: f32) -> (u64, f64) needs { Native, std
 
 fn draw(n: Names, font: u64, ids: [u16], zoom: f64, x: f64, a: Area, color: bool, mut out: sg.GlyphImage)
     needs { Native, std.Unsafe } fails { Failed } {
+    if !(std.os.target() is .MacOs) { fail Failed { what: NOT_HERE } }
     let each: u64 = if color { 4 } else { 1 }
     let row = a.w.to_u64() * each
     let space = if color { Cg.CGColorSpaceCreateWithName(n.srgb) } else { 0 }

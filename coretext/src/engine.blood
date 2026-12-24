@@ -61,7 +61,7 @@ pub struct Engine {
     failure: str = ""
 }
 
-fn open_engine() -> Engine needs { Native, std.Unsafe } { Engine { names: find_names() } }
+pub fn open_engine() -> Engine needs { Native, std.Unsafe } { Engine { names: find_names() } }
 
 fn close_engine(move e: Engine) needs { Native, std.Unsafe } {
     forget_choices(mut e)
@@ -87,6 +87,7 @@ fn forget_known(mut e: Engine) needs { Cf } {
 
 /// The number of a font a line used, however large it is there.
 fn face_number(mut e: Engine, font: u64) -> u32 needs { Native, std.Unsafe } fails { Failed } {
+    if !(std.os.target() is .MacOs) { fail Failed { what: NOT_HERE } }
     for k in e.known { if k.font == font { return k.face } }
     // Any size does when they all look the same.
     let size: f64 = 64.0

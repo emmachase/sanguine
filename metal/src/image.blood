@@ -3,7 +3,7 @@ namespace sg.metal
 
 /// Turns on smaller versions of pictures, so that they look good when they're shown smaller than they are. An app that
 /// shows pictures calls this once. Only this names the shader, so others don't contain it.
-pub fn Gpu.use_images(mut gpu: Gpu) { if gpu.mips_code.is_empty() { gpu.mips_code = "$COMMON$MIPS" } }
+pub fn Gpu.use_images(mut gpu: Gpu) { if gpu.mips_code.is_empty() { gpu.mips_code = shader_text([COMMON, MIPS]) } }
 
 /// The biggest side every Mac can do
 const MOST_PIXELS: u32 = 16384

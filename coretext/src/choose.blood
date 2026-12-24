@@ -45,6 +45,7 @@ fn choose(mut e: Engine, spec: sg.TextSpec) -> u64 needs { Native, std.Unsafe } 
 }
 
 fn line_attributes(n: Names, font: u64, rtl: bool) -> u64 needs { Native, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return 0 }
     // The first byte of these is what is read.
     let at = (if rtl { c"\u{1}" } else { c"" }).as_ptr()
     let style = Ct.CTParagraphStyleCreate([Setter { what: WRITING_DIRECTION, size: 1, value: at }], 1)
@@ -56,6 +57,7 @@ fn real_size(size: f32) -> f64 { std.num.max(size.to_f64(), 0.01) }
 
 /// And whether nobody has its family.
 fn make_font(e: Engine, spec: sg.TextSpec) -> (u64, bool) needs { Native, std.Unsafe } fails { Failed } {
+    if !(std.os.target() is .MacOs) { fail Failed { what: NOT_HERE } }
     let settings = parse_settings(spec.features)
     let weight = spec.weight.to_f32()
     for s in settings { if s.tag == WEIGHT_AXIS && s.value >= 1.0 && s.value <= 1000.0 { weight = s.value } }
@@ -78,6 +80,7 @@ fn make_font(e: Engine, spec: sg.TextSpec) -> (u64, bool) needs { Native, std.Un
 }
 
 fn system_font(n: Names, size: f64, weight: f32, italic: bool) -> u64 needs { Native, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return 0 }
     let usual = Ct.CTFontCreateUIFontForLanguage(SYSTEM_FONT, size, 0)
     if usual == 0 || (weight == 400.0 && !italic) { return usual }
     let traits = make_dictionary(n, [n.weight, n.slant],
@@ -96,6 +99,7 @@ fn system_font(n: Names, size: f64, weight: f32, italic: bool) -> u64 needs { Na
 
 /// 0 if there is no such family. The app's own come first, the newest before the others.
 fn font_of_family(e: Engine, family: str, size: f64, weight: f32, italic: bool) -> u64 needs { Native, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return 0 }
     let own: Vec<u64> = []
     for i in 0..e.added.len() {
         let a: view Added = e.added[e.added.len() - 1 - i]
@@ -120,12 +124,14 @@ fn font_of_family(e: Engine, family: str, size: f64, weight: f32, italic: bool) 
 }
 
 fn best_font(n: Names, all: [u64], size: f64, weight: f32, italic: bool) -> u64 needs { Native, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return 0 }
     let styles: Vec<Style> = []
     for desc in all { styles.push(style_of(n, desc)) }
     Ct.CTFontCreateWithFontDescriptor(all[nearest_style(styles.view_of(), weight, italic)], size, 0)
 }
 
 fn style_of(n: Names, desc: u64) -> Style needs { Native, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return .{} }
     let traits = Ct.CTFontDescriptorCopyAttribute(desc, n.traits)
     if traits == 0 { return .{} }
     let s = Style {
@@ -139,6 +145,7 @@ fn style_of(n: Names, desc: u64) -> Style needs { Native, std.Unsafe } {
 
 /// The axes of a font and how far they go, none if it isn't variable.
 fn axes_of(n: Names, font: u64) -> Vec<Axis> needs { Native, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return [] }
     let out: Vec<Axis> = []
     let axes = Ct.CTFontCopyVariationAxes(font)
     if axes == 0 { return out }
@@ -156,6 +163,7 @@ fn axes_of(n: Names, font: u64) -> Vec<Axis> needs { Native, std.Unsafe } {
 /// Sets axes and features. `weight` is for a family found by name. The system's font has its weight already, together with
 /// spacing that would be lost.
 fn adjust(n: Names, mut font: u64, size: f64, settings: Vec<Setting>, weight: Option<f32>) needs { Native, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
     let axes = axes_of(n, font)
     let changes: Vec<Setting> = []
     let features: Vec<u64> = []
@@ -191,6 +199,7 @@ fn adjust(n: Names, mut font: u64, size: f64, settings: Vec<Setting>, weight: Op
 
 /// The font's axes with some of them changed
 fn varied(n: Names, font: u64, changes: Vec<Setting>) -> u64 needs { Native, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return 0 }
     let all: Vec<(i64, f64)> = []
     let old = Ct.CTFontCopyVariation(font)
     if old != 0 {
@@ -217,6 +226,7 @@ fn varied(n: Names, font: u64, changes: Vec<Setting>) -> u64 needs { Native, std
 
 /// Makes the fonts in a file known and returns the names of their families. Nobody but this engine sees them.
 fn add_fonts(mut e: Engine, file: [u8]) -> Vec<str> needs { Native, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return [] }
     let data = Cf.CFDataCreate(0, file, file.len.to_i64())
     if data == 0 { return [] }
     let found = Ct.CTFontManagerCreateFontDescriptorsFromData(data)
