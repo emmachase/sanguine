@@ -412,7 +412,8 @@ priv fn Drive.run(mut d: Drive, mut ui: sg.Ui, move step: Step) -> Did fails { R
         }
         .Down { button, clicks } => .Then(d.frame([.Down { at: d.points[0], button, clicks, mods: .{} }], TICK, false)),
         .Up(button) => {
-            let at = if d.command.verb == "drag" { d.points[1] } else { d.points[0] }
+            // The command may be a strip of a drag
+            let at = if (d.todo.any({ s => s is .Toward { .. } })) { d.points[1] } else { d.points[0] }
             .Then(d.frame([.Up { at, button, mods: .{} }], TICK, false))
         }
         .Toward { by, part } => {

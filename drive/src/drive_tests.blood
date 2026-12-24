@@ -123,6 +123,9 @@ test "scrolling and dragging happen where the node is" {
     assert b.app.dragged == sg.vec2(130.0, 180.0)
     let _ = say(mut b, "drag '#l1' '#more'")
     assert b.app.dragged == sg.vec2(150.0, 86.0)
+    b.app.dragged = sg.vec2(0.0, 0.0)
+    let _ = say(mut b, "strip --every 50 --count 2 --of '#bar' drag '#l1' '#more'")
+    assert b.app.dragged == sg.vec2(150.0, 86.0)
 }
 
 test "the window can be changed" {

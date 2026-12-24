@@ -1,0 +1,111 @@
+namespace gallery
+
+pub struct Shelf {
+    picked: sg.Picked = .{}
+    sort: sg.Sort = .{}
+    ward: bool = true
+    cold: bool = false
+    place: str = "Room 1"
+    side: f32 = 180.0
+    queue: Vec<str> = ["Mina", "Jonathan", "Lucy", "Arthur", "Quincey"]
+    tab: u64 = 0
+    tabs: Vec<str> = ["Letters", "Diary", "Telegrams"]
+    ids: Vec<u64> = [1, 2, 3]
+    tile: u64 = 2
+    color: sg.Color = sg.rgb(0xd11f3a)
+    day: sg.Day = sg.day(1893, 5, 3)
+}
+
+const DONORS: u64 = 100_000
+const NAMES: [str; 8] = ["Ada", "Bram", "Carmilla", "Dorian", "Edith", "Florence", "Gareth", "Hedda"]
+const GROUPS: [str; 8] = ["O−", "O+", "A−", "A+", "B−", "B+", "AB−", "AB+"]
+
+/// The donor in row `i`: made up from its number, since the table only asks for those that are seen.
+priv fn donor(s: sg.Sort, i: u64) -> u64 { if s.down { DONORS - 1 - i } else { i } }
+
+fn collections_page(mut s: Shelf, mut ui: sg.Ui) {
+    panel(mut ui, "A hundred thousand rows") { ui => donors(mut s, mut ui) }
+    panel(mut ui, "A tree, a splitter and rows to drag") { ui =>
+        ui.row(key: "split", w: .Fill, h: .Px(210.0)) { ui =>
+            ui.scroll(key: "tree side", w: .Px(s.side), h: .Fill) { ui => places(mut s, mut ui) }
+            let _ = ui.splitter("Places", mut s.side, sg.range(120.0, 320.0), reset: 180.0)
+            ui.list("queue", s.queue.len(), 36.0, reorder: true, style: .{ w: .Fill, h: .Fill, pad_l: 12.0, label: "Waiting" }) { ui, i =>
+                ui.text(s.queue[i])
+            }
+            if ui.reordered("queue") is .Some(m) { m.apply(mut s.queue) }
+        }
+    }
+    panel(mut ui, "Tabs that close and move") { ui => papers(mut s, mut ui) }
+    panel(mut ui, "Tiles") { ui =>
+        ui.tiles("tiles", 12, sg.vec2(96.0, 64.0), row: .{ pad: 5.0, radius: 11.0 }, style: .{ w: .Fill, gap: 4.0, label: "Shades" }) { ui, i =>
+            let _ = ui.pick_one(mut s.tile, i)
+            ui.block(w: .Fill, h: .Fill, radius: 8.0, bg: sg.oklch(0.35 + i.to_f32() * 0.04, 0.16, 0.05), label: "Shade ${i + 1}", role: .Image)
+        }
+    }
+    ui.grid(col_min: 300.0, gap: 24.0) { ui =>
+        panel(mut ui, "Color") { ui =>
+            let _ = ui.color_picker("Paint", mut s.color)
+            let _ = ui.color_field("Small", mut s.color)
+        }
+        panel(mut ui, "Day") { ui =>
+            let _ = ui.calendar("Arrival", mut s.day)
+            let _ = ui.date_field("The same", mut s.day)
+        }
+    }
+}
+
+priv fn donors(mut s: Shelf, mut ui: sg.Ui) {
+    let cols = [
+        sg.column("Name", 160.0, grow: 1.0), sg.column("Group", 80.0), sg.column("Number", 100.0, align: .End),
+        sg.column("Given", 100.0, align: .End, no_sort: true),
+    ]
+    ui.table("donors", cols, DONORS, 30.0, style: .{ w: .Fill, h: .Px(280.0), label: "Donors" }) { ui, i =>
+        let n = donor(s.sort, i)
+        let _ = ui.pick(mut s.picked, i, many: true)
+        ui.cell_text("${NAMES[n % 8]} ${n + 1}")
+        ui.cell_text(GROUPS[n * 5 / 3 % 8])
+        ui.cell_text("${n + 1}")
+        ui.cell_text("${n * 7 % 13}")
+    }
+    if ui.sorted("donors", mut s.sort) { s.picked.clear() }
+    ui.text("${s.picked.count()} of $DONORS selected", size: 13.0, fg: ui.theme.muted)
+}
+
+priv fn places(mut s: Shelf, mut ui: sg.Ui) {
+    ui.tree("places", lines: true, style: .{ w: .Fill, label: "Places" }) { ui =>
+        s.ward = ui.branch("Ward", s.ward) { ui =>
+            for name in ["Room 1", "Room 2", "Room 3"] { if ui.leaf(name, picked: s.place == name) { s.place = name.clone() } }
+        }
+        s.cold = ui.branch("Cold store", s.cold, detail: "4 °C") { ui =>
+            for name in ["Plasma", "Whole blood"] { if ui.leaf(name, picked: s.place == name) { s.place = name.clone() } }
+        }
+        if ui.leaf("Garden", picked: s.place == "Garden") { s.place = "Garden" }
+    }
+}
+
+priv fn papers(mut s: Shelf, mut ui: sg.Ui) {
+    let _ = ui.tabs("papers", mut s.tab, s.tabs, ids: s.ids.clone(), closable: true, reorder: true)
+    if ui.closed("papers", mut s.tab) is .Some(i) {
+        let _ = s.tabs.try_remove(i)
+        let _ = s.ids.try_remove(i)
+    }
+    if ui.reordered("papers") is .Some(m) {
+        m.apply(mut s.tabs)
+        m.apply(mut s.ids)
+        s.tab = m.follow(s.tab)
+    }
+    if s.tabs.is_empty() {
+        if ui.button("Bring them back") {
+            s.tabs = ["Letters", "Diary", "Telegrams"]
+            s.ids = [1, 2, 3]
+        }
+        return
+    }
+    ui.pages("paper", s.tab, s.tabs.len(), ids: s.ids.clone()) { ui, i =>
+        ui.text(match s.ids[i] {
+            1 => "Count Dracula had directed me to go to the Golden Krone Hotel."
+            2 => "3 May. Bistritz. Left Munich at 8:35 P.M."
+            _ => "Go at once. Some change over there. Lose no time."
+        }, w: .Fill)
+    }
+}

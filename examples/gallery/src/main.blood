@@ -8,6 +8,7 @@ pub struct App {
     accent: u64 = 0
     controls: Controls = .{}
     form: Form = .{}
+    shelf: Shelf = .{}
     floating: Floating = .{}
     drawing: Drawing = .{}
     motion: Moving = .{}
@@ -15,9 +16,10 @@ pub struct App {
 
 struct Page { name: str, icon: str, about: str }
 
-const PAGES: [Page; 6] = [
+const PAGES: [Page; 7] = [
     Page { name: "Controls", icon: "M4 7h10a3 3 0 1 0 0-2H4zm16 10H10a3 3 0 1 0 0 2h10z", about: "Buttons, switches, sliders and progress" },
     Page { name: "Fields", icon: "M3 6h18v12H3zm2 2v8h14V8zm2 2h2v4H7z", about: "Text, numbers and shortcuts" },
+    Page { name: "Collections", icon: "M4 5h16v3H4zm0 5.500h16v3H4zM4 16h16v3H4z", about: "Tables, trees, tabs, tiles, colors and days" },
     Page { name: "Overlays", icon: "M4 4h12v3h4v13H8v-3H4zm2 2v9h2V7h6V6zm4 3v9h8V9z", about: "Menus, dialogs, tips and what else floats" },
     Page { name: "Drawing", icon: "M12 3l9 16H3zm0 4.2L6.4 17h11.2z", about: "Shapes, light, pictures and shaders" },
     Page { name: "Motion", icon: "M3 12c3-9 6-9 9 0s6 9 9 0l-2-.7c-2 6-3 6-5 0-3.500-10.500-8.500-10.500-13 0z", about: "Everything moves unless told not to" },
@@ -45,9 +47,10 @@ pub fn view(mut app: App, mut ui: sg.Ui) {
                 match app.page {
                     0 => controls_page(mut app.controls, mut ui),
                     1 => fields_page(mut app.form, mut ui),
-                    2 => overlays_page(mut app.floating, mut ui),
-                    3 => drawing_page(mut app.drawing, mut ui),
-                    4 => motion_page(mut app.motion, mut ui),
+                    2 => collections_page(mut app.shelf, mut ui),
+                    3 => overlays_page(mut app.floating, mut ui),
+                    4 => drawing_page(mut app.drawing, mut ui),
+                    5 => motion_page(mut app.motion, mut ui),
                     _ => text_page(mut ui),
                 }
             }
