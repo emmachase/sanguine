@@ -202,18 +202,16 @@ pub fn Ui.text_inside(ui: Ui, n: u64) -> str {
     loop {
         // A tooltip or menu declared in a button isn't a part of its name
         let floats = at != n && ui.nodes[at].style.place.floats()
-        if floats { at = ui.end_of(at.to_u32()).to_u64() - 1 } else if !ui.is_gone(at) {
-            let own: view str = if ui.nodes[at].style.role != .Text && at != n && !ui.nodes[at].style.label.is_empty() {
-                ui.nodes[at].style.label
-            } else {
-                ui.text_of(at)
-            }
+        // And a label says all of what's in its node
+        let labelled = at != n && ui.nodes[at].style.role != .Text && !ui.nodes[at].style.label.is_empty()
+        if !floats && !ui.is_gone(at) {
+            let own: view str = if labelled { ui.nodes[at].style.label } else { ui.text_of(at) }
             if !own.is_empty() {
                 if !out.is_empty() { out.push(" ") }
                 out.push(own)
             }
         }
-        at += 1
+        at = if floats || labelled { ui.end_of(at.to_u32()).to_u64() } else { at + 1 }
         // Everything inside comes right after, and its parent is never before `n`
         if at >= ui.nodes.len() || ui.nodes[at].parent == NIL || ui.nodes[at].parent < n { break }
     }

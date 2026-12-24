@@ -42,6 +42,9 @@ priv fn Kept.unturned(kept: Kept, at: Vec2) -> Vec2 {
     vec2(middle.x + d.x * cos + d.y * sin, middle.y + d.y * cos - d.x * sin)
 }
 
+/// Scaled to 0, so nothing can be seen of it and what's inside.
+priv fn Kept.is_nothing(kept: Kept) -> bool { kept.motion.placed && kept.channels.now[6] <= 0.0 }
+
 /// A point of the window to where it would be if neither `n` nor anything around it was scaled or turned, which is how
 /// [[Kept.shown]] counts. Floats don't turn with what they're declared in.
 fn Ui.point_in(ui: Ui, n: u32, at: Vec2) -> Vec2 {
@@ -109,6 +112,8 @@ fn is_above(ui: Ui, n: u32, popover: u32) -> bool {
 /// counts when it wants input, so a layer over everything can hold buttons and a tooltip is out of the way. Nothing in a
 /// ghost that's disabled counts. Goes by [[Ui.order]], so it's only right after a layout.
 pub fn node_at(ui: Ui, at: Vec2) -> u32 {
+    // Nothing is seen there, though boxes may reach out of the window
+    if !rect(0.0, 0.0, ui.size.x, ui.size.y).contains(at) { return NIL }
     let from = modal_from(ui)
     let points = turned_points(ui, at)
     for back in 1..=(ui.order.len() - from) {
@@ -129,7 +134,7 @@ priv fn turned_points(ui: Ui, at: Vec2) -> Vec<TurnedPoint> {
     let turned = for n in 0..ui.nodes.len() {
         let k = ui.nodes[n].kept
         let scale = ui.kept[k].channels.now[6]
-        if (scale != 1.0 && scale > 0.0) || ui.kept[k].channels.now[7] != 0.0 { break true }
+        if (scale != 1.0 && scale > 0.0) || ui.kept[k].channels.now[7] != 0.0 || ui.kept[k].is_nothing() { break true }
     } else { false }
     if !turned { return points }
     points.reserve(ui.nodes.len())
@@ -143,6 +148,7 @@ priv fn turned_points(ui: Ui, at: Vec2) -> Vec<TurnedPoint> {
             let style = ui.nodes[p].style
             open = if style.clip || style.scroll_x || style.scroll_y { points[p].inside } else { points[p].open }
         }
+        if ui.kept[ui.nodes[n].kept].is_nothing() { open = false }
         let own = ui.kept[ui.nodes[n].kept].unturned(outer)
         points.push(TurnedPoint { at: own, open, inside: open && ui.kept[ui.nodes[n].kept].shown.contains(own) })
     }

@@ -110,7 +110,7 @@ priv fn note_place(mut ui: Ui, mut boxes: Vec<LBox>, n: u32) {
     let laid = rect(p.x, p.y, boxes[n].size[0], boxes[n].size[1])
     if ui.kept[k].laid_read {
         ui.kept[k].laid_read = false
-        if !ui.kept[k].laid.is_close(laid) && ui.passes < MOST_PASSES { ui.again = true }
+        if !ui.kept[k].laid.is_close(laid) { ui.lay_again() }
     }
     ui.kept[k].laid = laid
     ui.kept[k].cut = false
@@ -120,6 +120,16 @@ priv fn note_place(mut ui: Ui, mut boxes: Vec<LBox>, n: u32) {
     while at != NIL && !ui.kept[boxes[at].kept].cut {
         ui.kept[boxes[at].kept].cut = true
         at = boxes[at].parent
+    }
+}
+
+/// Another pass, or another frame when there were enough. But only one, for an app that never settles.
+fn Ui.lay_again(mut ui: Ui) {
+    if ui.passes < MOST_PASSES {
+        ui.again = true
+    } else if ui.motions.late + 1 != ui.motions.tick {
+        ui.motions.late = ui.motions.tick
+        ui.awake = true
     }
 }
 
@@ -168,7 +178,10 @@ priv fn gather(mut ui: Ui, mut boxes: Vec<LBox>, mut roots: Vec<u32>) needs { Fo
             boxes[parent].last = n
         }
         if b.flow == .Grid { b.use_columns(mut ui.texts.grid, ui.nodes[i].style.columns) }
-        if b.scrolls[0] || b.scrolls[1] { ui.texts.scrollers.push(n) }
+        if b.scrolls[0] || b.scrolls[1] { ui.texts.scrollers.push(n) } else if ui.kept[b.kept].scroll != (Vec2 {}) {
+            // It did until now, and painting goes by `scroll` alone
+            ui.kept[b.kept].stick(Vec2 {})
+        }
         if b.own == .Baseline { ui.texts.baselines = true }
         if ui.nodes[i].style.image.n != 0 && ui.nodes[i].first == NIL {
             b.use_picture(ui.images.size(ui.nodes[i].style.image))

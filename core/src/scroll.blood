@@ -157,8 +157,10 @@ fn scroll_on(mut ui: Ui) {
         let to = within_scroll(ui.kept[k].scroll_to, ui.kept[k].scroll_max)
         ui.kept[k].scroll_to = to
         let rest = to.sub(ui.kept[k].scroll)
-        // Less than half a point is nothing to see
-        ui.kept[k].scroll = if rest.length() * left < 0.5 { to } else { to.sub(rest.scale(left)) }
+        let next = to.sub(rest.scale(left))
+        // Less than half a point is nothing to see, and far down the last bit is more than what's left of a step
+        let there = rest.length() * left < 0.5 || (left < 1.0 && next == ui.kept[k].scroll)
+        ui.kept[k].scroll = if there { to } else { next }
     }
 }
 
@@ -382,9 +384,11 @@ priv fn key_area(ui: Ui, way: Vec2) -> u32 {
         let found = movable_around(ui, focus, way)
         return if found != NIL { found } else { movable_in(ui, focus, way) }
     }
-    let modal = modal_from(ui)
     let hot = movable_around(ui, ui.find_node(ui.input.hot), way)
-    if hot != NIL { hot } else if modal == 0 { movable_in(ui, 0, way) } else { NIL }
+    if hot != NIL { return hot }
+    // Not [[modal_from]], as [[Ui.order]] still is that of the last tree
+    for n in ui.nodes { if n.style.modal { return NIL } }
+    movable_in(ui, 0, way)
 }
 
 priv fn movable_around(ui: Ui, n: u32, way: Vec2) -> u32 {

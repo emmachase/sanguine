@@ -91,9 +91,16 @@ fn focus_step(mut ui: Ui, back: bool) {
     let at = ui.find_node(ui.focus)
     // Of a group only one counts: the one with the focus, or that had it last, or the first
     let tabs: Vec<FocusStop> = []
+    // Those of a group mostly follow each other, so this looks for it once
+    let group = NIL
+    let entry = NIL
     for i in 0..stops.len() {
         let s = stops[i]
-        if s.group == NIL || s.node == group_entry(ui, stops, s.group, at) { tabs.push(s) }
+        if s.group != NIL && s.group != group {
+            group = s.group
+            entry = group_entry(ui, stops, group, at)
+        }
+        if s.group == NIL || s.node == entry { tabs.push(s) }
     }
     if tabs.len() == 0 { return }
     let to = if back { tabs[tabs.len() - 1].id } else { tabs[0].id }
@@ -204,7 +211,7 @@ fn settle_focus(mut ui: Ui) {
 
 /// `id` when it can have the focus, otherwise the first in it that can, or 0.
 priv fn first_stop(ui: Ui, stops: Vec<FocusStop>, id: u64) -> u64 {
-    if can_focus(stops, id) { return id }
+    if can_focus(ui, stops, id) { return id }
     let n = ui.find_node(id)
     if n == NIL { return 0 }
     let end = ui.end_of(n)
@@ -227,17 +234,28 @@ priv fn heir(ui: Ui, stops: Vec<FocusStop>) -> u64 {
     let .Some(i) = found else { return 0 }
     for beside in [true, false] {
         for j in (i + 1)..old.len() {
-            if (!beside || old[j].parent == old[i].parent) && can_focus(stops, old[j].id) { return old[j].id }
+            if (!beside || old[j].parent == old[i].parent) && can_focus(ui, stops, old[j].id) { return old[j].id }
         }
         for j in 0..i {
             let k = i - 1 - j
-            if (!beside || old[k].parent == old[i].parent) && can_focus(stops, old[k].id) { return old[k].id }
+            if (!beside || old[k].parent == old[i].parent) && can_focus(ui, stops, old[k].id) { return old[k].id }
         }
     }
     0
 }
 
-priv fn can_focus(stops: Vec<FocusStop>, id: u64) -> bool { stops.find_index({ s => s.id == id }) is .Some(_) }
+/// Halves its way through the stops, which are in the order of the tree: [[heir]] may ask for thousands.
+priv fn can_focus(ui: Ui, stops: Vec<FocusStop>, id: u64) -> bool {
+    let n = ui.find_node(id)
+    if n == NIL { return false }
+    let low: u64 = 0
+    let high = stops.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if stops[middle].node < n { low = middle + 1 } else { high = middle }
+    }
+    low < stops.len() && stops[low].node == n
+}
 
 /// The floating or modal node around `n`, 0 for the window.
 fn layer_id_of(ui: Ui, n: u32) -> u64 {

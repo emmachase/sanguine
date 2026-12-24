@@ -122,11 +122,14 @@ pub fn Ui.dismissed(mut ui: Ui) -> bool {
     ui.used(s.outside || s.escaped)
 }
 
+/// The open node has the focus, and may use it: it can have been disabled since.
+priv fn Ui.hears_keys(ui: Ui) -> bool { ui.focus == ui.id() && !is_disabled(ui, ui.here()) }
+
 /// Keys, text and what the input method does, for a node that edits text and has the focus. Keys that edit then don't
 /// fire shortcuts. `lines`: Enter, Up and Down are for it too. `tabs`: and Tab.
 pub fn Ui.take_keys(mut ui: Ui, lines: bool = false, tabs: bool = false) -> Vec<Event> {
     ui.wants_input(ASK_KEYS | (if lines { ASK_LINES } else { 0 }) | (if tabs { ASK_TABS } else { 0 }))
-    if ui.focus != ui.id() { return [] }
+    if !ui.hears_keys() { return [] }
     let _ = ui.used(ui.input.keys.len() > 0)
     std.mem.take(mut ui.input.keys)
 }
@@ -135,7 +138,7 @@ pub fn Ui.take_keys(mut ui: Ui, lines: bool = false, tabs: bool = false) -> Vec<
 /// Only Tab and Shift+Tab still move on.
 pub fn Ui.take_all_keys(mut ui: Ui) -> Vec<Event> {
     ui.wants_input(ASK_ALL_KEYS)
-    if ui.focus != ui.id() { return [] }
+    if !ui.hears_keys() { return [] }
     let _ = ui.used(ui.input.keys.len() > 0)
     std.mem.take(mut ui.input.keys)
 }
@@ -143,7 +146,7 @@ pub fn Ui.take_all_keys(mut ui: Ui) -> Vec<Event> {
 /// `key` was pressed while the open node has the focus, for sliders and the like. Groups and Tab come first, and Enter
 /// and Space are clicks. For what's inside too, use [[Ui.shortcut]].
 pub fn Ui.key(mut ui: Ui, key: Key) -> bool {
-    if ui.focus != ui.id() { return false }
+    if !ui.hears_keys() { return false }
     let found = ui.input.keys.find_index { e => is_plain_key(e, key) }
     if found is .Some(i) {
         let _ = ui.input.keys.try_remove(i)
@@ -160,7 +163,7 @@ priv fn is_plain_key(e: Event, want: Key) -> bool {
 }
 
 /// The user wants to close the window.
-pub fn Ui.close_requested(mut ui: Ui) -> bool { ui.used(ui.input.closing && ui.input.pass == 1) }
+pub fn Ui.close_requested(mut ui: Ui) -> bool { ui.used(ui.input.closing && ui.input.close_pass == ui.input.pass) }
 
 /// Puts text on the clipboard.
 pub fn Ui.copy_text(mut ui: Ui, text: str) { ui.requests.push(.Copy(text.clone())) }

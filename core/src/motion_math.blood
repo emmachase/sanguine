@@ -13,6 +13,13 @@ struct SpringStep {
     omega: f32 = 0.0
 }
 
+/// Far from 0 the last steps are less than the last bit of a place, so it stays short of its target at a speed that
+/// doesn't change any more. A step without time doesn't count.
+@inline
+fn SpringStep.stalls(s: SpringStep, was: f32, is: f32, was_speed: f32, speed: f32) -> bool {
+    is == was && s.yv > 0.0 && (speed - was_speed).abs() <= was_speed.abs() * 0.001
+}
+
 /// Solves `y'' + 2*z*w*y' + w*w*y = 0` over `dt`, exactly, so one long step equals many short ones.
 /// With `c` and `s` the two basic solutions (`s` starts at 0 with slope 1, `c` is what's left of `y`), it's
 /// `y' = (c + z*w*s)*y + s*v` and `v' = -w*w*s*y + (c - z*w*s)*v` in all three cases.

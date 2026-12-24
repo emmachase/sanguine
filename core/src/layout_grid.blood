@@ -38,6 +38,9 @@ struct GridWork {
 /// Row spans are cut to this, so that rows can be counted without a check.
 priv const MOST_ROWS: u32 = 10000
 
+/// And no more columns than this fit next to each other, however small they are and wide the grid is.
+priv const MOST_COLUMNS: f32 = 1000.0
+
 /// Notes the columns of a grid.
 fn LBox.use_columns(mut b: LBox, mut work: GridWork, columns: Vec<Len>) {
     if columns.len() == 0 { return }
@@ -160,19 +163,20 @@ priv fn measure_equal(boxes: Vec<LBox>, i: u32) -> (f32, f32) {
     let b = boxes[i]
     let low: f32 = 0.0
     let fit: f32 = 0.0
-    let count: u32 = 0
+    // As a float, since a span may be as large as there is to mean all columns
+    let count: f32 = 0.0
     let at = b.first
     while at != NIL {
         let n = boxes[at].span.to_f32()
         let gaps = b.gap * (n - 1.0)
         low = low.max((boxes[at].low_across(0) - gaps) / n)
         fit = fit.max((boxes[at].fit[0] - gaps) / n)
-        count += boxes[at].span
+        count += n
         at = boxes[at].next
     }
     if b.cols == 0 {
         // All of them next to each other
-        return (b.col_min, fit.max(b.col_min) * count.to_f32() + b.gap * (count - 1).to_f32())
+        return (b.col_min, fit.max(b.col_min) * count + b.gap * (count - 1.0))
     }
     let gaps = b.gap * (b.cols - 1).to_f32()
     (low * b.cols.to_f32() + gaps, fit * b.cols.to_f32() + gaps)
@@ -311,7 +315,7 @@ fn arrange_grid(mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, mut work: GridWor
 priv fn equal_columns(mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, mut work: GridWork, i: u32, inner: f32) {
     let gap = boxes[i].gap
     if boxes[i].cols == 0 {
-        boxes[i].cols = ((inner + gap + WRAP_SLACK) / (boxes[i].col_min + gap).max(1.0)).max(1.0).to_u32()
+        boxes[i].cols = ((inner + gap + WRAP_SLACK) / (boxes[i].col_min + gap).max(1.0)).clamp(1.0, MOST_COLUMNS).to_u32()
         place_cells(mut boxes, mut work, i)
     }
     let cols = boxes[i].cols

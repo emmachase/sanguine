@@ -343,10 +343,11 @@ priv fn step_number(mut n: Number, goal: [f32; 4], how: Motion, spring: SpringSt
                 let y = n.at[c] - goal[c]
                 let y2 = spring.yy * y + spring.yv * n.speed[c]
                 let v2 = spring.vy * y + spring.vv * n.speed[c]
+                let stalls = spring.stalls(n.at[c], goal[c] + y2, n.speed[c], v2)
                 n.at[c] = goal[c] + y2
                 n.speed[c] = v2
                 let close = rest * goal[c].abs().clamp(1.0, 50.0)
-                if y2.abs() >= close || v2.abs() >= close * spring.omega { there = false }
+                if y2.is_finite() && !stalls && (y2.abs() >= close || v2.abs() >= close * spring.omega) { there = false }
             }
             if there { arrive(mut n) }
         }
@@ -426,6 +427,10 @@ fn take_drives(mut ui: Ui) {
         if here {
             ui.kept[d.kept].motion.held &= ~bit
             ui.kept[d.kept].motion.busy |= bit
+            // Its target may have changed since, and a curve it was on before is over
+            let r = ui.kept[d.kept].motion.run
+            ui.motions.runs.list[r].goal[d.channel] = ui.kept[d.kept].channels.to[d.channel]
+            ui.motions.runs.list[r].easing &= ~bit
         }
         let last = ui.motions.drives.len() - 1
         ui.motions.drives[i] = ui.motions.drives[last]
