@@ -34,13 +34,14 @@ priv fn Len.weight(l: Len) -> f32 {
 priv fn Len.is_share(l: Len) -> bool { l is .Fill | .Share(_) }
 
 /// Works out `low` and `fit` of nodes `from` to `to` that are in `layer`, or in any when that's [[NIL]].
-fn measure(mut boxes: Vec<LBox>, a: u64, from: u64, to: u64, layer: u32) {
+/// With `bases` also where the first line of text is.
+fn measure(mut boxes: Vec<LBox>, a: u64, from: u64, to: u64, layer: u32, bases: bool) {
     for k in from..to {
         let i = to - 1 - (k - from)
         if boxes[i].layer == NIL || (layer != NIL && boxes[i].layer != layer) { continue }
         let low = boxes[i].low[a]
         let fit = boxes[i].fit[a]
-        if boxes[i].para == NIL {
+        if boxes[i].para == NIL && !(a == 0 && boxes[i].natural) {
             let sizes = measure_children(boxes, a, i)
             low = sizes.0
             fit = sizes.1
@@ -56,8 +57,76 @@ fn measure(mut boxes: Vec<LBox>, a: u64, from: u64, to: u64, layer: u32) {
         // A minimum of its own counts instead of the content's
         boxes[i].low[a] = or_else(boxes[i].min[a], low).min(fit)
         boxes[i].fit[a] = fit
+        if bases && a == 1 && boxes[i].first != NIL { boxes[i].base = first_base(boxes, i) }
     }
 }
+
+/// Where the first line of text inside node `i` stands when it's as high as it wants to be.
+priv fn first_base(boxes: Vec<LBox>, i: u64) -> f32 {
+    let b = boxes[i]
+    let inner = b.fit[1] - b.before[1] - b.after[1]
+    let column = b.flow == .Column
+    // All of a column moves together, elsewhere each child on its own
+    let y = b.before[1]
+    if column {
+        let used: f32 = 0.0 - b.gap
+        let at = b.first
+        while at != NIL {
+            used += boxes[at].fit[1] + b.gap
+            at = boxes[at].next
+        }
+        y += moved(stack_align(b.justify), (inner - used).max(0.0))
+    }
+    let line = row_base(boxes, b.first, NIL).0
+    let at = b.first
+    while at != NIL {
+        if is_set(boxes[at].base) {
+            if column { return y + boxes[at].base }
+            let align = if b.flow == .Stack { stack_align(b.justify) } else { boxes[at].own }
+            if align == .Baseline { return y + line }
+            // The first row of several is as high as it needs to be
+            return y + boxes[at].base + (if b.wrap || b.flow == .Grid { 0.0 } else { moved(align, inner - boxes[at].fit[1]) })
+        }
+        if column { y += boxes[at].fit[1] + b.gap }
+        at = boxes[at].next
+    }
+    UNSET
+}
+
+/// How far something goes with `free` around it.
+@inline
+priv fn moved(align: Align, free: f32) -> f32 {
+    match align {
+        .Center => free * 0.5,
+        .End => free,
+        _ => 0.0,
+    }
+}
+
+/// How far below the top of a line its texts stand, and how high it is, for children `from` up to `to`.
+priv fn row_base(boxes: Vec<LBox>, from: u32, to: u32) -> (f32, f32) {
+    let above: f32 = 0.0
+    let below: f32 = 0.0
+    let h: f32 = 0.0
+    let at = from
+    while at != to {
+        let fit = boxes[at].fit[1]
+        if boxes[at].own == .Baseline {
+            // Without text its bottom stands on the line
+            let base = or_else(boxes[at].base, fit)
+            above = above.max(base)
+            below = below.max(fit - base)
+        } else {
+            h = h.max(fit)
+        }
+        at = boxes[at].next
+    }
+    (above, h.max(above + below))
+}
+
+/// How narrow a child gets when it isn't next to others.
+@inline
+fn LBox.low_across(b: LBox, a: u64) -> f32 { if a == 0 && b.natural { or_else(b.min[0], 0.0).min(b.fit[0]) } else { b.low[a] } }
 
 /// A size that doesn't depend on what's inside or around it.
 priv fn fixed_size(b: LBox, a: u64) -> Option<f32> {
@@ -79,9 +148,13 @@ priv fn measure_children(boxes: Vec<LBox>, a: u64, i: u64) -> (f32, f32) {
     let at = b.first
     if b.flow == .Stack || a != b.main_axis() {
         while at != NIL {
-            low = low.max(boxes[at].low[a])
+            low = low.max(boxes[at].low_across(a))
             fit = fit.max(boxes[at].fit[a])
             at = boxes[at].next
+        }
+        if a == 1 && b.flow == .Row {
+            let h = row_base(boxes, b.first, NIL).1
+            if h > fit { return (h, h) }
         }
         return (low, fit)
     }
@@ -112,7 +185,7 @@ priv fn measure_columns(boxes: Vec<LBox>, i: u64) -> (f32, f32) {
     let count: u32 = 0
     let at = boxes[i].first
     while at != NIL {
-        low = low.max(boxes[at].low[0])
+        low = low.max(boxes[at].low_across(0))
         fit = fit.max(boxes[at].fit[0])
         count += 1
         at = boxes[at].next
@@ -146,21 +219,18 @@ priv fn measure_rows(boxes: Vec<LBox>, i: u64) -> (f32, f32) {
 /// The heights of the lines of a wrapping row.
 priv fn measure_lines(boxes: Vec<LBox>, i: u64) -> (f32, f32) {
     let sum: f32 = 0.0
-    let line: f32 = 0.0
-    let at = boxes[i].first
-    while at != NIL {
-        if boxes[at].breaks {
-            sum += line + boxes[i].gap_cross
-            line = 0.0
-        }
-        line = line.max(boxes[at].fit[1])
-        at = boxes[at].next
+    let from = boxes[i].first
+    loop {
+        let to = next_line(boxes, from)
+        sum += row_base(boxes, from, to).1
+        if to == NIL { return (sum, sum) }
+        sum += boxes[i].gap_cross
+        from = to
     }
-    (sum + line, sum + line)
 }
 
 /// Gives the children of node `i` their size and place, now that it has its own.
-fn arrange(mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, a: u64, i: u32) {
+fn arrange_inside(mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, a: u64, i: u32) {
     let first = boxes[i].first
     if first == NIL {
         if boxes[i].para == NIL { boxes[i].content[a] = boxes[i].before[a] + boxes[i].after[a] }
@@ -187,11 +257,13 @@ fn arrange(mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, a: u64, i: u32) {
     } else if boxes[i].wrap {
         arrange_lines_down(mut boxes, i, start, inner)
     } else {
+        let base = if a == 1 { row_base(boxes, first, NIL).0 } else { 0.0 }
         // Without a limit everything is as wide as the widest
         let room = if boxes[i].scrolls[a] { inner.max(boxes[i].fit[a] - start - boxes[i].after[a]) } else { inner }
         let at = first
         while at != NIL {
             boxes[at].put(a, start, room, inner, boxes[at].own, true)
+            if a == 1 && boxes[at].own == .Baseline { boxes[at].at[1] += base - boxes[at].stands() }
             at = boxes[at].next
         }
     }
@@ -204,22 +276,29 @@ fn arrange(mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, a: u64, i: u32) {
     boxes[i].content[a] = end + boxes[i].after[a]
 }
 
+/// From its top to the line it stands on.
+@inline
+priv fn LBox.stands(b: LBox) -> f32 { or_else(b.base, b.fit[1]) }
+
+/// The first child of the line after the one `from` starts, or [[NIL]].
+priv fn next_line(boxes: Vec<LBox>, from: u32) -> u32 {
+    let at = boxes[from].next
+    while at != NIL && !boxes[at].breaks { at = boxes[at].next }
+    at
+}
+
 /// Sizes a child across the flow and places it in `room` from `start` on. `inner` is what a [[Len.Part]] is of.
 priv fn LBox.put(mut b: LBox, a: u64, start: f32, room: f32, inner: f32, align: Align, stretches: bool) {
-    let stretch = align == .Stretch && stretches && !(fixed_size(b, a) is .Some(_))
+    let stretch = align == .Stretch && stretches && !(a == 0 && b.natural) && !(fixed_size(b, a) is .Some(_))
     let size = match b.len[a] {
-        .Fit => if stretch { room } else { b.fit[a].min(room).max(b.low[a]) },
+        .Fit => if stretch { room } else { b.fit[a].min(room).max(b.low_across(a)) },
         .Fill | .Share(_) => room,
         .Px(v) => v,
         .Part(p) => p * inner,
     }
     size = b.limit(a, size)
     b.size[a] = size
-    b.at[a] = start + (match align {
-        .Center => (room - size) * 0.5,
-        .End => room - size,
-        _ => 0.0,
-    })
+    b.at[a] = start + moved(align, room - size)
 }
 
 /// How `justify` places a single thing.
@@ -371,15 +450,12 @@ priv fn arrange_lines_down(mut boxes: Vec<LBox>, i: u32, start: f32, inner: f32)
     let from = boxes[i].first
     let y = start
     while from != NIL {
-        let h: f32 = 0.0
-        let to = from
-        while to != NIL && (to == from || !boxes[to].breaks) {
-            h = h.max(boxes[to].fit[1])
-            to = boxes[to].next
-        }
+        let to = next_line(boxes, from)
+        let (base, h) = row_base(boxes, from, to)
         if from == boxes[i].first && to == NIL { h = h.max(inner) }
         while from != to {
             boxes[from].put(1, y, h, inner, boxes[from].own, true)
+            if boxes[from].own == .Baseline { boxes[from].at[1] += base - boxes[from].stands() }
             from = boxes[from].next
         }
         y += h + boxes[i].gap_cross

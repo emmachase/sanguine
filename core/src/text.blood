@@ -20,6 +20,8 @@ pub struct Texts {
     boxes: Vec<LBox> = []
     flex: Vec<FlexItem> = []
     roots: Vec<u32> = []
+    /// Something is aligned to its first line of text
+    baselines: bool = false
     scrollers: Vec<u32> = []
     sides: Vec<PlacedSide> = []
     old_sides: Vec<PlacedSide> = []
@@ -39,8 +41,9 @@ pub struct TextLook {
     pub line_height: f32 = UNSET
     pub spacing: f32 = 0.0
     pub fg: Color
-    /// The node whose `font` it is, or [[NIL]] for the system's
+    /// The nodes whose `font` and `features` count, or [[NIL]] for none
     pub font_node: u32 = NIL
+    pub features_node: u32 = NIL
     /// A hash of everything but `fg`
     pub key: u64 = 0
 }
@@ -60,6 +63,8 @@ pub struct Para {
     pub text: str = ""
     /// `spacing` is already in the advances, and tabs are four spaces wide
     pub shaped: Shaped = .{}
+    /// The size in points of each of its runs, as parts of a text can have their own
+    pub sizes: Vec<f32> = []
     /// The ellipsis, when a line has `dots`
     pub dots: Shaped = .{}
     pub lines: Vec<ParaLine> = []
@@ -69,19 +74,24 @@ pub struct Para {
     /// The width it needs to wrap nowhere, and that of its longest word
     pub natural_w: f32 = 0.0
     pub word_w: f32 = 0.0
+    /// Some of the text isn't on any line
+    pub cut: bool = false
+    /// The style of all that has none of its own, and of the ellipsis
+    pub spec: TextSpec = .{}
 
     /// How far the pen moves for the cluster that starts at a byte, by byte
     adv: Vec<f32> = []
     words: Vec<TextWord> = []
     hard_lines: u32 = 0
-    /// Has something from right to left
+    /// Has something from right to left, and then which way each line of the text goes
     bidi: bool = false
-    /// The first run's, for lines without glyphs
+    ways: Vec<TextWay> = []
+    /// What every line has at least
     ascent: f32 = 0.0
     descent: f32 = 0.0
     line_gap: f32 = 0.0
-    /// How high a line is when the style says so
-    line_h: f32 = UNSET
+    line_height: f32 = UNSET
+    spacing: f32 = 0.0
 
     key: u64 = 0
     look: u64 = 0
@@ -122,6 +132,13 @@ struct TextWord {
     hard: bool = false
 }
 
+/// The direction of the text up to a newline.
+@derive(Copy)
+struct TextWay { end: u32, rtl: bool }
+
+/// A part of a text that's shaped in a style of its own.
+struct TextPart { from: u32, to: u32, spec: TextSpec }
+
 @inline
 @overflow(wrap)
 priv fn stir(h: u64, x: u64) -> u64 {
@@ -154,23 +171,28 @@ fn weight_number(w: Weight, inherited: u32) -> u32 {
         .Medium => 500,
         .Semibold => 600,
         .Bold => 700,
+        .Exact(n) => n,
     }
 }
 
-fn TextLook.keyed(look: TextLook, font: str) -> TextLook {
+/// With its `key`. `nodes` has the fonts and features.
+fn TextLook.keyed(look: TextLook, nodes: Vec<Node>) -> TextLook {
     let h = stir(look.size.to_bits().to_u64(), look.weight.to_u64() * 2 + (if look.italic { 1 } else { 0 }))
     h = stir(h, look.line_height.to_bits().to_u64())
     h = stir(h, look.spacing.to_bits().to_u64())
-    TextLook { key: if font.is_empty() { h } else { hash_text(font, h) }, ..look }
+    if look.font_node != NIL { h = hash_text(nodes[look.font_node].style.font, h) }
+    if look.features_node != NIL { h = hash_text(nodes[look.features_node].style.features, h + 1) }
+    TextLook { key: h, ..look }
 }
 
-fn theme_look(t: Theme) -> TextLook { TextLook { size: t.size, fg: t.text }.keyed("") }
+fn theme_look(t: Theme) -> TextLook { TextLook { size: t.size, fg: t.text }.keyed([]) }
 
 /// The look of node `n`, whose parent has `above`, or nothing when it's the same.
 fn own_look(s: Style, above: TextLook, n: u32, nodes: Vec<Node>) -> Option<TextLook> {
     let font = !s.font.is_empty()
-    if !(is_set(s.size) || s.weight != .Theme || s.italic || font || is_set(s.line_height) || is_set(s.spacing)
-        || s.fg.is_set()) { return .None }
+    let features = !s.features.is_empty()
+    if !(is_set(s.size) || s.weight != .Theme || s.italic || font || features || is_set(s.line_height)
+        || is_set(s.spacing) || s.fg.is_set()) { return .None }
     let look = TextLook {
         size: or_else(s.size, above.size),
         weight: weight_number(s.weight, above.weight),
@@ -179,8 +201,79 @@ fn own_look(s: Style, above: TextLook, n: u32, nodes: Vec<Node>) -> Option<TextL
         spacing: or_else(s.spacing, above.spacing),
         fg: s.fg.or_else(above.fg),
         font_node: if font { n } else { above.font_node },
+        features_node: if features { n } else { above.features_node },
     }
-    .Some(if look.font_node == NIL { look.keyed("") } else { look.keyed(nodes[look.font_node].style.font) })
+    .Some(look.keyed(nodes))
+}
+
+fn TextLook.spec(look: TextLook, nodes: Vec<Node>) -> TextSpec {
+    TextSpec {
+        font: if look.font_node == NIL { "" } else { nodes[look.font_node].style.font.clone() },
+        size: look.size, weight: look.weight, italic: look.italic,
+        features: if look.features_node == NIL { "" } else { nodes[look.features_node].style.features.clone() },
+    }
+}
+
+/// Whether a span changes which glyphs come out, and not just how they're painted.
+priv fn Span.reshapes(s: Span) -> bool {
+    is_set(s.size) || s.weight != .Theme || s.italic || !s.font.is_empty() || !s.features.is_empty()
+}
+
+/// The key of a node's text: the one of its look, with what its spans change about shaping.
+@overflow(wrap)
+fn spans_key(spans: Vec<Span>, n: Node, key: u64) -> u64 {
+    let h = key
+    for i in n.spans_from..n.spans_to {
+        if !spans[i].reshapes() { continue }
+        h = stir(h, (spans[i].from - n.text_from).to_u64() << 32 | (spans[i].to - n.text_from).to_u64())
+        h = stir(h, spans[i].size.to_bits().to_u64() << 32 | weight_number(spans[i].weight, 0).to_u64() * 2
+            + (if spans[i].italic { 1 } else { 0 }))
+        h = hash_text(spans[i].features, hash_text(spans[i].font, h))
+    }
+    h
+}
+
+/// The parts of a node's text that are shaped on their own, none when there's just one style.
+fn text_parts(spans: Vec<Span>, n: Node, base: TextSpec) -> Vec<TextPart> {
+    let parts: Vec<TextPart> = []
+    let mixed = false
+    for i in n.spans_from..n.spans_to {
+        let s: view Span = spans[i]
+        let spec = base.clone()
+        if s.reshapes() {
+            mixed = true
+            spec.size = or_else(s.size, base.size)
+            spec.weight = weight_number(s.weight, base.weight)
+            spec.italic = s.italic || base.italic
+            if !s.font.is_empty() { spec.font = s.font.clone() }
+            if !s.features.is_empty() { spec.features = s.features.clone() }
+        }
+        let k = parts.len()
+        // Spans that differ in color only are one part, so ligatures and kerning go on
+        if k > 0 && parts[k - 1].spec.same(spec) {
+            parts[k - 1].to = s.to - n.text_from
+        } else if s.to > s.from {
+            parts.push(TextPart { from: s.from - n.text_from, to: s.to - n.text_from, spec: move spec })
+        }
+    }
+    if mixed { parts } else { [] }
+}
+
+priv fn TextSpec.same(a: TextSpec, b: TextSpec) -> bool {
+    a.size == b.size && a.weight == b.weight && a.italic == b.italic && a.font == b.font && a.features == b.features
+}
+
+/// The index in [[Ui.spans]] of what has byte `at` of the text of a node, such as [[PlacedGlyph.cluster]], or [[NIL]].
+pub fn Ui.span_at(ui: Ui, node: u32, at: u32) -> u32 {
+    let lo = ui.nodes[node].spans_from
+    let hi = ui.nodes[node].spans_to
+    let end = hi
+    let byte = ui.nodes[node].text_from + at
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if ui.spans[mid].to <= byte { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < end && ui.spans[lo].from <= byte { lo } else { NIL }
 }
 
 /// The text style of a node after layout, with everything it inherits.
@@ -194,27 +287,34 @@ priv fn Para.is(p: Para, text: str, look: u64) -> bool {
     p.look == look && a.len() == b.len() && a == b
 }
 
-/// The para of `text`, shaped when it's new. `kept` remembers it, so a text that didn't change isn't hashed.
-fn text_para(mut texts: Texts, text: str, look: TextLook, font: str, kept: u32) -> u32 needs { Fonts } {
+/// The para of `text`, or [[NIL]] when it has to be made. `kept` remembers it, so a text that didn't change isn't hashed.
+fn find_para(mut texts: Texts, text: str, look: u64, kept: u32) -> u32 {
     while texts.memo.len() <= kept.to_u64() { texts.memo.push(NIL) }
     let last = texts.memo[kept]
-    if last != NIL && texts.paras[last].is(text, look.key) { return last }
-    let key = hash_text(text, look.key)
-    let at = texts.index.lookup(key) ?? NIL
+    if last != NIL && texts.paras[last].is(text, look) { return last }
+    let at = texts.index.lookup(hash_text(text, look)) ?? NIL
     while at != NIL {
-        if texts.paras[at].is(text, look.key) { break }
+        if texts.paras[at].is(text, look) {
+            texts.memo[kept] = at
+            return at
+        }
         at = texts.paras[at].next_same
     }
-    if at == NIL {
-        // `.clone()` would only copy the borrow
-        let own: str = ""
-        own.push(text)
-        let p = Para { text: move own, key, look: look.key, used: texts.tick - 1 }
-        p.line_h = look.line_height * look.size
-        shape_para(mut p, TextSpec { font: font.clone(), size: look.size, weight: look.weight, italic: look.italic },
-            look.spacing)
-        at = texts.add(move p)
+    NIL
+}
+
+/// Shapes a text that [[find_para]] didn't find.
+fn make_para(mut texts: Texts, text: str, key: u64, look: TextLook, move spec: TextSpec, parts: Vec<TextPart>, kept: u32) -> u32
+    needs { Fonts } {
+    // `.clone()` would only copy the borrow
+    let own: str = ""
+    own.push(text)
+    let p = Para {
+        text: move own, key: hash_text(text, key), look: key, used: texts.tick - 1, spec: move spec,
+        line_height: look.line_height, spacing: look.spacing,
     }
+    shape_para(mut p, parts)
+    let at = texts.add(move p)
     texts.memo[kept] = at
     at
 }
@@ -234,7 +334,7 @@ fn Texts.add(mut texts: Texts, move p: Para) -> u32 {
 }
 
 /// Wraps the text of para `at` as `wanted` says. When another node uses it otherwise in this layout, it's copied.
-fn fit_para(mut texts: Texts, at: u32, wanted: ParaFit, look: TextLook, font: str, kept: u32) -> u32 needs { Fonts } {
+fn fit_para(mut texts: Texts, at: u32, wanted: ParaFit, kept: u32) -> u32 needs { Fonts } {
     let fit = texts.paras[at].simpler(wanted)
     let found = at
     if texts.paras[at].used == texts.tick && !texts.paras[at].fit.same(fit) {
@@ -243,7 +343,7 @@ fn fit_para(mut texts: Texts, at: u32, wanted: ParaFit, look: TextLook, font: st
         let spare = NIL
         let i = texts.index.lookup(texts.paras[at].key) ?? NIL
         while i != NIL {
-            if texts.paras[i].is(texts.paras[at].text, look.key) {
+            if texts.paras[i].is(texts.paras[at].text, texts.paras[at].look) {
                 if texts.paras[i].fit.same(fit) {
                     found = i
                     break
@@ -259,9 +359,7 @@ fn fit_para(mut texts: Texts, at: u32, wanted: ParaFit, look: TextLook, font: st
         }
     }
     if !texts.paras[found].fit.same(fit) {
-        let spec = TextSpec { font: "", size: look.size, weight: look.weight, italic: look.italic }
-        if fit.lines > 0 && texts.paras[found].dots.glyphs.is_empty() { spec.font = font.clone() }
-        wrap_para(mut texts.paras[found], fit, spec, look.spacing)
+        wrap_para(mut texts.paras[found], fit)
     }
     texts.paras[found].used = texts.tick
     texts.memo[kept] = found

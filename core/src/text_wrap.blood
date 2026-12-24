@@ -31,26 +31,30 @@ fn newline_len(b: [u8], at: u64) -> u64 {
     0
 }
 
-/// Fills in everything about `p` that doesn't depend on a width.
-fn shape_para(mut p: Para, spec: TextSpec, spacing: f32) needs { Fonts } {
+/// Fills in everything about `p` that doesn't depend on a width. `parts` have a style of their own.
+fn shape_para(mut p: Para, parts: Vec<TextPart>) needs { Fonts } {
     let len = p.text.len()
     p.adv = Vec.filled(len, 0.0f32)
-    if is_plain(p.text) && len > 0 {
-        Fonts.shape(p.text, spec, mut p.shaped)
+    if parts.is_empty() && len > 0 && is_plain(p.text) {
+        Fonts.shape(p.text, p.spec, mut p.shaped)
+        for _ in p.shaped.runs { p.sizes.push(p.spec.size) }
     } else {
-        shape_pieces(mut p, spec)
+        shape_pieces(mut p, parts)
     }
-    if p.shaped.runs.is_empty() {
-        let blank = Shaped {}
-        Fonts.shape(" ", spec, mut blank)
-        if blank.runs.len() > 0 { p.set_metrics(blank.runs[0]) }
-    } else {
+    p.ascent = p.spec.size * 0.8
+    p.descent = p.spec.size * 0.2
+    if parts.is_empty() && p.shaped.runs.len() > 0 {
         p.set_metrics(p.shaped.runs[0])
+    } else {
+        let blank = Shaped {}
+        Fonts.shape(" ", p.spec, mut blank)
+        if blank.runs.len() > 0 { p.set_metrics(blank.runs[0]) }
     }
-    if spacing != 0.0 { space_out(mut p.shaped, spacing) }
+    if p.spacing != 0.0 { space_out(mut p.shaped, p.spacing) }
     for run in p.shaped.runs {
         if run.level > 0 { p.bidi = true }
     }
+    if p.bidi { find_ways(mut p) }
     for g in p.shaped.glyphs { p.adv[g.cluster] += g.advance }
     find_words(mut p)
 }
@@ -59,6 +63,32 @@ priv fn Para.set_metrics(mut p: Para, run: TextRun) {
     p.ascent = run.ascent
     p.descent = run.descent
     p.line_gap = run.line_gap
+}
+
+/// The lowest level on a line of the text is the one of its direction.
+priv fn find_ways(mut p: Para) {
+    let start: u64 = 0
+    let run: u64 = 0
+    let len = p.text.len()
+    loop {
+        let end = line_end(p.text, start)
+        let level: u8 = 255
+        while run < p.shaped.runs.len() && p.shaped.runs[run].start < end {
+            level = std.num.min(level, p.shaped.runs[run].level)
+            run += 1
+        }
+        p.ways.push(TextWay { end: end.to_u32(), rtl: level != 255 && level % 2 == 1 })
+        if end >= len { return }
+        start = end + newline_len(p.text, end)
+    }
+}
+
+/// Where the line of the text that `from` is on ends, before its newline.
+priv fn line_end(text: str, from: u64) -> u64 {
+    let b: [u8] = text
+    let at = from
+    while at < b.len() && newline_len(b, at) == 0 { at += 1 }
+    at
 }
 
 /// Has no newlines or tabs.
@@ -72,42 +102,80 @@ priv fn is_plain(text: str) -> bool {
     true
 }
 
-/// Shapes line by line, as [[Fonts.shape]] knows no newlines, with spaces for tabs.
-priv fn shape_pieces(mut p: Para, spec: TextSpec) needs { Fonts } {
-    let from: u64 = 0
+/// Has letters that go from right to left, or something close to them.
+priv fn has_rtl(text: str) -> bool {
+    let b: [u8] = text
+    for i in 0..b.len() {
+        // U+0590 to U+08FF, U+FB00 to U+FEFF, and the ones after U+10000
+        let c = b[i]
+        if (c >= 0xd6 && c <= 0xdf) || (c == 0xe0 && b[i + 1] < 0xa4) || (c == 0xef && b[i + 1] >= 0xac && b[i + 1] < 0xbc)
+            || (c == 0xf0 && (b[i + 1] == 0x90 || b[i + 1] == 0x9e)) { return true }
+    }
+    false
+}
+
+/// Shapes line by line and part by part, as [[Fonts.shape]] knows no newlines and one style.
+priv fn shape_pieces(mut p: Para, parts: Vec<TextPart>) needs { Fonts } {
     let len = p.text.len()
+    let from: u64 = 0
+    let part: u64 = 0
     while from < len {
-        let to = from
-        let brk: u64 = 0
-        let piece: str = ""
-        let kept_from = from
-        while to < len {
-            brk = newline_len(p.text, to)
-            if brk > 0 { break }
-            if p.text.byte(to) == '\t' {
-                piece.push(p.text[kept_from..to])
-                piece.push(" ")
-                kept_from = to + 1
-            }
-            to += 1
-        }
-        piece.push(p.text[kept_from..to])
+        let to = line_end(p.text, from)
         if to > from {
-            let part = Shaped {}
-            Fonts.shape(piece, spec, mut part)
-            let first = p.shaped.glyphs.len().to_u32()
-            for g in part.glyphs {
-                let cluster = g.cluster + from.to_u32()
-                let tab = p.text.byte(cluster.to_u64()) == '\t'
-                p.shaped.glyphs.push(Glyph { cluster, advance: if tab { g.advance * 4.0 } else { g.advance }, ..g })
-            }
-            for r in part.runs {
-                p.shaped.runs.push(TextRun {
-                    first: r.first + first, start: r.start + from.to_u32(), end: r.end + from.to_u32(), ..r
-                })
+            let line = without_tabs(p.text[from..to])
+            // Directions depend on the whole line, so then it's shaped in every style, and each part is taken from its own
+            let whole = parts.len() > 0 && has_rtl(line)
+            while part < parts.len() && parts[part].to <= from { part += 1 }
+            let i = part
+            let a = from
+            while a < to {
+                let b = if i < parts.len() { std.num.min(parts[i].to.to_u64(), to) } else { to }
+                let shaped = Shaped {}
+                let base = if whole { from } else { a }
+                let end = if whole { to } else { b }
+                let spec: view TextSpec = if i < parts.len() { parts[i].spec } else { p.spec }
+                Fonts.shape(line[base - from..end - from], spec, mut shaped)
+                let size = spec.size
+                take_part(mut p, shaped, base.to_u32(), a.to_u32(), b.to_u32(), size)
+                a = b
+                i += 1
             }
         }
-        from = to + brk
+        from = to
+        if to < len { from += newline_len(p.text, to) }
+    }
+}
+
+priv fn without_tabs(line: str) -> str {
+    let out: str = ""
+    let from: u64 = 0
+    for i in 0..line.len() {
+        if line.byte(i) == '\t' {
+            out.push(line[from..i])
+            out.push(" ")
+            from = i + 1
+        }
+    }
+    out.push(line[from..line.len()])
+    out
+}
+
+/// Adds what's between bytes `from` and `to` of a piece that starts at `base`.
+priv fn take_part(mut p: Para, piece: Shaped, base: u32, from: u32, to: u32, size: f32) {
+    for r in piece.runs {
+        let start = std.num.max(r.start + base, from)
+        let end = std.num.min(r.end + base, to)
+        if start >= end { continue }
+        let first = p.shaped.glyphs.len().to_u32()
+        for i in r.first..r.first + r.count {
+            let g = piece.glyphs[i]
+            let cluster = g.cluster + base
+            if cluster < start || cluster >= end { continue }
+            let tab = p.text.byte(cluster.to_u64()) == '\t'
+            p.shaped.glyphs.push(Glyph { cluster, advance: if tab { g.advance * 4.0 } else { g.advance }, ..g })
+        }
+        p.shaped.runs.push(TextRun { first, count: p.shaped.glyphs.len().to_u32() - first, start, end, ..r })
+        p.sizes.push(size)
     }
 }
 
@@ -244,9 +312,10 @@ priv fn Para.end_line(mut p: Para, w: f32) {
     p.natural_w = p.natural_w.max(w)
 }
 
-/// Breaks the text into lines and places them. `spec.font` is only needed for the ellipsis.
-fn wrap_para(mut p: Para, fit: ParaFit, spec: TextSpec, spacing: f32) needs { Fonts } {
+/// Breaks the text into lines and places them.
+fn wrap_para(mut p: Para, fit: ParaFit) needs { Fonts } {
     p.fit = fit
+    p.cut = false
     p.lines.clear()
     let limit = if fit.nowrap { std.f32.INFINITY } else { fit.w + WRAP_SLACK }
     let most = if fit.lines == 0 { 0xffff_ffffu64 } else { fit.lines.to_u64() }
@@ -301,7 +370,7 @@ fn wrap_para(mut p: Para, fit: ParaFit, spec: TextSpec, spacing: f32) needs { Fo
     if fit.lines > 0 {
         for i in 0..p.lines.len() {
             let last = cut && i + 1 == p.lines.len()
-            if last || (fit.nowrap && p.lines[i].w > fit.w + WRAP_SLACK) { end_with_dots(mut p, i, spec, spacing) }
+            if last || (fit.nowrap && p.lines[i].w > fit.w + WRAP_SLACK) { end_with_dots(mut p, i) }
         }
     }
     p.place_lines()
@@ -312,10 +381,10 @@ priv fn Para.push_line(mut p: Para, start: u32, end: u32, tail: u32, w: f32) {
 }
 
 /// Puts as much of the text as fits before an ellipsis on line `i`.
-priv fn end_with_dots(mut p: Para, i: u64, spec: TextSpec, spacing: f32) needs { Fonts } {
+priv fn end_with_dots(mut p: Para, i: u64) needs { Fonts } {
     if p.dots.glyphs.is_empty() {
-        Fonts.shape("…", spec, mut p.dots)
-        if spacing != 0.0 { space_out(mut p.dots, spacing) }
+        Fonts.shape("…", p.spec, mut p.dots)
+        if p.spacing != 0.0 { space_out(mut p.dots, p.spacing) }
     }
     let dots_w: f32 = 0.0
     for g in p.dots.glyphs { dots_w += g.advance }
@@ -340,6 +409,7 @@ priv fn end_with_dots(mut p: Para, i: u64, spec: TextSpec, spacing: f32) needs {
     p.lines[i].tail = at.to_u32()
     p.lines[i].w = w + dots_w
     p.lines[i].dots = true
+    p.cut = true
 }
 
 /// Fills in where lines go, and the size of all of them.
@@ -347,27 +417,29 @@ priv fn Para.place_lines(mut p: Para) {
     let y: f32 = 0.0
     let widest: f32 = 0.0
     let run: u64 = 0
+    let way: u64 = 0
     for line in mut p.lines {
         let ascent = p.ascent
         let descent = p.descent
         let line_gap = p.line_gap
+        let size = p.spec.size
         if p.shaped.runs.len() > 1 {
             // Runs can come from different fonts
             while run < p.shaped.runs.len() && p.shaped.runs[run].end <= line.start { run += 1 }
             let r = run
-            let level: u8 = 255
             while r < p.shaped.runs.len() && p.shaped.runs[r].start < line.end {
                 ascent = ascent.max(p.shaped.runs[r].ascent)
                 descent = descent.max(p.shaped.runs[r].descent)
                 line_gap = line_gap.max(p.shaped.runs[r].line_gap)
-                level = std.num.min(level, p.shaped.runs[r].level)
+                size = size.max(p.sizes[r])
                 r += 1
             }
-            if p.bidi && level != 255 { line.rtl = level % 2 == 1 }
-        } else if p.bidi {
-            line.rtl = p.shaped.runs[0].level % 2 == 1
         }
-        let h = or_else(p.line_h, ascent + descent + line_gap)
+        if p.bidi {
+            while p.ways[way].end < line.start { way += 1 }
+            line.rtl = p.ways[way].rtl
+        }
+        let h = or_else(p.line_height * size, ascent + descent + line_gap)
         // Text from right to left starts at the right
         let align = if p.fit.align == .Center { Align.Center }
             else if p.fit.align == .End || line.rtl { Align.End }

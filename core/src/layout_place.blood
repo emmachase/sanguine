@@ -9,32 +9,52 @@ pub const WINDOW_MARGIN: f32 = 8.0
 @derive(Copy)
 struct PlacedSide { id: u64, wanted: Place, side: Place }
 
-/// `left`, `top`, `right` and `bottom` are from the edges of the parent, over its padding.
+/// `left`, `top`, `right` and `bottom` are from the edges of the parent, over its padding. In a direction where none is
+/// set, `self_align` says where it goes.
 fn place_absolute(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: u32) needs { Fonts } {
-    let s = ui.nodes[r].style
-    let from: [f32; 2] = [s.left, s.top]
-    let to: [f32; 2] = [s.right, s.bottom]
     let parent = boxes[r].parent
-    let outer = if parent == NIL { [ui.size.x, ui.size.y] } else { boxes[parent].size }
-    layer_widths(mut ui, mut boxes, mut flex, r, absolute_size(boxes[r], 0, from[0], to[0], outer[0]))
-    layer_heights(mut ui, mut boxes, mut flex, r, absolute_size(boxes[r], 1, from[1], to[1], outer[1]))
-    for a in 0u64..2 {
-        boxes[r].at[a] = if is_set(from[a]) || !is_set(to[a]) { or_else(from[a], 0.0) } else {
-            outer[a] - to[a] - boxes[r].size[a]
-        }
-    }
-    if parent == NIL || !(boxes[parent].scrolls[0] || boxes[parent].scrolls[1]) { return }
+    place_at_sides(mut ui, mut boxes, mut flex, r, if parent == NIL { [ui.size.x, ui.size.y] } else { boxes[parent].size })
+    if parent == NIL { return }
+    boxes[parent].board -= 1
+    if !(boxes[parent].scrolls[0] || boxes[parent].scrolls[1]) { return }
     // A board of absolute nodes scrolls too
     for a in 0u64..2 {
         boxes[parent].content[a] = boxes[parent].content[a].max(boxes[r].at[a] + boxes[r].size[a])
     }
-    keep_scroll(mut ui, boxes[parent])
+    if boxes[parent].board == 0 { keep_scroll(mut ui, boxes[parent]) }
+}
+
+/// The same, from the edges of the window.
+fn place_window(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: u32) needs { Fonts } {
+    place_at_sides(mut ui, mut boxes, mut flex, r, [ui.size.x, ui.size.y])
+    let p = in_parent(ui, boxes, r, vec2(boxes[r].at[0], boxes[r].at[1]))
+    boxes[r].at = [p.x, p.y]
+}
+
+/// Sizes a node and places it in something `outer` big.
+priv fn place_at_sides(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: u32, outer: [f32; 2]) needs { Fonts } {
+    let s: view Style = ui.nodes[r].style
+    let from: [f32; 2] = [s.left, s.top]
+    let to: [f32; 2] = [s.right, s.bottom]
+    let align = s.self_align ?? .Start
+    layer_widths(mut ui, mut boxes, mut flex, r, absolute_size(boxes[r], 0, from[0], to[0], outer[0]))
+    layer_heights(mut ui, mut boxes, mut flex, r, absolute_size(boxes[r], 1, from[1], to[1], outer[1]))
+    for a in 0u64..2 {
+        let free = outer[a] - boxes[r].size[a]
+        boxes[r].at[a] = if is_set(from[a]) { from[a] } else if is_set(to[a]) { free - to[a] } else { line_up(align, 0.0, free, 0.0) }
+    }
+}
+
+/// From a place in the window to one in the parent, before scrolling.
+priv fn in_parent(ui: Ui, boxes: Vec<LBox>, r: u32, p: Vec2) -> Vec2 {
+    let parent = boxes[r].parent
+    if parent == NIL { p } else { p.sub(window_pos(ui, boxes, parent)).add(scroll_of(ui, boxes, parent)) }
 }
 
 priv fn absolute_size(b: LBox, a: u64, from: f32, to: f32, outer: f32) -> f32 {
     let room = (outer - or_else(from, 0.0) - or_else(to, 0.0)).max(0.0)
     let size = match b.len[a] {
-        .Fit => if is_set(from) && is_set(to) && !(fixed_size(b, a) is .Some(_)) { room } else { b.fit[a].min(room).max(b.low[a]) },
+        .Fit => if is_set(from) && is_set(to) && !(fixed_size(b, a) is .Some(_)) { room } else { b.fit[a].min(room).max(b.low_across(a)) },
         .Fill | .Share(_) => room,
         .Px(v) => v,
         .Part(p) => p * outer,
@@ -54,7 +74,7 @@ fn window_pos(ui: Ui, boxes: Vec<LBox>, n: u32) -> Vec2 {
     p
 }
 
-priv fn scroll_of(ui: Ui, boxes: Vec<LBox>, n: u32) -> Vec2 {
+fn scroll_of(ui: Ui, boxes: Vec<LBox>, n: u32) -> Vec2 {
     if boxes[n].scrolls[0] || boxes[n].scrolls[1] { ui.kept[boxes[n].kept].scroll } else { Vec2 {} }
 }
 
@@ -115,7 +135,7 @@ fn place_floating(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: 
     }
     layer_heights(mut ui, mut boxes, mut flex, r, h)
     let p = vec2(x.min(win.right() - w).max(win.x), y.min(win.bottom() - h).max(win.y))
-    if parent != NIL { p = p.sub(window_pos(ui, boxes, parent)).add(scroll_of(ui, boxes, parent)) }
+    p = in_parent(ui, boxes, r, p)
     boxes[r].at = [p.x, p.y]
 }
 
@@ -124,7 +144,7 @@ const MIN_ROOM: f32 = 48.0
 
 priv fn floating_size(b: LBox, a: u64, room: f32, near: f32) -> f32 {
     let size = match b.len[a] {
-        .Fit => b.fit[a].min(room).max(b.low[a]),
+        .Fit => b.fit[a].min(room).max(b.low_across(a)),
         .Fill | .Share(_) => near,
         .Px(v) => v,
         .Part(p) => p * room,

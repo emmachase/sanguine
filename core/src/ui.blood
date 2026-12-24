@@ -44,6 +44,8 @@ pub struct Ui {
     pub answers: Vec<Answered> = []
     /// Input changed something, so declare once more before painting
     pub again: bool = false
+    /// How often the app has declared for this frame, counted by [[Ui.begin]]
+    pub passes: u32 = 0
     /// The node that has the keyboard, 0 for none
     pub focus: u64 = 0
     /// The focus came from the keyboard, so it should be seen

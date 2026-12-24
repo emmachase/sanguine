@@ -1,29 +1,45 @@
 /// With `Fonts.Mono` at size 10, so every character is 6 wide and a line is 12 high.
 namespace sg
 
-/// Hebrew letters run from right to left, the rest like [[Fonts.Mono]].
+/// Like [[Fonts.Mono]], but Hebrew letters run from right to left, and everything does when the first letter is one.
 layer Fonts.TestBidi: Fonts {
     fn shape(text: str, spec: TextSpec, mut out: Shaped) {
         let at: u64 = 0
         while at < text.len() {
             let start = at
             let first = out.glyphs.len().to_u32()
-            let rtl = is_hebrew(std.text.scalar_at(text, at))
-            while at < text.len() && is_hebrew(std.text.scalar_at(text, at)) == rtl {
+            let level = test_level(text, at)
+            while at < text.len() && test_level(text, at) == level {
                 out.glyphs.push(Glyph { id: std.text.scalar_at(text, at), advance: spec.size * 0.6, cluster: at.to_u32() })
                 at += std.text.decode_char(text, at).len
             }
             let count = out.glyphs.len().to_u32() - first
-            if rtl {
+            if level == 1 {
                 for i in 0..count / 2 { out.glyphs.swap((first + i).to_u64(), (first + count - 1 - i).to_u64()) }
             }
             out.runs.push(TextRun {
-                font: 0, first, count, start: start.to_u32(), end: at.to_u32(), ascent: 8.0, descent: 2.0, line_gap: 2.0,
-                level: if rtl { 1 } else { 0 },
+                font: 0, first, count, start: start.to_u32(), end: at.to_u32(), level,
+                ascent: spec.size * 0.8, descent: spec.size * 0.2, line_gap: spec.size * 0.2,
             })
         }
     }
+    fn add(file: [u8]) -> bool { false }
     fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: GlyphImage) {}
+}
+
+/// Spaces after a Hebrew letter are like it when no other letter follows, as in the middle of a longer text.
+fn test_level(text: str, at: u64) -> u8 {
+    let c = std.text.scalar_at(text, at)
+    let rtl = is_hebrew(std.text.scalar_at(text, 0))
+    if is_hebrew(c) { return 1 }
+    if c != ' ' { return if rtl { 2 } else { 0 } }
+    if rtl { return 1 }
+    let next = at
+    while next < text.len() && text.byte(next) == ' ' { next += 1 }
+    let before = at
+    while before > 0 && text.byte(before) == ' ' { before = std.text.prev_grapheme(text, before) }
+    let after = next == text.len() || is_hebrew(std.text.scalar_at(text, next))
+    if after && is_hebrew(std.text.scalar_at(text, before)) { 1 } else { 0 }
 }
 
 fn is_hebrew(c: u32) -> bool { c >= 0x5d0 && c <= 0x5ea }
@@ -248,4 +264,101 @@ test "words are letters, and what's between them stops too" {
     assert word_at("漢字かな", 3) == (0, 6) && word_at("漢字かな", 6) == (6, 12)
     assert next_word("a\n\nb", 0) == 1 && next_word("a\n\nb", 1) == 2
     assert next_grapheme("a👍🏽", 1) == 9 && prev_grapheme("a👍🏽", 9) == 1 && prev_grapheme("", 0) == 0
+}
+
+/// The clusters of a line from left to right.
+fn test_order(p: Para, line: u64) -> Vec<u32> {
+    let glyphs: Vec<PlacedGlyph> = []
+    p.glyphs(line, mut glyphs)
+    [g.cluster for g in glyphs]
+}
+
+test "numbers stay from left to right inside text from right to left" {
+    provide { Fonts.TestBidi } {
+        let p = test_para("אב 12 גד", 90.0)
+        assert test_order(p, 0) == [10, 8, 7, 5, 6, 4, 2, 0]
+        assert p.lines[0].rtl && p.lines[0].x == 42.0
+        // 42 is where the last letter ends, and the number is after 3 characters
+        assert caret_x(p, 0) == 90.0 && caret_x(p, 5) == 60.0 && caret_x(p, 6) == 66.0
+    }
+}
+
+test "a line goes the way of its paragraph, and so do spaces at its end" {
+    provide { Fonts.TestBidi } {
+        let p = test_para("ab אב גד", 30.0)
+        assert test_lines(p) == "ab אב|גד" && !p.lines[1].rtl && p.lines[1].x == 0.0
+        let q = test_para("ab אב  ", 90.0)
+        assert caret_x(q, 3) == 30.0 && caret_x(q, 7) == 30.0 && caret_x(q, 8) == 36.0 && caret_x(q, 9) == 42.0
+        let two = test_para("ab\nאב", 30.0)
+        assert !two.lines[0].rtl && two.lines[1].rtl && two.lines[1].x == 18.0
+    }
+}
+
+/// "aa ", "bbb" twice as large and " cc" in a box `w` wide.
+fn test_rich(mut ui: Ui, w: f32) -> Para needs { Fonts } {
+    test_layout(mut ui) { ui => ui.rich(key: "r", w: .Px(w)) { mut p =>
+        p.text("aa ", fg: BLACK)
+        p.text("bbb", size: 20.0)
+        p.text(" cc", underline: true)
+    } }
+    ui.texts.paras[ui.nodes[test_node(ui, "r")].para].clone()
+}
+
+test "a text of several styles wraps as one" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let p = test_rich(mut ui, 90.0)
+        // 18 + 36 + 18, and as high as its largest part
+        assert (p.w - 72.0).abs() < 0.01 && p.h == 24.0 && p.lines[0].base == 18.0
+        let glyphs: Vec<PlacedGlyph> = []
+        p.glyphs(0, mut glyphs)
+        assert glyphs.len() == 9 && glyphs[2].size == 10.0 && glyphs[3].size == 20.0 && glyphs[6].size == 10.0
+        assert (glyphs[4].x - 30.0).abs() < 0.01 && glyphs[4].y == 18.0
+        let n = test_node(ui, "r").to_u32()
+        let spans: Vec<u32> = [ui.span_at(n, g.cluster) for g in glyphs]
+        assert spans == [0, 0, 0, 1, 1, 1, 2, 2, 2] && ui.span_at(n, 9) == NIL
+        let q = test_rich(mut ui, 60.0)
+        assert test_lines(q) == "aa bbb|cc" && q.lines[1].h == 12.0 && q.h == 36.0
+        test_layout(mut ui) { ui => ui.rich(key: "w", w: .Px(30.0), line_height: 2.0) { mut p =>
+            p.text("x ab")
+            p.text("cd", weight: .Exact(650))
+            p.text("\ne", size: 20.0)
+        } }
+        let r = ui.texts.paras[ui.nodes[test_node(ui, "w")].para].clone()
+        assert test_lines(r) == "x|abcd|e" && r.lines[1].h == 20.0 && r.lines[2].h == 40.0
+    }
+}
+
+test "parts that only have other colors share the shaping of the plain text" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        test_layout(mut ui) { ui =>
+            ui.text("one two")
+            ui.rich { mut p =>
+                p.text("one ", fg: WHITE, link: 1)
+                p.text("two", strike: true)
+            }
+            ui.rich { mut p =>
+                p.text("one ")
+                p.text("two", features: "tnum")
+            }
+            ui.text("one two", features: "tnum")
+        }
+        assert ui.texts.paras.len() == 3
+        assert ui.nodes[1].para == ui.nodes[2].para && ui.nodes[3].para != ui.nodes[4].para
+        assert ui.texts.paras[ui.nodes[4].para].spec.features == "tnum"
+    }
+}
+
+test "parts from right to left are in the order of the whole line" {
+    provide { Fonts.TestBidi } {
+        let ui = Ui.new()
+        test_layout(mut ui) { ui => ui.rich(key: "r", w: .Px(90.0)) { mut p =>
+            p.text("אב ")
+            p.text("12", size: 20.0)
+            p.text(" גד", weight: .Bold)
+        } }
+        let p = ui.texts.paras[ui.nodes[test_node(ui, "r")].para].clone()
+        assert test_order(p, 0) == [10, 8, 7, 5, 6, 4, 2, 0] && p.w == 60.0
+    }
 }

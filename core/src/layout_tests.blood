@@ -464,3 +464,171 @@ test "equal shares in a row that fits are all as wide as the widest needs" {
         assert is_near(test_rect(ui, "b"), 32.0, 0.0, 30.0, 12.0)
     }
 }
+
+test "texts in a row stand on the same line" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        test_layout(mut ui) { ui =>
+            ui.row(key: "r", align: .Baseline) { ui =>
+                ui.text("a", key: "a")
+                ui.text("b", key: "b", size: 20.0)
+                ui.col(key: "button", pad: 6.0) { ui => ui.text("c") }
+                ui.block(key: "box", w: .Px(5.0), h: .Px(5.0))
+                ui.col(key: "high", h: .Px(30.0), justify: .Center) { ui => ui.text("d") }
+            }
+            ui.row(key: "w", w: .Px(20.0), wrap: true, align: .Baseline) { ui =>
+                ui.block(w: .Px(20.0), h: .Px(10.0))
+                ui.text("a", key: "wa")
+                ui.text("b", size: 20.0)
+            }
+        }
+        // They stand 9, 18, 6 + 9, 5 and 9 + 9 below their tops, and the last has 12 below that
+        assert is_near(test_rect(ui, "a"), 0.0, 9.0, 6.0, 12.0) && test_rect(ui, "b").y == 0.0
+        assert test_rect(ui, "button").y == 3.0 && test_rect(ui, "box").y == 13.0 && test_rect(ui, "high").y == 0.0
+        assert test_rect(ui, "r").h == 30.0
+        assert test_rect(ui, "wa").y == 19.0 && test_rect(ui, "w").h == 34.0
+    }
+}
+
+/// Declares until it's painted, and says how often that was.
+fn test_passes(mut ui: Ui, body: (mut Ui) -> ()) -> u64 needs { Fonts } {
+    let count: u64 = 0
+    loop {
+        count += 1
+        ui.begin([], 0.0)
+        body(mut ui)
+        if ui.finish() == .Painted { return count }
+        if count > 9 { return 0 }
+    }
+}
+
+test "the app declares again when a size it used changes, but not forever" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        ui.size = vec2(400.0, 300.0)
+        let got = Rect {}
+        // The width first, then the height that comes from it
+        for expected in [3u64, 1, 1] {
+            assert test_passes(mut ui) { ui => ui.col(w: .Px(100.0), h: .Px(50.0), pad: 7.0) { ui => ui.col(key: "a") { ui =>
+                got = ui.laid()
+                ui.block(h: .Px(got.w * 0.5))
+            } } } == expected
+            assert is_near(got, 7.0, 7.0, 86.0, 43.0)
+        }
+        // One that nobody asked for may change
+        assert test_passes(mut ui) { ui => ui.col(key: "b", h: .Px(9.0)) { _ => } } == 1
+        assert test_passes(mut ui) { ui => ui.col(key: "b") { ui => ui.block(h: .Px(ui.laid().h + 10.0)) } } == 3
+    }
+}
+
+test "places in the window include scrolling" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        for _ in 0u64..2 {
+            test_layout(mut ui) { ui => ui.col(key: "s", h: .Fill, scroll_y: true, pad: 5.0) { ui =>
+                ui.block(h: .Px(400.0))
+                ui.col(key: "a", pad: 3.0) { ui => ui.block(key: "b", h: .Px(10.0)) }
+            } }
+            ui.kept[ui.nodes[test_node(ui, "s")].kept].scroll.y = 100.0
+        }
+        assert is_near(ui.kept[ui.nodes[test_node(ui, "b")].kept].laid, 8.0, 308.0, 384.0, 10.0)
+        assert is_near(test_rect(ui, "b"), 3.0, 3.0, 384.0, 10.0)
+    }
+}
+
+test "what's around a text knows that it was cut" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        for w in [30.0f32, 90.0] {
+            test_layout(mut ui) { ui =>
+                ui.col(key: "a", w: .Px(w)) { ui => ui.text("aaaa bbbb", lines: 1) }
+                ui.col(key: "b") { ui => ui.text("aaaa bbbb") }
+            }
+            assert ui.kept[ui.nodes[test_node(ui, "a")].kept].cut == (w == 30.0)
+            assert !ui.kept[ui.nodes[test_node(ui, "b")].kept].cut
+        }
+    }
+}
+
+test "a scroll area at its end stays there when it grows, and elsewhere stays where it was" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let at: Vec<f32> = []
+        for h in [500.0f32, 600.0, 700.0, 350.0, 400.0] {
+            test_layout(mut ui) { ui => ui.col(key: "s", h: .Fill, scroll_y: true, stick_end: true) { ui => ui.block(h: .Px(h)) } }
+            let k = ui.nodes[test_node(ui, "s")].kept
+            at.push(ui.kept[k].scroll.y)
+            if h == 600.0 {
+                ui.kept[k].scroll.y = 250.0
+                ui.kept[k].scroll_to.y = 250.0
+            }
+        }
+        // Moved up by hand after the second, and back at the end when it got shorter
+        assert at == [200.0, 300.0, 250.0, 50.0, 100.0]
+    }
+}
+
+test "a board of absolute nodes scrolls and keeps its place" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        for _ in 0u64..2 {
+            test_layout(mut ui) { ui => ui.col(key: "s", h: .Fill, scroll_y: true) { ui =>
+                ui.block(place: .Absolute, top: 100.0, h: .Px(100.0))
+                ui.block(place: .Absolute, top: 500.0, h: .Px(100.0))
+            } }
+            let k = ui.nodes[test_node(ui, "s")].kept
+            assert ui.kept[k].scroll_max.y == 300.0
+            ui.kept[k].scroll.y = 250.0
+        }
+        test_layout(mut ui) { ui => ui.col(key: "s", h: .Fill, scroll_y: true) { ui =>
+            ui.block(place: .Absolute, top: 100.0, h: .Px(100.0))
+            ui.block(place: .Absolute, top: 500.0, h: .Px(100.0))
+        } }
+        assert ui.kept[ui.nodes[test_node(ui, "s")].kept].scroll.y == 250.0
+    }
+}
+
+test "nodes at the sides of the window don't care where they're declared" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        for _ in 0u64..2 {
+            test_layout(mut ui) { ui => ui.col(key: "s", h: .Fill, scroll_y: true, pad: 20.0) { ui =>
+                ui.block(h: .Px(900.0))
+                ui.col(key: "in") { ui =>
+                    ui.text("toast", key: "toast", place: .Window, right: 10.0, bottom: 20.0)
+                    ui.block(key: "bar", place: .Window, left: 0.0, right: 0.0, bottom: 0.0, h: .Px(30.0))
+                    ui.block(key: "top", place: .Window, top: 5.0, self_align: .Some(.Center), w: .Px(100.0), h: .Px(10.0))
+                }
+            } }
+            ui.kept[ui.nodes[test_node(ui, "s")].kept].scroll.y = 300.0
+        }
+        assert is_near(ui.kept[ui.nodes[test_node(ui, "toast")].kept].laid, 360.0, 268.0, 30.0, 12.0)
+        assert is_near(ui.kept[ui.nodes[test_node(ui, "bar")].kept].laid, 0.0, 270.0, 400.0, 30.0)
+        assert is_near(ui.kept[ui.nodes[test_node(ui, "top")].kept].laid, 150.0, 5.0, 100.0, 10.0)
+    }
+}
+
+test "pictures have their own size and keep their proportions" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let id = ui.images.add(60, 30, Vec.filled(60 * 30 * 4, 0u8))
+        test_layout(mut ui) { ui =>
+            ui.block(key: "a", image: id)
+            ui.block(key: "b", image: id, w: .Px(20.0))
+            ui.row { ui => ui.block(key: "c", image: id, h: .Px(20.0)) }
+            ui.block(key: "d", image: id, w: .Px(20.0), h: .Px(20.0))
+            ui.col(w: .Px(40.0)) { ui => ui.block(key: "e", image: id) }
+            ui.block(key: "f", image: id, max_h: 15.0)
+            ui.col(key: "g", image: id) { ui => ui.text("over it") }
+            ui.row(w: .Px(70.0)) { ui =>
+                ui.block(key: "h", image: id)
+                ui.text("a b c", key: "t")
+            }
+        }
+        assert is_near(test_rect(ui, "a"), 0.0, 0.0, 60.0, 30.0) && is_near(test_rect(ui, "b"), 0.0, 30.0, 20.0, 10.0)
+        assert test_rect(ui, "c").w == 40.0 && test_rect(ui, "d").h == 20.0
+        assert is_near(test_rect(ui, "e"), 0.0, 0.0, 40.0, 20.0) && is_near(test_rect(ui, "f"), 0.0, 100.0, 30.0, 15.0)
+        assert is_near(test_rect(ui, "g"), 0.0, 115.0, 400.0, 12.0)
+        assert test_rect(ui, "h").w == 60.0 && test_rect(ui, "t").w == 10.0
+    }
+}

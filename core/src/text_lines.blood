@@ -8,6 +8,8 @@ pub struct PlacedGlyph {
     /// For [[Fonts.raster]]
     pub font: u32
     pub id: u32
+    /// In points
+    pub size: f32
     pub x: f32
     pub y: f32
     pub advance: f32
@@ -28,9 +30,9 @@ pub struct TextSpot { pub at: u32, pub upstream: bool = false }
 @derive(Copy)
 struct TextCell { from: u32, to: u32, x: f32, w: f32, rtl: bool }
 
-/// The part of a run that's on a line.
+/// The part of a run that's on a line. Its glyphs are the wrong way around when `flip`.
 @derive(Copy)
-struct LinePart { run: u32, first: u32, last: u32, from: u32, to: u32, level: u8 }
+struct LinePart { run: u32, first: u32, last: u32, from: u32, to: u32, level: u8, flip: bool = false }
 
 /// The first glyph of `run` whose cluster is at `byte` or after it, going the way the text reads.
 priv fn glyph_from(s: Shaped, run: TextRun, byte: u32) -> u32 {
@@ -45,9 +47,26 @@ priv fn glyph_from(s: Shaped, run: TextRun, byte: u32) -> u32 {
     lo
 }
 
-/// The runs between two bytes from left to right, by rule L2 of UAX #9.
-priv fn Para.line_parts(p: Para, from: u32, to: u32) -> Vec<LinePart> {
+/// The runs of a line from left to right, by rules L1 and L2 of UAX #9.
+priv fn Para.line_parts(p: Para, line: ParaLine) -> Vec<LinePart> {
+    let from = line.start
     let parts: Vec<LinePart> = []
+    // Spaces at the end go the way of the paragraph
+    let end = line.end
+    while p.bidi && end > from {
+        let before = std.text.prev_grapheme(p.text, end.to_u64())
+        if !is_break_space(char_at(p.text, before)) { break }
+        end = before.to_u32()
+    }
+    p.add_parts(from, end, .None, mut parts)
+    p.add_parts(end, line.end, .Some(if line.rtl { 1u8 } else { 0u8 }), mut parts)
+    if p.bidi { put_in_order(mut parts) }
+    parts
+}
+
+/// The runs between two bytes, at a level of their own or at `level`.
+priv fn Para.add_parts(p: Para, from: u32, to: u32, level: Option<u8>, mut parts: Vec<LinePart>) {
+    if from >= to { return }
     // The runs before the line, without looking at all of them
     let lo: u64 = 0
     let hi = p.shaped.runs.len()
@@ -55,8 +74,6 @@ priv fn Para.line_parts(p: Para, from: u32, to: u32) -> Vec<LinePart> {
         let mid = lo + (hi - lo) / 2
         if p.shaped.runs[mid].end <= from { lo = mid + 1 } else { hi = mid }
     }
-    let top: u8 = 0
-    let low_odd: u8 = 255
     for r in lo..p.shaped.runs.len() {
         let run = p.shaped.runs[r]
         if run.start >= to { break }
@@ -67,10 +84,18 @@ priv fn Para.line_parts(p: Para, from: u32, to: u32) -> Vec<LinePart> {
             run: r.to_u32(),
             first: if rtl { run.first + run.count - b } else { run.first + a },
             last: if rtl { run.first + run.count - a } else { run.first + b },
-            from: std.num.max(run.start, from), to: std.num.min(run.end, to), level: run.level,
+            from: std.num.max(run.start, from), to: std.num.min(run.end, to),
+            level: level ?? run.level, flip: (level ?? run.level) % 2 != run.level % 2,
         })
-        top = std.num.max(top, run.level)
-        if rtl { low_odd = std.num.min(low_odd, run.level) }
+    }
+}
+
+priv fn put_in_order(mut parts: Vec<LinePart>) {
+    let top: u8 = 0
+    let low_odd: u8 = 255
+    for part in parts {
+        top = std.num.max(top, part.level)
+        if part.level % 2 == 1 { low_odd = std.num.min(low_odd, part.level) }
     }
     let level = top
     while level >= low_odd && level > 0 {
@@ -89,42 +114,53 @@ priv fn Para.line_parts(p: Para, from: u32, to: u32) -> Vec<LinePart> {
         }
         level -= 1
     }
-    parts
 }
 
 /// Adds the glyphs of a line to `out` from left to right.
 pub fn Para.glyphs(p: Para, line: u64, mut out: Vec<PlacedGlyph>) {
     let l = p.lines[line]
     let x = l.x
-    if l.dots && l.rtl { x = place_glyphs(p.dots, 0, p.dots.glyphs.len().to_u32(), 0, x, l.base, l.end, mut out) }
+    if l.dots && l.rtl { x = p.place_dots(l, x, mut out) }
     if p.shaped.runs.len() == 1 && !p.bidi {
         let run = p.shaped.runs[0]
         let a = run.first + glyph_from(p.shaped, run, l.start)
         let b = run.first + glyph_from(p.shaped, run, l.end)
-        x = place_glyphs(p.shaped, a, b, run.font, x, l.base, NIL, mut out)
+        x = place_glyphs(p.shaped, a, b, GlyphLook { font: run.font, size: p.sizes[0] }, x, l.base, mut out)
     } else {
-        for part in p.line_parts(l.start, l.end) {
-            x = place_glyphs(p.shaped, part.first, part.last, p.shaped.runs[part.run].font, x, l.base, NIL, mut out)
+        for part in p.line_parts(l) {
+            let look = GlyphLook { font: p.shaped.runs[part.run].font, size: p.sizes[part.run] }
+            x = place_glyphs(p.shaped, part.first, part.last, look, x, l.base, mut out)
         }
     }
-    if l.dots && !l.rtl { let _ = place_glyphs(p.dots, 0, p.dots.glyphs.len().to_u32(), 0, x, l.base, l.end, mut out) }
+    if l.dots && !l.rtl { let _ = p.place_dots(l, x, mut out) }
 }
 
-/// Glyphs `a` to `b` from `x` on, and where the next one goes. The dots are the ones with a `cluster`, and take their
-/// font from their run.
-priv fn place_glyphs(s: Shaped, a: u32, b: u32, run_font: u32, x: f32, y: f32, cluster: u32, mut out: Vec<PlacedGlyph>) -> f32 {
+@derive(Copy)
+priv struct GlyphLook { font: u32, size: f32, cluster: u32 = NIL }
+
+/// The ellipsis belongs to the character that comes after what's shown.
+priv fn Para.place_dots(p: Para, line: ParaLine, x: f32, mut out: Vec<PlacedGlyph>) -> f32 {
+    if p.dots.runs.is_empty() { return x }
+    let look = GlyphLook { font: p.dots.runs[0].font, size: p.spec.size, cluster: line.end }
+    place_glyphs(p.dots, 0, p.dots.glyphs.len().to_u32(), look, x, line.base, mut out)
+}
+
+/// Glyphs `a` to `b` from `x` on, and where the next one goes.
+priv fn place_glyphs(s: Shaped, a: u32, b: u32, look: GlyphLook, x: f32, y: f32, mut out: Vec<PlacedGlyph>) -> f32 {
     let pen = x
-    let font = if cluster == NIL || s.runs.is_empty() { run_font } else { s.runs[0].font }
     for i in a..b {
         let g = s.glyphs[i]
         out.push(PlacedGlyph {
-            font, id: g.id, x: pen + g.dx, y: y + g.dy, advance: g.advance,
-            cluster: if cluster == NIL { g.cluster } else { cluster },
+            font: look.font, id: g.id, size: look.size, x: pen + g.dx, y: y + g.dy, advance: g.advance,
+            cluster: if look.cluster == NIL { g.cluster } else { look.cluster },
         })
         pen += g.advance
     }
     pen
 }
+
+/// Its glyph number `i` from the left.
+priv fn LinePart.glyph(part: LinePart, i: u32) -> u32 { if part.flip { part.last - 1 - i } else { part.first + i } }
 
 /// The graphemes of a line in the order of the text, with the spaces it was broken at.
 priv fn Para.cells(p: Para, line: u64) -> Vec<TextCell> {
@@ -135,18 +171,19 @@ priv fn Para.cells(p: Para, line: u64) -> Vec<TextCell> {
     if l.dots && l.rtl {
         for g in p.dots.glyphs { x += g.advance }
     }
-    for part in p.line_parts(l.start, l.end) {
+    for part in p.line_parts(l) {
         let rtl = part.level % 2 == 1
-        let i = part.first
+        let i: u32 = 0
+        let count = part.last - part.first
         let right_of = part.to
-        while i < part.last {
-            let from = p.shaped.glyphs[i].cluster
+        while i < count {
+            let from = p.shaped.glyphs[part.glyph(i)].cluster
             let w: f32 = 0.0
-            while i < part.last && p.shaped.glyphs[i].cluster == from {
-                w += p.shaped.glyphs[i].advance
+            while i < count && p.shaped.glyphs[part.glyph(i)].cluster == from {
+                w += p.shaped.glyphs[part.glyph(i)].advance
                 i += 1
             }
-            let to = if rtl { right_of } else if i < part.last { p.shaped.glyphs[i].cluster } else { part.to }
+            let to = if rtl { right_of } else if i < count { p.shaped.glyphs[part.glyph(i)].cluster } else { part.to }
             clusters.push(TextCell { from, to, x, w, rtl })
             right_of = from
             x += w
