@@ -66,8 +66,8 @@ pub fn open() -> u64 needs { Native, std.Unsafe } {
     let desk = sg.wayland.Sys.malloc(OWN_SIZE)
     assert std.mem.size_of<Own>() <= OWN_SIZE
     let o = Own {}
-    let address = variable("DBUS_SESSION_BUS_ADDRESS")
-    if address.is_empty() { address = "unix:path=${variable("XDG_RUNTIME_DIR")}/bus" }
+    let address = sg.wayland.variable("DBUS_SESSION_BUS_ADDRESS")
+    if address.is_empty() { address = "unix:path=${sg.wayland.variable("XDG_RUNTIME_DIR")}/bus" }
     for name in socket_names(address) {
         o.fd = connect_to(name)
         if o.fd >= 0 { break }

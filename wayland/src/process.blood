@@ -2,10 +2,20 @@
 namespace sg.wayland
 
 /// The program's file and its arguments.
-priv fn command_line() -> Vec<str> needs { Sys } {
+priv fn command_line() -> Vec<str> needs { Sys } { words_in("/proc/self/cmdline") }
+
+/// What's in the environment under this name since the program started, or nothing.
+pub fn variable(name: str) -> str needs { Sys } {
+    for word in words_in("/proc/self/environ") {
+        if word.starts_with(name) && word.len() > name.len() && word.byte(name.len()) == '=' { return word[name.len() + 1..].clone() }
+    }
+    ""
+}
+
+priv fn words_in(file: str) -> Vec<str> needs { Sys } {
     let bytes: Vec<u8> = []
     if std.os.target() is .Linux {
-        let fd = Sys.open(c_text("/proc/self/cmdline").view_of(), 0, 0)
+        let fd = Sys.open(c_text(file).view_of(), 0, 0)
         if fd >= 0 {
             while read_from(fd, mut bytes) {}
             let _ = Sys.close(fd)

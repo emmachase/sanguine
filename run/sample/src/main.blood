@@ -6,22 +6,36 @@ const MOVING: f64 = 1.0
 pub fn main() needs { std.sys.Stdio } {
     provide { std.Unsafe } { provide { sg.Native } { provide { sg.Dialogs } { provide { std.tasks.PoolTasks } {
         let win = sg.open(title: "Sample", w: 400.0, h: 200.0, own_bar: true)
+        if !win.single("sanguine-sample") { return }
         let inbox: sg.Inbox<str> = sg.Inbox.new()
         let to = inbox.sink()
         let waker = win.waker()
         scope {
             let task = fork { waker.send(to, "from a task") }
-            let (start, count, told) = (win.ui.now, 0u32, false)
+            let (start, count, told, dark) = (win.ui.now, 0u32, false, true)
             while win.frame() {
                 for m in inbox.take() { std.sys.Stdio.eprintln("heard $m") }
-                if win.ui.answer("open") is .Some(a) { std.sys.Stdio.eprintln("cancelled ${a is .Cancelled}") }
+                for key in ["open", "menu", "tray", "sanguine-sample"] {
+                    if win.ui.answer(key) is .Some(a) {
+                        std.sys.Stdio.eprintln("$key ${said(a)}")
+                        if key == "tray" || key == "sanguine-sample" { win.show() }
+                    }
+                }
+                if win.ui.dark != dark {
+                    dark = win.ui.dark
+                    std.sys.Stdio.eprintln("dark $dark")
+                }
                 count += 1
                 let secs = win.ui.now - start
                 if secs < MOVING { win.ui.awake = true } else if !told {
                     std.sys.Stdio.eprintln("$count frames")
                     told = true
                 }
-                view(mut win.ui, (secs / MOVING).min(1.0).to_f32())
+                match view(mut win.ui, (secs / MOVING).min(1.0).to_f32()) {
+                    .Tray => win.tray("tray", "Sample", ["&Show", "", "Quit"]),
+                    .Notify => win.notify("Sample", "Press this"),
+                    .Nothing => {},
+                }
             }
             let _ = task.join_ok()
         }
@@ -30,13 +44,31 @@ pub fn main() needs { std.sys.Stdio } {
     } } } }
 }
 
-fn view(mut ui: sg.Ui, part: f32) {
+/// What needs the window and not only the tree.
+enum Wish { Nothing, Tray, Notify }
+
+fn said(a: sg.Answer) -> str {
+    match a {
+        .Paths(paths) => std.text.join(paths, "|"),
+        .Item(n) => "item $n",
+        .Cancelled => "cancelled",
+    }
+}
+
+fn view(mut ui: sg.Ui, part: f32) -> Wish {
+    let wish: Wish = .Nothing
     ui.col(w: .Fill, h: .Fill, bg: ui.theme.bg) { ui =>
         ui.row(key: sg.BAR, w: .Fill, h: .Px(30.0), justify: .End) { ui =>
             ui.block(key: sg.BAR_MAXIMIZE, w: .Px(40.0), h: .Px(30.0), pressable: true, bg: ui.theme.accent)
             ui.block(key: sg.BAR_CLOSE, w: .Px(40.0), h: .Px(30.0), pressable: true, bg: ui.theme.text)
         }
         ui.block(w: .Px(400.0 * part), h: .Px(50.0), bg: ui.theme.accent)
-        if ui.button("Open") { ui.ask("open", .OpenFile { title: "Open" }) }
+        ui.row { ui =>
+            if ui.button("Open", w: .Px(80.0)) { ui.ask("open", .OpenFile { title: "Open" }) }
+            if ui.button("Menu", w: .Px(80.0)) { ui.ask("menu", .Menu { items: ["&Copy", "", "Paste"] }) }
+            if ui.button("Tray", w: .Px(80.0)) { wish = .Tray }
+            if ui.button("Notify", w: .Px(80.0)) { wish = .Notify }
+        }
     }
+    wish
 }

@@ -54,11 +54,6 @@ fn Blob.free(mut b: Blob) needs { sg.wayland.Sys } {
     b = .{}
 }
 
-/// Text from the environment, empty when it's not there.
-fn variable(name: str) -> str needs { sg.wayland.Sys, std.Unsafe } {
-    sg.wayland.text_at(sg.wayland.Sys.getenv(sg.wayland.c_text(name).view_of()))
-}
-
 /// Where a link goes, or nothing.
 fn link_at(path: str) -> str needs { Libc } {
     let room: [u8; 4096] = [0; 4096]

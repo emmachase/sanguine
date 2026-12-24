@@ -3,13 +3,13 @@ namespace sg.bus
 
 /// Starts this program with `arguments` when the user signs in, or no longer. `name` is what the user sees in the list of
 /// such programs. `arguments` are written as in a shell. False when the file couldn't be written.
-pub fn start_at_login(name: str, on: bool, arguments: str = "") -> bool needs { Native, std.Unsafe } {
+pub fn start_at_login(name: str, on: bool, arguments: str = "") -> bool needs { Native } {
     let folder = config_folder()
     if folder.is_empty() { return false }
     let file = "$folder/autostart/${file_name(name)}"
     if !on { return remove_file(file) || !has_file(file) }
     // An AppImage's program is only there while it runs, but it says where it lies itself
-    let program = variable("APPIMAGE")
+    let program = sg.wayland.variable("APPIMAGE")
     if program.is_empty() { program = link_at("/proc/self/exe") }
     if program.is_empty() { return false }
     make_folder(folder)
@@ -17,15 +17,15 @@ pub fn start_at_login(name: str, on: bool, arguments: str = "") -> bool needs { 
     write_file(file, login_entry(name, program, arguments))
 }
 
-pub fn starts_at_login(name: str) -> bool needs { Native, std.Unsafe } {
+pub fn starts_at_login(name: str) -> bool needs { Native } {
     let folder = config_folder()
     !folder.is_empty() && entry_counts(read_file("$folder/autostart/${file_name(name)}"))
 }
 
-priv fn config_folder() -> str needs { sg.wayland.Sys, std.Unsafe } {
-    let set = variable("XDG_CONFIG_HOME")
+priv fn config_folder() -> str needs { sg.wayland.Sys } {
+    let set = sg.wayland.variable("XDG_CONFIG_HOME")
     if set.starts_with("/") { return set }
-    let home = variable("HOME")
+    let home = sg.wayland.variable("HOME")
     if home.is_empty() { "" } else { "$home/.config" }
 }
 

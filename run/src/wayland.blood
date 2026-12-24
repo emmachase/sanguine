@@ -20,6 +20,10 @@ pub struct WaylandHost {
     desk: u64 = 0
     /// It had its moment to say which theme it is
     settled: bool = false
+    /// Lets the window come to the front once, see [[sg.wayland.Window.activate]]
+    token: str = ""
+    /// Open since a [[Question.Menu]]
+    menu: Option<DrawnMenu> = .None
 }
 
 fn way_open(o: WindowOptions) -> WaylandHost needs { Native, std.Unsafe } fails { CantOpen } {
@@ -38,7 +42,7 @@ fn way_open(o: WindowOptions) -> WaylandHost needs { Native, std.Unsafe } fails 
             max_w: if o.fixed { o.w } else { o.max_w }, max_h: if o.fixed { o.h } else { o.max_h },
             own_title_bar: o.own_bar, see_through: o.backdrop != .None,
         })?
-        WaylandHost { win: move win, desk, large: o.placement is .Some(p) && p.maximized }
+        WaylandHost { win: move win, desk, token: sg.bus.start_token(), large: o.placement is .Some(p) && p.maximized }
     } catch { sg.wayland.Failed { why } => {
         sg.bus.close(desk)
         fail CantOpen { why: why.clone() }
@@ -64,7 +68,7 @@ priv fn WaylandHost.look(mut w: WaylandHost) -> bool needs { Native, std.Unsafe 
     sg.bus.turn(w.desk)
     // Usually nothing has to be done when the compositor is ready for the next frame, but a covered window is seen again
     w.gone || w.win.has_events() || !w.got.is_empty() || w.win.take_wake() || (w.covered && w.win.frame_due)
-        || sg.bus.has_events(w.desk)
+        || sg.bus.has_events(w.desk) || (w.menu is .Some(m) && m.at is .None)
 }
 
 fn way_wait(mut hosts: Vec<Host>, secs: f64) needs { Native, std.Unsafe } {
@@ -154,7 +158,10 @@ priv fn WaylandHost.hear_desk(mut w: WaylandHost) needs { Native, std.Unsafe } {
     for e in sg.bus.take(w.desk) {
         match e {
             .Of(event) => w.got.push(event.clone()),
-            .Token { .. } => {},
+            .Token { token, now } => {
+                w.token = token.clone()
+                if now { w.come_forward(false) }
+            },
         }
     }
 }
@@ -201,4 +208,30 @@ fn WaylandHost.request(mut w: WaylandHost, request: Request) needs { Native, std
 /// Without a place, which nobody can know. The size is in points.
 fn WaylandHost.placement(w: WaylandHost) -> Placement {
     Placement { w: w.win.size.x.to_i32(), h: w.win.size.y.to_i32(), maximized: w.win.maximized }
+}
+
+/// Brings the window to the front, if somebody gave us the right to.
+fn WaylandHost.come_forward(mut w: WaylandHost, quiet: bool) needs { Native, std.Unsafe } {
+    let token = std.mem.take(mut w.token)
+    if !quiet { w.win.activate(token) }
+}
+
+/// Only reached by apps with [[Dialogs]], like all below.
+fn WaylandHost.ask(mut w: WaylandHost, key: str, question: Question) -> bool
+needs { sg.wayland.Native, sg.bus.Libc, std.Unsafe } {
+    if question is .Menu { items } {
+        if w.menu is .Some(before) { w.got.push(.Answer { key: before.key.clone(), answer: .Cancelled }) }
+        w.menu = .Some(DrawnMenu { key: key.clone(), items: items.clone() })
+        return true
+    }
+    // What breaks here the next look at the compositor finds out too
+    let name = try { w.win.name_for_others()? } catch { sg.wayland.Failed { .. } => "" }
+    sg.bus.ask_file(w.desk, key, question, name)
+}
+
+fn WaylandHost.declare_menu(mut w: WaylandHost, mut ui: Ui) {
+    let menu = std.mem.take(mut w.menu) ?? return
+    if menu.declare(mut ui) is .Some(answer) {
+        w.got.push(.Answer { key: menu.key.clone(), answer: move answer })
+    } else { w.menu = .Some(move menu) }
 }

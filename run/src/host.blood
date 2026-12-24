@@ -44,22 +44,30 @@ fn Host.is_open(h: Host) -> bool { h.open }
 /// Carries out [[Request.Ask]]. A service, so only apps that provide [[Dialogs]] have the code for it.
 pub service Asking {
     /// False when nobody can be asked. Otherwise an [[Event.Answer]] follows.
-    fn ask(host: Host, key: str, question: Question) -> bool
+    fn ask(mut host: Host, key: str, question: Question) -> bool
+    /// Declares what the system can't show, after the app has declared its window
+    fn declare(mut host: Host, mut ui: Ui)
 }
 
 pub layer NoDialogs: Asking {
-    fn ask(host: Host, key: str, question: Question) -> bool { false }
+    fn ask(mut host: Host, key: str, question: Question) -> bool { false }
+    fn declare(mut host: Host, mut ui: Ui) {}
 }
 
-pub layer Dialogs: Asking needs { sg.win.Sys, std.Unsafe } {
-    fn ask(host: Host, key: str, question: Question) -> bool {
+pub layer Dialogs: Asking needs { sg.win.Sys, sg.wayland.Native, sg.bus.Libc, std.Unsafe } {
+    fn ask(mut host: Host, key: str, question: Question) -> bool {
         match std.os.target() {
             .Windows => {
                 if question is .Menu { items } { host.win.ask_menu(key, items) } else { host.win.ask_file(key, question) }
                 true
             },
+            .Linux => !host.way.is_empty() && host.way[0].ask(key, question),
             _ => false,
         }
+    }
+
+    fn declare(mut host: Host, mut ui: Ui) {
+        if std.os.target() is .Linux { for w in mut host.way { w.declare_menu(mut ui) } }
     }
 }
 
@@ -182,9 +190,10 @@ fn host_presented(h: Host, w: u32, height: u32) needs { Native, std.Unsafe } {
     if std.os.target() is .Windows { h.win.presented(w, height) }
 }
 
-/// On Wayland the first frame has shown it already.
-fn host_show(h: Host, quiet: bool, large: bool) needs { Native, std.Unsafe } {
+/// On Wayland the first frame has shown it already, and the compositor decides whether it comes to the front.
+fn host_show(mut h: Host, quiet: bool, large: bool) needs { Native, std.Unsafe } {
     if std.os.target() is .Windows { h.win.show(if large { .Maximized } else if quiet { .Quiet } else { .Usual }) }
+    if std.os.target() is .Linux { for w in mut h.way { w.come_forward(quiet) } }
 }
 
 /// On Wayland a window can only be out of the way.
@@ -208,30 +217,36 @@ fn host_tray(h: Host, key: str, tip: str, items: [str], icon: TrayIcon) needs { 
     if std.os.target() is .Windows {
         h.win.tray(key, tip, items, sg.win.Icon { w: icon.w, h: icon.h, rgba: icon.rgba.clone() })
     }
+    if std.os.target() is .Linux {
+        for w in h.way { sg.bus.tray(w.desk, key, tip, items, sg.bus.Icon { w: icon.w, h: icon.h, rgba: icon.rgba.clone() }) }
+    }
 }
 
-fn host_no_tray(h: Host) needs { Native, std.Unsafe } { if std.os.target() is .Windows { h.win.no_tray() } }
+fn host_no_tray(h: Host) needs { Native, std.Unsafe } {
+    if std.os.target() is .Windows { h.win.no_tray() }
+    if std.os.target() is .Linux { for w in h.way { sg.bus.no_tray(w.desk) } }
+}
 
 fn host_notify(h: Host, title: str, text: str) needs { Native, std.Unsafe } {
     if std.os.target() is .Windows { h.win.notify(title, text) }
+    if std.os.target() is .Linux { for w in h.way { sg.bus.notify(w.desk, "", title, text, []) } }
 }
 
 fn host_reveal(h: Host, path: str) needs { Native, std.Unsafe } {
     if std.os.target() is .Windows { h.win.reveal(path) }
-    // The folder it's in, no program knows how to show a file everywhere
-    if std.os.target() is .Linux { sg.wayland.open_url(path[0..(path.rfind("/") ?? 0)]) }
+    if std.os.target() is .Linux { for w in h.way { sg.bus.reveal(w.desk, path) } }
 }
 
 fn host_single(h: Host, name: str) -> bool needs { Native, std.Unsafe } {
-    match std.os.target() { .Windows => h.win.single(name), _ => true }
+    match std.os.target() { .Windows => h.win.single(name), .Linux => h.way.is_empty() || sg.bus.single(h.way[0].desk, name), _ => true }
 }
 
 fn host_start_at_login(name: str, on: bool, arguments: str) -> bool needs { Native } {
-    match std.os.target() { .Windows => sg.win.start_at_login(name, on, arguments), _ => false }
+    match std.os.target() { .Windows => sg.win.start_at_login(name, on, arguments), .Linux => sg.bus.start_at_login(name, on, arguments), _ => false }
 }
 
 fn host_starts_at_login(name: str) -> bool needs { Native } {
-    match std.os.target() { .Windows => sg.win.starts_at_login(name), _ => false }
+    match std.os.target() { .Windows => sg.win.starts_at_login(name), .Linux => sg.bus.starts_at_login(name), _ => false }
 }
 
 fn host_minimize(h: Host) needs { Native, std.Unsafe } {

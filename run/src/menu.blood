@@ -1,0 +1,30 @@
+/// A menu for [[Question.Menu]] on systems that have none of their own, like Wayland: the core's, at the pointer. It can't
+/// be bigger than the window. Only in the program when the app provides [[Dialogs]].
+namespace sg
+
+struct DrawnMenu {
+    key: str
+    /// An empty one is a line
+    items: Vec<str>
+    /// Where the pointer was when it was first declared
+    at: Option<Vec2> = .None
+}
+
+/// Declares it at the end of the window. The answer once it's closed.
+fn DrawnMenu.declare(mut m: DrawnMenu, mut ui: Ui) -> Option<Answer> {
+    let at = m.at ?? ui.pointer()
+    m.at = .Some(at)
+    let chosen: Option<u32> = .None
+    // A box of its own, so nothing of the app's has the same name
+    let _ = ui.start(.{ key: "system menu", place: .Absolute, left: 0.0, top: 0.0, w: .Px(0.0), h: .Px(0.0) })
+    let open = ui.menu(true, .{ style: .{ left: at.x, top: at.y } }) { ui =>
+        for i in 0..m.items.len() {
+            if m.items[i].is_empty() { ui.menu_line() } else if ui.menu_item(item_label(m.items[i])) { chosen = .Some(i.to_u32()) }
+        }
+    }
+    ui.shut()
+    if chosen is .Some(n) { .Some(.Item(n)) } else if open { .None } else { .Some(.Cancelled) }
+}
+
+/// A `&` marks the key of an item, and two are one. The core finds items by their first letters instead.
+fn item_label(item: str) -> str { item.replace("&&", "\0").replace("&", "").replace("\0", "&") }

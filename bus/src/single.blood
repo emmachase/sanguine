@@ -41,7 +41,7 @@ pub fn single(desk: u64, name: str) -> bool needs { Native, std.Unsafe } {
 }
 
 /// What whoever started this program gave it for bringing its window to the front.
-pub fn start_token() -> str needs { sg.wayland.Sys, std.Unsafe } { variable("XDG_ACTIVATION_TOKEN") }
+pub fn start_token() -> str needs { sg.wayland.Sys } { sg.wayland.variable("XDG_ACTIVATION_TOKEN") }
 
 /// A name for the bus: letters, digits, `_` and `-`, in at least two parts. Others become their number.
 fn single_name(name: str) -> str {

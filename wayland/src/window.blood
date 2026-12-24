@@ -68,6 +68,8 @@ pub struct Window {
     scales: u64 = 0
     decorations: u64 = 0
     gestures: u64 = 0
+    exporter: u64 = 0
+    activation: u64 = 0
     outputs: Vec<Output> = []
 
     // This window's objects
@@ -76,6 +78,8 @@ pub struct Window {
     decoration: u64 = 0
     viewport: u64 = 0
     exact_scale: u64 = 0
+    /// See [[Window.name_for_others]]
+    exported: str = ""
     frame: u64 = 0
 
     // Sizes from the compositor, taken over with the `configure` that ends them
@@ -312,9 +316,33 @@ pub fn Window.apply(mut w: Window, move requests: Vec<sg.Request>) needs { Nativ
             .Ime(caret) => w.set_caret(caret),
             .OpenUrl(url) => open_url(url),
             .Title(title) => w.set_title(title),
-            // Files are asked for through the desktop's portal, which speaks D-Bus: a package of its own, later
+            // That's for sanguine.bus
             .Ask { key, .. } => w.events.push(.Answer { key: move key, answer: .Cancelled }),
         }
+    }
+    let _ = w.wire.flush()
+}
+
+/// The window for the desktop's programs, so that their dialogs are in front of it: `wayland:` and what the compositor
+/// calls it. Empty when it has no names for windows.
+pub fn Window.name_for_others(mut w: Window) -> str needs { Native, std.Unsafe } fails { Failed } {
+    if w.exporter == 0 || !w.exported.is_empty() { return w.exported.clone() }
+    // It stays until the window closes
+    let made = w.wire.make(w.exporter, 1, "zxdg_exported_v2", 1, [0, w.surface])?
+    w.wire.roundtrip()?
+    for e in w.wire.take()? {
+        if e.from == made { w.exported = "wayland:${e.text()}" } else { w.handle(e)? }
+    }
+    w.exported.clone()
+}
+
+/// Brings the window to the front. The compositor only does that for a `token` from what the user pressed, which comes
+/// from the program they pressed it in.
+pub fn Window.activate(w: Window, token: str) needs { Native, std.Unsafe } {
+    if w.activation == 0 || token.is_empty() { return }
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(token) ?? { return }
+        w.wire.send(w.activation, 2, [c.as_ptr(), w.surface])
     }
     let _ = w.wire.flush()
 }
@@ -441,6 +469,8 @@ priv fn Window.global(mut w: Window, name: u32, interface: str, version: u32) ne
         "zxdg_decoration_manager_v1" => w.decorations = w.wire.bind(name, interface, version, 1)?,
         "wp_cursor_shape_manager_v1" => w.cursor.manager = w.wire.bind(name, interface, version, 1)?,
         "zwp_pointer_gestures_v1" => w.gestures = w.wire.bind(name, interface, version, 1)?,
+        "zxdg_exporter_v2" => w.exporter = w.wire.bind(name, interface, version, 1)?,
+        "xdg_activation_v1" => w.activation = w.wire.bind(name, interface, version, 1)?,
         "zwp_text_input_manager_v3" => w.typing.manager = w.wire.bind(name, interface, version, 1)?,
         _ => {},
     }
