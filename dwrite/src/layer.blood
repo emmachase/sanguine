@@ -112,7 +112,7 @@ fn unshare_engine(move state: std.sync.Shared<std.sync.Mutex<Engine>>)
     std.sync.Shared.release_mutex_with(move state) { move e => close_engine(move e) }
 }
 
-fn read_contrast(e: Engine) -> TextContrast needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+pub fn read_contrast(e: Engine) -> TextContrast needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
     let plain: u64 = 0
     sg.com.check(Dw.create_object(sg.com.slot(e.factory, 10), e.factory, mut plain), "CreateRenderingParams")?
     defer sg.com.release(mut plain)

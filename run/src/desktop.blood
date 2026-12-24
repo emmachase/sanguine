@@ -13,19 +13,19 @@ pub struct Placement {
 }
 
 pub fn Window.placement(win: Window) -> Placement needs { Native, std.Unsafe } {
-    if win.host is .Some(host) { host_placement(host) } else { .{} }
+    host_placement(win.host)
 }
 
 /// Takes the window off the screen and the taskbar while the app goes on: [[Window.frame]] still returns for wakers,
 /// answers and [[Ui.wake_at]]. To make closing do this: `if win.closing { win.keep_open(); win.hide() }`.
 pub fn Window.hide(mut win: Window) needs { Native, std.Unsafe } {
     win.showing = false
-    if win.host is .Some(host) { host_hide(host) } else { win.queue.push(.Visible(false)) }
+    if win.host.is_open() { host_hide(win.host) } else { win.queue.push(.Visible(false)) }
 }
 
 /// Shows it once the next frame is drawn, and brings it to the front.
 pub fn Window.show(mut win: Window) {
-    if win.host is .None { win.queue.push(.Visible(true)) } else { win.showing = true }
+    if win.host.is_open() { win.showing = true } else { win.queue.push(.Visible(true)) }
 }
 
 /// Straight RGBA with 4 bytes for each pixel, 16 by 16 at 100%.
@@ -34,26 +34,26 @@ pub struct TrayIcon { pub w: u32 = 0, pub h: u32 = 0, pub rgba: Vec<u8> = [] }
 /// Puts an icon next to the clock, or changes it. The items of its menu are answered like those of [[Question.Menu]]:
 /// `if ui.answer("tray") is .Some(.Item(n))`. A click counts as the first one, so that should be opening the window.
 pub fn Window.tray(win: Window, key: str, tip: str, items: [str], icon: TrayIcon = .{}) needs { Native, std.Unsafe } {
-    if win.host is .Some(host) { host_tray(host, key, tip, items, icon) }
+    if win.host.is_open() { host_tray(win.host, key, tip, items, icon) }
 }
 
-pub fn Window.no_tray(win: Window) needs { Native, std.Unsafe } { if win.host is .Some(host) { host_no_tray(host) } }
+pub fn Window.no_tray(win: Window) needs { Native, std.Unsafe } { if win.host.is_open() { host_no_tray(win.host) } }
 
 /// A message in the corner of the screen.
 pub fn Window.notify(win: Window, title: str, text: str) needs { Native, std.Unsafe } {
-    if win.host is .Some(host) { host_notify(host, title, text) }
+    if win.host.is_open() { host_notify(win.host, title, text) }
 }
 
 /// Shows a file in the system's file manager.
 pub fn Window.reveal(win: Window, path: str) needs { Native, std.Unsafe } {
-    if win.host is .Some(host) { host_reveal(host, path) }
+    if win.host.is_open() { host_reveal(win.host, path) }
 }
 
 /// Whether this is the only running program with this name. If it isn't, the other one gets the folder this one was
 /// started in and its arguments, as the [[Answer.Paths]] to `name`, and this one should end:
 /// `if !win.single("my-app") { return }` before the first frame, so nobody sees a second window.
 pub fn Window.single(win: Window, name: str) -> bool needs { Native, std.Unsafe } {
-    match win.host { .Some(host) => host_single(host, name), .None => true }
+    !win.host.is_open() || host_single(win.host, name)
 }
 
 /// Starts this program with `arguments` when the user signs in, or no longer. The user sees `name` in the system's list.

@@ -3,5 +3,5 @@ Package {
     name: "sanguine.wayland"
     src: "src"
     deps: [Dep { name: "sanguine" }]
-    ffi: Ffi { symbols: ["sg_wayland_event", "dlopen", "dlsym", "malloc", "realloc", "free", "poll", "eventfd", "read", "write", "close", "pipe2", "mmap", "munmap", "memfd_create", "ftruncate", "clock_gettime", "signal", "getenv", "posix_spawnp", "waitpid", "@indirect"] }
+    ffi: Ffi { symbols: ["sg_wayland_event", "dlopen", "dlsym", "malloc", "realloc", "free", "poll", "eventfd", "open", "_exit", "read", "write", "close", "pipe2", "mmap", "munmap", "memfd_create", "ftruncate", "clock_gettime", "signal", "getenv", "posix_spawnp", "waitpid", "@indirect"] }
 }

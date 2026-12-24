@@ -42,6 +42,9 @@ pub enum Step { Memory, Thread, Class, Window }
 @derive(Copy, Eq)
 pub struct Window { priv mem: u64, priv thread: u64 }
 
+/// A closed one, for programs that also run elsewhere.
+pub const NO_WINDOW: Window = Window { mem: 0, thread: 0 }
+
 /// Why [[wait]] came back.
 @derive(Copy, Eq)
 pub enum Woke {

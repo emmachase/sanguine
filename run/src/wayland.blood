@@ -1,0 +1,168 @@
+/// A window on Wayland, as the loop wants one.
+namespace sg
+
+pub struct WaylandHost {
+    win: sg.wayland.Window
+    /// What came in and wasn't asked for yet
+    got: Vec<Event> = []
+    /// The parts of the app's own title bar
+    bar: Vec<BarArea> = []
+    /// The button of it that is held
+    held: Option<BarPart> = .None
+    /// When the last frame was painted
+    painted: f64 = 0.0
+    covered: bool = false
+    /// To be maximized with the first frame
+    large: bool = false
+    /// The compositor is gone
+    gone: bool = false
+}
+
+fn way_open(o: WindowOptions) -> WaylandHost needs { Native, std.Unsafe } fails { CantOpen } {
+    let (w, h) = (o.w, o.h)
+    // Where it was is the compositor's business
+    if o.placement is .Some(p) && p.w > 0 && p.h > 0 {
+        w = p.w.to_f32()
+        h = p.h.to_f32()
+    }
+    try {
+        let win = sg.wayland.open(sg.wayland.Options {
+            title: o.title.clone(), app_id: sg.wayland.program_name(), w, h,
+            min_w: if o.fixed { o.w } else { o.min_w }, min_h: if o.fixed { o.h } else { o.min_h },
+            max_w: if o.fixed { o.w } else { o.max_w }, max_h: if o.fixed { o.h } else { o.max_h },
+            own_title_bar: o.own_bar, see_through: o.backdrop != .None,
+        })?
+        WaylandHost { win: move win, large: o.placement is .Some(p) && p.maximized }
+    } catch { sg.wayland.Failed { why } => fail CantOpen { why: why.clone() } }
+}
+
+/// Notes that the compositor is gone.
+priv fn WaylandHost.lose(mut w: WaylandHost, why: str) needs { Native, std.Unsafe } {
+    if !w.gone { host_complain(why) }
+    w.gone = true
+}
+
+/// Collects what's there. True when that's worth a frame.
+priv fn WaylandHost.look(mut w: WaylandHost) -> bool needs { Native, std.Unsafe } {
+    if w.gone { return true }
+    try { w.win.collect()? } catch { sg.wayland.Failed { why } => w.lose(why) }
+    // Usually nothing has to be done when the compositor is ready for the next frame, but a covered window is seen again
+    w.gone || w.win.has_events() || !w.got.is_empty() || w.win.take_wake() || (w.covered && w.win.frame_due)
+}
+
+fn way_wait(mut hosts: Vec<Host>, secs: f64) needs { Native, std.Unsafe } {
+    let end = sg.wayland.seconds() + secs
+    loop {
+        let due = end
+        let found = false
+        for h in mut hosts {
+            for w in mut h.way {
+                if w.look() { found = true }
+                due = due.min(w.win.next_due())
+            }
+        }
+        let now = sg.wayland.seconds()
+        if found || now >= end { return }
+        // Those of the first window end where those of the second start
+        let fds: Vec<sg.wayland.PollFd> = []
+        let ends: Vec<u64> = []
+        let ready = true
+        for h in mut hosts {
+            for w in mut h.way {
+                ready = ready && w.win.before_sleep(mut fds)
+                ends.push(fds.len())
+            }
+        }
+        if ready { sg.wayland.sleep_on(mut fds, due - now) }
+        let (i, start): (u64, u64) = (0, 0)
+        for h in mut hosts {
+            for w in mut h.way {
+                if ends[i] > start {
+                    try { w.win.after_sleep(fds[start..ends[i]])? } catch { sg.wayland.Failed { why } => w.lose(why) }
+                }
+                start = ends[i]
+                i += 1
+            }
+        }
+    }
+}
+
+/// How long to wait for the compositor's wish for a frame. Input isn't held up for longer.
+const PACE: f64 = 0.1
+
+fn WaylandHost.pace(mut w: WaylandHost) needs { Native, std.Unsafe } {
+    let end = sg.wayland.seconds() + PACE
+    while !w.win.frame_due && !w.gone {
+        let left = end - sg.wayland.seconds()
+        if left <= 0.0 { return }
+        try { for e in w.win.wait(left)? { w.got.push(e.clone()) } } catch { sg.wayland.Failed { why } => w.lose(why) }
+    }
+}
+
+fn WaylandHost.begin_frame(mut w: WaylandHost) needs { Native, std.Unsafe } {
+    if w.large { w.win.toggle_maximized() }
+    w.large = false
+    w.painted = sg.wayland.seconds()
+    try { w.win.begin_frame()? } catch { sg.wayland.Failed { why } => w.lose(why) }
+}
+
+/// Without a wish for this long the window can't be seen, in seconds.
+const UNSEEN: f64 = 0.5
+
+fn WaylandHost.is_covered(mut w: WaylandHost) -> bool needs { Native } {
+    w.covered = !w.win.frame_due && sg.wayland.seconds() - w.painted > UNSEEN
+    w.covered
+}
+
+fn WaylandHost.events(mut w: WaylandHost) -> Vec<Event> needs { Native, std.Unsafe } {
+    if !w.gone {
+        try { for e in w.win.wait(0.0)? { w.got.push(e.clone()) } } catch { sg.wayland.Failed { why } => w.lose(why) }
+    }
+    let out: Vec<Event> = []
+    for e in std.mem.take(mut w.got) { if !w.bar_takes(e) { out.push(e.clone()) } }
+    out
+}
+
+/// The innermost part at a point. The bar comes before what lies on it.
+fn bar_part_at(areas: [BarArea], at: Vec2) -> Option<BarPart> {
+    let found: Option<BarPart> = .None
+    for a in areas { if a.rect.contains(at) { found = .Some(a.part) } }
+    found
+}
+
+/// Does what an own title bar does by itself. True when the app shouldn't hear of it.
+priv fn WaylandHost.bar_takes(mut w: WaylandHost, e: Event) -> bool needs { Native, std.Unsafe } {
+    match e {
+        .Down { at, button, clicks, .. } => {
+            let part = bar_part_at(w.bar, at) ?? return false
+            w.held = if button == .Left { .Some(part) } else { .None }
+            if part != .Bar { return false }
+            if button == .Right { w.win.show_menu(at) } else if button == .Left {
+                if clicks == 2 { w.win.toggle_maximized() } else { w.win.drag() }
+            }
+            true
+        },
+        .Up { at, button, .. } => {
+            if button != .Left { return false }
+            let held = std.mem.take(mut w.held) ?? return false
+            if bar_part_at(w.bar, at) != .Some(held) { return false }
+            match held {
+                .Minimize => w.win.minimize(),
+                .Maximize => w.win.toggle_maximized(),
+                .Close => w.got.push(.Close),
+                .Bar | .Inside => {},
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+fn WaylandHost.request(mut w: WaylandHost, request: Request) needs { Native, std.Unsafe } {
+    try { w.win.apply([request.clone()])? } catch { sg.wayland.Failed { why } => w.lose(why) }
+}
+
+/// Without a place, which nobody can know. The size is in points.
+fn WaylandHost.placement(w: WaylandHost) -> Placement {
+    Placement { w: w.win.size.x.to_i32(), h: w.win.size.y.to_i32(), maximized: w.win.maximized }
+}

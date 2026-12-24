@@ -54,6 +54,7 @@ fn Window.paste(mut w: Window) needs { Native, std.Unsafe } {
 
 /// Has an offer written into a pipe.
 priv fn Window.receive(mut w: Window, offer: u64, kind: str, drop: u64) needs { Native, std.Unsafe } {
+    if !(std.os.target() is .Linux) { return }
     let ends: [i32; 2] = [0, 0]
     // Closed in programs we start, and never waits
     if Sys.pipe2(mut ends, 0x80800) < 0 { return }

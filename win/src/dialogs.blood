@@ -2,7 +2,6 @@
 /// program when the app calls [[Window.ask_file]].
 namespace sg.win
 
-@target(os: "windows")
 pub shareable extern service Dialogs {
     @c_symbol("sg_win_dialog") fn dialog_address() -> std.ffi.CFn<fn(u64) -> u32>
     @c_symbol("sg_win_end_dialog") fn end_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>

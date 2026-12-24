@@ -237,7 +237,7 @@ fn with_axes(face: u64, look: Look) -> u64 needs { Dw, sg.com.Unknown, std.Unsaf
 }
 
 /// Makes a font file known and returns the name of its first family.
-fn add_fonts(mut e: Engine, move file: u64) -> str needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+pub fn add_fonts(mut e: Engine, move file: u64) -> str needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
     defer sg.com.release(mut file)
     let f = e.factory
     let builder: u64 = 0
@@ -279,7 +279,7 @@ fn open_file(e: Engine, path: str) -> u64 needs { Dw, std.Unsafe } fails { sg.co
 }
 
 /// DirectWrite copies the bytes, because nothing is named that owns them.
-fn open_bytes(mut e: Engine, bytes: [u8]) -> u64 needs { Dw, std.Unsafe } fails { sg.com.Failed } {
+pub fn open_bytes(mut e: Engine, bytes: [u8]) -> u64 needs { Dw, std.Unsafe } fails { sg.com.Failed } {
     let f = e.factory
     if e.loader == 0 {
         sg.com.check(Dw.create_object(sg.com.slot(f, 44), f, mut e.loader), "CreateInMemoryFontFileLoader")?

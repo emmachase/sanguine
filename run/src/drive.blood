@@ -29,13 +29,13 @@ pub service Driving {
     fn see(mut d: Driver, w: u32, h: u32, move rgba: Vec<u8>)
 }
 
-pub layer NotDriven: Driving needs { sg.win.Sys, std.Unsafe } {
-    fn start(mut d: Driver) { sg.win.give_reason("Can't be driven", "This program was built without the driver.") }
+pub layer NotDriven: Driving needs { Systems, std.Unsafe } {
+    fn start(mut d: Driver) { host_give_up("Can't be driven", "This program was built without the driver.") }
     fn next(mut d: Driver, mut ui: Ui) -> Wish { .Go(Turn { stop: true }) }
     fn see(mut d: Driver, w: u32, h: u32, move rgba: Vec<u8>) {}
 }
 
-pub layer Driven: Driving needs { sg.win.Sys, std.Unsafe } {
+pub layer Driven: Driving needs { Systems, std.Unsafe } {
     fn start(mut d: Driver) { d.drive = .Some(sg.drive.Drive.new()) }
 
     fn next(mut d: Driver, mut ui: Ui) -> Wish {
@@ -48,7 +48,7 @@ pub layer Driven: Driving needs { sg.win.Sys, std.Unsafe } {
                     drive.hear(line)
                 }
                 .Frame { events, secs, real } => {
-                    if real { sg.win.Kernel.Sleep((secs * 1000.0).to_u32()) }
+                    if real { host_sleep(secs) }
                     wish = .Go(Turn { events: move events, secs })
                     break
                 }
@@ -56,7 +56,7 @@ pub layer Driven: Driving needs { sg.win.Sys, std.Unsafe } {
                     wish = .Look
                     break
                 }
-                .Say(line) => { let _ = sg.win.write_output("$line\n") }
+                .Say(line) => host_write("$line\n")
                 .Quit => break,
             }
         }
@@ -73,12 +73,12 @@ pub layer Driven: Driving needs { sg.win.Sys, std.Unsafe } {
 
 /// Draws the scene as it is into memory. No pixels when that fails.
 fn let_look(mut screen: Screen, mut ui: Ui) -> (u32, u32, Vec<u8>) needs { Native, std.Unsafe } {
-    if screen.gpu.is_empty() { screen = (try screen_open(0)).ok() ?? return (0u32, 0u32, []) }
+    if !screen.is_open() { screen = (try screen_open(.{})).ok() ?? return (0u32, 0u32, []) }
     if screen_draw(mut screen, ui.scene) == .Shown { ui.sent() }
     screen_pixels(mut screen) ?? (0u32, 0u32, [])
 }
 
-fn next_line(mut got: Vec<u8>) -> Option<str> needs { sg.win.Sys, std.Unsafe } {
+fn next_line(mut got: Vec<u8>) -> Option<str> needs { Systems, std.Unsafe } {
     loop {
         for i in 0..got.len() {
             if got[i] != '\n' { continue }
@@ -86,7 +86,7 @@ fn next_line(mut got: Vec<u8>) -> Option<str> needs { sg.win.Sys, std.Unsafe } {
             got.drop_front(i + 1)
             return .Some(line)
         }
-        if !sg.win.read_input(mut got) { return .None }
+        if !host_read(mut got) { return .None }
     }
 }
 

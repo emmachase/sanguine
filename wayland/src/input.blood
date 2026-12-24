@@ -349,6 +349,7 @@ fn Window.key_event(mut w: Window, e: Incoming) needs { Native, std.Unsafe } fai
 
 /// The user's layout, as text in a file.
 priv fn Keyboard.take_keymap(mut k: Keyboard, format: u32, fd: i32, size: u64) needs { Native, std.Unsafe } fails { Failed } {
+    if !(std.os.target() is .Linux) { return }
     // Read only and private, as version 7 asks for
     let text = if format == 1 { Sys.mmap(0, size, 1, 2, fd, 0) } else { std.u64.MAX }
     if text != std.u64.MAX {

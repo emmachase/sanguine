@@ -141,6 +141,16 @@ test "the parts of an own title bar" {
     } }
 }
 
+test "buttons lie on the bar, and what the app put into it on both" {
+    let areas = [
+        BarArea { part: .Bar, rect: Rect { x: 0.0, y: 0.0, w: 300.0, h: 30.0 } },
+        BarArea { part: .Close, rect: Rect { x: 260.0, y: 0.0, w: 40.0, h: 30.0 } },
+        BarArea { part: .Inside, rect: Rect { x: 10.0, y: 5.0, w: 50.0, h: 20.0 } },
+    ]
+    assert bar_part_at(areas, vec2(100.0, 10.0)) == .Some(.Bar) && bar_part_at(areas, vec2(280.0, 10.0)) == .Some(.Close)
+    assert bar_part_at(areas, vec2(20.0, 10.0)) == .Some(.Inside) && bar_part_at(areas, vec2(100.0, 40.0)) is .None
+}
+
 test "errors say what went wrong" {
     let why = windows_reason(.Window, 5)
     assert why.contains("refused") && why.contains("error 5")
@@ -156,7 +166,7 @@ priv bundle RunTestAll = { Native, RunTestSys }
 /// A window like [[open]] makes it, on a desktop nobody sees.
 priv fn open_unseen(desktop: u64, move options: WindowOptions = .{}) -> Window needs { Native, std.Unsafe } fails { sg.win.NotOpened } {
     let win = headless(move options)
-    win.host = .Some(Host { win: sg.win.open(sg.win.Options { w: 300.0, h: 200.0, desktop })? })
+    win.host = Host { open: true, win: sg.win.open(sg.win.Options { w: 300.0, h: 200.0, desktop })? }
     win.queue.clear()
     win.last = host_now()
     win.there = !win.options.hidden
@@ -179,6 +189,7 @@ priv fn settle(mut win: Window) needs { Native, std.Unsafe } {
     }
 }
 
+@target(os: "windows")
 test "a real window sleeps until its time comes, or a waker" {
     provide { std.Unsafe } { provide { RunTestAll } { provide { std.tasks.PoolTasks } {
         let desktop = unseen_desktop()
@@ -226,6 +237,7 @@ test "a real window sleeps until its time comes, or a waker" {
     } } }
 }
 
+@target(os: "windows")
 test "an app outlives its window" {
     provide { std.Unsafe } { provide { RunTestAll } {
         let desktop = unseen_desktop()
@@ -256,6 +268,7 @@ test "an app outlives its window" {
     } }
 }
 
+@target(os: "windows")
 test "without sg.Dialogs a question is cancelled" {
     provide { std.Unsafe } { provide { RunTestAll } {
         let desktop = unseen_desktop()
@@ -271,6 +284,7 @@ test "without sg.Dialogs a question is cancelled" {
 }
 
 /// What a lost device or a covered window do is decided by the stub of the renderer, so the flags are set by hand.
+@target(os: "windows")
 test "a covered window looks again by itself, a lost frame is drawn again" {
     provide { std.Unsafe } { provide { RunTestAll } {
         let desktop = unseen_desktop()

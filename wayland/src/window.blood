@@ -23,6 +23,9 @@ pub struct Options {
     pub h: f32 = 600.0
     pub min_w: f32 = 0.0
     pub min_h: f32 = 0.0
+    /// 0 is no limit
+    pub max_w: f32 = 0.0
+    pub max_h: f32 = 0.0
     /// The app draws its title bar even where the system would
     pub own_title_bar: bool = false
     /// What's behind the window shows where it isn't painted
@@ -112,7 +115,7 @@ pub fn open(move options: Options) -> Window needs { Native, std.Unsafe } fails 
     let w = Window { display: wire.display, wire: move wire, size: whole(options.w, options.h) }
     // A clipboard whose reader is gone would end the program otherwise
     let _ = Sys.signal(13, 1)
-    w.wake_fd = Sys.eventfd(0, 0x80800)
+    if std.os.target() is .Linux { w.wake_fd = Sys.eventfd(0, 0x80800) }
     w.see_through = options.see_through
     w.keys = Keyboard.load()?
     w.wire.roundtrip()?
@@ -136,6 +139,9 @@ pub fn open(move options: Options) -> Window needs { Native, std.Unsafe } fails 
     w.wire.say(w.toplevel, 3, [], options.app_id)
     if options.min_w > 0.0 || options.min_h > 0.0 {
         w.wire.send(w.toplevel, 8, [options.min_w.to_u64(), options.min_h.to_u64()])
+    }
+    if options.max_w > 0.0 || options.max_h > 0.0 {
+        w.wire.send(w.toplevel, 7, [options.max_w.to_u64(), options.max_h.to_u64()])
     }
     w.start_seat()?
     w.start_typing()?
@@ -173,37 +179,76 @@ pub fn Window.close(mut w: Window) needs { Native, std.Unsafe } {
 pub fn Window.wait(mut w: Window, most: f64) -> Vec<sg.Event> needs { Native, std.Unsafe } fails { Failed } {
     let end = seconds() + most
     let due_before = w.frame_due
+    // What waits in the socket counts as there already
+    let looked = false
     w.woken = false
     loop {
-        for e in w.wire.take()? { w.handle(e)? }
+        w.collect()?
         let now = seconds()
-        w.repeat_keys(now)
-        w.glide(now)
-        if w.events.len() > 0 || w.woken || w.frame_due != due_before || now >= end { break }
-        w.sleep(std.f64.min(std.f64.min(end, w.keys.repeat_at), w.mouse.glide_at) - now)?
+        if w.events.len() > 0 || w.woken || w.frame_due != due_before || (looked && now >= end) { break }
+        let fds: Vec<PollFd> = []
+        if w.before_sleep(mut fds) {
+            sleep_on(mut fds, std.f64.min(end, w.next_due()) - now)
+            w.after_sleep(fds.view_of())?
+        }
+        looked = true
     }
-    join_moves(std.mem.take(mut w.events))
+    w.take_events()
 }
 
-/// Sleeps once for at most `most` seconds, then reads whatever is there.
-priv fn Window.sleep(mut w: Window, most: f64) needs { Native, std.Unsafe } fails { Failed } {
-    if !w.wire.prepare_read() { return }
+// The parts of [[Window.wait]], for who sleeps on several windows at once: collect from all, if there's nothing
+// `before_sleep` for all, `sleep_on`, `after_sleep` for those that were ready, and again.
+
+/// Takes in what was read, and what's due by itself.
+pub fn Window.collect(mut w: Window) needs { Native, std.Unsafe } fails { Failed } {
+    for e in w.wire.take()? { w.handle(e)? }
+    let now = seconds()
+    w.repeat_keys(now)
+    w.glide(now)
+}
+
+/// Whether [[Window.take_events]] has something.
+pub fn Window.has_events(w: Window) -> bool { w.events.len() > 0 }
+
+pub fn Window.take_events(mut w: Window) -> Vec<sg.Event> { join_moves(std.mem.take(mut w.events)) }
+
+/// Whether another thread woke it since this was asked last.
+pub fn Window.take_wake(mut w: Window) -> bool {
+    let woken = w.woken
+    w.woken = false
+    woken
+}
+
+/// When a held key or a scroll that runs out has to go on, in the time of [[seconds]].
+pub fn Window.next_due(w: Window) -> f64 { std.f64.min(w.keys.repeat_at, w.mouse.glide_at) }
+
+/// Adds what to sleep on. False when there's more to collect already, then nothing is added.
+pub fn Window.before_sleep(mut w: Window, mut fds: Vec<PollFd>) -> bool needs { Native, std.Unsafe } {
+    if !w.wire.prepare_read() { return false }
     let sent = w.wire.flush()
     // Readable, and writable while not everything could be sent
-    let fds: Vec<PollFd> = [
-        PollFd { fd: w.wire.fd, events: if sent { 1 } else { 5 } },
-        PollFd { fd: w.wake_fd, events: 1 },
-    ]
+    fds.push(PollFd { fd: w.wire.fd, events: if sent { 1 } else { 5 } })
+    fds.push(PollFd { fd: w.wake_fd, events: 1 })
     w.clip.add_fds(mut fds)
+    true
+}
+
+/// Sleeps until one of them has something or `secs` are over.
+pub fn sleep_on(mut fds: Vec<PollFd>, secs: f64) needs { Sys } {
     // Milliseconds, rounded up so it doesn't wake too early and look again. -1 sleeps until something happens.
-    let _ = Sys.poll(mut fds.view_of_mut(), if most > 1e6 { -1 } else { (most * 1000.0).ceil().to_i32() })
+    let ms = if secs > 1e6 { -1 } else { (secs.max(0.0) * 1000.0).ceil().to_i32() }
+    poll_for(mut fds.view_of_mut(), ms)
+}
+
+/// Reads whatever is there. `fds` are those that [[Window.before_sleep]] added.
+pub fn Window.after_sleep(mut w: Window, fds: [PollFd]) needs { Native, std.Unsafe } fails { Failed } {
     w.wire.finish_read((fds[0].revents.to_i32() & ~4) != 0)?
     if fds[1].revents != 0 {
         let count: [u8; 8] = [0; 8]
         let _ = Sys.read(w.wake_fd, mut count)
         w.woken = true
     }
-    w.move_pipes(fds.view_of()[2..])
+    w.move_pipes(fds[2..])
 }
 
 /// Moves that nobody saw in between become one.
@@ -290,6 +335,16 @@ pub fn Window.show_menu(w: Window, at: sg.Vec2) needs { Native, std.Unsafe } {
         w.wire.send(w.toplevel, 4, [w.seat, w.mouse.press_serial.to_u64(), at.x.to_i32().to_u64(), at.y.to_i32().to_u64()])
     }
 }
+
+/// Gives it another size, in points, with the next frame. A maximized or tiled one keeps the compositor's.
+pub fn Window.resize(mut w: Window, size: sg.Vec2) {
+    if w.maximized || w.fullscreen || w.stuck { return }
+    w.size = whole(size.x, size.y)
+    w.measure()
+}
+
+/// Lets [[Window.frame_due]] be true again after [[Window.begin_frame]], when nothing was committed.
+pub fn Window.skip_frame(mut w: Window) { w.frame_due = true }
 
 pub fn Window.minimize(w: Window) needs { Native, std.Unsafe } { w.wire.send(w.toplevel, 13, []) }
 

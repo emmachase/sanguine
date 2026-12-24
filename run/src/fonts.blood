@@ -1,0 +1,129 @@
+/// The system's fonts: DirectWrite's or FreeType's.
+namespace sg
+
+/// None or one of each, only the one of this system is ever there
+struct FontEngines {
+    win: Vec<sg.dwrite.Engine> = []
+    linux: Vec<sg.freetype.Engine> = []
+    /// It was tried
+    opened: bool = false
+    /// What went wrong last
+    failure: str = ""
+}
+
+/// What the loop wants to know of the fonts.
+pub service FontNews {
+    /// Why there are none, or empty
+    fn missing() -> str;
+    /// Gamma and contrast for the renderer, when the user has chosen some
+    fn contrast() -> Option<(f32, f32)>;
+}
+
+/// Keeps one engine, which every call takes in turn, so it works from any thread.
+///
+/// It opens with the first call and stays until the program ends. A `let` or `defer` that called the system here would be
+/// refused or not by the layer's name: Blood 0.0.19 doesn't sort a layer behind the foreign services it needs.
+pub layer SystemFonts: Fonts, FontNews
+needs { sg.dwrite.Dw, sg.dwrite.Kernel, sg.com.Unknown, sg.freetype.Native, std.Unsafe } {
+    let state: std.sync.Shared<std.sync.Mutex<FontEngines>> = share_fonts()
+    defer unshare_fonts(move state)
+
+    /// Text that can't be shaped comes out empty.
+    fn shape(text: str, spec: TextSpec, mut out: Shaped) {
+        std.sync.Shared.with_mutex(state) { mut e => shape_here(mut e, text, spec, mut out) }
+    }
+
+    fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: GlyphImage) {
+        std.sync.Shared.with_mutex(state) { mut e => raster_here(mut e, font, glyph, px, sub, mut out) }
+    }
+
+    fn add(file: [u8]) -> bool { std.sync.Shared.with_mutex(state) { mut e => add_font_here(mut e, file) } }
+
+    fn missing() -> str {
+        std.sync.Shared.with_mutex(state) { mut e =>
+            open_fonts(mut e)
+            if e.win.is_empty() && e.linux.is_empty() { e.failure.clone() } else { "" }
+        }
+    }
+
+    fn contrast() -> Option<(f32, f32)> { std.sync.Shared.with_mutex(state) { mut e => contrast_here(mut e) } }
+}
+
+fn share_fonts() -> std.sync.Shared<std.sync.Mutex<FontEngines>> { std.sync.Shared.new_mutex<FontEngines>(.{}) }
+
+fn unshare_fonts(move state: std.sync.Shared<std.sync.Mutex<FontEngines>>) { std.sync.Shared.release_mutex(move state) }
+
+fn open_fonts(mut e: FontEngines)
+needs { sg.dwrite.Dw, sg.dwrite.Kernel, sg.com.Unknown, sg.freetype.Native, std.Unsafe } {
+    if e.opened { return }
+    e.opened = true
+    e.failure = "There are no fonts for this system yet"
+    if std.os.target() is .Windows {
+        try { e.win.push(sg.dwrite.open_engine()?) } catch {
+            sg.com.Failed { code, what } => e.failure = "DirectWrite doesn't work: $what failed with $code."
+        }
+    }
+    if std.os.target() is .Linux {
+        try { e.linux.push(sg.freetype.open_engine()?) } catch { sg.freetype.Failed { why } => e.failure = why.clone() }
+    }
+}
+
+priv fn shape_here(mut e: FontEngines, text: str, spec: TextSpec, mut out: Shaped)
+needs { sg.dwrite.Dw, sg.dwrite.Kernel, sg.com.Unknown, sg.freetype.Native, std.Unsafe } {
+    open_fonts(mut e)
+    if std.os.target() is .Windows { if !e.win.is_empty() {
+        try { sg.dwrite.shape_text(mut e.win[0], text, spec, mut out)? } catch { sg.com.Failed { code, what } => {
+            out = .{}
+            e.failure = "$what: $code"
+        } }
+    } }
+    if std.os.target() is .Linux { if !e.linux.is_empty() {
+        try { sg.freetype.shape_text(mut e.linux[0], text, spec, mut out)? } catch { sg.freetype.Failed { why } => {
+            out = .{}
+            e.failure = why.clone()
+        } }
+    } }
+}
+
+priv fn raster_here(mut e: FontEngines, font: u32, glyph: u32, px: f32, sub: u32, mut out: GlyphImage)
+needs { sg.dwrite.Dw, sg.dwrite.Kernel, sg.com.Unknown, sg.freetype.Native, std.Unsafe } {
+    open_fonts(mut e)
+    if std.os.target() is .Windows { if !e.win.is_empty() {
+        try { sg.dwrite.raster_glyph(mut e.win[0], font, glyph, px, sub, mut out)? } catch { sg.com.Failed { code, what } => {
+            out = .{}
+            e.failure = "$what: $code"
+        } }
+    } }
+    if std.os.target() is .Linux { if !e.linux.is_empty() {
+        try { sg.freetype.raster_glyph(mut e.linux[0], font, glyph, px, sub, mut out)? } catch { sg.freetype.Failed { why } => {
+            out = .{}
+            e.failure = why.clone()
+        } }
+    } }
+}
+
+priv fn add_font_here(mut e: FontEngines, file: [u8]) -> bool
+needs { sg.dwrite.Dw, sg.dwrite.Kernel, sg.com.Unknown, sg.freetype.Native, std.Unsafe } {
+    open_fonts(mut e)
+    if std.os.target() is .Windows { if !e.win.is_empty() {
+        return try {
+            let opened = sg.dwrite.open_bytes(mut e.win[0], file)?
+            let _ = sg.dwrite.add_fonts(mut e.win[0], opened)?
+            true
+        } catch { sg.com.Failed { code, what } => {
+            e.failure = "$what: $code"
+            false
+        } }
+    } }
+    if std.os.target() is .Linux { if !e.linux.is_empty() { return sg.freetype.add_font(mut e.linux[0], file) } }
+    false
+}
+
+priv fn contrast_here(mut e: FontEngines) -> Option<(f32, f32)>
+needs { sg.dwrite.Dw, sg.dwrite.Kernel, sg.com.Unknown, sg.freetype.Native, std.Unsafe } {
+    open_fonts(mut e)
+    if std.os.target() is .Windows { if !e.win.is_empty() {
+        if (try sg.dwrite.read_contrast(e.win[0])) is .Ok(c) { return .Some((c.gamma, c.grayscale)) }
+    } }
+    .None
+}

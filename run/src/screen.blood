@@ -1,9 +1,9 @@
-/// The renderer and the fonts of the loop.
+/// The renderer of the loop: Direct3D or Vulkan.
 namespace sg
 
 /// What draws into one window, or into memory.
-/// None or one: a `Vec` because that can be changed in place
-struct Screen { gpu: Vec<sg.d3d12.Gpu> = [] }
+/// None or one of them: `Vec`s because those can be changed in place
+struct Screen { gpu: Vec<sg.d3d12.Gpu> = [], vulkan: Vec<sg.vulkan.Gpu> = [] }
 
 /// What became of a frame.
 @derive(Copy, Eq)
@@ -13,56 +13,104 @@ enum Outlook {
     Same
     /// Other windows cover this one, so [[screen_covered]] is asked now and then
     Covered
+    /// The system wasn't ready. It took the glyphs and pictures, but the scene has to come once more.
+    Later
     /// The device is gone. The next frame comes with every glyph and picture again, to a new device.
     Lost
 }
 
-/// `window` 0 draws into memory.
-fn screen_open(window: u64) -> Screen needs { Basics, std.Unsafe } fails { CantOpen } {
-    try {
-        let gpu = if window == 0 { sg.d3d12.open_headless(1, 1)? } else { sg.d3d12.open_window(window, 1, 1)? }
-        // Together 11 KB, so nobody has to know that they could be missing
-        gpu.use_blur()
-        gpu.use_images()
-        // Not worth failing for
-        if (try sg.dwrite.WindowsFonts.contrast()) is .Ok(c) { gpu.set_text(c.gamma, c.grayscale) }
-        Screen { gpu: [move gpu] }
-    } catch { sg.com.Failed { code, what } => fail CantOpen { why: "The graphics card can't be used: $what failed with $code." } }
-}
-
-/// Draws the scene and shows it.
-fn screen_draw(mut s: Screen, scene: Scene) -> Outlook needs { Basics, std.Unsafe } {
-    if scene.same || s.gpu.is_empty() { return .Same }
-    let done = try s.gpu[0].render(scene)
-    match done {
-        .Ok(d) => if d.lost { .Lost } else if d.hidden { .Covered } else { .Shown },
-        .Err(e) => {
-            host_complain("A frame couldn't be drawn: ${e.what} failed with ${e.code}")
-            .Same
-        }
+/// Without a window it draws into memory.
+fn screen_open(h: Host) -> Screen needs { Basics, std.Unsafe } fails { CantOpen } {
+    let missing = FontNews.missing()
+    if missing != "" { fail CantOpen { why: missing } }
+    match std.os.target() {
+        .Windows => try {
+            let window = host_window(h)
+            let gpu = if window == 0 { sg.d3d12.open_headless(1, 1)? } else { sg.d3d12.open_window(window, 1, 1)? }
+            // Together 11 KB, so nobody has to know that they could be missing
+            gpu.use_blur()
+            gpu.use_images()
+            if FontNews.contrast() is .Some((gamma, contrast)) { gpu.set_text(gamma, contrast) }
+            Screen { gpu: [move gpu] }
+        } catch { sg.com.Failed { code, what } => fail CantOpen { why: cant_draw(what, "$code") } },
+        .Linux => try {
+            let (display, surface) = host_surface(h)
+            let gpu = if surface == 0 { sg.vulkan.open_headless(1, 1)? } else { sg.vulkan.open_wayland(display, surface, 1, 1)? }
+            gpu.use_blur()
+            gpu.use_images()
+            Screen { vulkan: [move gpu] }
+        } catch { sg.vulkan.Failed { code, what } => fail CantOpen { why: cant_draw(what, "$code") } },
+        _ => fail CantOpen { why: NO_PLATFORM },
     }
 }
 
+fn cant_draw(what: str, code: str) -> str { "The graphics card can't be used: $what failed with $code." }
+
+fn Screen.is_open(s: Screen) -> bool { !s.gpu.is_empty() || !s.vulkan.is_empty() }
+
+/// Draws the scene and shows it.
+fn screen_draw(mut s: Screen, scene: Scene) -> Outlook needs { Basics, std.Unsafe } {
+    if scene.same || !s.is_open() { return .Same }
+    match std.os.target() {
+        .Windows => {
+            let done = try s.gpu[0].render(scene)
+            match done {
+                .Ok(d) => if d.lost { .Lost } else if d.hidden { .Covered } else { .Shown },
+                .Err(e) => not_drawn(e.what, "${e.code}"),
+            }
+        },
+        .Linux => {
+            let done = try s.vulkan[0].render(scene)
+            match done {
+                .Ok(d) => if d.lost { .Lost } else if d.hidden { .Later } else { .Shown },
+                .Err(e) => not_drawn(e.what, "${e.code}"),
+            }
+        },
+        _ => .Same,
+    }
+}
+
+priv fn not_drawn(what: str, code: str) -> Outlook needs { Systems, std.Unsafe } {
+    host_complain("A frame couldn't be drawn: $what failed with $code")
+    .Same
+}
+
 /// Whether a covered window still is.
-fn screen_covered(s: Screen) -> bool needs { Basics, std.Unsafe } { !s.gpu.is_empty() && s.gpu[0].is_hidden() }
+fn screen_covered(s: Screen) -> bool needs { Basics, std.Unsafe } {
+    match std.os.target() { .Windows => !s.gpu.is_empty() && s.gpu[0].is_hidden(), _ => false }
+}
 
 /// What was drawn into memory: width, height and RGBA.
 fn screen_pixels(mut s: Screen) -> Option<(u32, u32, Vec<u8>)> needs { Basics, std.Unsafe } {
-    if s.gpu.is_empty() { return .None }
-    let rgba = (try s.gpu[0].read_back()).ok() ?? return .None
-    .Some((s.gpu[0].w, s.gpu[0].h, move rgba))
+    if !s.is_open() { return .None }
+    match std.os.target() {
+        .Windows => {
+            let rgba = (try s.gpu[0].read_back()).ok() ?? return .None
+            .Some((s.gpu[0].w, s.gpu[0].h, move rgba))
+        },
+        .Linux => {
+            let rgba = (try s.vulkan[0].read_back()).ok() ?? return .None
+            .Some((s.vulkan[0].w, s.vulkan[0].h, move rgba))
+        },
+        _ => .None,
+    }
 }
 
-/// Sleeps until the next frame may begin, once for each frame that was `.Shown`.
+/// Sleeps until the next frame may begin, once for each frame that was `.Shown`. Only where the renderer knows when that
+/// is, elsewhere it's [[host_pace]].
 fn screen_wait(mut s: Screen) needs { Basics, std.Unsafe } {
-    if !s.gpu.is_empty() { let _ = s.gpu[0].wait_for_frame(100) }
+    if std.os.target() is .Windows { for gpu in mut s.gpu { let _ = gpu.wait_for_frame(100) } }
 }
 
 fn screen_shader(mut s: Screen, move code: Vec<u8>) -> ShaderId {
-    if s.gpu.is_empty() { ShaderId { n: 0 } } else { s.gpu[0].add_shader(move code) }
+    if !s.gpu.is_empty() { return s.gpu[0].add_shader(move code) }
+    if !s.vulkan.is_empty() { return s.vulkan[0].add_shader(move code) }
+    ShaderId { n: 0 }
 }
 
 fn screen_close(mut s: Screen) needs { Basics, std.Unsafe } {
-    for gpu in mut s.gpu { gpu.close() }
+    if std.os.target() is .Windows { for gpu in mut s.gpu { gpu.close() } }
+    if std.os.target() is .Linux { for gpu in mut s.vulkan { gpu.close() } }
     s.gpu.clear()
+    s.vulkan.clear()
 }
