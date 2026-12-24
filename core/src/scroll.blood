@@ -182,6 +182,8 @@ pub struct Rolls {
     notes: Vec<RowNote> = []
     /// The lists whose rows are being declared
     lists: Vec<OpenList> = []
+    tables: Vec<OpenTable> = []
+    sorts: Vec<TableSort> = []
 }
 
 @derive(Copy)

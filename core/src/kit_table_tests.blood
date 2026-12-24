@@ -1,0 +1,114 @@
+namespace sg
+
+struct TableApp { sort: Sort = .{}, sorts: u64 = 0, picked: Picked = .{}, grow: f32 = 0.0 }
+
+/// 500 rows of 20 in 300 by 132: a header of 32, which leaves 100.
+priv fn table_view(mut ui: Ui, mut app: TableApp) {
+    let cols = [column("Name", 100.0, grow: app.grow), column("Size", 80.0, align: .End), column("Kind", 60.0)]
+    ui.table("t", cols, 500, 20.0, style: .{ w: .Px(300.0), h: .Px(132.0) }) { ui, i =>
+        let _ = ui.pick(mut app.picked, i)
+        ui.cell { ui => ui.text("Name $i") }
+        ui.cell_text("$i")
+        ui.cell_text("Folder")
+    }
+    if ui.sorted("t", mut app.sort) { app.sorts += 1 }
+}
+
+/// The cells of row `n` as they're painted.
+priv fn cells_of(ui: Ui, n: i64) -> Vec<Rect> {
+    let list = id_of(top_id("t"), TABLE_ROWS)
+    let inner = id_nth(id_of(list, AREA_KEY), Role.None.hash(), 0)
+    let row = ui.find_node(row_id_of(inner, 0, n))
+    let out: Vec<Rect> = []
+    if row == NIL { return out }
+    for x in ui.nodes { if x.parent == row { out.push(ui.kept[x.kept].shown) } }
+    out
+}
+
+priv fn heads_of(ui: Ui) -> Vec<Rect> {
+    let out: Vec<Rect> = []
+    for x in ui.nodes { if x.style.key == "name" { out.push(ui.kept[x.kept].shown) } }
+    out
+}
+
+test "cells stand under their header, which stays while the rows scroll" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = TableApp {}
+        for _ in 0u64..2 { let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => table_view(mut ui, mut app) } }
+        let c = cells_of(ui, 0)
+        assert c.len() == 3
+        // The text of the second is as high as its line, in the middle
+        assert c[0] == rect(0.0, 32.0, 100.0, 20.0) && c[1].x == 100.0 && c[1].w == 80.0 && c[2].x == 180.0
+        assert (c[1].center().y - 42.0).abs() < 0.6
+        let _ = kit_frame(mut ui, [wheel_at(50.0, 60.0, 1010.0, true)], ui.now + 0.1) { mut ui => table_view(mut ui, mut app) }
+        assert cells_of(ui, 51)[0].y == 42.0
+        let h = heads_of(ui)
+        assert h.len() == 3 && h[0] == rect(0.0, 0.0, 100.0, 32.0) && h[2].x == 180.0
+    }
+}
+
+test "pressing a header sorts, twice the other way" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = TableApp {}
+        for _ in 0u64..2 { let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => table_view(mut ui, mut app) } }
+        for want in [Sort { col: 1, down: false }, Sort { col: 1, down: true }, Sort { col: 1, down: false }] {
+            let _ = kit_frame(mut ui, [kit_press(140.0, 16.0), kit_let_go(140.0, 16.0)], ui.now + 1.0) { mut ui => table_view(mut ui, mut app) }
+            let _ = kit_frame(mut ui, [], ui.now + 1.0) { mut ui => table_view(mut ui, mut app) }
+            assert app.sort == want
+        }
+        assert app.sorts == 3
+        let list = ui.semantics()
+        let head = list.find_index({ s => s.role == .Button && s.name == "Size" }) ?? 0
+        assert head > 0 && list[head].value == "ascending"
+        // And with the keyboard, the next one over
+        let _ = kit_frame(mut ui, [type_key(.Right)], ui.now + 1.0) { mut ui => table_view(mut ui, mut app) }
+        let _ = kit_frame(mut ui, [type_key(.Enter)], ui.now + 1.0) { mut ui => table_view(mut ui, mut app) }
+        let _ = kit_frame(mut ui, [], ui.now + 1.0) { mut ui => table_view(mut ui, mut app) }
+        assert app.sort == (Sort { col: 2, down: false })
+    }
+}
+
+test "columns are resized by their edge, and fit what's in them when it's pressed twice" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = TableApp {}
+        for _ in 0u64..2 { let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => table_view(mut ui, mut app) } }
+        let _ = kit_frame(mut ui, [kit_press(100.0, 16.0)], ui.now + 0.1) { mut ui => table_view(mut ui, mut app) }
+        let _ = kit_frame(mut ui, [.Move(vec2(150.0, 16.0))], ui.now + 0.1) { mut ui => table_view(mut ui, mut app) }
+        assert cells_of(ui, 0)[0].w == 150.0 && heads_of(ui)[0].w == 150.0 && cells_of(ui, 0)[1].x == 150.0
+        // Not narrower than 32
+        let _ = kit_frame(mut ui, [.Move(vec2(-90.0, 16.0))], ui.now + 0.1) { mut ui => table_view(mut ui, mut app) }
+        assert cells_of(ui, 0)[0].w == 32.0
+        let _ = kit_frame(mut ui, [kit_let_go(-90.0, 16.0)], ui.now + 0.1) { mut ui => table_view(mut ui, mut app) }
+        assert app.sorts == 0
+        let twice: Vec<Event> = [.Down { at: vec2(32.0, 16.0), button: .Left, clicks: 2, mods: .{} }]
+        let _ = kit_frame(mut ui, move twice, ui.now + 0.1) { mut ui => table_view(mut ui, mut app) }
+        for _ in 0u64..2 { let _ = kit_frame(mut ui, [kit_let_go(32.0, 16.0)], ui.now + 0.1) { mut ui => table_view(mut ui, mut app) } }
+        // "Name 0" has 6 letters of 14 * 0.6, and 8 at both sides
+        assert cells_of(ui, 0)[0].w == 67.0
+        let widths: Vec<f32> = []
+        let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => widths = ui.column_widths("t"); table_view(mut ui, mut app) }
+        assert widths.len() == 3 && widths[0] == 67.0 && !is_set(widths[1])
+    }
+}
+
+test "a column that grows takes what's left, and wide tables scroll sideways with their header" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = TableApp { grow: 1.0 }
+        for _ in 0u64..2 { let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => table_view(mut ui, mut app) } }
+        assert cells_of(ui, 0)[0].w == 160.0 && cells_of(ui, 0)[2].right() == 300.0
+        let _ = kit_frame(mut ui, [kit_press(160.0, 16.0)], ui.now + 0.1) { mut ui => table_view(mut ui, mut app) }
+        let _ = kit_frame(mut ui, [.Move(vec2(400.0, 16.0)), kit_let_go(400.0, 16.0)], ui.now + 0.1) { mut ui => table_view(mut ui, mut app) }
+        // The columns beside it are out of view and not declared
+        for _ in 0u64..2 { let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => table_view(mut ui, mut app) } }
+        assert cells_of(ui, 0).len() == 1 && cells_of(ui, 0)[0].w == 400.0
+        let side = Event.Wheel { at: vec2(50.0, 60.0), dx: 500.0, dy: 0.0, precise: true, mods: .{} }
+        let _ = kit_frame(mut ui, [side], ui.now + 0.1) { mut ui => table_view(mut ui, mut app) }
+        // 540 wide in 300
+        let c = cells_of(ui, 0)
+        assert c.len() == 3 && c[2].right() == 300.0 && heads_of(ui)[2].right() == 300.0
+    }
+}

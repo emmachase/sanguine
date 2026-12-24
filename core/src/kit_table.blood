@@ -1,0 +1,365 @@
+/// Tables: a header that stays, columns that can be made wider, and rows as in a list, so of any number.
+///
+/// ```
+/// let cols = [sg.column("Name", 200.0, grow: 1.0), sg.column("Size", 80.0, align: .End)]
+/// ui.table("files", cols, app.files.len(), 26.0) { ui, i =>
+///     let _ = ui.pick(mut app.picked, i, many: true)
+///     ui.cell { ui => ui.checkbox(app.files[i].name, mut app.files[i].on) }
+///     ui.cell_text("${app.files[i].size} KB")
+/// }
+/// if ui.sorted("files", mut app.sort) { sort_files(mut app) }
+/// ```
+///
+/// Everything asked by key works as for lists: [[Ui.reordered]], [[Ui.activated]] and [[Ui.show_row]]. The table doesn't
+/// know what's in the cells, so sorting is up to the app.
+namespace sg
+
+/// Column widths are in points. Once the user has made one wider or narrower, that counts instead.
+pub struct Column {
+    pub name: str
+    pub w: f32 = 120.0
+    /// The share it gets of the width the columns leave
+    pub grow: f32 = 0.0
+    pub min_w: f32 = 32.0
+    /// Where the text is, in the header and the cells
+    pub align: Align = .Start
+    /// Pressing its header doesn't sort
+    pub no_sort: bool = false
+}
+
+/// The labels of [[column]].
+@derive(Copy)
+pub struct ColumnHow { pub grow: f32 = 0.0, pub min_w: f32 = 32.0, pub align: Align = .Start, pub no_sort: bool = false }
+
+pub fn column(name: str, w: f32, how: ColumnHow = .{}) -> Column {
+    Column { name: name.clone(), w, grow: how.grow, min_w: how.min_w, align: how.align, no_sort: how.no_sort }
+}
+
+/// By which column the app has sorted its rows, [[NIL]] for none.
+@derive(Copy, Eq)
+pub struct Sort { pub col: u32 = NIL, pub down: bool = false }
+
+/// The sort of a table as the app last told it.
+@derive(Copy)
+struct TableSort { table: u64, sort: Sort, frame: u64 }
+
+/// A table while its rows are declared.
+struct OpenTable {
+    /// Where every column starts, and where the last one ends
+    lefts: Vec<f32> = []
+    aligns: Vec<Align> = []
+    /// Columns that can be seen
+    from: u64 = 0
+    to: u64 = 0
+    /// The one [[Ui.cell]] is for
+    next: u64 = 0
+}
+
+/// What a table remembers: widths the user chose, [[UNSET]] for the others.
+@derive(bind.Pack)
+struct TableWidths { all: Vec<f32> = [] }
+
+const TABLE_ROWS: str = "rows"
+
+/// `count` rows of `h` points. Without a `pad_x` in their style, cells have the theme's gap at both sides.
+pub fn Ui.table(mut ui: Ui, key: str, columns: [Column], count: u64, h: f32, move how: Rows = .{}, body: (mut Ui, u64) -> ()) {
+    let rows = start_table(mut ui, key, columns, move how)
+    let kind = ListKind { told: ui.id(), role: .Table, row_role: .Row }
+    ui.rows_of(TABLE_ROWS, count, h, kind, move rows) { ui, i =>
+        let last = ui.rolls.tables.len() - 1
+        ui.rolls.tables[last].next = 0
+        body(mut ui, i)
+    }
+    let _ = ui.rolls.tables.try_pop()
+    ui.shut()
+}
+
+/// Opens the table with its header, and says how its rows are.
+priv fn start_table(mut ui: Ui, key: str, columns: [Column], move how: Rows) -> Rows {
+    let t = ui.theme
+    let style = std.mem.replace(mut how.style, Style {})
+    if style.key.is_empty() { style.key = key.clone() }
+    let label = if style.label.is_empty() { key.clone() } else { style.label.clone() }
+    let inner = Style {
+        w: .Fill, h: .Fill, scroll_x: true, gap: style.gap, stick_end: style.stick_end, label: move label,
+    }
+    style.gap = 0.0
+    style.stick_end = false
+    let _ = ui.start(ui.dress(Style { role: .Group }, move style))
+    let told = ui.id()
+    let body_id = ui.id_inside(TABLE_ROWS)
+    let area = id_of(body_id ^ ui.scope, AREA_KEY)
+    let widths = TableWidths {}
+    ui.state(TableWidths {}) { mut s => widths.all = s.all.clone() }
+    while widths.all.len() < columns.len() { widths.all.push(UNSET) }
+    let at = ui.scroll_now(area)
+
+    let open = OpenTable { lefts: column_lefts(columns, widths.all, at.size.x) }
+    for c in columns { open.aligns.push(c.align) }
+    let resized = table_header(mut ui, columns, mut widths, open.lefts, told, area, at.at.x)
+    if resized {
+        open.lefts = column_lefts(columns, widths.all, at.size.x)
+        ui.snap()
+        let kept = TableWidths { all: widths.all.clone() }
+        ui.state(TableWidths {}) { mut s => s.all = kept.all.clone() }
+    }
+    seen_columns(mut open, at)
+    let rows = Rows {
+        first: how.first, vary: how.vary, stick_end: how.stick_end, reorder: how.reorder,
+        row: row_of_cells(ui, open, t, std.mem.replace(mut how.row, Style {})), style: move inner,
+    }
+    ui.rolls.tables.push(move open)
+    rows
+}
+
+/// Rows are as wide as all columns, and leave out those at the left that can't be seen.
+priv fn row_of_cells(ui: Ui, open: OpenTable, t: Theme, move row: Style) -> Style {
+    let all = open.lefts[open.lefts.len() - 1]
+    Style {
+        flow: .Row, min_w: all, pad_l: open.lefts[open.from],
+        borders: .Some(Edges { b: 1.0 }), border_color: t.line.alpha(0.5),
+    }.under(move row)
+}
+
+/// Where columns start: their own width or the user's, and what's left for those that grow.
+priv fn column_lefts(columns: [Column], widths: Vec<f32>, room: f32) -> Vec<f32> {
+    let used: f32 = 0.0
+    let shares: f32 = 0.0
+    for i in 0..columns.len() {
+        used += or_else(widths[i], columns[i].w)
+        if !is_set(widths[i]) { shares += columns[i].grow }
+    }
+    let left = (room - used).max(0.0)
+    let lefts: Vec<f32> = [0.0f32]
+    let x: f32 = 0.0
+    for i in 0..columns.len() {
+        let w = or_else(widths[i], columns[i].w)
+        if !is_set(widths[i]) && shares > 0.0 { w += left * columns[i].grow / shares }
+        // Whole points, so lines are sharp and all rows agree
+        x = (x + w).floor()
+        lefts.push(x)
+    }
+    lefts
+}
+
+/// Finds the columns that can be seen, all of them before there's a size.
+priv fn seen_columns(mut open: OpenTable, at: Scrolled) {
+    let count = open.lefts.len() - 1
+    open.to = count
+    if at.size.x <= 0.0 { return }
+    while open.from + 1 < count && open.lefts[open.from + 1] <= at.at.x { open.from += 1 }
+    while open.to > open.from + 1 && open.lefts[open.to - 1] >= at.at.x + at.size.x { open.to -= 1 }
+}
+
+/// The next cell of the row, with anything in it. The body isn't called when its column can't be seen.
+pub fn Ui.cell(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) {
+    let c = next_cell(mut ui) ?? return ()
+    let scope = ui.scope
+    ui.scope = id_nth(scope, 0x12, c.col)
+    let base = Style {
+        key: "cell", role: .Cell, w: .Px(c.w), h: .Fill, pad_x: ui.theme.gap, clip: true, justify: .Center, align: c.align,
+    }
+    let _ = ui.start(base.under(move style))
+    body(mut ui)
+    ui.shut()
+    ui.scope = scope
+}
+
+/// The next cell with only a line of text, which costs half as much as [[Ui.cell]].
+pub fn Ui.cell_text(mut ui: Ui, text: str, move style: Style = .{}) {
+    let c = next_cell(mut ui) ?? return ()
+    let scope = ui.scope
+    ui.scope = id_nth(scope, 0x12, c.col)
+    style.key = "cell"
+    style.role = .Cell
+    style.w = .Px(c.w)
+    if !is_set(style.pad_x) { style.pad_x = ui.theme.gap }
+    if style.text_align == .Start { style.text_align = c.align }
+    if style.lines == 0 { style.lines = 1 }
+    ui.text(text, move style)
+    ui.scope = scope
+}
+
+@derive(Copy)
+struct CellAt { col: u64, w: f32, align: Align }
+
+priv fn next_cell(mut ui: Ui) -> Option<CellAt> {
+    if ui.rolls.tables.is_empty() { return .None }
+    let last = ui.rolls.tables.len() - 1
+    let col = ui.rolls.tables[last].next
+    ui.rolls.tables[last].next = col + 1
+    if col < ui.rolls.tables[last].from || col >= ui.rolls.tables[last].to { return .None }
+    let w = ui.rolls.tables[last].lefts[col + 1] - ui.rolls.tables[last].lefts[col]
+    .Some(CellAt { col, w, align: ui.rolls.tables[last].aligns[col] })
+}
+
+/// The names of the columns, which scroll sideways with the rows but not up. True when a width changed.
+priv fn table_header(
+    mut ui: Ui, columns: [Column], mut widths: TableWidths, lefts: Vec<f32>, told: u64, area: u64, x: f32,
+) -> bool {
+    let t = ui.theme
+    let h = t.height(ui.text_size(UNSET))
+    let resized = false
+    let sort = sort_of(ui, told)
+    let _ = ui.start(.{ h: .Px(h), clip: true, borders: .Some(Edges { b: 1.0 }), border_color: t.line })
+    let all = lefts[lefts.len() - 1]
+    let _ = ui.start(.{
+        place: .Absolute, left: -x, top: 0.0, w: .Px(all), h: .Px(h), flow: .Row, layout_motion: .None, arrows: .X, role: .Row,
+    })
+    let scope = ui.scope
+    for i in 0..columns.len() {
+        ui.scope = id_nth(scope, 0x12, i)
+        let sorts = sort is .Some(_) && !columns[i].no_sort
+        let by = if sort is .Some(s) && s.col.to_u64() == i { Option<Sort>.Some(s) } else { Option<Sort>.None }
+        if header_cell(mut ui, columns[i], lefts[i + 1] - lefts[i], sorts, by) { ui.note(told, .Sorted, i, 0) }
+    }
+    for i in 0..columns.len() {
+        ui.scope = id_nth(scope, 0x13, i)
+        if resize_column(mut ui, columns[i], mut widths.all[i], lefts[i], lefts[i + 1], area) { resized = true }
+    }
+    ui.scope = scope
+    ui.shut()
+    ui.shut()
+    resized
+}
+
+/// The name of a column. True when it was pressed to sort by it.
+priv fn header_cell(mut ui: Ui, c: Column, w: f32, sorts: bool, by: Option<Sort>) -> bool {
+    let t = ui.theme
+    let s = Style {
+        key: "name", label: c.name.clone(), role: if sorts { .Button } else { .Cell }, flow: .Row, align: .Center, gap: t.gap * 0.5,
+        justify: c.align.as_justify(), w: .Px(w), h: .Fill, pad_x: t.gap, clip: true, fg: t.muted, weight: .Medium,
+    }
+    if sorts {
+        s.pressable = true
+        s.focusable = true
+        s.hover = .{ bg: t.text.alpha(0.06), fg: t.text }
+        s.press = .{ bg: t.text.alpha(0.12) }
+        // Inside, the header cuts off what's outside
+        s.focus = .{ border: 2.0, border_color: t.ring }
+    }
+    if by is .Some(_) { s.fg = t.text }
+    let _ = ui.start(move s)
+    if by is .Some(sort) { ui.describe(value: if sort.down { "descending" } else { "ascending" }) }
+    // At the right the arrow is before the name, so the names stand above their cells
+    if c.align == .End { sort_arrow(mut ui, by) }
+    ui.text(c.name, lines: 1)
+    if c.align != .End { sort_arrow(mut ui, by) }
+    let hit = sorts && ui.clicked()
+    ui.shut()
+    hit
+}
+
+priv fn sort_arrow(mut ui: Ui, by: Option<Sort>) {
+    let .Some(s) = by else { return }
+    ui.chevron(if s.down { 0.0 } else { 0.5 }, ui.theme.text)
+}
+
+fn Align.as_justify(a: Align) -> Justify {
+    match a {
+        .Center => .Center
+        .End => .End
+        _ => .Start
+    }
+}
+
+/// The edge between two columns: dragging it makes the one before wider, pressing it twice as wide as what's in it.
+priv fn resize_column(mut ui: Ui, c: Column, mut width: f32, left: f32, right: f32, area: u64) -> bool {
+    let t = ui.theme
+    let _ = ui.start(.{
+        place: .Absolute, left: right - t.gap * 0.5, top: 0.0, bottom: 0.0, w: .Px(t.gap), z: 1, cursor: .ResizeX, keep_focus: true,
+        flow: .Row, justify: .Center, layout_motion: .None,
+    })
+    let near = ui.signals().hovered || ui.signals().pressed
+    ui.block(w: .Px(1.0), h: .Fill, bg: if near { t.accent } else { t.line })
+    let changed = false
+    if ui.double_clicked() {
+        let w = widest_cell(ui, area, left)
+        if w > 0.0 {
+            width = w.ceil().max(c.min_w)
+            changed = true
+        }
+    }
+    let begins = ui.drag_started()
+    let by = ui.drag().x
+    let total = ui.drag_total().x
+    if begins || by != 0.0 {
+        ui.state(BarHold {}) { mut h =>
+            if begins { h.from = (right - left).to_f64() }
+            width = (h.from.to_f32() + total).round().max(c.min_w)
+        }
+        changed = true
+    }
+    ui.shut()
+    changed
+}
+
+/// How wide the widest cell of the column at `left` wants to be, among those that were declared last.
+priv fn widest_cell(ui: Ui, area: u64, left: f32) -> f32 {
+    let widest: f32 = 0.0
+    if ui.old_nodes.len() != ui.texts.boxes.len() { return 0.0 }
+    for n in 0..ui.old_nodes.len() {
+        if ui.old_nodes[n].style.key != "cell" || (ui.old_nodes[n].rect.x - left).abs() > 0.5 { continue }
+        // Cell, row, content, area
+        let row = ui.old_nodes[n].parent
+        let content = if row == NIL { NIL } else { ui.old_nodes[row].parent }
+        let around = if content == NIL { NIL } else { ui.old_nodes[content].parent }
+        if around == NIL || ui.old_nodes[around].id != area { continue }
+        let pad = ui.old_nodes[n].style.padding().width()
+        let inside: f32 = 0.0
+        if ui.texts.boxes[n].para != NIL { inside = ui.texts.paras[ui.texts.boxes[n].para].natural_w }
+        let row_flow = ui.old_nodes[n].style.flow == .Row
+        let at = ui.old_nodes[n].first
+        while at != NIL {
+            let w = ui.texts.boxes[at].fit[0]
+            inside = if row_flow { inside + w + ui.old_nodes[n].style.gap } else { inside.max(w) }
+            at = ui.old_nodes[at].next
+        }
+        widest = widest.max(inside + pad)
+    }
+    widest
+}
+
+// Sorting
+
+/// The header of a column was pressed: `sort` is by that column now, or the other way around if it was already. Sort the
+/// rows when this is true. Without this call headers can't be pressed.
+pub fn Ui.sorted(mut ui: Ui, key: str, mut sort: Sort) -> bool {
+    let table = ui.id_inside(key)
+    let note = ui.take_note(table, .Sorted)
+    if note is .Some(n) {
+        let col = n.a.to_u32()
+        sort = Sort { col, down: sort.col == col && !sort.down }
+    }
+    let frame = ui.frame
+    let known = sort_of(ui, table)
+    ui.rolls.sorts.retain({ s => s.table != table && frame - s.frame <= 2 })
+    ui.rolls.sorts.push(TableSort { table, sort, frame })
+    let same = if known is .Some(k) { k == sort } else { false }
+    // The header was declared before this
+    if !same { ui.declare_again() }
+    note is .Some(_)
+}
+
+priv fn sort_of(ui: Ui, table: u64) -> Option<Sort> {
+    for s in ui.rolls.sorts { if s.table == table && ui.frame - s.frame <= 2 { return .Some(s.sort) } }
+    .None
+}
+
+/// The widths the user gave the columns of a table, [[UNSET]] for the others. To keep them, use them as the columns' own
+/// widths the next time.
+pub fn Ui.column_widths(mut ui: Ui, key: str) -> Vec<f32> {
+    let k = ui.index.lookup(ui.id_inside(key)) ?? return []
+    if ui.kept[k].state.is_empty() { return [] }
+    let r = bind.reader(ui.kept[k].state) catch { _ => return [] }
+    let w = bind.Pack.unpack<TableWidths>(ui.kept[k].state, mut r) ?? return []
+    let TableWidths { all } = move w
+    all
+}
+
+/// The corner of a box as an arrow that points down, turned by `turn`: 0.25 to the left, -0.25 to the right.
+fn Ui.chevron(mut ui: Ui, turn: f32, color: Color, side: f32 = 6.0) {
+    ui.block(
+        w: .Px(side), h: .Px(side), borders: .Some(Edges { r: 1.5, b: 1.5 }), border_color: color, rotate: 0.125 + turn,
+    )
+}

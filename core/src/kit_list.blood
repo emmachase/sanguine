@@ -24,7 +24,7 @@ pub struct Rows {
     pub stick_end: bool = false
     /// Rows can be dragged to another place, or moved with Alt and arrow keys, see [[Ui.reordered]]
     pub reorder: bool = false
-    /// Every row. A column with what's in it in the middle, if this doesn't say something else.
+    /// Every row. A column if this doesn't say something else, with what's in it in the middle when all are the same height.
     pub row: Style = .{}
     /// The whole list
     pub style: Style = .{}
@@ -35,7 +35,7 @@ pub struct Rows {
 struct RowNote { list: u64, kind: RowNoteKind, a: u64, b: u64 = 0, frame: u64 }
 
 @derive(Copy, Eq)
-enum RowNoteKind { Show, Moved, Activated, Closed, Enter }
+enum RowNoteKind { Show, Moved, Activated, Sorted, Closed, Enter }
 
 /// What the keyboard does to the selection
 @derive(Copy, Eq)
@@ -112,7 +112,7 @@ fn Ui.rows_of(mut ui: Ui, key: str, count: u64, h: f32, kind: ListKind, move how
     area.stick_end = stick
     let _ = ui.start(move area)
     let _ = ui.start(.{ h: .Px(v.all), gap, pad_t: v.y, pad_l: pad.l, pad_r: pad.r, layout_motion: .None })
-    let base = row_base_style(ui, kind.row_role, l, st, how.reorder).under(std.mem.replace(mut how.row, Style {}))
+    let base = row_base_style(ui, kind.row_role, l, st, how.row.flow).under(std.mem.replace(mut how.row, Style {}))
     ui.rolls.lists.push(open)
     let c = RowsNow { l, v, told, pad, held, reorder: how.reorder }
     // The dragged one always, or it would be let go
@@ -156,11 +156,15 @@ fn Ui.rows_of(mut ui: Ui, key: str, count: u64, h: f32, kind: ListKind, move how
 @derive(Copy)
 struct RowsNow { l: ListShape, v: ListView, told: u64, pad: Edges, held: Vec2, reorder: bool }
 
-priv fn row_base_style(ui: Ui, role: Role, l: ListShape, st: ListPlace, reorder: bool) -> Style {
+priv fn row_base_style(ui: Ui, role: Role, l: ListShape, st: ListPlace, flow: Flow) -> Style {
     let t = ui.theme
     let s = Style {
         key: "row", role, h: if l.vary { .Fit } else { .Px(l.h) }, justify: if l.vary { .Start } else { .Center },
         layout_motion: t.layout_motion,
+    }
+    if flow == .Row {
+        s.justify = .Start
+        s.align = .Center
     }
     if st.picks { s.hover = .{ bg: t.text.alpha(0.06) } }
     s
