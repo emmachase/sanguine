@@ -345,3 +345,7 @@ test "menus in a small window scroll, and very long labels are cut" {
         assert ui.kept[ui.nodes[float_node(ui, "menu")].kept].scroll_max.y > 300.0
     }
 }
+
+test "a letter for Alt in names that have others too" {
+    assert free_letter("Édition", "") == 2 && free_letter("Über", "b") == 3 && free_letter("編集", "") == 6 && free_letter("File", "fi") == 2
+}

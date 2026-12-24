@@ -491,9 +491,9 @@ priv fn Ui.focus_first_in(mut ui: Ui, menu: u64) {
 fn free_letter(label: str, taken: str) -> u64 {
     for i in 0..label.len() {
         let c = label.byte(i)
-        let one = label[i..i + 1].clone()
         let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-        if plain && !std.text.contains(std.text.ascii_lower_str(taken), std.text.ascii_lower_str(one)) { return i }
+        // Others may be a part of a letter
+        if plain && !std.text.contains(std.text.ascii_lower_str(taken), std.text.ascii_lower_str(label[i..i + 1].clone())) { return i }
     }
     label.len()
 }
