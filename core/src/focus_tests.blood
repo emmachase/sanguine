@@ -1,0 +1,245 @@
+namespace sg
+
+priv fn focus_key(ui: Ui) -> str {
+    let n = ui.find_node(ui.focus)
+    if n == NIL { "none" } else { ui.nodes[n].style.key.clone() }
+}
+
+const SHIFT_HELD: Mods = Mods { shift: true }
+const CTRL_HELD: Mods = Mods { ctrl: true }
+
+/// One key per frame, and the focus after each.
+priv fn walk_focus(mut ui: Ui, keys: Vec<Event>, view: (mut Ui) -> ()) -> str {
+    let out: str = ""
+    let _ = frame_of(mut ui, [], 0.0) { mut ui => view(mut ui) }
+    for e in keys {
+        let _ = frame_of(mut ui, [e.clone()], 0.0) { mut ui => view(mut ui) }
+        out.push(focus_key(ui))
+        out.push(" ")
+    }
+    out
+}
+
+test "Tab goes through the tree and around, and passes what's disabled" {
+    let ui = Ui.new()
+    let tab = type_key(.Tab)
+    let back = type_key(.Tab, SHIFT_HELD)
+    let seen = walk_focus(mut ui, [tab.clone(), tab.clone(), tab.clone(), tab.clone(), back.clone(), back.clone()]) { mut ui =>
+        let _ = test_button(mut ui, "a", 0.0, 0.0)
+        ui.row(key: "off", disabled: true) { ui => let _ = test_button(mut ui, "no", 0.0, 0.0) }
+        ui.row(key: "box") { ui => let _ = test_button(mut ui, "b", 0.0, 0.0) }
+        // `z` is only for painting
+        ui.row(key: "low", z: -1) { ui => let _ = test_button(mut ui, "c", 0.0, 0.0) }
+    }
+    assert seen == "a b c a c b "
+    assert ui.focus_shown
+    // The pointer moves it without showing it
+    let ui2 = Ui.new()
+    let _ = walk_focus(mut ui2, [press_at(5.0, 5.0)]) { mut ui => let _ = test_button(mut ui, "a", 0.0, 0.0) }
+    assert focus_key(ui2) == "a" && !ui2.focus_shown
+}
+
+test "Tab stays inside the topmost modal node, and the focus goes back to what opened it" {
+    let ui = Ui.new()
+    let open = false
+    let inner = false
+    let seen: str = ""
+    let events: Vec<Vec<Event>> = [
+        [], [type_key(.Tab)], [type_key(.Tab)], [type_key(.Enter)], [type_key(.Tab)], [type_key(.Tab)], [type_key(.Tab, SHIFT_HELD)],
+        [type_key(.Enter)], [type_key(.Tab)], [type_key(.Escape)], [type_key(.Escape)],
+    ]
+    for batch in events {
+        let _ = frame_of(mut ui, batch.clone(), 0.0) { mut ui =>
+            let _ = test_button(mut ui, "a", 0.0, 0.0)
+            if test_button(mut ui, "b", 50.0, 0.0) { open = true }
+            if open {
+                ui.col(key: "dialog", place: .Center, modal: true) { ui =>
+                    if ui.dismissed() { open = false }
+                    let _ = test_button(mut ui, "d1", 0.0, 0.0)
+                    if test_button(mut ui, "d2", 0.0, 0.0) { inner = true }
+                    if inner {
+                        ui.col(key: "sure", place: .Center, modal: true) { ui =>
+                            if ui.dismissed() { inner = false }
+                            let _ = test_button(mut ui, "yes", 0.0, 0.0)
+                        }
+                    }
+                }
+            }
+            let _ = test_button(mut ui, "z", 0.0, 0.0)
+        }
+        seen.push(focus_key(ui))
+        seen.push(" ")
+    }
+    // Enter on d2 opens the second, Escape closes one at a time
+    assert seen == "none a b d1 d2 d1 d2 yes yes d2 b "
+    assert ui.focus_shown
+}
+
+test "both popovers closing at once give the focus back to the first opener" {
+    let ui = Ui.new()
+    let depth: u64 = 0
+    let batches: Vec<Vec<Event>> = [[], [press_at(5.0, 5.0), release_at(5.0, 5.0)], [], [], []]
+    for i in 0..batches.len() {
+        if i == 2 { depth = 2 }
+        if i == 4 { depth = 0 }
+        let _ = frame_of(mut ui, batches[i].clone(), 0.0) { mut ui =>
+            if test_button(mut ui, "open", 0.0, 0.0) { depth = 1 }
+            if depth >= 1 {
+                ui.col(key: "menu", place: .Below) { ui =>
+                    let _ = test_button(mut ui, "item", 100.0, 0.0)
+                    if i == 1 { ui.set_focus(id_of(ui.id(), "item")) }
+                    if depth >= 2 {
+                        ui.col(key: "sub", place: .RightOf) { ui =>
+                            let _ = test_button(mut ui, "deep", 200.0, 0.0)
+                            if i == 2 { ui.set_focus(id_of(ui.id(), "deep")) }
+                        }
+                    }
+                }
+            }
+        }
+        assert focus_key(ui) == ["none", "item", "deep", "deep", "open"][i]
+    }
+    // It was opened with the pointer
+    assert !ui.focus_shown
+}
+
+test "arrows move inside a group, and Tab goes past it and back to where it was" {
+    let ui = Ui.new()
+    let seen = walk_focus(mut ui, [
+        type_key(.Tab), type_key(.Tab), type_key(.Right), type_key(.Right), type_key(.Right), type_key(.Down), type_key(.Left),
+        type_key(.Tab), type_key(.Tab, SHIFT_HELD), type_key(.Home), type_key(.End),
+    ]) { mut ui =>
+        let _ = test_button(mut ui, "a", 0.0, 0.0)
+        ui.row(key: "tabs", arrows: .X) { ui =>
+            for key in ["t1", "t2", "t3"] { let _ = test_button(mut ui, key, 0.0, 0.0) }
+        }
+        let _ = test_button(mut ui, "z", 0.0, 0.0)
+    }
+    assert seen == "a t1 t2 t3 t3 t3 t2 z t2 t1 t3 "
+}
+
+test "in a grid, up and down stay in the column" {
+    let ui = Ui.new()
+    let seen = walk_focus(mut ui, [
+        type_key(.Tab), type_key(.Right), type_key(.Down), type_key(.Down), type_key(.Up), type_key(.Left), type_key(.Up),
+    ]) { mut ui =>
+        ui.grid(key: "grid", arrows: .Both) { ui =>
+            for i in 0u64..6 {
+                let _ = test_button(mut ui, "$i", (i % 3).to_f32() * 50.0, (i / 3).to_f32() * 30.0)
+            }
+        }
+    }
+    assert seen == "0 1 4 4 1 0 0 "
+}
+
+test "when the node with the focus goes away, the next one beside it gets it" {
+    let ui = Ui.new()
+    let rows: Vec<u64> = [1, 2, 3]
+    let seen: str = ""
+    for step in 0u64..4 {
+        if step == 1 { ui.set_focus(top_id("2")) }
+        if step == 2 { rows = [1, 3] }
+        if step == 3 { rows = [1] }
+        let _ = frame_of(mut ui, [], 0.0) { mut ui =>
+            for r in rows { let _ = test_button(mut ui, "$r", 0.0, 0.0) }
+            ui.row(key: "foot") { ui => let _ = test_button(mut ui, "ok", 0.0, 0.0) }
+        }
+        seen.push(focus_key(ui))
+        seen.push(" ")
+    }
+    assert seen == "none 2 3 1 "
+}
+
+test "Enter and Space press what has the focus, holding them doesn't press again" {
+    let ui = Ui.new()
+    let clicks: u32 = 0
+    let batches: Vec<Vec<Event>> = [
+        [], [type_key(.Enter)], [type_key(.Space), .Text(" ")], [.KeyDown { key: .Enter, mods: .{}, repeat: true }],
+        [type_key(.Enter, CTRL_HELD)],
+    ]
+    for batch in batches {
+        let _ = frame_of(mut ui, batch.clone(), 0.0) { mut ui =>
+            ui.set_focus(top_id("a"))
+            if test_button(mut ui, "a", 0.0, 0.0) { clicks += 1 }
+        }
+    }
+    assert clicks == 2
+}
+
+test "a press on nothing takes the focus away, keep_focus leaves it" {
+    let ui = Ui.new()
+    let seen = walk_focus(mut ui, [press_at(5.0, 5.0), press_at(55.0, 5.0), press_at(105.0, 5.0), press_at(300.0, 300.0)]) { mut ui =>
+        let _ = test_button(mut ui, "field", 0.0, 0.0)
+        ui.block(key: "bold", left: 50.0, top: 0.0, w: .Px(40.0), h: .Px(20.0), pressable: true, focusable: true, keep_focus: true)
+        ui.row(key: "tool", left: 100.0, top: 0.0, w: .Px(40.0), h: .Px(20.0)) { ui => let _ = ui.clicked() }
+    }
+    assert seen == "field field field none "
+}
+
+test "shortcuts go to the innermost node around the focus, a text field keeps its own" {
+    let ui = Ui.new()
+    let log: str = ""
+    let batches: Vec<Vec<Event>> = [
+        [], [type_key(.S, CTRL_HELD)], [press_at(5.0, 5.0)], [type_key(.S, CTRL_HELD)], [type_key(.Delete)],
+        [press_at(105.0, 5.0)], [type_key(.Delete)], [type_key(.S, CTRL_HELD)], [type_key(.S, Mods { super_key: true })],
+        [type_key(.S, Mods { ctrl: true, shift: true })],
+    ]
+    for batch in batches {
+        let _ = frame_of(mut ui, batch.clone(), 0.0) { mut ui =>
+            if ui.shortcut("Ctrl+S") { log.push("all ") }
+            if ui.shortcut("Delete") { log.push("delete ") }
+            ui.col(key: "pane") { ui =>
+                if ui.shortcut("ctrl+s") { log.push("pane ") }
+                let _ = test_button(mut ui, "a", 0.0, 0.0)
+            }
+            let _ = ui.start(.{ key: "field", left: 100.0, top: 0.0, w: .Px(40.0), h: .Px(20.0), focusable: true })
+            for e in ui.take_keys() { if e is .KeyDown { .. } { log.push("field ") } }
+            ui.shut()
+        }
+    }
+    // Without a focus the topmost one, which is the later one. What nobody wants is left to the field.
+    assert log == "pane pane delete field all all field "
+}
+
+test "shortcuts behind something modal are off" {
+    let ui = Ui.new()
+    let log: str = ""
+    let batches: Vec<Vec<Event>> = [[], [type_key(.S, CTRL_HELD)], [type_key(.F2)]]
+    for batch in batches {
+        let _ = frame_of(mut ui, batch.clone(), 0.0) { mut ui =>
+            if ui.shortcut("Ctrl+S") { log.push("behind ") }
+            ui.col(key: "dialog", place: .Center, modal: true) { ui => if ui.shortcut("F2") { log.push("dialog ") } }
+        }
+    }
+    assert log == "dialog "
+}
+
+test "shortcuts are read from text" {
+    assert Shortcut.parse("Ctrl+Shift+S") == Option<Shortcut>.Some(Shortcut { key: .S, mods: Mods { ctrl: true, shift: true } })
+    assert Shortcut.parse("alt + f12") == Option<Shortcut>.Some(Shortcut { key: .F12, mods: Mods { alt: true } })
+    assert Shortcut.parse("Win+-") == Option<Shortcut>.Some(Shortcut { key: .Minus, mods: Mods { super_key: true } })
+    assert Shortcut.parse("7") == Option<Shortcut>.Some(Shortcut { key: .D7 })
+    assert Shortcut.parse("PageDown") == Option<Shortcut>.Some(Shortcut { key: .PageDown })
+    for bad in ["", "Ctrl+", "Crtl+S", "F13", "Ctrl+Nope", "+"] { assert Shortcut.parse(bad) is .None }
+}
+
+test "a slider reads arrows when it has the focus" {
+    let ui = Ui.new()
+    let value: i32 = 0
+    let batches: Vec<Vec<Event>> = [[], [type_key(.Right)], [type_key(.Right), type_key(.Left), type_key(.Right)]]
+    for batch in batches {
+        let events: Vec<Event> = batch.clone()
+        loop {
+            let _ = frame_of(mut ui, move events, 0.0) { mut ui =>
+                ui.set_focus(top_id("slider"))
+                ui.row(key: "slider", focusable: true) { ui =>
+                    if ui.key(.Right) { value += 1 }
+                    if ui.key(.Left) { value -= 1 }
+                }
+            }
+            events = []
+            if !ui.awake { break }
+        }
+    }
+    assert value == 2
+}

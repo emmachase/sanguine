@@ -81,6 +81,9 @@ popovers) have a required key. The same key twice gets a different id and is rep
   the target changes and give the same result at any frame rate.
 - Snaps instead: the first frame of a node or window, resizing the window, scrolling by touch, dragging, typing, and
   position and size with reduced motion.
+- Followed directly: a target that changes in two frames in a row, since something else is moving it already, and floating
+  nodes with an `anchor` of their own.
+- `ui.unsettled` says something is still on its way, without counting endless animations. Tools wait for that.
 - Boxes are painted at their shown size with true corners and borders, never scaled. Text wraps once, at its final width.
 - By hand: `motion: .None` or another motion on any node (and everything inside it), `ui.animate(key, to, motion)` for any
   number, and `ui.drive(..)` when a gesture owns the value.

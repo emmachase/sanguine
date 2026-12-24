@@ -31,6 +31,9 @@ const SOURCE_TABLE_AT: u64 = 128
 const SINK_TABLE_AT: u64 = 256
 const LOCALE_AT: u64 = 512
 const LOCALE_UNITS: i32 = 85
+const FEATURES_AT: u64 = 1024
+/// More than any font has at once
+const MOST_FEATURES: u64 = 64
 
 const S_OK: i32 = 0
 const E_NOINTERFACE: i32 = -2147467262

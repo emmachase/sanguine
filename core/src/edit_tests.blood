@@ -1,0 +1,430 @@
+namespace sg
+
+/// Lines of `cols` characters, each 10 wide, broken anywhere.
+struct EditTestLines { text: str, lines: Vec<EditRange> = [] }
+
+priv fn edit_test_lines(text: str, cols: u64) -> EditTestLines {
+    let out = EditTestLines { text: text.clone() }
+    let from: u64 = 0
+    let at: u64 = 0
+    let n: u64 = 0
+    while at < text.len() {
+        if text.byte(at) == '\n' {
+            out.lines.push(EditRange { from, to: at })
+            at += 1
+            from = at
+            n = 0
+            continue
+        }
+        if n == cols {
+            out.lines.push(EditRange { from, to: at })
+            from = at
+            n = 0
+        }
+        at = std.text.next_grapheme(text, at)
+        n += 1
+    }
+    out.lines.push(EditRange { from, to: text.len() })
+    out
+}
+
+impl EditLines for EditTestLines {
+    fn total(l: EditTestLines) -> u64 { l.lines.len() }
+    fn bytes(l: EditTestLines, line: u64) -> EditRange { l.lines[line] }
+    fn x_at(l: EditTestLines, line: u64, at: u64) -> f32 {
+        std.text.grapheme_count(l.text[l.lines[line].from..at]).to_f32() * 10.0
+    }
+    fn at_x(l: EditTestLines, line: u64, x: f32) -> u64 {
+        let r = l.lines[line]
+        let at = r.from
+        for i in 0..((x + 5.0) / 10.0).to_u64() {
+            if at < r.to { at = std.text.next_grapheme(l.text, at) }
+        }
+        at
+    }
+}
+
+priv fn key_event(key: Key, mods: Mods = .{}) -> Event { .KeyDown { key, mods, repeat: false } }
+const WITH_SHIFT: Mods = Mods { shift: true }
+const WITH_CTRL: Mods = Mods { ctrl: true }
+
+/// Gives the editor one event, with lines so wide that nothing wraps.
+priv fn give(mut e: Editor, mut text: str, event: Event, now: f64 = 0.0) -> EditReply {
+    let lines = edit_test_lines(text, 1000)
+    e.handle(mut text, event, lines, now)
+}
+
+test "typing and deleting takes whole characters" {
+    let e = Editor {}
+    let text: str = ""
+    let _ = give(mut e, mut text, .Text("a"))
+    let _ = give(mut e, mut text, .Text(FAMILY))
+    let _ = give(mut e, mut text, .Text("日e\u{301}"))
+    assert text.len() == 1 + 18 + 3 + 3
+    assert e.caret == 25
+    let _ = give(mut e, mut text, key_event(.Backspace))
+    assert e.caret == 22 && text.len() == 22
+    let _ = give(mut e, mut text, key_event(.Left))
+    assert e.caret == 19
+    let _ = give(mut e, mut text, key_event(.Left))
+    assert e.caret == 1
+    let _ = give(mut e, mut text, key_event(.Delete))
+    assert text == "a日" && e.caret == 1
+}
+
+test "a combining mark typed after a letter becomes one character with it" {
+    let e = Editor {}
+    let text: str = ""
+    let _ = give(mut e, mut text, .Text("e"))
+    let _ = give(mut e, mut text, .Text("\u{301}"))
+    assert e.caret == 3
+    let _ = give(mut e, mut text, key_event(.Left))
+    assert e.caret == 0
+    // Something typed before a mark takes it over, so the caret can't stay in between
+    let marked: str = "x\u{301}"
+    let f = Editor {}
+    f.move_to(marked, 0)
+    let _ = give(mut f, mut marked, .Text("e"))
+    assert f.caret == 1
+    let _ = give(mut f, mut marked, key_event(.Delete))
+    assert marked == "e"
+}
+
+test "a selection is replaced, and left and right go to its ends" {
+    let e = Editor {}
+    let text: str = "one two three"
+    e.move_to(text, 4)
+    let _ = give(mut e, mut text, key_event(.Right, Mods { shift: true, ctrl: true }))
+    assert e.selection() == EditRange { from: 4, to: 8 }
+    assert e.selected(text) == "two "
+    let _ = give(mut e, mut text, key_event(.Left))
+    assert e.caret == 4 && !e.has_selection()
+    let _ = give(mut e, mut text, key_event(.Right, Mods { shift: true, ctrl: true }))
+    let _ = give(mut e, mut text, .Text("2"))
+    assert text == "one 2three" && e.caret == 5
+}
+
+test "words are deleted with Ctrl" {
+    let e = Editor {}
+    let text: str = "one two  three"
+    e.move_to(text, 9)
+    let _ = give(mut e, mut text, key_event(.Backspace, WITH_CTRL))
+    assert text == "one three"
+    let _ = give(mut e, mut text, key_event(.Delete, WITH_CTRL))
+    assert text == "one "
+}
+
+test "up and down keep the column over shorter lines" {
+    let e = Editor { multiline: true }
+    let text: str = "abcdef\nab\nabcdef"
+    e.move_to(text, 5)
+    let _ = give(mut e, mut text, key_event(.Down))
+    assert e.caret == 9
+    let _ = give(mut e, mut text, key_event(.Down))
+    assert e.caret == 15
+    let _ = give(mut e, mut text, key_event(.Down))
+    assert e.caret == 16
+    let _ = give(mut e, mut text, key_event(.Up))
+    let _ = give(mut e, mut text, key_event(.Up, WITH_SHIFT))
+    assert e.selection() == EditRange { from: 5, to: 9 }
+    let _ = give(mut e, mut text, key_event(.Up))
+    assert e.caret == 0
+}
+
+test "the end of a wrapped line and the start of the next are the same byte" {
+    let e = Editor { multiline: true }
+    let text: str = "abcdefgh"
+    let lines = edit_test_lines(text, 4)
+    assert lines.total() == 2
+    e.move_to(text, 1)
+    e.go(text, .LineEnd, false, lines)
+    assert e.caret == 4 && e.at_line_end && e.line(text, lines) == 0
+    e.go(text, .LineStart, false, lines)
+    assert e.caret == 0
+    e.go(text, .Down, false, lines)
+    assert e.caret == 4 && !e.at_line_end && e.line(text, lines) == 1
+    e.go(text, .LineEnd, false, lines)
+    assert e.caret == 8
+    e.go(text, .Up, false, lines)
+    assert e.caret == 4 && e.line(text, lines) == 0
+    // A click beyond the end of the first line stays in it
+    e.press(text, lines, 0, 99.0, 1, false)
+    assert e.caret == 4 && e.line(text, lines) == 0
+    e.press(text, lines, 1, 0.0, 1, false)
+    assert e.caret == 4 && e.line(text, lines) == 1
+}
+
+test "two clicks select a word and dragging adds whole words" {
+    let e = Editor { multiline: true }
+    let text: str = "one two three\nfour"
+    let lines = edit_test_lines(text, 1000)
+    // On the right half of the o in two, x 60 to 70
+    e.press(text, lines, 0, 68.0, 2, false)
+    assert e.selection() == EditRange { from: 4, to: 7 }
+    e.drag(text, lines, 0, 95.0)
+    assert e.selection() == EditRange { from: 4, to: 13 } && e.caret == 13
+    e.drag(text, lines, 0, 5.0)
+    assert e.selection() == EditRange { from: 0, to: 7 } && e.caret == 0
+    e.press(text, lines, 0, 68.0, 3, false)
+    assert e.selection() == EditRange { from: 0, to: 13 }
+    e.drag(text, lines, 1, 0.0)
+    assert e.selection() == EditRange { from: 0, to: 18 }
+    e.press(text, lines, 0, 20.0, 1, false)
+    e.press(text, lines, 0, 50.0, 1, true)
+    assert e.anchor == 2 && e.caret == 5
+    e.drag(text, lines, 0, 0.0)
+    assert e.anchor == 2 && e.caret == 0
+}
+
+test "undo takes back a word at a time, a pause starts a new step" {
+    let e = Editor {}
+    let text: str = ""
+    for c in ["o", "n", "e", " ", "t", "w", "o"] { let _ = give(mut e, mut text, .Text(c.clone()), 0.1) }
+    let _ = give(mut e, mut text, .Text("!"), 5.0)
+    let undo = key_event(.Z, WITH_CTRL)
+    let _ = give(mut e, mut text, undo)
+    assert text == "one two"
+    let _ = give(mut e, mut text, undo)
+    assert text == "one " && e.caret == 4
+    let _ = give(mut e, mut text, undo)
+    assert text == "" && !e.can_undo()
+    let r = give(mut e, mut text, undo)
+    assert !r.changed && r.used
+    let _ = give(mut e, mut text, key_event(.Y, WITH_CTRL))
+    let _ = give(mut e, mut text, key_event(.Z, Mods { ctrl: true, shift: true }))
+    assert text == "one two" && e.caret == 7 && e.can_redo()
+    let _ = give(mut e, mut text, .Text("x"))
+    assert !e.can_redo()
+}
+
+test "undo of deleting brings back all of it, moving the caret starts a new step" {
+    let e = Editor {}
+    let text: str = "abcdef"
+    e.move_to(text, 6)
+    let _ = give(mut e, mut text, key_event(.Backspace))
+    let _ = give(mut e, mut text, key_event(.Backspace))
+    let _ = give(mut e, mut text, key_event(.Left))
+    let _ = give(mut e, mut text, key_event(.Backspace))
+    assert text == "abd"
+    assert e.undo(mut text) && text == "abcd" && e.caret == 3
+    assert e.undo(mut text) && text == "abcdef" && e.caret == 6
+    e.move_to(text, 0)
+    let _ = give(mut e, mut text, key_event(.Delete))
+    let _ = give(mut e, mut text, key_event(.Delete))
+    assert text == "cdef"
+    assert e.undo(mut text) && text == "abcdef" && e.caret == 0
+}
+
+test "undo selects again what typing replaced" {
+    let e = Editor {}
+    let text: str = "one two"
+    e.move_to(text, 0)
+    e.move_to(text, 3, true)
+    let _ = give(mut e, mut text, .Text("1"))
+    let _ = give(mut e, mut text, .Text("2"))
+    assert text == "12 two"
+    assert e.undo(mut text) && text == "one two"
+    assert e.selection() == EditRange { from: 0, to: 3 }
+}
+
+test "the clipboard" {
+    let e = Editor {}
+    let text: str = "one two"
+    let _ = give(mut e, mut text, key_event(.A, WITH_CTRL))
+    let c = give(mut e, mut text, key_event(.C, WITH_CTRL))
+    assert c.copy == Option<str>.Some("one two") && !c.changed
+    let x = give(mut e, mut text, key_event(.X, WITH_CTRL))
+    assert x.copy == Option<str>.Some("one two") && x.changed && text == ""
+    let nothing = give(mut e, mut text, key_event(.X, WITH_CTRL))
+    assert nothing.copy is .None && !nothing.changed
+    let v = give(mut e, mut text, key_event(.V, WITH_CTRL))
+    assert v.paste
+    // One line: breaks inside become spaces, the one at the end goes
+    let _ = give(mut e, mut text, .Paste("a\r\nb\tc\u{7}\n"))
+    assert text == "a b\tc"
+    let m = Editor { multiline: true }
+    let long: str = ""
+    let _ = give(mut m, mut long, .Paste("a\r\nb\rc\n"))
+    assert long == "a\nb\nc\n"
+}
+
+test "composing shows in the view and leaves the text alone until it's committed" {
+    let e = Editor {}
+    let text: str = "ab"
+    e.move_to(text, 1)
+    let _ = give(mut e, mut text, .Compose { text: "にほ", caret: 3 })
+    let v = e.view(text)
+    assert text == "ab" && v.text == "aにほb"
+    assert v.caret == 4 && v.composed == EditRange { from: 1, to: 7 }
+    // Bytes of the view and of the text
+    assert e.to_view(text, 1) == 1 && e.to_view(text, 2) == 8
+    assert e.from_view(text, 4) == 1 && e.from_view(text, 8) == 2
+    // Keys are the input method's
+    assert !give(mut e, mut text, key_event(.Backspace)).used && text == "ab"
+    let _ = give(mut e, mut text, .Text("日本"))
+    assert text == "a日本b" && !e.is_composing() && e.caret == 7
+    assert e.undo(mut text) && text == "ab"
+}
+
+test "composing over a selection is one step, however long it takes" {
+    let e = Editor {}
+    let text: str = "one two"
+    e.move_to(text, 0)
+    e.move_to(text, 3, true)
+    assert give(mut e, mut text, .Compose { text: "に", caret: 3 }, 1.0).changed
+    assert text == " two"
+    let _ = give(mut e, mut text, .Compose { text: "にほ", caret: 6 }, 1.9)
+    let _ = give(mut e, mut text, .Text("日"), 2.8)
+    let _ = give(mut e, mut text, .Compose { text: "", caret: 0 }, 2.8)
+    assert text == "日 two"
+    assert e.undo(mut text) && text == "one two" && !e.can_undo()
+}
+
+test "a password shows dots and gives nothing away" {
+    let e = Editor { secret: true }
+    let text: str = ""
+    let _ = give(mut e, mut text, .Text("a b日"))
+    let v = e.view(text)
+    assert v.text == "••••" && v.caret == 12
+    let _ = give(mut e, mut text, key_event(.Left, WITH_CTRL))
+    assert e.caret == 0
+    let _ = give(mut e, mut text, key_event(.A, WITH_CTRL))
+    assert give(mut e, mut text, key_event(.C, WITH_CTRL)).copy is .None
+    assert !give(mut e, mut text, key_event(.X, WITH_CTRL)).changed && text.len() == 6
+    let lines = edit_test_lines(e.view(text).text, 100)
+    e.press(text, lines, 0, 31.0, 1, false)
+    assert e.caret == 3
+    e.press(text, lines, 0, 31.0, 2, false)
+    assert e.selection() == EditRange { from: 0, to: 6 }
+}
+
+test "the length limit counts characters" {
+    let e = Editor { max: 3 }
+    let text: str = ""
+    let _ = give(mut e, mut text, .Text("a${FAMILY}bcd"))
+    assert text == "a${FAMILY}b"
+    assert !give(mut e, mut text, .Text("x")).changed
+    // Belongs to the last one, so it's no longer
+    assert give(mut e, mut text, .Text("\u{301}")).changed
+    let _ = give(mut e, mut text, key_event(.A, WITH_CTRL))
+    let _ = give(mut e, mut text, .Text("1234"))
+    assert text == "123"
+}
+
+test "the app changing the text is noticed" {
+    let e = Editor {}
+    let text: str = ""
+    assert !e.sync(text)
+    let _ = give(mut e, mut text, .Text("hello"))
+    assert !e.sync(text)
+    text = "hello world"
+    assert e.sync(text) && e.caret == 11 && !e.can_undo()
+    e.move_to(text, 5)
+    text = "日本"
+    assert e.sync(text) && e.caret == 6
+    e.move_to(text, 3)
+    text = "日"
+    assert e.sync(text) && e.caret == 3
+    text = ""
+    let _ = give(mut e, mut text, key_event(.Backspace))
+    assert e.caret == 0
+}
+
+test "Enter submits one line and breaks others" {
+    let e = Editor {}
+    let text: str = "a"
+    assert give(mut e, mut text, key_event(.Enter)).submitted && text == "a"
+    assert !give(mut e, mut text, key_event(.Down)).used
+    let m = Editor { multiline: true }
+    m.move_to(text, 1)
+    assert give(mut m, mut text, key_event(.Enter)).changed && text == "a\n"
+    assert give(mut m, mut text, key_event(.Enter, WITH_CTRL)).submitted && text == "a\n"
+}
+
+const PIECES: [str; 10] = ["a", " ", "\n", "日", "\u{301}", "\u{200D}", "\u{1F468}", "\u{1F1E9}", "word ", "-"]
+
+/// Plain replacing of bytes, to compare with.
+priv fn naive(text: str, from: u64, to: u64, with: str) -> str { "${text[..from]}$with${text[to..]}" }
+
+test "random edits undo and redo to exactly what was there" {
+    for seed in 0u64..40 {
+        let rng = std.rand.seeded(seed)
+        let e = Editor { multiline: true }
+        let text: str = "start 日本 e\u{301}"
+        // The model: every state, and which one is current. A pause before each edit makes each a step.
+        let states: Vec<str> = [text.clone()]
+        let current: u64 = 0
+        let now: f64 = 0.0
+        for i in 0u64..120 {
+            now += 10.0
+            let choice = rng.below(10)
+            let from = caret_near(text, rng.below(text.len() + 1))
+            let to = caret_near(text, rng.below(text.len() + 1))
+            if choice < 5 {
+                e.move_to(text, from)
+                if choice < 2 { e.move_to(text, to, true) }
+                let s = e.selection()
+                let piece = PIECES[rng.below(10)].clone()
+                let expected = naive(text, s.from, s.to, piece)
+                assert e.insert(mut text, piece, now)
+                assert text == expected
+                states.truncate(current + 1)
+                states.push(text.clone())
+                current += 1
+            } else if choice < 7 {
+                e.move_to(text, from)
+                let back = choice == 5
+                let other = if back { caret_before(text, from) } else { caret_after(text, from) }
+                let expected = if back { naive(text, other, from, "") } else { naive(text, from, other, "") }
+                let changed = e.delete(mut text, if back { .Left } else { .Right }, now)
+                assert text == expected && changed == (from != other)
+                if changed {
+                    states.truncate(current + 1)
+                    states.push(text.clone())
+                    current += 1
+                }
+            } else if choice < 9 {
+                assert e.undo(mut text) == (current > 0)
+                if current > 0 { current -= 1 }
+            } else {
+                assert e.redo(mut text) == (current + 1 < states.len())
+                if current + 1 < states.len() { current += 1 }
+            }
+            assert text == states[current]
+            assert caret_near(text, e.caret) == e.caret && caret_near(text, e.anchor) == e.anchor
+        }
+        while e.undo(mut text) {}
+        assert text == states[0]
+        while e.redo(mut text) {}
+        assert text == states[states.len() - 1]
+    }
+}
+
+test "random typing without pauses undoes to the start, whatever was joined" {
+    for seed in 100u64..140 {
+        let rng = std.rand.seeded(seed)
+        let e = Editor { multiline: true }
+        let text: str = "ab"
+        let edits: u64 = 0
+        for i in 0u64..80 {
+            let choice = rng.below(12)
+            let changed = if choice < 7 {
+                e.insert(mut text, PIECES[rng.below(10)], 0.0)
+            } else if choice < 9 {
+                e.delete(mut text, .Left, 0.0)
+            } else if choice < 11 {
+                e.delete(mut text, .WordRight, 0.0)
+            } else {
+                e.move_to(text, rng.below(text.len() + 1), rng.below(2) == 0)
+                false
+            }
+            if changed { edits += 1 }
+        }
+        let end = text.clone()
+        let steps: u64 = 0
+        while e.undo(mut text) { steps += 1 }
+        assert text == "ab" && steps < edits
+        while e.redo(mut text) {}
+        assert text == end
+    }
+}

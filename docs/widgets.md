@@ -1,0 +1,55 @@
+# Widgets
+
+Rules for everything in `core/src/kit_*.blood`, so that whoever knows one widget can guess the others.
+
+## Names and arguments
+
+1. What it is: a label or, when it has no visible label, a key. It's also the accessible name.
+2. What it changes, as `mut`. The app owns the value, the widget keeps only what the app doesn't care about (caret, scroll,
+   which part is hovered).
+3. What it needs to work: a range, the items.
+4. A `Style` at the end, so the usual labels work: `ui.button("Save", tone: .Accent, w: .Fill)`. A widget with options of
+   its own ends with a struct of them instead, which has `style: Style`: `ui.text_field("Name", mut app.name, hint: "Ada")`.
+
+```blood
+if ui.button("Save", tone: .Accent) { .. }
+if ui.checkbox("Remember me", mut app.remember) { .. }       // true when it changed
+if ui.slider("Volume", mut app.volume, range(0.0, 100.0)) { .. }
+if ui.combo("Language", mut app.language, ["Deutsch", "English"]) { .. }
+if ui.text_field("Search", mut app.query, hint: "Search..") { .. }
+ui.popover(mut app.open, place: .Below) { ui => .. }
+ui.dialog("Delete it?", mut app.asking) { ui => .. }
+ui.list("log", app.lines.len(), 20.0) { ui, i => .. }         // only declares rows that can be seen
+```
+
+- Returns `bool`: pressed, or changed by the user. Containers return nothing.
+- With content of its own instead of a label it's `ui.button_with(style) { ui => .. }`.
+- Choices are indices (`mut u64`) into a list of `str`. The app turns enums into them.
+- Nothing is stored that the app has to clean up, and no closure is kept.
+
+## Looks
+
+- Colors, sizes and motion come from `ui.theme`, never from numbers in the widget. Read it once: `let t = ui.theme`.
+- The style given by the app wins over the widget's defaults, field by field. `kit_base.blood` has the helpers.
+- Everything that can have the focus shows `t.ring` when `ui.focus_shown`. Controls are `t.control` high.
+- States move by themselves through `hover`, `press`, `focus`, `enter` and `exit`. A widget only animates by hand what
+  those can't say.
+- Text and background contrast at least 4.5 to 1, in both themes.
+
+## Behavior
+
+- Mouse and keyboard can do the same. Arrow keys move within a group (`arrows`), Tab between groups, Escape closes the
+  topmost thing. Like the system does it: a combo box opens with Alt+Down, a slider takes Home and End.
+- Every widget has a `role`, a name and a state (`ui.describe`), so screen readers, agents and the lint can use it.
+- Disabled things can't be pressed or focused and are drawn at 45% opacity.
+- Reduced motion comes for free if nothing is animated by hand.
+
+## Cost
+
+- A widget is a function or a few. It doesn't register, and the core doesn't know it, so an app without it doesn't have it.
+- Nothing allocated per frame that could be avoided, and lists only declare what can be seen.
+
+## Tests
+
+Each widget: its states by mouse and by keyboard, focus, what it returns and changes, its role and name, disabled, and
+a very small and a very long label. They run without a window, with `Fonts.Mono`.

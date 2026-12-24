@@ -153,7 +153,12 @@ fn Pretend.route(mut app: Pretend, mut ui: sg.Ui, events: Vec<sg.Event>) {
                 app.heard.push("'$t' ")
             }
             .Wheel { at: _, dx: _, dy, precise: _, mods: _, phase: _ } => {
-                for k in mut ui.kept { if k.scroll_max.y > 0.0 { k.scroll.y = (k.scroll.y + dy).clamp(0.0, k.scroll_max.y) } }
+                for k in mut ui.kept {
+                    if k.scroll_max.y > 0.0 {
+                        k.scroll.y = (k.scroll.y + dy).clamp(0.0, k.scroll_max.y)
+                        k.scroll_to = k.scroll
+                    }
+                }
             }
             .Resize { w, h, scale } => {
                 ui.size = sg.vec2(w, h)

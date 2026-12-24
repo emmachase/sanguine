@@ -19,24 +19,50 @@ struct Face {
     ascent: f32
     descent: f32
     line_gap: f32
+    /// Units of the font in one em
+    em: f32
 }
 
-/// A family in a weight, found once.
+/// One entry of `TextSpec.features`: an axis if the font has one of that name, otherwise a feature.
+@derive(Copy)
+struct Setting { tag: u32, value: f32 }
+
+/// What to do to a font that was found by name or as a fallback.
+struct Look {
+    weight: u32
+    italic: bool
+    /// For the `opsz` axis, 0 for whatever the font has
+    optical: f32
+    settings: Vec<Setting>
+    /// Different for each
+    id: u64
+}
+
+/// Everything a [[sg.TextSpec]] leads to, found once.
 struct FontChoice {
+    // Which texts it is for. Sizes from `low` to `high` look the same, see [[optical_steps]].
     family: str
     weight: u32
     italic: bool
-    optical: Optical
+    features: str
+    low: u32
+    high: u32
+    // What was found
+    look: Look
     name: Vec<u16>
     collection: u64
     /// The number of the family's own face
     base: u32
     /// Whether it has all of ASCII, which then needs no search for a fallback
     ascii: bool
+    /// The settings that aren't axes of the family
+    given: Vec<Feature>
+    /// The font for each grapheme cluster seen so far. DirectWrite needs about 5 us to tell.
+    fallback: Map<str, u32>
 }
 
 @derive(Copy, Eq, Hash)
-struct KnownFace { face: u64, weight: u32, scale: u32 }
+struct KnownFace { face: u64, look: u64, scale: u32 }
 
 pub struct Engine {
     factory: u64 = 0
@@ -53,6 +79,9 @@ pub struct Engine {
     bytes: Vec<u32> = []
     fonts: Vec<u32> = []
     choices: Vec<FontChoice> = []
+    /// The place of the last one asked for, usually the next one too
+    last: u64 = 0
+    looks: u64 = 0
     faces: Vec<Face> = []
     /// Faces as fonts give them, held so that they come back the same, and their place in `faces`
     known: Map<KnownFace, u32>
