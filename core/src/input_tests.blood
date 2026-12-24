@@ -522,3 +522,20 @@ test "losing the window lets go of everything without a click" {
     }
     assert clicks == 0 && ui.input.held == 0 && ui.active
 }
+
+test "a click read from the signals is declared again too" {
+    let ui = Ui.new()
+    let count: u32 = 0
+    let said: str = ""
+    let frames: Vec<Vec<Event>> = [[], [press_at(10.0, 10.0)], [release_at(10.0, 10.0)]]
+    for events in frames {
+        let _ = frame_of(mut ui, events.clone(), 0.0) { ui =>
+            // What it says comes before what changes it
+            said = "$count"
+            ui.row(key: "a", pressable: true, left: 0.0, top: 0.0, w: .Px(40.0), h: .Px(20.0)) { ui =>
+                if ui.signals().clicked { count += 1 }
+            }
+        }
+    }
+    assert count == 1 && said == "1"
+}

@@ -187,6 +187,16 @@ test "a strip shows an action as it goes on" {
     assert r.text == "1 action\n" && r.save.to_str()?.contains("{\"do\":\"click '#ask'\",\"text\":\"+ e5xz")
 }
 
+test "time passes between the pictures of a strip" {
+    let b = bench()
+    let _ = say(mut b, "snap")
+    let before = b.ui.now
+    let text = say(mut b, "strip --every 50 --count 4")
+    assert text.starts_with("4 pictures on ")
+    // Three steps between four pictures
+    assert b.ui.now - before >= 0.1499
+}
+
 test "a host that can't draw says why" {
     let ui = sg.Ui.new()
     let d = Drive.new()
