@@ -97,3 +97,26 @@ test "days don't fly around when the month changes, and one of the next month ke
         assert app.due == day(2027, 1, 2) && ui.focus == named(ui, "2027-01-02").id
     }
 }
+
+test "a date field with a day that isn't one shows the one it stands for" {
+    provide { Fonts.Mono } {
+        for d in [day(0, 0, 0), day(2026, 13, 1), day(2026, 2, 30)] {
+            let ui = kit_ui()
+            let app = DueApp { due: d, field: true }
+            due_run(mut ui, mut app, [])
+            assert ui.said[named(ui, "Due").said].meaning.value == day_of(d.number()).text() && app.changes == 0
+        }
+    }
+}
+
+test "a date field closes when the same day is chosen again" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui(400.0, 500.0)
+        let app = DueApp { due: day(2026, 12, 9), field: true }
+        due_run(mut ui, mut app, [])
+        due_press(mut ui, mut app, "Due")
+        due_press(mut ui, mut app, "2026-12-09")
+        for _ in 0u64..3 { due_run(mut ui, mut app, []) }
+        assert named(ui, "2026-12-11").id == 0 && app.changes == 0
+    }
+}

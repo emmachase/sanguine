@@ -389,7 +389,7 @@ fn push_monotone(mut out: Vec<PathCurve>, a: Vec2, q: Vec2, b: Vec2) {
         if b.y != middle.y { out.push(PathCurve { p0: middle, p1: vec2(right.x, middle.y), p2: b }) }
     } else if a.y != b.y {
         // The control point can lie just outside when the turn is at an end
-        out.push(PathCurve { p0: a, p1: vec2(q.x, q.y.clamp(a.y.min(b.y), a.y.max(b.y))), p2: b })
+        out.push(PathCurve { p0: a, p1: vec2(q.x, q.y.max(a.y.min(b.y)).min(a.y.max(b.y))), p2: b })
     }
 }
 

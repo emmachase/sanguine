@@ -138,3 +138,18 @@ test "pages are declared while they're shown, and kept ones stay as they were" {
         }
     }
 }
+
+test "tabs without a chosen one let the keyboard in" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = TabApp { tab: 9 }
+        tabs_run(mut ui, mut app, [])
+        tabs_run(mut ui, mut app, [type_key(.Tab)])
+        assert app.tab == 9 && ui.focus == named(ui, "a").id
+        tabs_run(mut ui, mut app, [type_key(.Right)])
+        assert app.tab == 0 && ui.focus == named(ui, "a").id
+        app.tab = 9
+        tabs_run(mut ui, mut app, [type_key(.Enter)])
+        assert app.tab == 0
+    }
+}

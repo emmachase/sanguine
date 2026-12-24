@@ -399,3 +399,59 @@ test "a list without a height is as high as its rows, but not higher than the wi
         assert laid_height(ui, id_of(top_id("page"), "high")) == 500.0
     }
 }
+
+test "a dragged row that's gone isn't dragged any more" {
+    provide { Fonts.Mono } {
+        for left in [2u64, 0] {
+            let ui = kit_ui()
+            let app = pick_app()
+            for _ in 0u64..2 { let _ = kit_frame(mut ui, [], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) } }
+            let _ = kit_frame(mut ui, [kit_press(50.0, 90.0)], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) }
+            let _ = kit_frame(mut ui, [.Move(vec2(50.0, 45.0))], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) }
+            app.names.truncate(left)
+            for _ in 0u64..3 { let _ = kit_frame(mut ui, [], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) } }
+            let _ = kit_frame(mut ui, [kit_let_go(50.0, 45.0)], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) }
+            assert app.moves == 0
+        }
+    }
+}
+
+test "Shift selects from the last row when the one it began at is gone" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = pick_app()
+        for _ in 0u64..2 { let _ = kit_frame(mut ui, [], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) } }
+        for key in [Key.Tab, .End] { let _ = kit_frame(mut ui, [type_key(key)], ui.now + 1.0) { mut ui => pick_view(mut ui, mut app) } }
+        let _ = app.names.try_pop()
+        app.picked.removed(9, 1)
+        let _ = kit_frame(mut ui, [type_key(.Up, WITH_SHIFT)], ui.now + 1.0) { mut ui => pick_view(mut ui, mut app) }
+        assert app.picked.ranges == [RowRange { from: 7, to: 9 }]
+    }
+}
+
+test "a list that's disabled while a row is dragged leaves it where it was" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = pick_app()
+        for (off, e) in [(false, Event.Leave), (false, .Leave), (false, kit_press(50.0, 10.0)), (false, .Move(vec2(50.0, 45.0))), (true, .Leave), (true, .Leave), (false, .Leave),
+            (false, .Move(vec2(50.0, 65.0))), (false, kit_let_go(50.0, 65.0))] {
+            let _ = kit_frame(mut ui, [e.clone()], ui.now + 0.01) { mut ui => ui.col(disabled: off) { ui => pick_view(mut ui, mut app) } }
+        }
+        assert app.moves == 0
+    }
+}
+
+test "a list whose rows have no height rests, and doesn't declare all of them" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let calm = false
+        for i in 0u64..200 {
+            ui.begin([], i.to_f64() / 60.0)
+            ui.list("none", 100000, 20.0, vary: true, style: .{ w: .Px(200.0), h: .Px(100.0) }) { ui, i => }
+            let again = ui.finish() == .Again
+            calm = !again && !ui.awake
+        }
+        assert calm
+        assert ui.nodes.len() < 300
+    }
+}

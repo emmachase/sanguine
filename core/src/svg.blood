@@ -63,7 +63,8 @@ pub fn svg(file: str) -> str {
         }
         let closed = tag.byte(tag.len() - 1) == '/'
         let name = tag_name(tag)
-        if hidden > 0 || name == "defs" || name == "clipPath" || name == "mask" || name == "symbol" || name == "pattern" {
+        let gone = hidden == 0 && svg_value(tag, "display") == "none"
+        if hidden > 0 || gone || name == "defs" || name == "clipPath" || name == "mask" || name == "symbol" || name == "pattern" {
             if !closed { hidden += 1 }
             continue
         }
@@ -185,7 +186,7 @@ priv fn SvgLook.inside(l: SvgLook, tag: str) -> SvgLook {
     if !ends.is_empty() { out.round = ends != "butt" }
     let rule = svg_value(tag, "fill-rule")
     if !rule.is_empty() { out.even_odd = rule == "evenodd" }
-    if svg_value(tag, "display") == "none" || svg_value(tag, "visibility") == "hidden" {
+    if svg_value(tag, "visibility") == "hidden" {
         out.fill = .None
         out.stroke = .None
     }

@@ -170,6 +170,13 @@ fn route(mut ui: Ui, move events: Vec<Event>) {
             other => ui.input.queue.push(move other)
         }
     }
+    // Nobody goes on changing what was disabled while they held it
+    let held = ui.find_node(ui.input.held)
+    if held != NIL && is_disabled(ui, held) {
+        if ui.input.dragging { ui.input.signal(ui.input.held) { mut s => s.drag_ended = true } }
+        ui.input.held = 0
+        ui.input.dragging = false
+    }
     // Without a layout, nobody knows what's where, or who has the focus once a dialog opened
     if laid_out && ui.input.pass < PASSES {
         rest_wheel(mut ui)

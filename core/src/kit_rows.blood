@@ -86,6 +86,8 @@ struct ListView {
     /// How many rows are above what's seen, and are seen, with fractions
     passed: f64 = 0.0
     shown: f64 = 0.0
+    /// The rows are too low to ever fill the room
+    flat: bool = false
 }
 
 /// A row and its top.
@@ -286,9 +288,13 @@ priv fn rows_from(ui: Ui, l: ListShape, st: ListPlace, top: RowAt, at: f32, room
     let e = top
     let seen_to = (l.count).to_f64()
     let found = false
+    // Rows without a height never fill the room. A point each is as low as they get here, or it would look at all of them.
+    let most = top.n + room.max(0.0).min(CONTENT_MOST).ceil().to_i64()
+    let flat = false
     while e.n <= l.last() {
         let s = row_step(ui, l, st, e.n)
-        if e.y + s > bottom {
+        flat = e.n >= most
+        if e.y + s > bottom || flat {
             seen_to = (e.n - l.first).to_f64() + ((bottom - e.y) / s.max(0.001)).clamp(0.0, 1.0).to_f64()
             found = true
             break
@@ -305,7 +311,7 @@ priv fn rows_from(ui: Ui, l: ListShape, st: ListPlace, top: RowAt, at: f32, room
     }
     let rest = (l.last() + 1 - e.n).to_f64() * l.step(st).to_f64()
     let all = e.y + rest.min(CONTENT_MOST.to_f64()).to_f32() - l.gap + l.below
-    ListView { from: from.n, to: e.n, y: from.y, top: top.n, top_y: top.y, all, passed, shown: (seen_to - passed).max(0.0) }
+    ListView { from: from.n, to: e.n, y: from.y, top: top.n, top_y: top.y, all, passed, shown: (seen_to - passed).max(0.0), flat }
 }
 
 /// Adds heights to the average that weren't in it. A list that was looked at for long keeps its average, so the bar

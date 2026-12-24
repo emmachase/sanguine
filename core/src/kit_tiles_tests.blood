@@ -61,3 +61,18 @@ test "dragging a tile moves the ones between" {
         assert near_to(tile_seen(ui, 4).x, 106.67) && tile_seen(ui, 4).y == 60.0
     }
 }
+
+test "a dragged tile that's gone isn't dragged any more" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let names: Vec<str> = ["a", "b", "c", "d"]
+        for e in [Event.Move(vec2(50.0, 10.0)), kit_press(50.0, 10.0), .Move(vec2(20.0, 20.0)), .Move(vec2(20.0, 21.0)), kit_let_go(20.0, 21.0)] {
+            // The second one is dragged when only one is left
+            if e is .Move(at) { if at.y == 21.0 { names.truncate(1) } }
+            let _ = kit_frame(mut ui, [e.clone()], ui.now + 0.01) { mut ui =>
+                ui.tiles("t", names.len(), vec2(40.0, 40.0), reorder: true, style: .{ w: .Px(170.0), h: .Px(100.0) }) { ui, i => ui.text(names[i]) }
+                assert ui.reordered("t") is .None
+            }
+        }
+    }
+}

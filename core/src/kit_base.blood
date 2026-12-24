@@ -313,16 +313,24 @@ pub fn Range.moved(r: Range, value: f32, steps: f32) -> f32 {
     r.snap(value + r.stride() * steps * (if r.to < r.from { -1.0f32 } else { 1.0 }))
 }
 
-/// How many digits after the point it takes to tell two steps apart.
+/// How many digits after the point it takes to tell two steps apart, and to show where they begin and end.
 pub fn Range.decimals(r: Range) -> u64 {
-    let step = r.stride().to_f64()
+    let digits = digits_after(r.stride())
+    // Without steps, a hundredth of the range is enough
+    if !(r.step > 0.0) { return std.num.min(digits, 2) }
+    // Steps from 0.5 on are 1.5, 2.5 and so on, but nobody wants all the digits of a turn
+    std.num.max(digits, std.num.min(std.num.max(digits_after(r.from), digits_after(r.to)), 2))
+}
+
+/// How many digits after the point `x` has, 6 at most.
+fn digits_after(x: f32) -> u64 {
+    let at = x.to_f64().abs()
     let digits: u64 = 0
-    while digits < 6 && step > 0.0 && (step - step.round()).abs() > 0.001 * step {
-        step *= 10.0
+    while digits < 6 && at > 0.0 && (at - at.round()).abs() > 0.001 * at.min(1.0) {
+        at *= 10.0
         digits += 1
     }
-    // Without steps, a hundredth of the range is enough
-    if r.step > 0.0 || digits < 2 { digits } else { 2 }
+    digits
 }
 
 /// A value as text, always with the same number of digits after the point, so it doesn't jump.
