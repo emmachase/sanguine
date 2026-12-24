@@ -101,7 +101,7 @@ priv fn check_corners() needs { Native, std.Unsafe } fails { sg.com.Failed } {
             worst = worst.max((red_at(got, 48, x, y).to_f32() - should).abs())
         } }
         // A distance knows an edge only as straight and at a right angle
-        close_to("radius $r", worst, 0.0, 24.0)?
+        close_to("radius $r", worst, 0.0, 12.0)?
     }
 }
 

@@ -1,5 +1,5 @@
 /// `pictures.exe folder [warp]` draws the pictures, `pictures.exe measure [warp]` measures, and
-/// `pictures.exe window [warp]` shows a window for a few seconds.
+/// `pictures.exe window [warp]` shows a small window for a second or two, without the focus.
 namespace sg.d3d12.pictures
 
 pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {

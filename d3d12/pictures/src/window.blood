@@ -23,13 +23,14 @@ struct Message { hwnd: u64 = 0, what: u32 = 0, w: u64 = 0, l: i64 = 0, time: u32
 @repr(C)
 struct Inside { l: i32 = 0, t: i32 = 0, r: i32 = 0, b: i32 = 0 }
 
-/// 300 frames in a window that changes its size, never in front
+/// 200 frames in a small window that changes its size. It must never take the focus, someone may be typing: it's made with
+/// WS_EX_NOACTIVATE and shown with SW_SHOWNOACTIVATE. Run it only when presenting itself has changed, the pictures need none.
 fn try_window(warp: bool) needs { sg.d3d12.Native, User, std.Unsafe, std.sys.Stdio } fails { sg.com.Failed } {
     let before = User.foreground()
     // The system's own procedure does all this needs. "Static" is a class that always exists.
     let style: u32 = 0x00cf0000
     // Not activated, and a tool window so that it isn't in the taskbar
-    let hwnd = User.create_window(0x08000080, std.sys.utf8_to_utf16_nul("Static"), std.sys.utf8_to_utf16_nul("Sanguine"), style, 60, 60, 640, 420, 0, 0, 0, 0)
+    let hwnd = User.create_window(0x08000080, std.sys.utf8_to_utf16_nul("Static"), std.sys.utf8_to_utf16_nul("Sanguine"), style, 60, 60, 320, 240, 0, 0, 0, 0)
     if hwnd == 0 { fail sg.com.Failed { code: 0, what: "CreateWindowExW" } }
     let _ = User.show(hwnd, 4)
     let done = try present_many(hwnd, warp)
@@ -52,11 +53,11 @@ fn present_many(hwnd: u64, warp: bool) needs { sg.d3d12.Native, User, std.Unsafe
     gpu.use_blur()
     let start = std.perf.now_ns()
     let (late, hidden, resized): (u32, u32, u32) = (0, 0, 0)
-    for i in 0i32..300 {
+    for i in 0i32..200 {
         pump()
-        if i >= 100 && i < 200 {
+        if i >= 50 && i < 150 {
             // Not activated, not in front, not moved
-            let _ = User.place(hwnd, 0, 0, 0, 640 + (i - 100) * 3, 420 + (i - 100), 0x16)
+            let _ = User.place(hwnd, 0, 0, 0, 320 + (i - 50), 240 + (i - 50) / 2, 0x16)
         }
         let _ = User.inside(hwnd, mut r)
         if !gpu.wait_for_frame() { late += 1 }
@@ -66,7 +67,7 @@ fn present_many(hwnd: u64, warp: bool) needs { sg.d3d12.Native, User, std.Unsafe
         assert !d.lost
     }
     let took = (std.perf.now_ns() - start).to_f32() / 1e6
-    std.sys.Stdio.eprintln("300 frames in $took ms, $late late, $hidden hidden, $resized resized, now ${gpu.w} x ${gpu.h}")
+    std.sys.Stdio.eprintln("200 frames in $took ms, $late late, $hidden hidden, $resized resized, now ${gpu.w} x ${gpu.h}")
     for m in gpu.messages() { std.sys.Stdio.eprintln(m) }
     gpu.close()
 }
