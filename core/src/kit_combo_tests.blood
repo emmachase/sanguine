@@ -1,0 +1,301 @@
+namespace sg
+
+struct ComboApp { fruit: u64 = 1, city: str = "", query: str = "", changes: u64 = 0, submits: u64 = 0 }
+
+const FRUITS: [str; 6] = ["Apple", "Banana", "Blueberry", "Cherry", "Red banana", "Zucchini"]
+
+priv fn combo_view(mut app: ComboApp, mut ui: Ui) {
+    ui.col(pad: 20.0, gap: 10.0, align: .Start, w: .Fill, h: .Fill) { ui =>
+        let _ = float_button(mut ui, "before")
+        if ui.combo("Fruit", mut app.fruit, FRUITS) { app.changes += 1 }
+    }
+}
+
+/// What the box shows
+priv fn combo_shown(ui: Ui) -> str {
+    let n = float_node(ui, "Fruit")
+    let i = ui.said.find_index({ s => s.node == n }) ?? return "?"
+    ui.said[i].meaning.value.clone()
+}
+
+/// A line of text that's typed into, nothing more.
+priv fn combo_field(mut ui: Ui, name: str, mut text: str) {
+    let _ = ui.start(Style { key: name.clone(), label: name.clone(), role: .TextField, w: .Px(200.0), h: .Px(30.0), focusable: true })
+    if ui.focused() {
+        for e in ui.take_keys() {
+            match e {
+                .Text(t) => text.push(t)
+                .KeyDown { key, .. } => { if key == .Backspace { text = "" } }
+                _ => {}
+            }
+        }
+    }
+    ui.text(text)
+    ui.shut()
+}
+
+test "a closed combo box chooses by arrows, ends, typing and the wheel" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = ComboApp {}
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => combo_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.Tab), float_key(.Tab)], mut now) { ui => combo_view(mut app, mut ui) }
+        assert float_focus(ui) == "Fruit" && combo_shown(ui) == "Banana"
+        let steps: [(Key, u64); 7] = [(Key.Down, 2), (.Up, 1), (.Home, 0), (.Up, 0), (.End, 5), (.Down, 5), (.PageUp, 0)]
+        for i in 0..steps.len() {
+            float_go(mut ui, [float_key(steps[i].0)], mut now) { ui => combo_view(mut app, mut ui) }
+            assert app.fruit == steps[i].1
+        }
+        assert app.changes == 5 && !float_there(ui, "list")
+        float_go(mut ui, [float_key(.B), .Text("b")], mut now) { ui => combo_view(mut app, mut ui) }
+        assert app.fruit == 1
+        float_go(mut ui, [float_key(.L), .Text("l")], mut now) { ui => combo_view(mut app, mut ui) }
+        assert app.fruit == 2
+        // Space goes on with the name while typing
+        now += 2.0
+        float_go(mut ui, [.Text("red")], mut now) { ui => combo_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.Space), .Text(" ")], mut now) { ui => combo_view(mut app, mut ui) }
+        assert app.fruit == 4 && !float_there(ui, "list")
+        let at = float_mid(ui, "Fruit")
+        let up: Event = .Wheel { at, dx: 0.0, dy: -100.0, precise: false, mods: .{} }
+        float_go(mut ui, [.Move(at), up], mut now) { ui => combo_view(mut app, mut ui) }
+        assert app.fruit == 3
+    }
+}
+
+test "an open list marks, and takes with Enter or leaves with Escape" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = ComboApp {}
+        let now: f64 = 0.0
+        let alt = Mods { alt: true }
+        float_go(mut ui, [], mut now) { ui => combo_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.Tab), float_key(.Tab), float_key(.Down, alt)], mut now) { ui => combo_view(mut app, mut ui) }
+        assert float_there(ui, "list") && float_focus(ui) == "Fruit"
+        float_go(mut ui, [float_key(.Down)], mut now) { ui => combo_view(mut app, mut ui) }
+        assert app.fruit == 1 && ui.floats.combo.at == 2
+        float_go(mut ui, [float_key(.Escape)], mut now) { ui => combo_view(mut app, mut ui) }
+        assert app.fruit == 1 && !float_there(ui, "list") && float_focus(ui) == "Fruit"
+        for (opens, takes) in [(float_key(.F4), float_key(.Enter)), (float_key(.Enter), float_key(.Space)), (float_key(.Space), float_key(.Up, alt))] {
+            app.fruit = 1
+            float_go(mut ui, [opens.clone()], mut now) { ui => combo_view(mut app, mut ui) }
+            assert float_there(ui, "list")
+            float_go(mut ui, [float_key(.End)], mut now) { ui => combo_view(mut app, mut ui) }
+            float_go(mut ui, [takes.clone()], mut now) { ui => combo_view(mut app, mut ui) }
+            assert app.fruit == 5 && !float_there(ui, "list")
+        }
+        // Typing marks in the open list, Tab takes it and goes on
+        float_go(mut ui, [float_key(.F4)], mut now) { ui => combo_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.C), .Text("c")], mut now) { ui => combo_view(mut app, mut ui) }
+        assert app.fruit == 5 && ui.floats.combo.at == 3
+        float_go(mut ui, [float_key(.Tab)], mut now) { ui => combo_view(mut app, mut ui) }
+        assert app.fruit == 3 && !float_there(ui, "list") && float_focus(ui) == "before"
+    }
+}
+
+test "a combo box by pointer" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = ComboApp {}
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => combo_view(mut app, mut ui) }
+        let box = float_mid(ui, "Fruit")
+        let before = float_box(ui, "Fruit")
+        float_go(mut ui, float_click(box), mut now) { ui => combo_view(mut app, mut ui) }
+        assert float_there(ui, "list") && float_focus(ui) == "Fruit"
+        // At least as wide as the box, right below it
+        let list = float_box(ui, "list")
+        assert list.w >= before.w && list.y == before.bottom() + 4.0
+        // Again on the box closes it, and it stays closed
+        float_go(mut ui, float_click(box), mut now) { ui => combo_view(mut app, mut ui) }
+        assert !float_there(ui, "list")
+        float_go(mut ui, float_click(box), mut now) { ui => combo_view(mut app, mut ui) }
+        float_go(mut ui, [.Move(float_mid(ui, "Cherry"))], mut now) { ui => combo_view(mut app, mut ui) }
+        assert ui.floats.combo.at == 3
+        float_go(mut ui, float_click(float_mid(ui, "Cherry")), mut now) { ui => combo_view(mut app, mut ui) }
+        assert app.fruit == 3 && !float_there(ui, "list") && float_focus(ui) == "Fruit"
+        // The width doesn't follow the choice
+        assert float_box(ui, "Fruit").w == before.w
+        // A press elsewhere leaves the choice
+        float_go(mut ui, float_click(box), mut now) { ui => combo_view(mut app, mut ui) }
+        float_go(mut ui, [.Move(float_mid(ui, "Apple"))], mut now) { ui => combo_view(mut app, mut ui) }
+        float_go(mut ui, float_click(vec2(700.0, 500.0)), mut now) { ui => combo_view(mut app, mut ui) }
+        assert app.fruit == 3 && !float_there(ui, "list")
+    }
+}
+
+test "a long list declares what's seen, and opens with the choice in view" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let now: f64 = 0.0
+        let chosen: u64 = 5000
+        let items: Vec<str> = []
+        for i in 0u64..10000 { items.push("Item $i") }
+        float_go(mut ui, [], mut now) { ui => let _ = ui.combo("Many", mut chosen, items) }
+        float_go(mut ui, [float_key(.Tab), float_key(.F4)], mut now) { ui => let _ = ui.combo("Many", mut chosen, items) }
+        assert ui.nodes.len() < 120
+        let rows = float_box(ui, "rows")
+        let row = float_box(ui, "Item 5001")
+        assert row.y >= rows.y && row.bottom() <= rows.bottom()
+        float_go(mut ui, [float_key(.End)], mut now) { ui => let _ = ui.combo("Many", mut chosen, items) }
+        let last = float_box(ui, "Item 9999")
+        assert last.bottom() <= rows.bottom() + 0.5 && last.y >= rows.y && ui.nodes.len() < 120
+        float_go(mut ui, [float_key(.Enter)], mut now) { ui => let _ = ui.combo("Many", mut chosen, items) }
+        assert chosen == 9999
+    }
+}
+
+test "a combo box without items, without a choice, or disabled" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let now: f64 = 0.0
+        let none: [str] = []
+        let a: u64 = 0
+        let b: u64 = 99
+        let c: u64 = 0
+        float_go(mut ui, [], mut now) { ui =>
+            assert !ui.combo("Empty", mut a, none, hint: "Nothing")
+        }
+        float_go(mut ui, [float_key(.Tab), float_key(.Down), float_key(.End), float_key(.F4), float_key(.Down), float_key(.Enter)], mut now) { ui =>
+            assert !ui.combo("Empty", mut a, none, hint: "Nothing")
+        }
+        assert a == 0
+        let two = Ui.new()
+        float_go(mut two, [], mut now) { ui =>
+            let _ = ui.combo("Open", mut b, FRUITS, hint: "Choose")
+            let _ = ui.combo("Off", mut c, FRUITS, style: .{ disabled: true })
+        }
+        assert float_there(two, "Choose")
+        float_go(mut two, float_click(float_mid(two, "Off")), mut now) { ui =>
+            let _ = ui.combo("Open", mut b, FRUITS, hint: "Choose")
+            let _ = ui.combo("Off", mut c, FRUITS, style: .{ disabled: true })
+        }
+        assert !float_there(two, "list")
+        float_go(mut two, [float_key(.Tab), float_key(.Up)], mut now) { ui =>
+            let _ = ui.combo("Open", mut b, FRUITS, hint: "Choose")
+            let _ = ui.combo("Off", mut c, FRUITS, style: .{ disabled: true })
+        }
+        assert b == 5 && c == 0
+    }
+}
+
+priv fn search_view(mut app: ComboApp, mut ui: Ui) {
+    ui.col(pad: 20.0, align: .Start, w: .Fill, h: .Fill) { ui =>
+        let _ = ui.combo_search("Fruit", mut app.fruit, FRUITS, mut app.query) { ui, mut query => combo_field(mut ui, "Search", mut query) }
+    }
+}
+
+test "searching in a combo box" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = ComboApp {}
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => search_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.Tab), float_key(.F4)], mut now) { ui => search_view(mut app, mut ui) }
+        assert float_focus(ui) == "Search" && float_there(ui, "Zucchini")
+        float_go(mut ui, [.Text("ban")], mut now) { ui => search_view(mut app, mut ui) }
+        assert app.query == "ban" && !float_there(ui, "Zucchini") && float_there(ui, "Red banana")
+        float_go(mut ui, [float_key(.Down)], mut now) { ui => search_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.Enter)], mut now) { ui => search_view(mut app, mut ui) }
+        assert app.fruit == 4 && !float_there(ui, "list") && float_focus(ui) == "Fruit"
+        // It starts over, and nothing found is said
+        float_go(mut ui, [float_key(.F4)], mut now) { ui => search_view(mut app, mut ui) }
+        assert app.query == ""
+        float_go(mut ui, [.Text("xyz")], mut now) { ui => search_view(mut app, mut ui) }
+        assert float_there(ui, "Nothing found")
+        float_go(mut ui, [float_key(.Enter)], mut now) { ui => search_view(mut app, mut ui) }
+        assert app.fruit == 4
+        float_go(mut ui, float_click(float_mid(ui, "Fruit")), mut now) { ui => search_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.Escape)], mut now) { ui => search_view(mut app, mut ui) }
+        assert app.fruit == 4 && !float_there(ui, "list")
+    }
+}
+
+const CITIES: [str; 4] = ["Berlin", "Bern", "New Bern", "Paris"]
+
+priv fn suggest_view(mut app: ComboApp, mut ui: Ui) {
+    ui.col(pad: 20.0, align: .Start, w: .Fill, h: .Fill) { ui =>
+        combo_field(mut ui, "City", mut app.city)
+        let field = ui.last_id()
+        if ui.suggest(field, mut app.city, CITIES) { app.changes += 1 }
+        if ui.shortcut("Enter") { app.submits += 1 }
+        let _ = float_button(mut ui, "after")
+    }
+}
+
+test "suggestions follow a text field that keeps the focus" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = ComboApp {}
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => suggest_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.Tab)], mut now) { ui => suggest_view(mut app, mut ui) }
+        assert !float_there(ui, "list")
+        float_go(mut ui, [.Text("ber")], mut now) { ui => suggest_view(mut app, mut ui) }
+        assert float_there(ui, "New Bern") && !float_there(ui, "Paris") && float_focus(ui) == "City"
+        // Nothing is marked, so Enter goes to the app
+        float_go(mut ui, [float_key(.Enter)], mut now) { ui => suggest_view(mut app, mut ui) }
+        assert app.submits == 1 && app.city == "ber"
+        float_go(mut ui, [float_key(.Down), float_key(.Down)], mut now) { ui => suggest_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.Enter)], mut now) { ui => suggest_view(mut app, mut ui) }
+        assert app.city == "Bern" && app.changes == 1 && app.submits == 1 && !float_there(ui, "list")
+        assert float_focus(ui) == "City"
+        // Escape closes until the text changes
+        float_go(mut ui, [float_key(.Backspace), .Text("b")], mut now) { ui => suggest_view(mut app, mut ui) }
+        assert float_there(ui, "list")
+        float_go(mut ui, [float_key(.Escape)], mut now) { ui => suggest_view(mut app, mut ui) }
+        assert !float_there(ui, "list") && app.city == "b"
+        float_go(mut ui, [.Text("e")], mut now) { ui => suggest_view(mut app, mut ui) }
+        assert float_there(ui, "list")
+        float_go(mut ui, float_click(float_mid(ui, "Berlin")), mut now) { ui => suggest_view(mut app, mut ui) }
+        assert app.city == "Berlin" && float_focus(ui) == "City" && !float_there(ui, "list")
+        // It goes with the focus
+        float_go(mut ui, [float_key(.Backspace), .Text("p")], mut now) { ui => suggest_view(mut app, mut ui) }
+        assert float_there(ui, "list")
+        float_go(mut ui, float_click(float_mid(ui, "after")), mut now) { ui => suggest_view(mut app, mut ui) }
+        assert !float_there(ui, "list")
+    }
+}
+
+test "what starts with the search comes first" {
+    let r = rows_for(FRUITS, " an")
+    assert r.count == 2 && r.item(0) == 1 && r.item(1) == 4
+    let b = rows_for(FRUITS, "BAN")
+    assert b.item(0) == 1 && b.item(1) == 4 && b.row_of(4) == 1 && b.row_of(0) == 2
+    assert fit_of("übung", "bung") == 2 && fit_of("New York", "york") == 1 && fit_of("New York", "xyz") == 3
+}
+
+priv fn real_field_view(mut app: ComboApp, mut ui: Ui) {
+    ui.col(pad: 20.0, w: .Fill, h: .Fill) { ui =>
+        let _ = ui.text_field("City", mut app.city)
+        if ui.suggest(ui.field_id("City"), mut app.city, CITIES) { app.changes += 1 }
+        let _ = ui.combo_search("Fruit", mut app.fruit, FRUITS, mut app.query) { ui, mut query =>
+            let _ = ui.search_field("Search", mut query)
+        }
+    }
+}
+
+test "suggestions and searching work with the library's own fields" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = ComboApp {}
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => real_field_view(mut app, mut ui) }
+        for e in [float_key(.Tab), .Text("ber"), float_key(.Down), float_key(.Down)] {
+            float_go(mut ui, [e.clone()], mut now) { ui => real_field_view(mut app, mut ui) }
+        }
+        assert float_there(ui, "list") && app.city == "ber" && float_focus(ui) == "City"
+        float_go(mut ui, [float_key(.Enter)], mut now) { ui => real_field_view(mut app, mut ui) }
+        assert app.city == "Bern" && app.changes == 1 && !float_there(ui, "list")
+        // The caret is behind what was taken
+        float_go(mut ui, [.Text("x")], mut now) { ui => real_field_view(mut app, mut ui) }
+        assert app.city == "Bernx"
+        for e in [float_key(.Tab), float_key(.F4), .Text("red")] {
+            float_go(mut ui, [e.clone()], mut now) { ui => real_field_view(mut app, mut ui) }
+        }
+        assert app.query == "red" && float_focus(ui) == "Search"
+        float_go(mut ui, [float_key(.Enter)], mut now) { ui => real_field_view(mut app, mut ui) }
+        assert app.fruit == 4 && float_focus(ui) == "Fruit"
+    }
+}

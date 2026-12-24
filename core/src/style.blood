@@ -90,7 +90,8 @@ pub enum Place {
     Inline
     /// Out of the flow, at `left`/`top`/`right`/`bottom` in the parent
     Absolute
-    /// Above everything, next to `anchor`. Flips to the other side when there's no room.
+    /// Above everything, next to `anchor`, or to the point `left`, `top` of the window. Flips to the other side when
+    /// there's no room.
     Below, Above, LeftOf, RightOf
     /// Above everything, in the middle of the window
     Center

@@ -1,5 +1,5 @@
-/// Nodes out of the flow. They come after everything else, in the order they were declared, so one inside another finds
-/// it in place.
+/// Nodes out of the flow. They come after everything else, in the order they were declared, except that what one is
+/// declared in or next to comes before it.
 namespace sg
 
 /// How close to the window's edges a floating node may get.
@@ -8,6 +8,26 @@ pub const WINDOW_MARGIN: f32 = 8.0
 /// The side a floating node is on, kept while it fits there so it doesn't flicker.
 @derive(Copy)
 struct PlacedSide { id: u64, wanted: Place, side: Place }
+
+/// Places a node that isn't in a flow, after those it depends on.
+fn place_root(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: u32) needs { Fonts } {
+    let place = ui.nodes[r].style.place
+    if place == .Inline || boxes[r].placed { return }
+    // Before the others, so two that are next to each other don't go round in circles
+    boxes[r].placed = true
+    let parent = boxes[r].parent
+    if parent != NIL { place_root(mut ui, mut boxes, mut flex, boxes[parent].layer) }
+    match place {
+        .Inline => {}
+        .Absolute => place_absolute(mut ui, mut boxes, mut flex, r),
+        .Window => place_window(mut ui, mut boxes, mut flex, r),
+        _ => {
+            let anchor = node_of(ui, ui.nodes[r].style.anchor)
+            if anchor != NIL && boxes[anchor].layer != NIL { place_root(mut ui, mut boxes, mut flex, boxes[anchor].layer) }
+            place_floating(mut ui, mut boxes, mut flex, r)
+        }
+    }
+}
 
 /// `left`, `top`, `right` and `bottom` are from the edges of the parent, over its padding. In a direction where none is
 /// set, `self_align` says where it goes.
@@ -87,7 +107,8 @@ fn node_of(ui: Ui, id: u64) -> u32 {
 }
 
 /// Next to its anchor: `self_align` lines it up with the anchor's edges, where `.Stretch` makes it at least as wide.
-/// `w: .Fill` is as wide as the anchor above and below it, and `h: .Fill` as high beside it.
+/// `w: .Fill` is as wide as the anchor above and below it, and `h: .Fill` as high beside it. With both `left` and `top`
+/// it's next to that point of the window instead, for menus at the pointer. One of them alone moves it along the anchor.
 fn place_floating(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: u32) needs { Fonts } {
     let wanted = ui.nodes[r].style.place
     let align = ui.nodes[r].style.self_align ?? .Start
@@ -97,7 +118,14 @@ fn place_floating(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: 
     if anchor == NIL { anchor = parent }
     let win = rect(0.0, 0.0, ui.size.x, ui.size.y).inset(WINDOW_MARGIN)
     let near = win
-    if anchor != NIL && wanted != .Center {
+    let left = ui.nodes[r].style.left
+    let top = ui.nodes[r].style.top
+    let at_point = is_set(left) && is_set(top) && wanted != .Center
+    if at_point {
+        near = rect(left, top, 0.0, 0.0)
+        left = UNSET
+        top = UNSET
+    } else if anchor != NIL && wanted != .Center {
         let p = window_pos(ui, boxes, anchor)
         near = rect(p.x, p.y, boxes[anchor].size[0], boxes[anchor].size[1])
     }
@@ -125,13 +153,15 @@ fn place_floating(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: 
         x = match side {
             .RightOf => near.right() + offset,
             .LeftOf => near.x - offset - w,
-            _ => line_up(align, near.x, near.w, w),
+            _ => line_up(align, near.x, near.w, w) + or_else(left, 0.0),
         }
         y = match side {
             .Below => near.bottom() + offset,
             .Above => near.y - offset - h,
-            _ => line_up(align, near.y, near.h, h),
+            _ => line_up(align, near.y, near.h, h) + or_else(top, 0.0),
         }
+        // At a point it goes to the other side of it, so it doesn't open under the pointer
+        if at_point && !beside && x + w > win.right() && near.x - w >= win.x { x = near.x - w }
     }
     layer_heights(mut ui, mut boxes, mut flex, r, h)
     let p = vec2(x.min(win.right() - w).max(win.x), y.min(win.bottom() - h).max(win.y))

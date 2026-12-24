@@ -1,0 +1,125 @@
+/// A few words about what's under the pointer or has the keyboard focus.
+/// ```
+/// if ui.button("Save") { save(mut app) }
+/// ui.tip("Saves the file", anchor: ui.last_id())
+/// ui.row { ui => ui.tip("About the whole row") }
+/// ```
+namespace sg
+
+pub struct TipOptions {
+    pub place: Place = .Above
+    /// What it's about, the open node when 0. See [[Ui.last_id]].
+    pub anchor: u64 = 0
+    pub style: Style = .{}
+}
+
+/// What tooltips remember. Only one is there at a time.
+struct TipTime {
+    /// The node it's about, 0 for none, and since when
+    owner: u64 = 0
+    since: f64 = 0.0
+    shown: bool = false
+    /// It doesn't wait, because another one was there just before or it came by keyboard
+    at_once: bool = false
+    /// Was pressed, so it's known what it does
+    pressed: bool = false
+    /// When one was last taken away
+    hidden_at: f64 = -10.0
+    /// The nodes with a tooltip that have the pointer on them, in this pass and in the last one, with their depth
+    pass: u64 = 0
+    over: Vec<TipOver> = []
+    before: Vec<TipOver> = []
+}
+
+@derive(Copy)
+struct TipOver { id: u64, depth: u32 }
+
+const TIP_WAIT: f64 = 0.5
+/// So long after one is gone, the next one comes at once
+const TIP_AGAIN: f64 = 0.4
+const TIP_WIDE: f32 = 280.0
+
+/// Says something about the open node or `anchor` when the pointer rests on it, or when it gets the focus by keyboard.
+/// The pointer goes through it, and of nodes in each other the innermost one's is shown.
+pub fn Ui.tip(mut ui: Ui, text: str, move options: TipOptions = .{}) {
+    let TipOptions { place, anchor, style } = move options
+    let owner = if anchor == 0 { ui.id() } else { anchor }
+    if text.is_empty() || !ui.tip_is_due(owner) { return }
+    let t = ui.theme
+    let base = Style {
+        key: "tip", role: .Tooltip, place, anchor: owner, self_align: .Some(.Center), ghost: true,
+        bg: t.text, fg: t.bg, radius: (t.radius - 2.0).max(0.0), pad_x: 8.0, pad_y: 5.0, offset: 6.0, max_w: TIP_WIDE,
+        size: t.size * 0.92, motion: t.motion, enter: .{ opacity: 0.0, scale: 0.95 }, exit: .{ opacity: 0.0 },
+    }
+    let s = ui.dress(move base, move style)
+    // Nothing in it gets the pointer. Only now, so it isn't made paler.
+    s.disabled = true
+    let _ = ui.start_float(move s)
+    let id = ui.id()
+    ui.text(text)
+    ui.shut()
+    let n = ui.find_node(owner)
+    if n != NIL {
+        let i = ui.said_of(n)
+        ui.said[i].meaning.described_by = id
+    }
+}
+
+/// Whether the tooltip of `owner` is there now. Counts the time, and wakes the app when it's due.
+priv fn Ui.tip_is_due(mut ui: Ui, owner: u64) -> bool {
+    ui.input.read_hover = true
+    ui.input.read_focus = true
+    if ui.floats.tip.pass != ui.frame {
+        ui.floats.tip.pass = ui.frame
+        ui.floats.tip.before = std.mem.take(mut ui.floats.tip.over)
+    }
+    let n = ui.find_node(owner)
+    let s = ui.input.signals.lookup(owner) ?? Signals {}
+    let by_key = ui.focus == owner && ui.focus_shown
+    let wanted = n != NIL && (s.hovered || by_key) && !is_disabled(ui, n)
+    if wanted {
+        // The pointer counts more than the focus
+        let depth = if s.hovered { ui.depth_of(n) } else { 0 }
+        let me = TipOver { id: owner, depth }
+        ui.floats.tip.over.push(me)
+        if ui.floats.tip.before.find_index({ o => o.id == owner && o.depth == depth }) is .None { ui.declare_again() }
+        if ui.floats.tip.before.any({ o => o.depth > depth && o.id != owner }) { wanted = false }
+    }
+    let left = ui.floats.tip.wait_for(owner, wanted, by_key, s.pressed || s.clicked || s.press_started, ui.now)
+    if left > 0.0 && left < NEVER { ui.wake_in(left) }
+    left <= 0.0
+}
+
+/// How long until the tooltip of `owner` is there, 0 when it is, and [[NEVER]] when nobody wants it.
+priv fn TipTime.wait_for(mut tip: TipTime, owner: u64, wanted: bool, by_key: bool, pressed: bool, now: f64) -> f64 {
+    if !wanted {
+        if tip.owner == owner {
+            if tip.shown { tip.hidden_at = now }
+            tip.owner = 0
+            tip.shown = false
+        }
+        return NEVER
+    }
+    if tip.owner != owner {
+        tip.at_once = by_key || (tip.owner != 0 && tip.shown) || now - tip.hidden_at < TIP_AGAIN
+        tip.owner = owner
+        tip.since = now
+        tip.shown = false
+        tip.pressed = false
+    }
+    if pressed { tip.pressed = true }
+    let left = if tip.at_once { 0.0 } else { (tip.since + TIP_WAIT - now).max(0.0) }
+    tip.shown = !tip.pressed && left <= 0.0
+    if tip.pressed { NEVER } else { left }
+}
+
+/// How many nodes are around `n`, and one more.
+priv fn Ui.depth_of(ui: Ui, n: u32) -> u32 {
+    let depth: u32 = 0
+    let at = n
+    while at != NIL {
+        depth += 1
+        at = ui.nodes[at].parent
+    }
+    depth
+}

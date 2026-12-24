@@ -40,10 +40,15 @@ pub fn Ui.begin(mut ui: Ui, move events: Vec<Event>, now: f64) {
     ui.wake_at = NEVER
     ui.open.clear()
     ui.scope = 0
+    ui.floats.closing = false
     let _ = ui.start(Style { key: "window", role: .Window, w: .Px(ui.size.x), h: .Px(ui.size.y) })
 }
 
 pub fn Ui.finish(mut ui: Ui) -> Outcome needs { Fonts } {
+    // Toasts come last, above everything
+    ui.open.truncate(1)
+    ui.scope = 0
+    ui.show_toasts()
     ui.open.clear()
     if ui.again { return .Again }
     // Brings back nodes that play their exit, forgets the ones that are gone
