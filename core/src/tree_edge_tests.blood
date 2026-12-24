@@ -97,6 +97,19 @@ test "what doesn't scroll any more is at its start" {
     assert edge_kept(ui, "in").shown.y == 0.0
 }
 
+test "what's scaled to nothing isn't there for the pointer" {
+    let ui = Ui.new()
+    let below = false
+    let above = false
+    for events in [Vec<Event>.new(), [press_at(20.0, 20.0)], [release_at(20.0, 20.0)]] {
+        edge_frame(mut ui, events.clone(), 0.016) { mut ui => ui.stack(w: .Px(100.0), h: .Px(100.0)) { ui =>
+            ui.col(key: "below", w: .Fill, h: .Fill) { ui => if ui.clicked() { below = true } }
+            ui.col(key: "above", w: .Fill, h: .Fill, scale: 0.0) { ui => ui.col(w: .Fill, h: .Fill) { ui => if ui.clicked() { above = true } } }
+        } }
+    }
+    assert below && !above
+}
+
 test "an endless radius is reached and lets the app rest" {
     let ui = Ui.new()
     for i in 0u64..100 {
@@ -114,6 +127,15 @@ test "leaving doesn't wait for the delay of an entry" {
         }
     }
     assert ui.nodes.len() == 1 && !ui.awake
+}
+
+test "how far something was dragged is still known when it's declared again or the pointer rests" {
+    let ui = Ui.new()
+    let seen = Vec2 {}
+    for events in [Vec<Event>.new(), [press_at(10.0, 10.0)], [Event.Move(vec2(40.0, 10.0))], []] {
+        edge_frame(mut ui, events.clone(), 0.016) { mut ui => ui.col(key: "a", w: .Px(50.0), h: .Px(50.0)) { ui => seen = ui.drag_total() } }
+    }
+    assert seen == vec2(30.0, 0.0)
 }
 
 /// Each one is as wide as the one before was laid out, so they need a pass each. Says how wide the last one is.
@@ -147,6 +169,18 @@ test "places that never settle don't keep the app awake" {
     assert !ui.awake
 }
 
+test "nothing is hovered once the pointer left, also when something is turned" {
+    let ui = Ui.new()
+    let on = false
+    for i in 0u64..2 {
+        edge_frame(mut ui, [if i == 0 { Event.Move(vec2(5.0, 5.0)) } else { Event.Leave }], 0.016) { mut ui =>
+            ui.col(key: "a", place: .Absolute, left: -20.0, top: -20.0, w: .Px(90.0), h: .Px(90.0)) { ui => on = ui.hovered() }
+            ui.block(key: "arrow", place: .Absolute, left: 300.0, w: .Px(9.0), h: .Px(9.0), rotate: 0.25)
+        }
+        assert on == (i == 0)
+    }
+}
+
 /// A box that's 100 further right when `on`, and 10 more while the pointer is on what `on` puts under it.
 priv fn shoved(mut ui: Ui, on: bool) {
     let over = false
@@ -159,6 +193,32 @@ test "a place that changes in two passes of one frame is still reached by moving
     for i in 0u64..3 { edge_frame(mut ui, [Event.Move(vec2(5.0, 5.0))], 0.016) { mut ui => shoved(mut ui, i == 2) } }
     let k = edge_kept(ui, "a")
     assert k.laid.x == 110.0 && k.shown.x > 0.0 && k.shown.x < 60.0
+}
+
+test "a close that comes in a later pass isn't lost" {
+    let ui = Ui.new()
+    let closes: u64 = 0
+    edge_frame(mut ui, [], 0.016) { _ => }
+    ui.begin([], 0.1)
+    ui.declare_again()
+    ui.begin([.Close], 0.1)
+    for _ in 0u64..3 { if ui.close_requested() { closes += 1 } }
+    ui.begin([], 0.1)
+    if ui.close_requested() { closes += 100 }
+    assert closes == 3
+}
+
+test "what has the focus gets no keys while it's disabled" {
+    let ui = Ui.new()
+    let ups: u64 = 0
+    for i in 0u64..3 {
+        if i == 0 { ui.set_focus(top_id("a")) }
+        let events: Vec<Event> = if i > 0 { [type_key(.Up)] } else { [] }
+        edge_frame(mut ui, move events, 0.016) { mut ui =>
+            ui.col(key: "a", focusable: true, disabled: i > 0) { ui => if ui.key(.Up) { ups += 1 } }
+        }
+    }
+    assert ups == 0
 }
 
 test "a node that returns in the moment its exit is over can be seen" {

@@ -23,6 +23,8 @@ pub struct Input {
     pub keys: Vec<Event> = []
     /// The user wants to close the window, see [[Ui.close_requested]]
     pub closing: bool = false
+    /// The pass it was told in, as only that one hears of it
+    close_pass: u32 = 0
 
     /// Events nobody got yet, in order
     queue: Vec<Event> = []
@@ -164,7 +166,10 @@ fn route(mut ui: Ui, move events: Vec<Event>) {
             }
             .Dark(on) => ui.dark = on
             .ReducedMotion(on) => ui.reduced_motion = on
-            .Close => ui.input.closing = true
+            .Close => {
+                ui.input.closing = true
+                ui.input.close_pass = ui.input.pass
+            }
             .Visible(on) => ui.hidden = !on
             .Answer { key, answer } => ui.answers.push(Answered { key: move key, answer: move answer })
             other => ui.input.queue.push(move other)
@@ -413,9 +418,12 @@ fn mark_states(mut ui: Ui, hot: u32) {
     let holds = ui.find_node(held)
     if holds != NIL {
         let at = ui.point_from(holds, ui.input.pointer)
+        // Also when nothing moved, and when the app declares again because of what did
+        let total = if ui.input.dragging { ui.input.pointer.sub(ui.input.press_at) } else { Vec2 {} }
         ui.input.signal(held) { mut s =>
             s.pressed = true
             s.at = at
+            s.drag_total = total
         }
     }
     if ui.focus != 0 { ui.input.signal(ui.focus) { mut s => s.focused = true } }
