@@ -1,0 +1,83 @@
+namespace sg
+
+/// Declares one frame with `body` inside.
+priv fn declare(mut ui: Ui, body: (mut Ui) -> ()) {
+    ui.begin([], 0.0)
+    body(mut ui)
+    let _ = provide { Fonts.Mono } { ui.finish() }
+}
+
+/// `depth role "name"` and what else is worth checking, one node a line.
+priv fn told(ui: Ui) -> str {
+    let out: str = ""
+    for s in ui.semantics() {
+        out.push("${s.depth} ${s.role.name()}")
+        if !s.name.is_empty() { out.push(" '${s.name}'") }
+        if !s.value.is_empty() { out.push(" = ${s.value}") }
+        if s.disabled { out.push(" off") }
+        if s.folded { out.push(" folded") }
+        out.push("\n")
+    }
+    out
+}
+
+test "a button is named by what's inside, unless it has a label" {
+    let ui = Ui.new()
+    declare(mut ui) { ui =>
+        ui.row(role: .Button, pressable: true) { ui =>
+            ui.text("Save")
+            ui.text("all")
+        }
+        ui.row(role: .Button, pressable: true, label: "Close") { ui => ui.text("x") }
+    }
+    assert told(ui) == "0 window\n1 button 'Save all'\n2 text 'Save' folded\n2 text 'all' folded\n1 button 'Close'\n2 text 'x' folded\n"
+}
+
+test "boxes that only lay out are left out" {
+    let ui = Ui.new()
+    declare(mut ui) { ui =>
+        ui.col { ui => ui.row { ui => ui.text("deep") } }
+        ui.col(key: "side") { ui => ui.text("next") }
+    }
+    assert told(ui) == "0 window\n1 text 'deep'\n1 box\n2 text 'next'\n"
+}
+
+test "what a widget says about itself is there, but not a password" {
+    let ui = Ui.new()
+    declare(mut ui) { ui =>
+        ui.row(role: .TextField, label: "Email") { ui => ui.describe(value: "a@b.c", invalid: true) }
+        ui.row(role: .TextField, label: "Password") { ui => ui.describe(value: "hunter2", secret: true) }
+    }
+    assert told(ui) == "0 window\n1 textfield 'Email' = a@b.c\n1 textfield 'Password'\n"
+    let list = ui.semantics()
+    assert ui.said[list[1].said].meaning.invalid
+}
+
+test "a field can be named by a text elsewhere" {
+    let ui = Ui.new()
+    declare(mut ui) { ui =>
+        ui.text("Your name", key: "caption")
+        let caption = ui.nodes[ui.nodes.len() - 1].id
+        ui.row(role: .TextField) { ui => ui.describe(value: "Ann", labelled_by: caption) }
+    }
+    assert told(ui) == "0 window\n1 text 'Your name'\n1 textfield 'Your name' = Ann\n"
+}
+
+test "everything in something disabled is disabled" {
+    let ui = Ui.new()
+    declare(mut ui) { ui =>
+        ui.col(role: .Group, disabled: true) { ui => ui.row(role: .Button, pressable: true, label: "Go") { ui => } }
+    }
+    assert told(ui) == "0 window\n1 group off\n2 button 'Go' off\n"
+}
+
+test "descriptions don't outlive their frame" {
+    let ui = Ui.new()
+    declare(mut ui) { ui => ui.row(role: .Checkbox, label: "A") { ui => ui.describe(checked: .On) } }
+    declare(mut ui) { ui => ui.row(role: .Checkbox, label: "A") { ui => } }
+    assert ui.said.len() == 0 && ui.semantics()[1].said == NIL
+}
+
+test "every role has a name of its own" {
+    for i in 0..ROLES.len() { for k in 0..i { assert ROLES[i].name() != ROLES[k].name() } }
+}

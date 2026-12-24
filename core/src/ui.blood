@@ -47,6 +47,8 @@ pub struct Ui {
     pub input: Input
     pub texts: Texts
     pub marks: Vec<Mark> = []
+    /// What widgets said with [[Ui.describe]]
+    pub said: Vec<Said> = []
     pub theme: Theme = .{}
 }
 

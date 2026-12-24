@@ -20,6 +20,7 @@ pub fn Ui.begin(mut ui: Ui, move events: Vec<Event>, now: f64) {
     ui.nodes.clear()
     ui.text_pool = ""
     ui.marks.clear()
+    ui.said.clear()
     ui.open.clear()
     ui.scope = 0
     let _ = ui.start(Style { key: "window", role: .Window, w: .Px(ui.size.x), h: .Px(ui.size.y) })
