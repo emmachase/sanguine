@@ -27,6 +27,27 @@ test "a key that scrolls comes together with a smaller tree" {
     assert ui.nodes.len() == 2
 }
 
+test "far down, nodes come to rest too" {
+    for (far, dt) in [(70000.0f32, 0.0028f64), (270000.0, 0.007), (1100000.0, 0.016)] {
+        let ui = Ui.new()
+        for i in 0u64..1000 {
+            edge_frame(mut ui, [], dt) { mut ui =>
+                ui.block(key: "a", w: .Px(9.0), h: .Px(9.0), place: .Absolute, top: if i == 0 { far } else { far + 20.0 })
+            }
+        }
+        assert edge_kept(ui, "a").shown.y == far + 20.0 && !ui.awake
+    }
+}
+
+test "large numbers come to rest too" {
+    let ui = Ui.new()
+    let got: f32 = 0.0
+    for i in 0u64..3000 {
+        edge_frame(mut ui, [], 0.007) { mut ui => got = ui.animate("n", if i == 0 { 5000000.0 } else { 5000100.0 }) }
+    }
+    assert got == 5000100.0 && !ui.awake
+}
+
 test "far down, scrolling comes to rest too" {
     let ui = Ui.new()
     for i in 0u64..600 {
@@ -35,4 +56,118 @@ test "far down, scrolling comes to rest too" {
         edge_frame(mut ui, [], 0.007) { mut ui => ui.col(key: "s", h: .Px(100.0), scroll_y: true) { ui => ui.block(h: .Px(10000000.0)) } }
     }
     assert edge_kept(ui, "s").scroll.y == 9000100.0 && !ui.awake
+}
+
+test "a node on a curve goes on from where a gesture let go of it" {
+    let ui = Ui.new()
+    let slow: Motion = .Ease { secs: 1.0, x1: 0.3, y1: 0.3, x2: 0.7, y2: 0.7 }
+    let x: f32 = 0.0
+    for i in 0u64..32 {
+        edge_frame(mut ui, [], 0.016) { mut ui => ui.col(key: "a", w: .Px(9.0), h: .Px(9.0), motion: slow, x: if i == 0 { 0.0 } else { 1000.0 }) { ui =>
+            if i > 20 && i < 31 { ui.drive_node_with(.MoveX, 20.0, 0.0) }
+        } }
+        x = edge_kept(ui, "a").channels.now[4]
+    }
+    assert x >= 20.0 && x < 60.0
+}
+
+test "a node that was let go of goes to its newest place" {
+    let ui = Ui.new()
+    let before: f32 = 0.0
+    let most: f32 = 0.0
+    for i in 0u64..200 {
+        let to: f32 = if i < 4 { 0.0 } else if i == 4 { 100.0 } else { 300.0 }
+        edge_frame(mut ui, [], 0.016) { mut ui => ui.col(key: "a", w: .Px(9.0), h: .Px(9.0), x: to) { ui =>
+            if i > 1 && i < 6 { ui.drive_node_with(.MoveX, 20.0, 0.0) }
+        } }
+        let x = edge_kept(ui, "a").channels.now[4]
+        most = most.max((x - before).abs())
+        before = x
+    }
+    assert before == 300.0 && most < 80.0
+}
+
+test "what doesn't scroll any more is at its start" {
+    let ui = Ui.new()
+    for i in 0u64..4 {
+        if i == 1 { ui.jump_scroll(top_id("s"), vec2(0.0, 50.0)) }
+        edge_frame(mut ui, [], 0.016) { mut ui => ui.col(key: "s", h: .Px(100.0), scroll_y: i < 3) { ui => ui.block(key: "in", h: .Px(300.0)) } }
+        if i == 2 { assert edge_kept(ui, "in").shown.y == -50.0 }
+    }
+    assert edge_kept(ui, "in").shown.y == 0.0
+}
+
+test "an endless radius is reached and lets the app rest" {
+    let ui = Ui.new()
+    for i in 0u64..100 {
+        edge_frame(mut ui, [], 0.016) { mut ui => ui.block(key: "a", h: .Px(10.0), radius: if i == 0 { 4.0 } else { std.f32.INFINITY }) }
+        assert !edge_kept(ui, "a").channels.now[23].is_nan()
+    }
+    assert !ui.awake
+}
+
+test "leaving doesn't wait for the delay of an entry" {
+    let ui = Ui.new()
+    for i in 0u64..60 {
+        edge_frame(mut ui, [], 0.016) { mut ui =>
+            if i == 1 || i == 2 { ui.block(key: "a", h: .Px(10.0), delay: 5.0, enter: .{ opacity: 0.5 }, exit: .{ opacity: 0.0 }) }
+        }
+    }
+    assert ui.nodes.len() == 1 && !ui.awake
+}
+
+/// Each one is as wide as the one before was laid out, so they need a pass each. Says how wide the last one is.
+priv fn chained(mut ui: Ui, mut wide: bool) -> f32 {
+    let w: f32 = 0.0
+    ui.col(key: "a", w: .Px(if wide { 90.0 } else { 50.0 }), h: .Px(50.0), motion: .None) { ui =>
+        if ui.clicked() { wide = true }
+        w = ui.laid().w
+    }
+    for key in ["b", "c"] { ui.col(key: key.clone(), w: .Px(w), h: .Px(5.0), motion: .None) { ui => w = ui.laid().w } }
+    w
+}
+
+test "what depends on places through more than a frame can work out is right in the next one" {
+    let ui = Ui.new()
+    let wide = false
+    let w: f32 = 0.0
+    for _ in 0u64..3 { edge_frame(mut ui, [Event.Move(vec2(10.0, 10.0))], 0.016) { mut ui => w = chained(mut ui, mut wide) } }
+    assert w == 50.0
+    edge_frame(mut ui, [press_at(10.0, 10.0)], 0.016) { mut ui => w = chained(mut ui, mut wide) }
+    edge_frame(mut ui, [release_at(10.0, 10.0)], 0.016) { mut ui => w = chained(mut ui, mut wide) }
+    for _ in 0u64..5 { if ui.awake { edge_frame(mut ui, [], 0.016) { mut ui => w = chained(mut ui, mut wide) } } }
+    assert wide && w == 90.0 && !ui.awake
+}
+
+test "places that never settle don't keep the app awake" {
+    let ui = Ui.new()
+    for _ in 0u64..4 {
+        edge_frame(mut ui, [], 0.016) { mut ui => ui.col(key: "b", motion: .None) { ui => ui.block(h: .Px(ui.laid().h + 10.0), motion: .None) } }
+    }
+    assert !ui.awake
+}
+
+/// A box that's 100 further right when `on`, and 10 more while the pointer is on what `on` puts under it.
+priv fn shoved(mut ui: Ui, on: bool) {
+    let over = false
+    if on { ui.col(key: "cover", place: .Absolute, w: .Px(50.0), h: .Px(50.0), z: 1) { ui => over = ui.hovered() } }
+    ui.block(key: "a", w: .Px(9.0), h: .Px(9.0), place: .Absolute, left: (if on { 100.0 } else { 0.0 }) + (if over { 10.0 } else { 0.0 }))
+}
+
+test "a place that changes in two passes of one frame is still reached by moving" {
+    let ui = Ui.new()
+    for i in 0u64..3 { edge_frame(mut ui, [Event.Move(vec2(5.0, 5.0))], 0.016) { mut ui => shoved(mut ui, i == 2) } }
+    let k = edge_kept(ui, "a")
+    assert k.laid.x == 110.0 && k.shown.x > 0.0 && k.shown.x < 60.0
+}
+
+test "a node that returns in the moment its exit is over can be seen" {
+    // How many frames an exit takes doesn't matter, one of these is right after its end
+    for gone in 1u64..40 {
+        let ui = Ui.new()
+        for i in 0u64..80 {
+            edge_frame(mut ui, [], 0.016) { mut ui => if i == 0 || i > gone { ui.block(key: "a", h: .Px(10.0), exit: .{ x: 50.0 }) } }
+        }
+        assert edge_kept(ui, "a").channels.now[8] == 1.0
+    }
 }

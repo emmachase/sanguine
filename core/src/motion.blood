@@ -32,8 +32,9 @@ pub struct Moving {
     /// Channels on their way, and channels a gesture holds
     pub busy: u32 = 0
     pub held: u32 = 0
-    /// Channels whose target changed in the last frame
+    /// Channels whose target changed in this frame, in any of its passes, and in the one before
     pub changed: u32 = 0
+    before: u32 = 0
     /// Its [[Run]], or [[NIL]] at rest
     pub run: u32 = NIL
     /// Hover, press and focus, see `take_signals`
@@ -89,6 +90,8 @@ struct KnownSpring { response: f32 = 0.0, bounce: f32 = 0.0, dt: f32 = -1.0, ste
 pub struct Motions {
     /// Counts the steps in time, so that a second pass doesn't move things again
     pub tick: u64 = 0
+    /// The last step whose passes weren't enough, see [[Ui.lay_again]]
+    late: u64 = 0xffff_ffff_ffff
     /// The pass got as far as [[retire]], so its tree is what was on screen
     pub whole: bool = false
     /// Free places in [[Ui.kept]]. Those have the id 0.
@@ -297,7 +300,7 @@ priv fn move_node(
     let fresh = !kept.motion.placed
     let same = kept.motion.lit == 0 && !fresh && !kept.leaving
         && on_target(nodes[n].style, target, above.fg, tempo.line, kept.channels.to)
-    if !same || (kept.motion.busy | kept.motion.held | kept.motion.changed) != 0 || kept.motion.entering {
+    if !same || (kept.motion.busy | kept.motion.held | kept.motion.changed | kept.motion.before) != 0 || kept.motion.entering {
         let look = if look_from == NIL { tempo.look } else { or_motion(nodes[look_from].style.motion, tempo.look) }
         let place = if place_from == NIL { tempo.place } else { place_motion(nodes[place_from].style, tempo.place) }
         let how = Manner { look, place, fg: above.fg, fresh: above.fresh, snap, same }
@@ -405,6 +408,8 @@ priv fn whole_colors(bits: u32) -> u32 {
 priv fn steer(style: Style, mut kept: Kept, mut runs: Runs, target: Rect, how: Manner, tempo: Tempo) {
     let enters = !kept.motion.placed && !how.fresh && style.enter.says()
     if enters { kept.motion.entering = true }
+    // Later passes of a frame have no time
+    if tempo.dt > 0.0 { kept.motion.before = std.mem.replace(mut kept.motion.changed, 0) }
     let look = if kept.leaving { or_motion(style.exit_motion, how.look) }
         else if kept.motion.entering { or_motion(style.enter_motion, how.look) }
         else { how.look }
@@ -416,12 +421,11 @@ priv fn steer(style: Style, mut kept: Kept, mut runs: Runs, target: Rect, how: M
         let changed = whole_colors(differing(want, kept.channels.to))
         // A target that's new in two frames in a row is animated by the app, or follows the pointer: go along with it,
         // a spring would only lag behind
-        jump |= changed & kept.motion.changed
+        jump |= changed & kept.motion.before
         appear_in_shape(mut jump, kept, want)
         kept.channels.to = want
         changed
     }
-    if tempo.dt > 0.0 { kept.motion.changed = 0 }
     if !enters { kept.motion.changed |= changed }
     let held = kept.motion.held
     let active = (kept.motion.busy | changed) & ~held
@@ -439,7 +443,7 @@ priv fn steer(style: Style, mut kept: Kept, mut runs: Runs, target: Rect, how: M
     }
     if kept.motion.run == NIL { kept.motion.run = runs.borrow() }
     let r = kept.motion.run
-    if enters { runs.list[r].wait = style.delay.max(0.0) }
+    if enters { runs.list[r].wait = style.delay.max(0.0) } else if kept.leaving { runs.list[r].wait = 0.0 }
     aim(mut runs.list[r], kept.channels, changed & ~jump, active & jump, kept.motion.busy)
     kept.motion.busy = go
     let dt = (tempo.dt - runs.list[r].wait).max(0.0)
@@ -564,9 +568,11 @@ priv fn advance_spring(mut run: Run, mut speed: [f32; 32], bits: u32, s: SpringS
         let v = speed[i]
         let y2 = s.yy * y + s.yv * v
         let v2 = s.vy * y + s.vv * v
+        let before = run.at[i]
         run.at[i] = run.goal[i] + y2
         speed[i] = v2
-        if y2.abs() < REST[i] && v2.abs() < REST[i] * s.omega { left &= ~(1u32 << i.to_u32()) }
+        let there = y2.abs() < REST[i] && v2.abs() < REST[i] * s.omega
+        if there || !y2.is_finite() || s.stalls(before, run.at[i], v, v2) { left &= ~(1u32 << i.to_u32()) }
     }
     // A color arrives as a whole
     whole_colors(left)

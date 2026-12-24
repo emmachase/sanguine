@@ -138,6 +138,9 @@ fn settle_ghost(mut node: Node, mut kept: Kept) {
     if kept.node != NIL {
         kept.leaving = false
         kept.motion.entering = true
+        // Its exit was over, so nothing was left to go on from
+        if kept.motion.gone { kept.motion.placed = false }
+        kept.motion.gone = false
         return
     }
     let to = kept.channels.to
