@@ -109,14 +109,20 @@ priv fn Gpu.come_back(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed 
 }
 
 priv fn Gpu.draw_frame(mut gpu: Gpu, scene: sg.Scene) -> Drawn needs { Native, std.Unsafe } fails { Failed } {
-    if scene.w == 0 || scene.h == 0 { return .{} }
+    let empty = scene.w == 0 || scene.h == 0
+    if empty && scene.images.is_empty() && scene.atlas.is_empty() { return .{} }
     gpu.resize(scene.w, scene.h)?
     gpu.begin_commands()?
     gpu.trim_pool()
     gpu.fill_buffer(scene)?
     gpu.change_images(scene.images)?
+    if empty {
+        // The glyphs and pictures only come once
+        gpu.submit()?
+        return gpu.frame.drawn
+    }
 
-    let image: Option<u32> = if gpu.swap.chain == 0 { .Some(0) } else { gpu.take_image()? }
+    let image: Option<u32> = if gpu.window == 0 { .Some(0) } else { gpu.take_image()? }
     let target = image ?? {
         // The glyphs and pictures are there, and the rest comes when there's room for it
         gpu.submit()?
@@ -136,7 +142,7 @@ priv fn Gpu.draw_frame(mut gpu: Gpu, scene: sg.Scene) -> Drawn needs { Native, s
     // Layers that were never ended still show
     while gpu.frame.layers.len() > 1 { gpu.end_layer()? }
 
-    if gpu.swap.chain == 0 {
+    if gpu.window == 0 {
         gpu.submit()?
         return gpu.frame.drawn
     }
@@ -151,7 +157,7 @@ priv fn Gpu.draw_frame(mut gpu: Gpu, scene: sg.Scene) -> Drawn needs { Native, s
 pub fn Gpu.resize(mut gpu: Gpu, w: u32, h: u32) needs { Native, std.Unsafe } fails { Failed } {
     if w == 0 || h == 0 || (w == gpu.w && h == gpu.h) { return }
     if w > gpu.most_pixels || h > gpu.most_pixels { fail Failed { code: 0, what: "making a picture of $w x $h pixels" } }
-    if gpu.swap.chain != 0 {
+    if gpu.window != 0 {
         gpu.w = w
         gpu.h = h
         // With the next frame, which waits for the old images
@@ -177,13 +183,7 @@ fn Gpu.begin_commands(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed 
     gpu.wait_for(f.fence)?
     if f.timed { gpu.gpu_ms = gpu.read_times() }
     gpu.collect()
-    check(Calls.reset(gpu.vk.reset_list_pool, gpu.device, f.pool, 0), "vkResetCommandPool")?
-    gpu.scratch.clear()
-    let info = gpu.scratch.put(BeginInfo {})
-    check(Calls.begin(gpu.vk.begin, f.list, info), "vkBeginCommandBuffer")?
-    gpu.list = f.list
-    gpu.recording = true
-    gpu.in_pass = false
+    gpu.start_list()?
     if gpu.queries != 0 {
         let first = gpu.flight.to_u32() * 2
         Calls.reset_queries(gpu.vk.reset_queries, gpu.list, gpu.queries, first, 2)
@@ -192,17 +192,47 @@ fn Gpu.begin_commands(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed 
     gpu.frame.drawn = .{}
 }
 
+/// Empties the list of the frame, which the card has to be done with.
+priv fn Gpu.start_list(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
+    let f = gpu.flights[gpu.flight]
+    check(Calls.reset(gpu.vk.reset_list_pool, gpu.device, f.pool, 0), "vkResetCommandPool")?
+    gpu.scratch.clear()
+    let info = gpu.scratch.put(BeginInfo {})
+    check(Calls.begin(gpu.vk.begin, f.list, info), "vkBeginCommandBuffer")?
+    gpu.list = f.list
+    gpu.recording = true
+    gpu.in_pass = false
+}
+
+/// Sends what was recorded so far, waits for it and goes on with the same frame. That frees what was retired in it,
+/// except for the pixels of its pictures.
+fn Gpu.send_part(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
+    gpu.send_list(0)?
+    for i in 0..gpu.retired.len() {
+        if gpu.retired[i].buffer.object == gpu.frame.pictures.object { gpu.retired[i].fence = gpu.fence_value + 1 }
+    }
+    gpu.wait_for(gpu.fence_value)?
+    gpu.collect()
+    gpu.start_list()?
+    Calls.use_sets(gpu.vk.use_sets, gpu.list, 0, gpu.layout, 0, 2, [gpu.flights[gpu.flight].set, gpu.table], 0, 0)
+}
+
 /// Sends what was recorded to the card.
 fn Gpu.submit(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } { gpu.submit_painted(0)? }
 
 /// The same, and signals the semaphore `painted` if it isn't 0.
 priv fn Gpu.submit_painted(mut gpu: Gpu, painted: u64) needs { Native, std.Unsafe } fails { Failed } {
-    gpu.recording = false
     gpu.leave_pass()
     if gpu.queries != 0 {
         Calls.write_time(gpu.vk.write_time, gpu.list, STAGE_END, gpu.queries, gpu.flight.to_u32() * 2 + 1)
         gpu.flights[gpu.flight].timed = true
     }
+    gpu.send_list(painted)?
+}
+
+priv fn Gpu.send_list(mut gpu: Gpu, painted: u64) needs { Native, std.Unsafe } fails { Failed } {
+    gpu.recording = false
+    gpu.leave_pass()
     check(Calls.end(gpu.vk.end, gpu.list), "vkEndCommandBuffer")?
     let value = gpu.fence_value + 1
     gpu.scratch.clear()
@@ -451,7 +481,7 @@ pub fn Gpu.finish(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } { 
 /// The last frame drawn as RGBA, 4 bytes a pixel from the top left, premultiplied. Waits for the card. Fails for a
 /// window, whose images belong to the compositor once they're shown.
 pub fn Gpu.read_back(mut gpu: Gpu) -> Vec<u8> needs { Native, std.Unsafe } fails { Failed } {
-    if gpu.swap.chain != 0 || gpu.targets.is_empty() { fail Failed { code: 0, what: "reading what's in a window" } }
+    if gpu.window != 0 || gpu.targets.is_empty() { fail Failed { code: 0, what: "reading what's in a window" } }
     let t = gpu.targets[0]
     let size = t.w.to_u64() * t.h.to_u64() * 4
     let buffer = gpu.make_buffer(size, 2, true)?

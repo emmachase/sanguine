@@ -309,7 +309,9 @@ priv fn Gpu.make_targets(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.c
 
 /// Changes the size. Do this before rendering a scene of another size, or let [[Gpu.render]] do it.
 pub fn Gpu.resize(mut gpu: Gpu, w: u32, h: u32) needs { Native, std.Unsafe } fails { sg.com.Failed } {
-    if w == 0 || h == 0 || (w == gpu.w && h == gpu.h) { return }
+    // Without all of them the last change of the size failed
+    let whole = gpu.targets.len() == (if gpu.swapchain == 0 { 1 } else { BACK_BUFFERS.to_u64() })
+    if w == 0 || h == 0 || (w == gpu.w && h == gpu.h && whole) { return }
     gpu.wait_idle()?
     // The swapchain only resizes when nobody holds its buffers, so they go now and not after the next frame
     while (try gpu.targets.pop()).ok() is .Some(t) { gpu.retired.push(Retired { texture: t, fence: gpu.fence_value }) }

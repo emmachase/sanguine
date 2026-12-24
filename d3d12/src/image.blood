@@ -101,8 +101,18 @@ fn premultiply(from: [u8], mut to: [u8]) {
     }
 }
 
+/// Every level takes a place in both tables until the card has made it. With fewer left than this the frame is sent in
+/// parts, so there are always some for layers.
+const SPARE: u64 = 256
+
+priv fn Gpu.is_short(gpu: Gpu) -> bool {
+    gpu.free_slots.len() + (FIRST_IMAGE - gpu.next_slot).to_u64() < SPARE
+        || gpu.free_views.len() + (VIEWS - gpu.next_view).to_u64() < SPARE
+}
+
 /// Fills every level from the one above it. All levels can be read before and after.
 priv fn Gpu.make_mips(mut gpu: Gpu, t: Texture) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    if gpu.is_short() { gpu.send_part()? }
     if gpu.mips_pipeline == 0 {
         gpu.mips_pipeline = gpu.make_pipeline(gpu.pass_vs, gpu.mips_ps, FMT_RGBA8, REPLACE)?
     }

@@ -294,6 +294,75 @@ test "pictures come, change under the same id, and go" {
     provide { std.Unsafe } { provide { Native } { assert why(try check_picture_changes()) == "" } }
 }
 
+/// One of a single color.
+priv fn picture(n: u32, w: u32, value: u8) -> sg.ImageChange {
+    let pixels: Vec<u8> = Vec.filled((w * w * 4).to_u64(), value)
+    for i in 0..(w * w).to_u64() { pixels[i * 4 + 3] = 255 }
+    .Add { id: sg.ImageId { n }, w, h: w, rgba: move pixels }
+}
+
+priv fn showing(n: u32) -> sg.Quad {
+    sg.Quad { rect: sg.rect(0.0, 0.0, 16.0, 16.0), color: 0xffffffff, shape: .Image, b: n, flags: 1 }
+}
+
+priv fn check_many_pictures() needs { Native, std.Unsafe } fails { Failed } {
+    let gpu = open_headless(16, 16, TESTING)?
+    gpu.use_images()
+    let all = page(16, 16, 0x000000)
+    // 8 smaller versions each
+    for n in 1u32..301 { all.images.push(picture(n, 256, (n % 200).to_u8() + 50)) }
+    just(mut all, showing(300))
+    let _ = gpu.render(all)?
+    close_to("the last one", red_at(gpu.read_back()?, 16, 8, 8).to_f32(), 150.0, 0.0)?
+    for n in [1u32, 123, 299] {
+        let s = page(16, 16, 0x000000)
+        just(mut s, showing(n))
+        let _ = gpu.render(s)?
+        close_to("picture $n", red_at(gpu.read_back()?, 16, 8, 8).to_f32(), (n % 200).to_f32() + 50.0, 0.0)?
+    }
+    assert gpu.messages().is_empty()
+    gpu.close()
+}
+
+test "hundreds of pictures come at once" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_many_pictures()) == "" } }
+}
+
+priv fn check_no_size() needs { Native, std.Unsafe } fails { Failed } {
+    let gpu = open_headless(16, 16, TESTING)?
+    gpu.use_images()
+    let none = page(16, 0, 0x000000)
+    none.images.push(picture(1, 4, 90))
+    let first = gpu.render(none)?
+    assert !first.lost
+    let s = page(16, 16, 0x000000)
+    just(mut s, showing(1))
+    let _ = gpu.render(s)?
+    close_to("the picture", red_at(gpu.read_back()?, 16, 8, 8).to_f32(), 90.0, 0.0)?
+    assert gpu.messages().is_empty()
+    gpu.close()
+}
+
+test "a window without a height still takes its pictures" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_no_size()) == "" } }
+}
+
+priv fn check_too_large() needs { Native, std.Unsafe } fails { Failed } {
+    let gpu = open_headless(16, 16, .{ card: .Display })?
+    let large = page(40000, 40000, 0x000000)
+    // Also the second time, when it has the size already
+    for _ in 0u32..2 { assert (try gpu.render(large)).is_err() }
+    let s = page(16, 16, 0x000000)
+    just(mut s, plain(0.0, 0.0, 16.0, 16.0, 0xffffff))
+    let _ = gpu.render(s)?
+    assert red_at(gpu.read_back()?, 16, 8, 8) == 255
+    gpu.close()
+}
+
+test "a size that can't be is an error as often as it comes" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_too_large()) == "" } }
+}
+
 priv fn check_loss() needs { Native, std.Unsafe } fails { Failed } {
     let gpu = open_headless(16, 16, TESTING)?
     let s = page(16, 16, 0x000000)
