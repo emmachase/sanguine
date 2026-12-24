@@ -110,6 +110,19 @@ test "what's scaled to nothing isn't there for the pointer" {
     assert below && !above
 }
 
+test "two buttons with one label can be pressed while something appears before them" {
+    let ui = Ui.new()
+    let clicks: u64 = 0
+    for i in 0u64..3 {
+        let events: Vec<Event> = if i == 1 { [press_at(10.0, 80.0)] } else if i == 2 { [release_at(10.0, 80.0)] } else { [] }
+        edge_frame(mut ui, move events, 0.016) { mut ui =>
+            ui.row(h: .Px(20.0)) { ui => if i > 0 { ui.text("held") } }
+            for n in 0u64..2 { ui.col(label: "Delete", pressable: true, h: .Px(40.0)) { ui => if ui.clicked() { clicks += n + 1 } } }
+        }
+    }
+    assert clicks == 2
+}
+
 test "an endless radius is reached and lets the app rest" {
     let ui = Ui.new()
     for i in 0u64..100 {

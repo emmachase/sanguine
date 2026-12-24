@@ -96,9 +96,11 @@ fn Ui.keep(mut ui: Ui, id: u64) -> u32 {
         k
     }
     if ui.kept[k].seen == ui.frame && ui.frame > 0 {
-        // The same key twice: tell them apart, the lint reports it
-        return ui.keep(id_nth(id, 0x5a, ui.nodes.len()))
+        // The same key twice: tell them apart by which one it is, the lint reports it
+        ui.kept[k].twins += 1
+        return ui.keep(id_nth(id, 0x5a, ui.kept[k].twins.to_u64()))
     }
+    ui.kept[k].twins = 0
     ui.kept[k].seen = ui.frame
     k
 }

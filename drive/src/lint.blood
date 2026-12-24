@@ -380,25 +380,28 @@ priv fn lint_target(ui: sg.Ui, i: u64, mut l: Lint, mut refs: Refs) {
 }
 
 priv fn lint_keys(ui: sg.Ui, mut l: Lint, mut refs: Refs) {
-    let first: Map<(u32, str), u64> = Map.new()
+    // The first one, and how many came after it
+    let first: Map<(u32, str), (u64, u64)> = Map.new()
     for n in 0..ui.nodes.len() {
         if ui.is_gone(n) { continue }
         let keyed = !ui.nodes[n].style.key.is_empty()
         if !keyed && !(ui.nodes[n].style.pressable && !ui.nodes[n].style.label.is_empty()) { continue }
         let name = if keyed { "#${ui.nodes[n].style.key}" } else { ui.nodes[n].style.label.clone() }
         let k = (ui.nodes[n].parent, move name)
-        if first.lookup(k) is .Some(a) {
+        if first.lookup(k) is .Some(found) {
+            let (a, twins) = found
             // Nodes in ui.each(..) have different ids though their keys are the same, only a repeated one is made like this
-            if ui.nodes[n].id == sg.id_nth(ui.nodes[a].id, 0x5a, n) {
+            if ui.nodes[n].id == sg.id_nth(ui.nodes[a].id, 0x5a, twins + 1) {
                 let what = if keyed { "the key '${ui.nodes[n].style.key}'" } else { "the label '${ui.nodes[n].style.label}', which is its key," }
                 add(
                     mut l, ui, mut refs, "duplicate-key", n, "$what is there twice in the same parent, so state and focus get mixed up",
                     if keyed { "different keys, or ui.each(item.id) around each" } else { "a key: \"..\", or ui.each(item.id) around each" },
                 )
+                first.insert(move k, (a, twins + 1))
             }
             continue
         }
-        first.insert(move k, n)
+        first.insert(move k, (n, 0u64))
     }
 }
 
