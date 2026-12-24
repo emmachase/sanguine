@@ -16,7 +16,7 @@ pub struct WindowOptions {
     pub own_bar: bool = false
     /// What's behind transparent parts
     pub backdrop: Backdrop = .None
-    /// The color of the title bar. `.None` is the system's.
+    /// The title bar and [[Ui.theme]] are dark or light whatever the system is, see [[Window.set_dark]]. `.None` is like it.
     pub dark: Option<bool> = .None
     /// Doesn't take the focus when it opens
     pub quiet: bool = false
@@ -83,6 +83,8 @@ pub struct Window {
     priv driver: Driver = .{}
     /// The theme follows the system when that changes
     priv was_dark: bool = true
+    /// What the system said last, also while the app wants something else
+    priv system_dark: bool = true
 }
 
 /// Opens a window, or says why not and ends the program. Started with `--drive` there's no window, and the driver is
@@ -106,7 +108,7 @@ pub fn try_open(move options: WindowOptions = .{}) -> Window needs { Native, std
         host_close(mut host)
         fail CantOpen { why: why.clone() }
     } }
-    if options.dark is .Some(dark) { host_dark(host, dark) }
+    if options.dark is .Some(dark) { host_dark(host, .Some(dark)) }
     let seen = !options.hidden
     let win = Window { ui: Ui.new(), last: host_now(), host: move host, screen: move screen, showing: seen, there: seen,
         options: move options }
@@ -119,6 +121,7 @@ pub fn try_open(move options: WindowOptions = .{}) -> Window needs { Native, std
 pub fn headless(move options: WindowOptions = .{}) -> Window {
     let size: Event = .Resize { w: options.w, h: options.h, scale: 1.0 }
     let win = Window { ui: Ui.new(), queue: [size], there: !options.hidden, options: move options }
+    if win.options.dark is .Some(dark) { win.queue.push(.Dark(dark)) }
     win.tell_visible()
     win
 }
@@ -288,7 +291,7 @@ fn Window.next_turn(mut win: Window) needs { Native, std.Unsafe } {
         if !win.begun { return }
         let turn = driver_next(mut win.driver, mut win.screen, mut win.ui)
         win.clock += turn.secs
-        for e in move turn.events { win.queue.push(move e) }
+        for e in move turn.events { win.hear(move e) }
         if turn.stop { win.close() }
         win.settle_queue()
         return
@@ -299,7 +302,7 @@ fn Window.next_turn(mut win: Window) needs { Native, std.Unsafe } {
         host_pace(mut win.host)
     } else if !win.rested { host_sleep(step) }
     win.drew = false
-    for e in host_events(mut win.host) { win.queue.push(e.clone()) }
+    for e in host_events(mut win.host) { win.hear(e.clone()) }
     if host_gone(win.host) { win.close() }
     if win.covered { win.covered = screen_covered(win.screen) }
     if host_covered(mut win.host) { win.covered = true }
@@ -310,6 +313,15 @@ fn Window.next_turn(mut win: Window) needs { Native, std.Unsafe } {
     if win.rested { win.ui.now = win.ui.now.max(win.clock - step) }
     win.last = now
     win.rested = false
+}
+
+/// Something comes from the platform. The app may have its own mind about dark and light.
+fn Window.hear(mut win: Window, move event: Event) {
+    if event is .Dark(on) {
+        win.system_dark = on
+        event = .Dark(win.options.dark ?? on)
+    }
+    win.queue.push(move event)
 }
 
 /// The platform only knows half of whether it's seen, so its word is replaced by the whole.
@@ -388,7 +400,7 @@ pub fn Window.add_shader(mut win: Window, move code: Vec<u8>) -> ShaderId needs 
 }
 
 /// Lets something happen in the next frame, as if the user did it.
-pub fn Window.send(mut win: Window, move event: Event) { win.queue.push(move event) }
+pub fn Window.send(mut win: Window, move event: Event) { win.hear(move event) }
 
 /// Moves the time of a window without a screen forward, for the next frame.
 pub fn Window.pass(mut win: Window, secs: f64) { win.driver.secs += secs }

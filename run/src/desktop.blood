@@ -31,6 +31,15 @@ pub fn Window.show(mut win: Window) {
 /// Straight RGBA with 4 bytes for each pixel. Next to the clock it's 16 by 16 at 100%.
 pub struct TrayIcon { pub w: u32 = 0, pub h: u32 = 0, pub rgba: Vec<u8> = [] }
 
+/// For a setting with "Like the system", "Dark" and "Light": makes the title bar and [[Ui.dark]] what the user chose, and
+/// [[Ui.theme]] Sanguine's own for it, from the next frame on. `.None` follows the system, now and when it changes.
+pub fn Window.set_dark(mut win: Window, on: Option<bool>) needs { Native, std.Unsafe } {
+    if win.options.dark == on { return }
+    win.options.dark = on
+    if win.host.is_open() { host_dark(win.host, on) }
+    win.queue.push(.Dark(on ?? win.system_dark))
+}
+
 /// Gives the window an icon of its own, the same picture in one or more sizes, best 16, 32 and 48 pixels. Before the first
 /// frame nobody sees another. Without this it's the program's, which `sg pack --icon` puts in, and that's enough for most.
 /// On Linux it's always the one in the app's `.desktop` file.

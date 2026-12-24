@@ -1,0 +1,62 @@
+namespace sg
+
+test "an app's own choice of dark or light goes before the system's, until it gives it back" {
+    provide { std.Unsafe } { provide { Native } {
+        let win = headless(.{ dark: .Some(false) })
+        let light = Theme.light().bg.r
+        assert win.frame() && !win.ui.dark && win.ui.theme.bg.r == light
+        win.send(.Dark(true))
+        assert win.frame() && !win.ui.dark && win.ui.theme.bg.r == light
+        win.set_dark(.Some(true))
+        assert win.frame() && win.ui.dark && win.ui.theme.bg.r == Theme.dark().bg.r
+        // The system changes meanwhile, which counts later
+        win.send(.Dark(false))
+        assert win.frame() && win.ui.dark && win.ui.theme.bg.r == Theme.dark().bg.r
+        win.set_dark(.None)
+        assert win.frame() && !win.ui.dark && win.ui.theme.bg.r == light
+        win.send(.Dark(true))
+        assert win.frame() && win.ui.dark
+        // Every frame may say the same, and an app's own colors stay
+        win.ui.theme.bg = RED
+        win.set_dark(.None)
+        assert win.frame() && win.ui.theme.bg.r == RED.r
+    } }
+}
+
+@target(os: "windows")
+shareable extern service DarkTestSys {
+    fn DwmGetWindowAttribute(w: u64, what: u32, mut value: i32, size: u32) -> i32 = "DwmGetWindowAttribute"
+}
+
+/// What Windows paints the title bar like, once the window's thread has done what it was told.
+priv fn frame_turns(win: Window, want: bool) -> bool needs { DarkTestSys, Native, std.Unsafe } {
+    let until = host_now() + 2.0
+    while host_now() < until {
+        let on: i32 = -1
+        assert DarkTestSys.DwmGetWindowAttribute(host_window(win.host), 20, mut on, 4) == 0
+        if (on != 0) == want { return true }
+        host_sleep(0.01)
+    }
+    false
+}
+
+@target(os: "windows")
+test "the frame of a real window goes along" {
+    provide { std.Unsafe } { provide { RunTestAll, DarkTestSys } {
+        let desktop = unseen_desktop()
+        let win = open_unseen(desktop, WindowOptions { quiet: true })?
+        settle(mut win)
+        let system = win.ui.dark
+        for on in [!system, system, !system] {
+            win.set_dark(.Some(on))
+            settle(mut win)
+            assert win.ui.dark == on && frame_turns(win, on)
+        }
+        win.set_dark(.None)
+        settle(mut win)
+        assert win.ui.dark == system && frame_turns(win, system)
+        win.close()
+        assert !win.frame()
+        let _ = RunTestSys.CloseDesktop(desktop)
+    } }
+}

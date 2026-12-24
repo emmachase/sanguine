@@ -250,8 +250,8 @@ fn host_resize(mut h: Host, w: f32, height: f32) needs { Native, std.Unsafe } {
     if std.os.target() is .Linux { for one in mut h.way { one.win.resize(vec2(w, height)) } }
 }
 
-fn host_dark(h: Host, dark: bool) needs { Native, std.Unsafe } {
-    if std.os.target() is .Windows { h.win.look(if dark { .Dark } else { .Light }) }
+fn host_dark(h: Host, dark: Option<bool>) needs { Native, std.Unsafe } {
+    if std.os.target() is .Windows { h.win.look(match dark { .None => .System, .Some(true) => .Dark, .Some(false) => .Light }) }
 }
 
 fn host_request(mut h: Host, request: Request) needs { Native, std.Unsafe } {
