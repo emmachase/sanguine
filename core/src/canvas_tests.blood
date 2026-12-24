@@ -147,10 +147,43 @@ test "sdf shapes keep their joins and one quad covers them" {
         } }
         let q = ui.scene.quads[0]
         assert q.shape == .Sdf && q.a == 1 && q.b == 3 && q.c == 0 && q.flags == 0
-        assert q.rect == rect(19.0, 19.0, 39.0, 22.0)
+        // Both swell by 2 where they melt
+        assert q.rect == rect(17.0, 17.0, 41.0, 26.0)
         assert same_entry(entry(ui, 2), [30.0, 30.0, 10.0, 0.0])
         assert same_entry(entry(ui, 4), [1.0, 0.0, 8.0, 0.0]) && same_entry(entry(ui, 5), [45.0, 30.0, 10.0, 5.0]) && entry(ui, 6)[0] == 2.0
         assert same_entry(entry(ui, 7), [0.0, 1.0, 0.0, 0.0])
+    }
+}
+
+test "a shape that melts stays inside of its quad" {
+    provide { Fonts.Mono } {
+        let widest: f32 = 0.0
+        // One circle in the other, beside it and away from it, and up to 6 that all melt together
+        for more in 0u32..6 { for step in 0u32..5 { for soft in [12.0f32, 40.0] {
+            let apart = step.to_f32() * 11.0
+            let ui = Ui.new()
+            paint_canvas(mut ui) { p => p.sdf(color: RED) { s =>
+                s.circle(vec2(100.0, 100.0), 34.0)
+                for i in 0u32..more { s.join_circle(vec2(100.0 + apart, 100.0 + i.to_f32()), 30.0, smooth: soft) }
+                s.cut_circle(vec2(100.0, 90.0), 8.0, smooth: 4.0)
+            } }
+            let q = ui.scene.quads[0]
+            // The canvas begins at 10, 10
+            let covers = rect(q.rect.x - 10.0, q.rect.y - 10.0, q.rect.w, q.rect.h)
+            for y in 0u32..67 { for x in 0u32..87 {
+                let at = vec2(x.to_f32() * 3.0, y.to_f32() * 3.0)
+                let d = sdf_join(1.0e6, SdfOp { head: [0.0f32; 4], a: [100.0, 100.0, 34.0, 0.0], b: [0.0f32; 4] }, at)
+                for i in 0u32..more {
+                    d = sdf_join(d, SdfOp { head: [0.0, 0.0, soft, 0.0], a: [100.0 + apart, 100.0 + i.to_f32(), 30.0, 0.0], b: [0.0f32; 4] }, at)
+                }
+                if d <= 0.0 {
+                    assert at.x >= covers.x && at.x <= covers.right() && at.y >= covers.y && at.y <= covers.bottom()
+                    widest = widest.max(at.y - 134.0)
+                }
+            } }
+        } } }
+        // They do swell by more than a quarter of the smoothness
+        assert widest > 10.0
     }
 }
 

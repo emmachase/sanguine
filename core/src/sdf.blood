@@ -217,8 +217,20 @@ fn span_of(a: Vec2, b: Vec2) -> Rect {
     rect(a.x.min(b.x), a.y.min(b.y), (a.x - b.x).abs(), (a.y - b.y).abs())
 }
 
-/// What an operation can add to a shape, nothing when it only takes away.
-fn sdf_reach(op: SdfOp) -> Rect {
+/// How far these can swell beyond the shapes they're made of, where they melt together. All of them can, not only the one
+/// that joins: a circle around a smaller one grows too. The most is where each is as far as those before, and many in one
+/// place never get beyond the smoothness itself.
+fn sdf_swell(ops: [OutlineOp]) -> f32 {
+    let by: f32 = 0.0
+    for i in 1..ops.len() {
+        let soft = ops[i].op.head[2]
+        if ops[i].op.head[1] == 0.0 && soft > by { by += (soft - by) * (soft - by) / (4.0 * soft) }
+    }
+    by
+}
+
+/// What an operation can add to a shape that swells by `swell`, nothing when it only takes away.
+fn sdf_reach(op: SdfOp, swell: f32) -> Rect {
     if op.head[1] == 1.0 || op.head[1] == 2.0 { return Rect {} }
     let shape = op.head[0]
     let at = vec2(op.a[0], op.a[1])
@@ -230,8 +242,7 @@ fn sdf_reach(op: SdfOp) -> Rect {
         rect(x, y, ab.right().max(op.b[0]) - x, ab.bottom().max(op.b[1]) - y)
     } else if shape == SDF_CIRCLE || shape == SDF_STAR { around(at, op.a[2], op.a[2]) } else { around(at, op.a[2], op.a[3]) }
     if r.w <= 0.0 || r.h <= 0.0 { return Rect {} }
-    // A smooth union swells by at most a quarter of its smoothness
-    r.inset(0.0 - op.head[3] - op.head[2] * 0.25)
+    r.inset(0.0 - op.head[3] - swell)
 }
 
 /// Writes an operation, given in points, in pixels.
@@ -266,12 +277,13 @@ fn Brush.place_outline(mut b: Brush, ui: Ui, n: u32, s: Spot, outline: Outline, 
     let at = Spot { tx: r.x, ty: r.y, ..s }
     let first = b.data
     let reach = Rect {}
+    let swell = sdf_swell(outline.ops)
     let count: u32 = 0
     for o in outline.ops {
         let box = ui.outline_box(n, outline, o, rect(0.0, 0.0, r.w / s.k, r.h / s.k)) ?? continue
         let op = o.at(box)
         count += 1
-        reach = reach.union(sdf_reach(op))
+        reach = reach.union(sdf_reach(op, swell))
         b.put_sdf_op(op, at)
     }
     PlacedOutline { first, count, reach: at.px_rect(reach) }

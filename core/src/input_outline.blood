@@ -16,21 +16,25 @@ fn Ui.inside_outline(ui: Ui, n: u32, at: Vec2) -> bool {
 fn Ui.outline_distance(ui: Ui, n: u32, o: Outline, box: Rect, at: Vec2) -> f32 {
     let d: f32 = 1.0e6
     for part in o.ops {
-        let op = part.at(ui.outline_box(n, o, part, box) ?? continue)
-        let e = sdf_distance(op, at) - op.head[3]
-        let soft = op.head[2]
-        let how = op.head[1]
-        d = if how == 0.0 {
-            melt(d, e, soft)
-        } else if how == 1.0 {
-            -melt(-d, e, soft)
-        } else if how == 2.0 {
-            -melt(-d, -e, soft)
-        } else {
-            d.min(e).max(-(d.max(e)))
-        }
+        d = sdf_join(d, part.at(ui.outline_box(n, o, part, box) ?? continue), at)
     }
     d
+}
+
+/// The distance `d` of the operations before, with this one.
+fn sdf_join(d: f32, op: SdfOp, at: Vec2) -> f32 {
+    let e = sdf_distance(op, at) - op.head[3]
+    let soft = op.head[2]
+    let how = op.head[1]
+    if how == 0.0 {
+        melt(d, e, soft)
+    } else if how == 1.0 {
+        -melt(-d, e, soft)
+    } else if how == 2.0 {
+        -melt(-d, -e, soft)
+    } else {
+        d.min(e).max(-(d.max(e)))
+    }
 }
 
 /// The smaller one, rounded where they're about the same.

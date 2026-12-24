@@ -451,9 +451,10 @@ pub fn Painter.sdf(mut p: Painter, ink: Ink = .{}, body: (mut Sdf) -> ()) {
     if s.ops.is_empty() { return }
     let from = p.pool.sdf.len().to_u32()
     let area = Rect {}
+    let swell = sdf_swell(s.ops)
     for o in s.ops {
         let op = o.at(rect(0.0, 0.0, p.size.x, p.size.y))
-        area = area.union(sdf_reach(op))
+        area = area.union(sdf_reach(op, swell))
         p.pool.sdf.push(op)
     }
     if area.is_empty() { return }
