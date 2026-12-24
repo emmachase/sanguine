@@ -1,4 +1,5 @@
-/// `blood bench -k layout`: a window of 5000 nodes, 2000 of them texts, in `Fonts.Mono`. Only [[layout]] is measured.
+/// `blood bench -k layout`: a window of 5000 nodes, 2000 of them texts, in `Fonts.Mono`. Only [[layout]] is measured,
+/// except in `declare`.
 namespace sg
 
 priv fn bench_window() -> Ui needs { Fonts } {
@@ -58,6 +59,50 @@ pub fn bench_layout_first(mut b: std.perf.Bencher) -> u64 {
             ui.texts = Texts.new()
             layout(mut ui)
         }
+        ui.nodes.len()
+    }
+}
+
+/// 5000 boxes with nothing special about them, in groups of 10.
+priv fn declare_plain(mut ui: Ui) {
+    ui.begin([], 0.0)
+    for _ in 0u64..50 { ui.col { ui =>
+        for _ in 0u64..9 { ui.row { ui =>
+            for _ in 0u64..10 { ui.block(w: .Px(12.0), h: .Px(12.0)) }
+        } }
+    } }
+}
+
+/// What a [[Style]] costs: building one for every node, moving it into the tree and dropping the last ones.
+pub fn bench_layout_declare(mut b: std.perf.Bencher) -> u64 {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        while b.step() { declare_plain(mut ui) }
+        ui.nodes.len()
+    }
+}
+
+pub fn bench_layout_plain(mut b: std.perf.Bencher) -> u64 {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        declare_plain(mut ui)
+        while b.step() { layout(mut ui) }
+        ui.nodes.len()
+    }
+}
+
+/// One table of 1000 rows and 5 columns, where every 10th row has a title over all of them.
+pub fn bench_layout_grid(mut b: std.perf.Bencher) -> u64 {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        ui.begin([], 0.0)
+        ui.grid(columns: [.Fit, .Fill, .Fit, .Px(60.0), .Fit], gap: 8.0) { ui => for i in 0u64..1000 {
+            if i % 10 == 0 { ui.text("Part $i", span: 5) }
+            ui.text("$i")
+            ui.text("Name of $i")
+            for _ in 0u64..3 { ui.text("Same") }
+        } }
+        while b.step() { layout(mut ui) }
         ui.nodes.len()
     }
 }
