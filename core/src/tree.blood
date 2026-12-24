@@ -17,6 +17,9 @@ pub struct Node {
     /// Range in [[Ui.text_pool]], empty when this isn't text
     pub text_from: u32 = 0
     pub text_to: u32 = 0
+    /// Range in [[Ui.spans]] when parts of the text have their own style
+    pub spans_from: u32 = 0
+    pub spans_to: u32 = 0
     /// What a [[Painter]] recorded for it, a range in [[Ui.marks]]
     pub marks_from: u32 = 0
     pub marks_to: u32 = 0
@@ -61,6 +64,12 @@ pub struct Kept {
     /// Its index in this frame's nodes, or [[NIL]] while it plays its `exit`
     pub node: u32 = NIL
     pub channels: Channels = .{}
+    /// Where layout put it in the window, before any motion. For [[Ui.laid]] and [[Ui.rect_of]].
+    pub laid: Rect = .{}
+    /// The app read `laid`, so when it changes the app declares again
+    pub laid_read: bool = false
+    /// Some of its text didn't fit
+    pub cut: bool = false
     /// Any channel still moves
     pub moving: bool = false
     /// Where it was painted last, in the window. For hit testing and anchors.
@@ -82,6 +91,28 @@ pub struct Kept {
     pub state: Vec<u8> = []
 }
 
+/// Scrolling for a node to use as it likes: paging, zooming, pulling to refresh.
+@derive(Copy)
+pub struct Wheel { pub delta: Vec2 = .{}, pub phase: Phase = .Ended }
+
+/// A part of a text with its own style, see [[Ui.rich]]. What isn't set is that of the text.
+pub struct Span {
+    /// Range in [[Ui.text_pool]]
+    pub from: u32 = 0
+    pub to: u32 = 0
+    pub fg: Color = NO_COLOR
+    pub bg: Color = NO_COLOR
+    pub size: f32 = UNSET
+    pub weight: Weight = .Theme
+    pub italic: bool = false
+    pub underline: bool = false
+    pub strike: bool = false
+    pub font: str = ""
+    pub features: str = ""
+    /// Not 0 when it can be pressed, a link. See [[Ui.clicked_span]].
+    pub link: u32 = 0
+}
+
 /// What happened to a node since the last frame.
 @derive(Copy)
 pub struct Signals {
@@ -100,6 +131,10 @@ pub struct Signals {
     pub drag_ended: bool = false
     /// Where the pointer is, from the node's top left
     pub at: Vec2 = .{}
+    /// What no scroll area inside wanted, see [[Wheel]]
+    pub wheel: Wheel = .{}
+    /// Change in size by a pinch since the last frame, 1 for none
+    pub pinch: f32 = 1.0
     pub submitted: bool = false
     pub changed: bool = false
 }

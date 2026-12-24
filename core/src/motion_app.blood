@@ -42,6 +42,7 @@ pub struct Keyframe {
 }
 
 /// A value apps animate by key: a number, a color in the space of [[to_moving]], or a sequence.
+@derive(Copy)
 struct Number {
     id: u64
     /// The node it belongs to
@@ -96,7 +97,7 @@ pub fn Ui.animate(mut ui: Ui, key: str, to: f32, motion: Motion = .Default) -> f
 /// Like [[Ui.animate]], but starts at `from` when it's first asked for.
 pub fn Ui.animate_from(mut ui: Ui, key: str, from: f32, to: f32, motion: Motion = .Default) -> f32 {
     let i = ui.number(ui.number_id(0x21, key), [from, 0.0, 0.0, 0.0], [to, 0.0, 0.0, 0.0], true)
-    let how = if ui.reduced_motion { Motion.None } else { ui.motion_here(motion) }
+    let how = if ui.reduced_motion || ui.hidden { Motion.None } else { ui.motion_here(motion) }
     if ui.motions.numbers[i].driven != ui.frame { ui.move_number(i, [to, 0.0, 0.0, 0.0], how, 0.001) }
     ui.motions.numbers[i].at[0]
 }
@@ -105,7 +106,7 @@ pub fn Ui.animate_from(mut ui: Ui, key: str, from: f32, to: f32, motion: Motion 
 pub fn Ui.animate_color(mut ui: Ui, key: str, to: Color, motion: Motion = .Default) -> Color {
     let goal = to_moving(to)
     let i = ui.number(ui.number_id(0x22, key), goal, goal, true)
-    let how = ui.motion_here(motion)
+    let how = if ui.hidden { Motion.None } else { ui.motion_here(motion) }
     ui.move_number(i, goal, how, 0.001)
     ui.motions.numbers[i].color = to
     if ui.motions.numbers[i].busy { from_moving(ui.motions.numbers[i].at, to) } else { to }
@@ -169,21 +170,24 @@ pub fn Ui.snap(mut ui: Ui) {
     ui.kept[k].snap = true
 }
 
-/// Seconds since the open node appeared. Asking for it keeps frames coming, so don't when nothing endless is seen.
-pub fn Ui.elapsed(mut ui: Ui) -> f64 {
-    ui.awake = true
+/// Seconds since the open node appeared. Asking for it brings `rate` frames a second for as long as you do, so don't
+/// when nothing endless is seen. None come while the window is hidden.
+pub fn Ui.elapsed(mut ui: Ui, rate: f32 = 30.0) -> f64 {
+    if rate > 0.0 && !ui.hidden { ui.wake_in(1.0 / rate.to_f64()) }
     ui.now - ui.kept[ui.nodes[ui.here()].kept].since
 }
 
-/// 0 to 1, over and over, every `secs`: `rotate: ui.cycle(1.0)` for a spinner.
-pub fn Ui.cycle(mut ui: Ui, secs: f32) -> f32 {
+/// 0 to 1, over and over, every `secs`: `rotate: ui.cycle(1.0)` for a spinner. `rate` is as for [[Ui.elapsed]].
+pub fn Ui.cycle(mut ui: Ui, secs: f32, rate: f32 = 30.0) -> f32 {
     if !(secs > 0.0) { return 0.0 }
-    let t = ui.elapsed() / secs.to_f64()
+    let t = ui.elapsed(rate) / secs.to_f64()
     (t - t.floor()).to_f32()
 }
 
 /// 0 to 1 and back, softly, every `secs`.
-pub fn Ui.pulse(mut ui: Ui, secs: f32) -> f32 { 0.5 - 0.5 * (ui.cycle(secs) * std.f32.TAU).cos() }
+pub fn Ui.pulse(mut ui: Ui, secs: f32, rate: f32 = 30.0) -> f32 {
+    0.5 - 0.5 * (ui.cycle(secs, rate) * std.f32.TAU).cos()
+}
 
 /// Lets things enter one after the other: `delay: stagger(i)`. Not longer than 0.3 seconds, nobody waits for a list.
 pub fn stagger(i: u64) -> f32 { stagger_by(i, 0.03) }
@@ -214,7 +218,7 @@ priv fn Ui.play_from(mut ui: Ui, id: u64, run: u64, at_once: bool, from: f32, st
     } else if ui.motions.numbers[i].tick != ui.motions.tick {
         clock = (clock + ui.dt).min(total)
     }
-    if ui.reduced_motion { clock = total }
+    if ui.reduced_motion || ui.hidden { clock = total }
     ui.motions.numbers[i].clock = clock
     ui.motions.numbers[i].run = run
     ui.motions.numbers[i].tick = ui.motions.tick
@@ -255,7 +259,7 @@ priv fn curved(c: Curved, t: f32) -> f32 {
 
 /// Another frame is needed because something isn't there yet.
 priv fn Ui.keep_going(mut ui: Ui, moves: bool) {
-    if moves {
+    if moves && !ui.hidden {
         ui.awake = true
         ui.unsettled = true
     }
@@ -382,11 +386,13 @@ fn forget_numbers(mut ui: Ui) {
         if ui.motions.numbers[i].seen == ui.frame || stays { continue }
         let id = ui.motions.numbers[i].id
         let _ = ui.motions.by_key.remove(id)
-        let _ = ui.motions.numbers.swap_remove(i) catch { _ => return }
-        if i < ui.motions.numbers.len() {
-            let moved = ui.motions.numbers[i].id
-            ui.motions.by_key.insert(moved, i.to_u32())
+        let last = ui.motions.numbers.len() - 1
+        if i < last {
+            let moved = ui.motions.numbers[last]
+            ui.motions.numbers[i] = moved
+            ui.motions.by_key.insert(moved.id, i.to_u32())
         }
+        ui.motions.numbers.truncate(last)
     }
 }
 
@@ -413,6 +419,8 @@ fn take_drives(mut ui: Ui) {
             ui.kept[d.kept].motion.held &= ~bit
             ui.kept[d.kept].motion.busy |= bit
         }
-        let _ = ui.motions.drives.swap_remove(i) catch { _ => return }
+        let last = ui.motions.drives.len() - 1
+        ui.motions.drives[i] = ui.motions.drives[last]
+        ui.motions.drives.truncate(last)
     }
 }

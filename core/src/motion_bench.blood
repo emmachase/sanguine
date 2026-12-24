@@ -1,10 +1,10 @@
 /// `blood bench -k move_on --release`: what [[move_on]] costs with 5000 nodes in rows of 9 with text colors and shadows.
 namespace sg
 
-/// 500 rows with 9 boxes each. `moving` of the nodes are at another place and color than before.
-priv fn bench_frame(mut ui: Ui, moving: u64, flip: bool) {
+/// Rows with 9 boxes each. `moving` of the nodes are at another place and color than before.
+priv fn bench_frame(mut ui: Ui, rows: u64, moving: u64, flip: bool) {
     ui.begin([], ui.now + 0.008)
-    for r in 0u64..500 {
+    for r in 0u64..rows {
         ui.each(r) { ui =>
             let shift = flip && r * 10 < moving
             let row = ui.start(.{ key: "row", bg: if shift { rgb(0x80a0c0) } else { rgb(0x102030) }, radius: 6.0 })
@@ -25,13 +25,13 @@ priv fn bench_frame(mut ui: Ui, moving: u64, flip: bool) {
 }
 
 /// Declares the frames outside of the loop: only `move_on` is timed.
-priv fn bench_moves(mut b: std.perf.Bencher, moving: u64, motion: Motion) -> u64 {
+priv fn bench_moves(mut b: std.perf.Bencher, rows: u64, moving: u64, motion: Motion) -> u64 {
     let ui = Ui.new()
     ui.theme.motion = motion
     ui.theme.layout_motion = motion
-    bench_frame(mut ui, moving, false)
+    bench_frame(mut ui, rows, moving, false)
     move_on(mut ui)
-    bench_frame(mut ui, moving, true)
+    bench_frame(mut ui, rows, moving, true)
     move_on(mut ui)
     let sum: u64 = 0
     while b.step() {
@@ -46,7 +46,9 @@ priv fn bench_moves(mut b: std.perf.Bencher, moving: u64, motion: Motion) -> u64
 priv const BENCH_SPRING: Motion = .Spring { response: 1.0e6, bounce: 0.0 }
 priv const BENCH_EASE: Motion = .Ease { secs: 1.0e6, x1: 0.25, y1: 0.1, x2: 0.25, y2: 1.0 }
 
-pub fn bench_move_on_rest(mut b: std.perf.Bencher) -> u64 { bench_moves(mut b, 0, BENCH_SPRING) }
-pub fn bench_move_on_10_of_5000(mut b: std.perf.Bencher) -> u64 { bench_moves(mut b, 10, BENCH_SPRING) }
-pub fn bench_move_on_all(mut b: std.perf.Bencher) -> u64 { bench_moves(mut b, 5000, BENCH_SPRING) }
-pub fn bench_move_on_all_curves(mut b: std.perf.Bencher) -> u64 { bench_moves(mut b, 5000, BENCH_EASE) }
+pub fn bench_move_on_rest(mut b: std.perf.Bencher) -> u64 { bench_moves(mut b, 500, 0, BENCH_SPRING) }
+pub fn bench_move_on_10_of_5000(mut b: std.perf.Bencher) -> u64 { bench_moves(mut b, 500, 10, BENCH_SPRING) }
+pub fn bench_move_on_all(mut b: std.perf.Bencher) -> u64 { bench_moves(mut b, 500, 5000, BENCH_SPRING) }
+pub fn bench_move_on_all_curves(mut b: std.perf.Bencher) -> u64 { bench_moves(mut b, 500, 5000, BENCH_EASE) }
+/// 100 nodes at rest, which stay in the cache.
+pub fn bench_move_on_rest_100(mut b: std.perf.Bencher) -> u64 { bench_moves(mut b, 10, 0, BENCH_SPRING) }

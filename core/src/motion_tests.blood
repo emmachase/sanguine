@@ -129,6 +129,12 @@ fn list_frame(mut ui: Ui, dt: f32, with: bool) {
     run_motion(mut ui)
 }
 
+fn same_order(a: Vec<u32>, b: Vec<u32>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
 fn find_kept(ui: Ui, parent: str, key: str) -> Option<u32> {
     let window = id_of(0, "window")
     ui.index.lookup(id_of(id_of(window, parent), key))
@@ -150,8 +156,9 @@ test "a node with an exit stays until it's over, with what's in it" {
     assert ghost.style.w is .Px(w) && w == 200.0
     assert ui.kept[k].shown.y == 20.0 && ui.kept[k].shown.x > 100.0 && ui.kept[k].look().opacity < 1.0
     assert ui.text_pool[ui.nodes[5].text_from.to_u64()..ui.nodes[5].text_to.to_u64()] == "Hello" && ui.nodes[5].style.ghost
-    // In its old place among its siblings
-    assert ui.nodes[1].first == 2 && ui.nodes[2].next == 4 && ui.nodes[4].next == 3 && ui.nodes[3].next == NIL && ui.nodes[1].last == 3
+    // Behind its siblings, which is above them
+    arrange(mut ui)
+    assert same_order(ui.order, [0, 1, 2, 3, 4, 5]) && ui.nodes[1].last == 4 && ui.nodes[3].next == 4
     let frames: u64 = 0
     while ui.unsettled && frames < 200 {
         list_frame(mut ui, 0.016, false)
@@ -372,6 +379,8 @@ test "a dialog in the middle of the window doesn't move with where it's declared
         let row = ui.start(.{ key: "row" })
         ui.nodes[row].rect = rect(to, 0.0, 9.0, 9.0)
         let dialog = box_at(mut ui, rect(300.0 - to, 200.0, 200.0, 200.0), .{ key: "dialog", place: .Center })
+        let k = ui.nodes[dialog].kept
+        ui.kept[k].laid = rect(300.0, 200.0, 200.0, 200.0)
         ui.shut()
         run_motion(mut ui)
         assert kept_of(ui, dialog).shown == rect(300.0, 200.0, 200.0, 200.0)
@@ -400,4 +409,94 @@ test "a second pass of a frame doesn't move things again" {
     ui.again = true
     let second = one_box(mut ui, 0.016, rect(100.0, 0.0, 9.0, 9.0), .Default)
     assert first.shown.x == second.shown.x && second.moving && ui.awake
+}
+
+/// A frame with a box that has motions of its own for coming and going.
+fn door_frame(mut ui: Ui, dt: f32, with: bool, enter_motion: Motion, exit_motion: Motion) {
+    after(mut ui, dt)
+    if with { let _ = box_at(mut ui, .{}, .{
+        key: "door", motion: SMOOTH, enter: .{ opacity: 0.0 }, exit: .{ opacity: 0.0 }, enter_motion, exit_motion,
+    }) }
+    run_motion(mut ui)
+}
+
+const LINE: Motion = .Ease { secs: 0.1, x1: 0.3, y1: 0.3, x2: 0.7, y2: 0.7 }
+
+test "entering and leaving have their own motion, and hover has not" {
+    let ui = Ui.new()
+    door_frame(mut ui, 0.0, false, LINE, LINE)
+    door_frame(mut ui, 0.025, true, LINE, LINE)
+    assert near(kept_of(ui, 1).channels.now[8], 0.25, 0.0001)
+    door_frame(mut ui, 0.1, true, LINE, LINE)
+    assert kept_of(ui, 1).channels.now[8] == 1.0 && !kept_of(ui, 1).motion.entering && !ui.awake
+    door_frame(mut ui, 0.025, false, LINE, LINE)
+    assert near(kept_of(ui, 1).channels.now[8], 0.75, 0.0001)
+    door_frame(mut ui, 0.1, false, LINE, LINE)
+    door_frame(mut ui, 0.01, false, LINE, LINE)
+    assert ui.nodes.len() == 1
+    // The rest of the time it's `motion`
+    let calm = Ui.new()
+    for i in 0u64..3 {
+        after(mut calm, 0.025)
+        let _ = box_at(mut calm, .{}, .{
+            key: "door", motion: SMOOTH, enter_motion: LINE, exit_motion: LINE, opacity: if i == 2 { 0.0 } else { 1.0 },
+        })
+        run_motion(mut calm)
+    }
+    assert kept_of(calm, 1).channels.now[8] > 0.9
+}
+
+test "an exit survives a pass that layout sent back" {
+    let ui = Ui.new()
+    list_frame(mut ui, 0.0, true)
+    after(mut ui, 0.016)
+    let _ = ui.start(.{ key: "panel" })
+    ui.shut()
+    ui.open.clear()
+    retire(mut ui)
+    // Layout found something else than the app was told
+    ui.again = true
+    list_frame(mut ui, 0.016, false)
+    assert find_kept(ui, "panel", "a") is .Some(k) && ui.kept[k].leaving && ui.kept[k].moving && ui.nodes.len() == 6
+}
+
+test "a ghost keeps the parts of its text, its marks and its outline" {
+    let ui = Ui.new()
+    for i in 0u64..3 {
+        after(mut ui, 0.016)
+        if i == 0 {
+            ui.text("something before")
+            ui.outlines.push(Outline {})
+            ui.outlines.push(Outline { ops: [OutlineOp {
+                op: SdfOp { head: [7.0, 0.0, 0.0, 0.0], a: [0.0f32; 4], b: [0.0f32; 4] },
+                part: SdfOp { head: [0.0f32; 4], a: [0.0f32; 4], b: [0.0f32; 4] },
+            }] })
+            ui.rich(key: "a", exit: .{ opacity: 0.0 }, outline: OutlineId { n: 2 }) { mut p =>
+                p.text("12:40 ", weight: .Bold)
+                p.text("hello")
+            }
+            ui.marks.push(.Label { at: .{}, text: "first", size: 9.0, color: BLACK })
+            ui.marks.push(.Label { at: .{}, text: "second", size: 9.0, color: BLACK })
+            ui.nodes[2].marks_from = 1
+            ui.nodes[2].marks_to = 2
+        }
+        run_motion(mut ui)
+    }
+    let n = ui.nodes[1].clone()
+    assert ui.text_pool == "12:40 hello" && n.spans_from == 0 && n.spans_to == 2 && ui.spans.len() == 2
+    assert ui.text_pool[ui.spans[1].from.to_u64()..ui.spans[1].to.to_u64()] == "hello"
+    assert n.style.outline.n == 1 && ui.outlines.len() == 1 && ui.outlines[0].ops[0].op.head[0] == 7.0
+    assert ui.marks.len() == 1 && ui.marks[n.marks_from] is .Label { text, .. } && text == "second"
+}
+
+test "nothing runs in a hidden window" {
+    let ui = Ui.new()
+    list_frame(mut ui, 0.0, true)
+    let _ = one_box(mut ui, 0.016, rect(0.0, 0.0, 9.0, 9.0), .Default)
+    ui.hidden = true
+    let k = one_box(mut ui, 0.016, rect(100.0, 0.0, 9.0, 9.0), .Default)
+    assert k.shown.x == 100.0 && !ui.awake && !ui.unsettled
+    list_frame(mut ui, 0.016, true)
+    list_frame(mut ui, 0.016, false)
+    assert ui.nodes.len() == 4 && !ui.awake
 }

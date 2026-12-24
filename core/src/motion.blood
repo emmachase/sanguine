@@ -40,6 +40,10 @@ pub struct Moving {
     pub lit: u32 = 0
     /// Had a place on screen before
     pub placed: bool = false
+    /// It plays its `enter`, or came back while it left. Until that's over `enter_motion` holds.
+    pub entering: bool = false
+    /// Its exit is over
+    pub gone: bool = false
     /// The last frame it was brought back in to play an exit
     pub ghost_in: u64 = 0
 }
@@ -118,7 +122,7 @@ struct Above {
 
 /// What's the same for all nodes in a frame.
 @derive(Copy)
-struct Tempo { dt: f32, reduced: bool, resized: bool, window: Rect, line: Color }
+struct Tempo { dt: f32, hidden: bool, reduced: bool, resized: bool, window: Rect, line: Color }
 
 /// A place in [[Ui.kept]] for a new node.
 fn Ui.free_slot(mut ui: Ui) -> u32 {
@@ -156,6 +160,7 @@ fn move_on(mut ui: Ui) {
     let tempo = Tempo {
         // The second pass of a frame has no time left
         dt: if ui.motions.moved == ui.motions.tick && ui.motions.tick > 0 { 0.0 } else { ui.dt },
+        hidden: ui.hidden,
         reduced: ui.reduced_motion,
         resized: ui.size != ui.motions.size || ui.scale != ui.motions.scale,
         window: rect(0.0, 0.0, ui.size.x, ui.size.y),
@@ -178,11 +183,8 @@ fn move_on(mut ui: Ui) {
         let k = ui.nodes[n].kept
         let parent = ui.nodes[n].parent
         if ui.kept[k].leaving { settle_ghost(mut ui, n.to_u32()) }
-        let target = if ui.nodes[n].style.place == .Center && !ui.kept[k].leaving {
-            in_window(ui, n.to_u32())
-        } else {
-            ui.nodes[n].rect
-        }
+        // What belongs to the window moves in it, not with the node it's declared in
+        let target = if in_window(ui.nodes[n].style.place) && !ui.kept[k].leaving { ui.kept[k].laid } else { ui.nodes[n].rect }
         above.push(move_node(
             ui.nodes[n], mut ui.kept[k], mut ui.motions.runs, target, if parent == NIL { top } else { above[parent] }, tempo,
         ))
@@ -194,17 +196,8 @@ fn move_on(mut ui: Ui) {
     }
 }
 
-/// Where layout wants a node, in the window. What's in the middle of the window moves on its own, not with its parent.
-priv fn in_window(ui: Ui, n: u32) -> Rect {
-    let r = ui.nodes[n].rect
-    let p = ui.nodes[n].parent
-    while p != NIL {
-        let scroll = ui.kept[ui.nodes[p].kept].scroll
-        r = r.offset(vec2(ui.nodes[p].rect.x - scroll.x, ui.nodes[p].rect.y - scroll.y))
-        p = ui.nodes[p].parent
-    }
-    r
-}
+/// Placed in the window, wherever it's declared.
+fn in_window(p: Place) -> bool { p is .Center | .Window }
 
 priv const LIT_HOVER: u32 = 1
 priv const LIT_PRESS: u32 = 2
@@ -264,14 +257,18 @@ priv fn move_node(node: Node, mut kept: Kept, mut runs: Runs, target: Rect, abov
     let snap = above.snap || kept.snap
     let fresh = !kept.motion.placed
     let quiet = (kept.motion.busy | kept.motion.held | kept.motion.changed | kept.motion.lit) == 0 && !fresh && !kept.leaving
+        && !kept.motion.entering
     if !quiet || !on_target(node.style, target, above.fg, tempo.line, kept.channels.to) {
         steer(node.style, mut kept, mut runs, target, Above { look, place, snap, ..above }, tempo)
     }
     if kept.snap { kept.snap = false }
     // An exit that's over isn't seen again, the next frame forgets it
-    if kept.leaving && !kept.moving { kept.channels.now[8] = 0.0 }
-    let floats = node.style.place != .Inline && node.style.place != .Absolute
-    let origin = if node.style.place == .Center { Vec2 {} } else { above.origin }
+    if kept.leaving && !kept.moving {
+        kept.channels.now[8] = 0.0
+        kept.motion.gone = true
+    }
+    let floats = node.style.place.floats()
+    let origin = if in_window(node.style.place) { Vec2 {} } else { above.origin }
     let now = kept.channels.now
     let shown = Rect {
         x: origin.x + now[0] + now[4], y: origin.y + now[1] + now[5], w: now[2].max(0.0), h: now[3].max(0.0),
@@ -366,14 +363,19 @@ priv fn whole_colors(bits: u32) -> u32 {
 priv fn steer(style: Style, mut kept: Kept, mut runs: Runs, target: Rect, how: Above, tempo: Tempo) {
     let want = channels_of(state_look(style, kept), target, how.fg, tempo.line, kept.channels.to)
     let changed = whole_colors(differing(want, kept.channels.to))
-    let jump = still_bits(style, how, tempo)
+    let enters = !kept.motion.placed && !how.fresh && style.enter.says()
+    if enters { kept.motion.entering = true }
+    let look = if kept.leaving { or_motion(style.exit_motion, how.look) }
+        else if kept.motion.entering { or_motion(style.enter_motion, how.look) }
+        else { how.look }
+    let jump = still_bits(style, how, look, tempo)
     let wait: f32 = 0.0
     if !kept.motion.placed {
         kept.motion.placed = true
         kept.channels.to = want
         kept.channels.now = want
         changed = 0
-        if style.enter.says() && !how.fresh {
+        if enters {
             let from = channels_of(style.look().under(style.enter), .{}, how.fg, tempo.line, want)
             for i in 4u64..32 { kept.channels.now[i] = from[i] }
             changed = whole_colors(differing(kept.channels.now, want) & LOOK_BITS)
@@ -396,6 +398,7 @@ priv fn steer(style: Style, mut kept: Kept, mut runs: Runs, target: Rect, how: A
         kept.channels.speed[i] = 0.0
     }
     if (go | held) == 0 {
+        kept.motion.entering = false
         kept.motion.busy = 0
         kept.moving = false
         runs.give_back(mut kept.motion)
@@ -409,22 +412,24 @@ priv fn steer(style: Style, mut kept: Kept, mut runs: Runs, target: Rect, how: A
     let dt = (tempo.dt - runs.list[r].wait).max(0.0)
     runs.list[r].wait = (runs.list[r].wait - tempo.dt).max(0.0)
     let left = advance(mut kept, mut runs, go & PLACE_BITS, how.place, 1, dt)
-        | advance(mut kept, mut runs, go & LOOK_BITS, how.look, 0, dt)
+        | advance(mut kept, mut runs, go & LOOK_BITS, look, 0, dt)
     show(mut kept, runs.list[r], go, left)
     kept.motion.busy = left
+    if (left & LOOK_BITS) == 0 { kept.motion.entering = false }
     kept.moving = left != 0
     if left != 0 { runs.moving += 1 }
     if (left | held) == 0 { runs.give_back(mut kept.motion) }
 }
 
 /// Channels that jump to their targets.
-priv fn still_bits(style: Style, how: Above, tempo: Tempo) -> u32 {
+priv fn still_bits(style: Style, how: Above, look: Motion, tempo: Tempo) -> u32 {
+    if tempo.hidden { return 0xffff_ffff }
     let jump: u32 = 0
-    if how.look is .None { jump |= LOOK_BITS }
+    if look is .None { jump |= LOOK_BITS }
     if how.place is .None || tempo.resized { jump |= PLACE_BITS }
     if how.snap || tempo.reduced { jump |= BODY_BITS }
     // What's next to something else stays there
-    if style.anchor != 0 && style.place != .Inline && style.place != .Absolute { jump |= PLACE_BITS }
+    if style.anchor != 0 && style.place.floats() { jump |= PLACE_BITS }
     jump
 }
 

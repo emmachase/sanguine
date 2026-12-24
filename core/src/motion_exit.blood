@@ -6,9 +6,10 @@ const MOST_GHOSTS: u64 = 64
 
 /// Forgets nodes that weren't declared, and puts those with an `exit` back until it's over.
 ///
-/// A ghost comes with everything in it, copied from the last frame to the end of [[Ui.nodes]] but linked where it was
-/// among its siblings. It's out of the flow and the pointer goes through. Only the outermost node that's gone plays its
+/// A ghost comes with everything in it, copied from the last frame to the end of [[Ui.nodes]] and linked behind its
+/// siblings. It's out of the flow and the pointer goes through. Only the outermost node that's gone plays its
 /// exit, and only when its parent is still there, so leaving a page doesn't bring up all its rows once more.
+/// Nobody sees an exit in a hidden window, so there nothing comes back.
 fn retire(mut ui: Ui) {
     ui.motions.whole = true
     ui.motions.ghosts = 0
@@ -39,19 +40,17 @@ priv fn bring_back(mut ui: Ui) {
         let old_parent = ui.old_nodes[i].parent
         let parent = if old_parent == NIL { NIL } else { places[old_parent] }
         let inside = parent != NIL && parent >= declared
-        let over = ui.kept[k].leaving && !ui.kept[k].moving
+        let over = ui.hidden || (ui.kept[k].leaving && ui.kept[k].motion.gone)
         let leaves = ui.kept[k].leaving || ui.old_nodes[i].style.exit.says()
         if parent == NIL || over || (!inside && (!leaves || ui.motions.ghosts >= MOST_GHOSTS)) {
             places.push(NIL)
             continue
         }
         let n = copy_ghost(mut ui, i, parent)
-        if inside {
-            link_after(mut ui, parent, ui.nodes[parent].last, n)
-        } else {
+        link_last(mut ui, parent, n)
+        if !inside {
             ui.motions.ghosts += 1
             pin(mut ui, n)
-            link_after(mut ui, parent, before_in(ui, i, places), n)
         }
         places.push(n)
     }
@@ -69,11 +68,24 @@ priv fn copy_ghost(mut ui: Ui, i: u64, parent: u32) -> u32 {
     style.modal = false
     let text_from = ui.text_pool.len().to_u32()
     ui.text_pool.push(ui.old_pool[ui.old_nodes[i].text_from.to_u64()..ui.old_nodes[i].text_to.to_u64()])
+    let spans_from = ui.spans.len().to_u32()
+    for s in ui.old_nodes[i].spans_from..ui.old_nodes[i].spans_to {
+        let span = ui.old_spans[s].clone()
+        span.from = span.from - ui.old_nodes[i].text_from + text_from
+        span.to = span.to - ui.old_nodes[i].text_from + text_from
+        ui.spans.push(move span)
+    }
+    // `n` counts from 1
+    if style.outline.n > 0 && style.outline.n <= ui.old_outlines.len() {
+        ui.outlines.push(ui.old_outlines[style.outline.n - 1].clone())
+        style.outline = OutlineId { n: ui.outlines.len().to_u32() }
+    }
     let marks_from = ui.marks.len().to_u32()
     for m in ui.old_nodes[i].marks_from..ui.old_nodes[i].marks_to { ui.marks.push(ui.old_marks[m].clone()) }
     ui.nodes.push(Node {
         id: ui.old_nodes[i].id, parent, kept: k, style: move style, rect: ui.old_nodes[i].rect,
-        content: ui.old_nodes[i].content, text_from, text_to: ui.text_pool.len().to_u32(), marks_from,
+        content: ui.old_nodes[i].content, text_from, text_to: ui.text_pool.len().to_u32(), spans_from,
+        spans_to: ui.spans.len().to_u32(), marks_from,
         marks_to: ui.marks.len().to_u32(),
     })
     ui.kept[k].node = NIL
@@ -84,6 +96,7 @@ priv fn copy_ghost(mut ui: Ui, i: u64, parent: u32) -> u32 {
 /// Takes the outermost node of an exit out of the flow, where it was and as big as it was.
 priv fn pin(mut ui: Ui, n: u32) {
     let k = ui.nodes[n].kept
+    if !ui.kept[k].leaving { ui.kept[k].motion.gone = false }
     ui.kept[k].leaving = true
     let to = ui.kept[k].channels.to
     pin_style(mut ui.nodes[n].style, to)
@@ -99,7 +112,7 @@ priv fn pin_style(mut style: Style, to: [f32; 32]) {
     style.aspect = UNSET
     style.self_align = .None
     // What floats stays above everything
-    if style.place == .Inline || style.place == .Absolute {
+    if !style.place.floats() {
         style.place = .Absolute
         style.left = to[0]
         style.top = to[1]
@@ -108,26 +121,11 @@ priv fn pin_style(mut style: Style, to: [f32; 32]) {
     }
 }
 
-/// The last sibling before old node `i` that's still there, `NIL` for none.
-priv fn before_in(ui: Ui, i: u64, places: Vec<u32>) -> u32 {
-    let before = NIL
-    let s = ui.old_nodes[ui.old_nodes[i].parent].first
-    while s != NIL && s != i.to_u32() {
-        if s < places.len() && places[s] != NIL { before = places[s] }
-        s = ui.old_nodes[s].next
-    }
-    before
-}
-
-priv fn link_after(mut ui: Ui, parent: u32, before: u32, n: u32) {
-    if before == NIL {
-        ui.nodes[n].next = ui.nodes[parent].first
-        ui.nodes[parent].first = n
-    } else {
-        ui.nodes[n].next = ui.nodes[before].next
-        ui.nodes[before].next = n
-    }
-    if ui.nodes[n].next == NIL { ui.nodes[parent].last = n }
+/// Makes `n` the last child, so it's painted above its siblings with the same `z`.
+priv fn link_last(mut ui: Ui, parent: u32, n: u32) {
+    let last = ui.nodes[parent].last
+    if last == NIL { ui.nodes[parent].first = n } else { ui.nodes[last].next = n }
+    ui.nodes[parent].last = n
 }
 
 /// Before a node that plays its exit is moved: it's back after all, or stays where it was whatever layout says.
@@ -135,6 +133,7 @@ fn settle_ghost(mut ui: Ui, n: u32) {
     let k = ui.nodes[n].kept
     if ui.kept[k].node != NIL {
         ui.kept[k].leaving = false
+        ui.kept[k].motion.entering = true
         return
     }
     let to = ui.kept[k].channels.to
