@@ -16,7 +16,7 @@ pub fn Ui.tiles(mut ui: Ui, key: str, count: u64, tile: Vec2, move how: Rows = .
     let area = take_area_style(mut style)
     area.stick_end = stick
     clear_padding(mut area)
-    let w = ui.start(ui.dress(Style { role: .List }, move style))
+    let w = ui.start(ui.dress(Style { role: .List, max_h: ui.size.y }, move style))
     let told = ui.id()
     let st = ListPlace {}
     ui.state(ListPlace {}) { mut s => st = s }

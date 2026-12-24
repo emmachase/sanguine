@@ -69,6 +69,10 @@ struct ListKind {
 }
 
 /// `count` rows that are `h` high, see [[Rows]] for more. In the body the row is the open node.
+///
+/// A list without a height is as high as its rows, but never higher than the window, so that it never declares all of
+/// many. Then it scrolls by itself, also in a page that scrolls. Give those that may get long an `h` in their style, or
+/// `h: .Fill` in something that has a height.
 pub fn Ui.list(mut ui: Ui, key: str, count: u64, h: f32, move how: Rows = .{}, body: (mut Ui, u64) -> ()) {
     ui.rows_of(key, count, h, .{}, move how) { ui, i => body(mut ui, i) }
 }
@@ -81,7 +85,7 @@ fn Ui.rows_of(mut ui: Ui, key: str, count: u64, h: f32, kind: ListKind, move how
     let gap = style.gap
     style.scroll_y = true
     let area = take_area_style(mut style)
-    let w = ui.start(ui.dress(Style { role: kind.role }, move style))
+    let w = ui.start(ui.dress(Style { role: kind.role, max_h: ui.size.y }, move style))
     let told = if kind.told == 0 { ui.id() } else { kind.told }
     let st = ListPlace {}
     ui.state(ListPlace {}) { mut s => st = s }
@@ -133,6 +137,25 @@ fn Ui.rows_of(mut ui: Ui, key: str, count: u64, h: f32, kind: ListKind, move how
     let _ = ui.scroll_of(l.area)
     ui.state(ListPlace {}) { mut s => s = st }
     ui.shut()
+}
+
+/// How many rows the list, table or tiles at `n` have, when it's only the window that keeps them from being as high as all
+/// of those, in something that scrolls too. For the lint.
+pub fn Ui.list_without_height(ui: Ui, n: u32) -> Option<u32> {
+    let limit = ui.nodes[n].style.max_h
+    if !(ui.nodes[n].style.role is .List | .Table) || limit != ui.size.y || ui.nodes[n].rect.h < limit - 0.5 { return .None }
+    let area = ui.nodes[n].last
+    if area == NIL || ui.nodes[area].style.key != AREA_KEY || ui.kept[ui.nodes[area].kept].scroll_max.y <= 0.0 { return .None }
+    let at = n
+    loop {
+        if ui.nodes[at].style.h is .Px(_) || ui.nodes[at].style.place != .Inline { return .None }
+        let up = ui.nodes[at].parent
+        if up == NIL { return .None }
+        if ui.nodes[up].style.scroll_y { break }
+        at = up
+    }
+    for s in ui.said { if s.node > n && s.meaning.count > 0 { return .Some(s.meaning.count) } }
+    .None
 }
 
 /// Once the rows are declared and the list is the open node again.

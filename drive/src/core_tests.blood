@@ -115,3 +115,23 @@ test "a real layout is linted in many sizes" {
     let _ = tell(mut k, "resize 800 200")
     assert tell(mut k, "lint --rule overflow").contains("overflow: box #all\n  sticks out 82.4 below window #window, 282.4 high from 0 in 200\n")
 }
+
+test "a list without a height in a page is found" {
+    let ui = sg.Ui.new()
+    let d = Drive.new()
+    for (count, height, found) in [(20000u64, sg.Len.Fit, true), (20000, .Px(200.0), false), (5, .Fit, false)] {
+        let text = provide { sg.Fonts.Mono } { d.tell(mut ui, "lint --rule list-height") { ui =>
+            ui.col(key: "page", w: .Fill, h: .Fill, scroll_y: true) { ui =>
+                ui.list("log", count, 20.0, style: .{ h: height }) { ui, i => ui.text("Row $i") }
+            }
+        } }
+        for id in d.refs.known() { text = text.replace("${d.refs.name(id)} ", "") }
+        assert text == (if found { """
+            list-height: list #log
+              has no height in something that scrolls, so it's as high as the window and its 20000 rows scroll by themselves in there
+              fix: h: .Px(..) in its style, or h: .Fill in something that has a height and doesn't scroll
+            1 finding
+
+            """ } else { "nothing found\n" })
+    }
+}
