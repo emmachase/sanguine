@@ -7,6 +7,7 @@ pub enum Outcome { Painted, Again }
 
 /// Routes the events against the last tree and opens the root. `now` is in seconds.
 pub fn Ui.begin(mut ui: Ui, move events: Vec<Event>, now: f64) {
+    ui.passes = if ui.again { ui.passes + 1 } else { 1 }
     if !ui.again {
         ui.dt = (now - ui.now).to_f32().clamp(0.0, 0.05)
         ui.now = now
