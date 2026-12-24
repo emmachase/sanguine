@@ -63,6 +63,13 @@ pub fn style_text(s: sg.Style) -> str {
     if s.justify != .Start { out.push(", justify: ${justify_text(s.justify)}") }
     if s.self_align is .Some(a) { out.push(", self_align: ${align_text(a)}") }
     if s.cols > 0 { out.push(", cols: ${s.cols}") }
+    if s.columns.len() > 0 {
+        out.push(", columns: [")
+        for i in 0..s.columns.len() { out.push("${if i > 0 { ", " } else { "" }}${len_text(s.columns[i])}") }
+        out.push("]")
+    }
+    if s.span != 1 { out.push(", span: ${s.span}") }
+    if s.row_span != 1 { out.push(", row_span: ${s.row_span}") }
     add_number(mut out, "col_min", s.col_min, unset)
     add_flag(mut out, "wrap", s.wrap)
     add_flag(mut out, "scroll_x", s.scroll_x)

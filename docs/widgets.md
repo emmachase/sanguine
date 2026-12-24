@@ -17,13 +17,15 @@ if ui.checkbox("Remember me", mut app.remember) { .. }       // true when it cha
 if ui.slider("Volume", mut app.volume, range(0.0, 100.0)) { .. }
 if ui.combo("Language", mut app.language, ["Deutsch", "English"]) { .. }
 if ui.text_field("Search", mut app.query, hint: "Search..") { .. }
-ui.popover(mut app.open, place: .Below) { ui => .. }
-ui.dialog("Delete it?", mut app.asking) { ui => .. }
+app.open = ui.popover(app.open, place: .Below) { ui => .. }  // false when Escape or a click outside closed it
+app.asking = ui.dialog("Delete it?", app.asking) { ui => .. }
 ui.list("log", app.lines.len(), 20.0) { ui, i => .. }         // only declares rows that can be seen
 ```
 
 - Returns `bool`: pressed, or changed by the user. Containers return nothing.
-- With content of its own instead of a label it's `ui.button_with(style) { ui => .. }`.
+- With content of its own instead of a label it's `ui.button_with(style) { ui => .. }`. Blood wants parentheses around a
+  call with a block in a condition: `if (ui.button_with() { ui => .. }) { app.save() }`.
+- What opens takes whether it's open and returns whether it stays open, so that its block can change the app too.
 - Choices are indices (`mut u64`) into a list of `str`. The app turns enums into them.
 - Nothing is stored that the app has to clean up, and no closure is kept.
 
