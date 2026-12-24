@@ -356,12 +356,54 @@ test "a fade is a clip on what's near its edges, without a layer" {
     }
 }
 
+/// How many steps the drawing of these blocks takes in a box 100 high.
+priv fn fade_steps(fade: Edges, mask: Gradient, blocks: [(f32, f32)], backdrop: f32) -> u64 needs { Fonts } {
+    let ui = Ui.new()
+    paint_view(mut ui) { ui =>
+        ui.col(w: .Px(50.0), h: .Px(100.0), fade: fade, mask: mask) { ui =>
+            for i in 0..blocks.len {
+                let at = blocks[i]
+                ui.block(key: "$i", place: .Absolute, left: 0.0, top: at.0, w: .Px(50.0), h: .Px(at.1), bg: RED, backdrop: backdrop)
+            }
+        }
+    }
+    ui.scene.steps.len()
+}
+
+test "what overlaps where a node fades out is painted into a layer, so nothing shines through" {
+    provide { Fonts.Mono } {
+        let top = Edges { t: 40.0 }
+        let none = Gradient {}
+        // One, two beside each other, and two on top of each other where it fades and where it doesn't
+        assert fade_steps(top, none, [(0.0, 100.0)], 0.0) == 1
+        assert fade_steps(top, none, [(0.0, 20.0), (20.0, 80.0)], 0.0) == 1
+        assert fade_steps(top, none, [(0.0, 100.0), (20.0, 80.0)], 0.0) == 3
+        assert fade_steps(top, none, [(0.0, 100.0), (50.0, 50.0)], 0.0) == 1
+        assert fade_steps(.{}, linear(WHITE, CLEAR), [(0.0, 100.0), (50.0, 50.0)], 0.0) == 3
+        // Outside of the box nothing is left of them
+        assert fade_steps(top, none, [(-30.0, 25.0), (-20.0, 10.0), (0.0, 100.0)], 0.0) == 1
+    }
+}
+
+test "what blurs what's behind it isn't put into a layer by a fade" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.col(w: .Px(50.0), h: .Px(100.0), fade: .{ b: 40.0 }, backdrop: 8.0, bg: RED.alpha(0.5)) { ui =>
+                ui.block(w: .Px(50.0), h: .Px(100.0), bg: BLUE)
+            }
+        }
+        for s in ui.scene.steps { assert !(s is .Begin { .. }) }
+    }
+}
+
 test "a mask is a clip with a gradient for the node and all inside" {
     provide { Fonts.Mono } {
         let ui = Ui.new()
         paint_view(mut ui) { ui =>
-            ui.col(w: .Px(50.0), h: .Px(50.0), bg: BLUE, mask: linear(WHITE, CLEAR, 0.0)) { ui =>
-                ui.block(top: 4.0, w: .Px(50.0), h: .Px(10.0), bg: RED)
+            ui.col(w: .Px(50.0), h: .Px(50.0), mask: linear(WHITE, CLEAR, 0.0)) { ui =>
+                ui.block(w: .Px(50.0), h: .Px(10.0), bg: BLUE)
+                ui.block(top: 20.0, w: .Px(50.0), h: .Px(10.0), bg: RED)
             }
         }
         assert ui.scene.clips[1].kind == .Mask && ui.scene.clips[1].data == 1 && entry(ui, 1)[0] == 1.0

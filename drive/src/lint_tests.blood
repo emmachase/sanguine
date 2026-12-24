@@ -407,6 +407,14 @@ test "a matrix keeps to the sizes the user can make" {
     assert widths_between([400.0f32, 2800.0]).len() == 59 && widths_between([400.0f32]).is_empty()
 }
 
+test "asked for contrast alone the lint lists every text it couldn't judge" {
+    let found: Vec<Finding> = []
+    for i in 0u64..5 { found.push(Finding { rule: UNJUDGED.clone(), id: i + 1, who: "text $i", what: "", fix: "" }) }
+    assert findings_text(found, "").contains("contrast of text 0, text 1, text 2, 2 more (--rule contrast lists them).")
+    assert findings_text(found, "contrast").contains("contrast of 5 texts. A picture") && findings_text(found, "contrast").ends_with("\n  text 3\n  text 4\n")
+    assert findings_text(found, "overflow") == "nothing found\n"
+}
+
 test "a matrix finds what's wrong only between its widths" {
     let app = Pretend { breaks: sp.vec2(230.0, 290.0) }
     let ui = small_window()

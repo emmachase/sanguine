@@ -177,7 +177,13 @@ priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
     }
     let blur = or_else(now[NOW_BLUR], 0.0).max(0.0) * s.k
     let kept_drawing = style.keep != 0 && node.marks_to - node.marks_from > KEPT_MARKS && !s.moving && !reads_behind(ui, node)
-    let layered = blur > 0.05 || kept_drawing || (opacity < 1.0 && paints_twice(ui, mut b, n))
+    let faint = Faint {}
+    let thins = opacity < 1.0
+    if !thins && (style.fade != (Edges {}) || style.mask.kind != .None) && !looks_behind(ui, n) {
+        thins = true
+        faint = faint_of(style, shown)
+    }
+    let layered = blur > 0.05 || kept_drawing || (thins && paints_twice(ui, mut b, n, faint))
     // A blurred picture keeps a sharp edge: it goes on outside, and the layer is cut
     let spill: f32 = 0.0
     if layered {
@@ -286,16 +292,51 @@ priv fn box_radii(style: Style, all: f32, k: f32, r: Rect) -> Corners {
 
 // Whether opacity can go into the colors
 
-/// Something in this node covers something else in it, so fading each would let the lower one shine through.
-priv fn paints_twice(ui: Ui, mut b: Brush, n: u32) -> bool {
+/// Where a node can be seen through: in `all`, but not in `clear`. Everywhere if nothing is said.
+@derive(Copy)
+priv struct Faint {
+    all: Rect = Rect { x: -1000000.0, y: -1000000.0, w: 2000000.0, h: 2000000.0 }
+    clear: Rect = Rect {}
+}
+
+priv fn Faint.has(f: Faint, r: Rect) -> bool {
+    let seen = r.intersect(f.all)
+    if seen.w <= 0.0 || seen.h <= 0.0 { return false }
+    let c = f.clear
+    if c.w <= 0.0 || c.h <= 0.0 { return true }
+    seen.x < c.x || seen.y < c.y || seen.right() > c.right() || seen.bottom() > c.bottom()
+}
+
+/// Where `fade` and `mask` leave less than all of a node at `r`.
+priv fn faint_of(style: Style, r: Rect) -> Faint {
+    if style.mask.kind != .None { return Faint { all: r } }
+    let f = style.fade
+    Faint { all: r, clear: rect(r.x + f.l, r.y + f.t, r.w - f.l - f.r, r.h - f.t - f.b) }
+}
+
+/// Something in it blurs or reads what's painted behind the node, which it couldn't in a layer.
+priv fn looks_behind(ui: Ui, n: u32) -> bool {
+    let node = ui.nodes[n]
+    if node.style.backdrop > 0.0 || reads_behind(ui, node) { return true }
+    let child = node.first
+    while child != NIL {
+        if !ui.nodes[child].style.place.floats() && looks_behind(ui, child) { return true }
+        child = ui.nodes[child].next
+    }
+    false
+}
+
+/// Something in this node covers something else in it where it's faint, so thinning each would let the lower one shine
+/// through.
+priv fn paints_twice(ui: Ui, mut b: Brush, n: u32, faint: Faint) -> bool {
     b.rects.clear()
-    collect_painted(ui, mut b, n)
+    collect_painted(ui, mut b, n, faint)
 }
 
 /// Enough to say yes without looking further
 const FADE_CHECKS: u64 = 24
 
-priv fn collect_painted(ui: Ui, mut b: Brush, n: u32) -> bool {
+priv fn collect_painted(ui: Ui, mut b: Brush, n: u32, faint: Faint) -> bool {
     let node = ui.nodes[n]
     let kept = ui.kept[node.kept]
     let now: [f32] = kept.channels.now
@@ -303,27 +344,29 @@ priv fn collect_painted(ui: Ui, mut b: Brush, n: u32) -> bool {
     let edge = now[NOW_BORDER] > 0.0 || style.borders is .Some(_)
     let shadow = now[NOW_SHADOW + 3] > 0.0
     // A picture over a background, and text over its own
-    if style.image.n != 0 && now[NOW_BG + 3] > 0.0 { return true }
-    if node.spans_to > node.spans_from || !ui.selected_in(n).is_empty() { return true }
+    let here = faint.has(kept.shown)
+    if here && style.image.n != 0 && now[NOW_BG + 3] > 0.0 { return true }
+    if here && (node.spans_to > node.spans_from || !ui.selected_in(n).is_empty()) { return true }
     if now[NOW_BG + 3] > 0.0 || edge || style.image.n != 0 || style.gradient.kind != .None || style.backdrop > 0.0 || shadow {
         let more = if shadow {
             now[NOW_SHADOW + 6] * 1.5 + now[NOW_SHADOW + 7].max(0.0) + now[NOW_SHADOW + 4].abs().max(now[NOW_SHADOW + 5].abs())
         } else { 0.0 }
-        if b.covers_painted(kept.shown.inset(0.0 - more)) { return true }
+        if b.covers_painted(kept.shown.inset(0.0 - more), faint) { return true }
     }
-    if node.marks_to > node.marks_from + 1 { return true }
-    if node.para != NIL || node.marks_to > node.marks_from { if b.covers_painted(kept.shown) { return true } }
+    if here && node.marks_to > node.marks_from + 1 { return true }
+    if node.para != NIL || node.marks_to > node.marks_from { if b.covers_painted(kept.shown, faint) { return true } }
     let child = node.first
     while child != NIL {
-        if !ui.nodes[child].style.place.floats() && collect_painted(ui, mut b, child) { return true }
+        if !ui.nodes[child].style.place.floats() && collect_painted(ui, mut b, child, faint) { return true }
         child = ui.nodes[child].next
     }
     false
 }
 
-priv fn Brush.covers_painted(mut b: Brush, r: Rect) -> bool {
+priv fn Brush.covers_painted(mut b: Brush, r: Rect, faint: Faint) -> bool {
+    if !faint.has(r) { return false }
     if b.rects.len() >= FADE_CHECKS { return true }
-    for other in b.rects { if touches(r, other) { return true } }
+    for other in b.rects { if touches(r, other) && faint.has(r.intersect(other)) { return true } }
     b.rects.push(r)
     false
 }

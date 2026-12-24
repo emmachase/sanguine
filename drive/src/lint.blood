@@ -625,15 +625,22 @@ priv fn in_run(rule: str, wanted: str) -> bool { wanted.is_empty() || rule == wa
 pub fn findings_text(found: Vec<Finding>, wanted: str) -> str {
     let out = faults_text(found, wanted)
     if !in_run("contrast", wanted) { return out }
+    // Who asks for contrast alone gets all of them
+    let all = wanted == "contrast"
     let names: Vec<str> = []
     let count: u64 = 0
     for f in found {
         if f.rule != UNJUDGED { continue }
         count += 1
-        if names.len() < 3 { names.push(f.who.clone()) }
+        if all || names.len() < 3 { names.push(f.who.clone()) }
     }
     if count == 0 { return out }
-    if count > 3 { names.push("${count - 3} more") }
+    if all {
+        out.push("not checked: contrast of $count ${if count == 1 { "text" } else { "texts" }}. A picture or something the app painted is behind, look at them with shot\n")
+        for name in names { out.push("  $name\n") }
+        return out
+    }
+    if count > 3 { names.push("${count - 3} more (--rule contrast lists them)") }
     out.push("not checked: contrast of ${std.text.join(names, ", ")}. A picture or something the app painted is behind, look at it with shot\n")
     out
 }

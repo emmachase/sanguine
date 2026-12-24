@@ -237,7 +237,8 @@ pub struct Style {
     pub blur_by: BlurBy = BlurBy {}
     /// Another shape than the rounded box, from [[Ui.outline]]. Fill, border, shadow, `clip` and the pointer follow it.
     pub outline: OutlineId = OutlineId { n: 0 }
-    /// Fades out this far from each side, together with everything inside
+    /// Fades out this far from each side, together with everything inside. As one, unless something in it has a `backdrop`
+    /// or reads what's behind it.
     pub fade: Edges = .{}
     /// Its alpha is multiplied with everything inside
     pub mask: Gradient = .{}
