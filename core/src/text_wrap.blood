@@ -134,7 +134,10 @@ priv fn shape_pieces(mut p: Para, parts: Vec<TextPart>) needs { Fonts } {
                 let base = if whole { from } else { a }
                 let end = if whole { to } else { b }
                 let spec: view TextSpec = if i < parts.len() { parts[i].spec } else { p.spec }
-                Fonts.shape(line[base - from..end - from], spec, mut shaped)
+                // Its own copy, as a layer may keep what it gets for all the compiler knows
+                let piece: str = ""
+                piece.push(line[base - from..end - from])
+                Fonts.shape(piece, spec, mut shaped)
                 let size = spec.size
                 take_part(mut p, shaped, base.to_u32(), a.to_u32(), b.to_u32(), size)
                 a = b
