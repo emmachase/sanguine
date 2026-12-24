@@ -48,6 +48,13 @@ pub fn const_bytes(name: str, bytes: [u8]) -> str {
     out.to_str() ?? ""
 }
 
+/// `const NAME: str = r#".."#`, or as bytes when the text would end that early.
+pub fn const_text(name: str, text: str) -> str {
+    let plain = text.replace("\r\n", "\n")
+    if plain.contains("\"#") { return const_bytes(name, std.bytes.of_str(plain).view_of()) }
+    "const $name: str = r#\"$plain\"#\n"
+}
+
 /// Reads a file and hands on that it isn't text.
 pub fn read_source(path: str) -> str needs { std.sys.Fs } fails { DxcFailed, std.sys.IoError } {
     std.sys.Fs.read_text(path) catch {

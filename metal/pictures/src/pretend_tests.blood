@@ -32,18 +32,14 @@ priv fn compare_all() needs { sg.d3d12.Native, sg.metal.Native, sg.metal.Pretend
     here.use_blur()
     here.use_images()
     let rings = there.add_shader(sg.pictures.rings_shader())
-    let id = here.add_shader(std.bytes.of_str(RINGS))
+    let id = here.add_shader(sg.pictures.rings_hlsl())
     assert rings.n == id.n
-    let pages: [(str, sg.Scene)] = [
-        ("boxes", boxes()), ("shadows", shadows()), ("strokes", strokes()), ("paths", paths()), ("gradients", gradients()),
-        ("clips", clips()), ("images", images()), ("text", text()), ("layers", layers()), ("custom", customs(id)),
-    ]
-    for (name, scene) in pages {
-        let _ = theirs(try there.render(scene))?
-        let _ = here.render(scene)?
-        let d = apart(theirs(try there.read_back())?, here.read_back()?, scene.w.to_u64())
+    for page in sg.pictures.pages(id) {
+        let _ = theirs(try there.render(page.scene))?
+        let _ = here.render(page.scene)?
+        let d = apart(theirs(try there.read_back())?, here.read_back()?, page.scene.w.to_u64())
         // One pixel of a stretched arc is 3 off, where a derivative is taken across a corner
-        if d.most > 3 || d.pixels > 1 { fail sg.metal.Failed { what: "$name: ${d.most} at ${d.x} ${d.y}, ${d.pixels} pixels" } }
+        if d.most > 3 || d.pixels > 1 { fail sg.metal.Failed { what: "${page.name}: ${d.most} at ${d.x} ${d.y}, ${d.pixels} pixels" } }
     }
     there.close()
     here.close()

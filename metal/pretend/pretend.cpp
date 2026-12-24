@@ -135,7 +135,7 @@ namespace mips_shader {
 namespace rings_shader {
 #include "common.metal"
 #include "custom_head.metal"
-#include "rings.metal"
+#include "../../pictures/src/rings.hlsl"
 #include "custom_tail_rings.inc"
 }
 #undef lerp
@@ -162,7 +162,7 @@ static const char HEAD[] = {
 #embed "../shaders/custom_head.metal"
     , 0 };
 static const char RINGS[] = {
-#embed "rings.metal"
+#embed "../../pictures/src/rings.hlsl"
     , 0 };
 static const char TAIL[] = {
 #embed "custom_tail_rings.inc"
