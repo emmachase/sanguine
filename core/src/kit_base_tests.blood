@@ -1,5 +1,50 @@
 namespace sg
 
+// For tests of widgets: whole frames without a window. The view is given in each call, as closures can't be kept.
+
+/// One frame with these events, and more until nothing moves.
+fn kit_run(mut ui: Ui, move events: Vec<Event>, view: (mut Ui) -> ()) {
+    provide { Fonts.Mono } {
+        ui.begin(move events, ui.now + 0.016)
+        for _ in 0u64..400 {
+            view(mut ui)
+            if ui.finish() == .Again {
+                ui.begin([], ui.now)
+                continue
+            }
+            if !ui.unsettled && ui.input.queue.len() == 0 { return }
+            ui.begin([], ui.now + 0.033)
+        }
+        assert false
+    }
+}
+
+/// Presses and lets go at a point.
+fn kit_click(mut ui: Ui, at: Vec2, view: (mut Ui) -> ()) {
+    kit_run(mut ui, [Event.Move(at)]) { mut ui => view(mut ui) }
+    kit_run(mut ui, [press_at(at.x, at.y)]) { mut ui => view(mut ui) }
+    kit_run(mut ui, [release_at(at.x, at.y)]) { mut ui => view(mut ui) }
+}
+
+fn kit_key(mut ui: Ui, key: Key, view: (mut Ui) -> ()) { kit_run(mut ui, [type_key(key)]) { mut ui => view(mut ui) } }
+
+/// The `nth` one with this role and name, as people and screen readers find it.
+fn kit_sem(ui: Ui, role: Role, name: str, nth: u64 = 0) -> Sem {
+    let count: u64 = 0
+    for s in ui.semantics() {
+        if s.role != role || s.name != name { continue }
+        if count == nth { return s.clone() }
+        count += 1
+    }
+    assert "${role.name()} ${name}" == "there"
+    Sem { id: 0, node: 0, parent: 0, depth: 0, role }
+}
+
+/// What the widget said about it.
+fn kit_said(ui: Ui, role: Role, name: str, nth: u64 = 0) -> Meaning { ui.said[kit_sem(ui, role, name, nth).said].meaning.clone() }
+
+fn kit_look(ui: Ui, s: Sem) -> Look { ui.kept[ui.nodes[s.node].kept].look() }
+
 test "the app's style wins field by field" {
     let base = Style { pad_x: 12.0, gap: 6.0, bg: rgb(0x202020), radius: 8.0, min_h: 32.0, cursor: .Pointer, pressable: true, key: "base" }
     let s = base.under(.{ gap: 10.0, w: .Fill, key: "mine" })
