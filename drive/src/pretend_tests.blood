@@ -49,6 +49,8 @@ struct Pretend {
     stuck: bool = false
     /// The view changes something each time
     dirty: bool = false
+    /// It doesn't care for the system's theme
+    always_dark: bool = false
     clicked: u64 = 0
     down: u64 = 0
     typed: str = ""
@@ -64,6 +66,7 @@ struct Pretend {
 }
 
 fn Pretend.view(mut app: Pretend, mut ui: sp.Ui) {
+    ui.theme = if ui.dark || app.always_dark { sp.Theme.dark() } else { sp.Theme.light() }
     if app.dirty { app.count += 1 }
     ui.text("${app.count}", key: "count", size: 48.0)
     put(mut ui, 20.0, 10.0, 60.0, 50.0)

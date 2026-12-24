@@ -271,3 +271,25 @@ test "without scroll a dialog is as high as what's in it, and its list shrinks t
         assert float_box(ui, "it").h == 160.0
     }
 }
+
+test "sheets and dialogs with a width of their own still fit into the window" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        ui.size = vec2(540.0, 300.0)
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui =>
+            let _ = ui.sheet("Side", true, style: .{ w: .Px(680.0) }) { ui => ui.text("In") }
+        }
+        assert float_box(ui, "Side") == rect(0.0, 0.0, 540.0, 300.0)
+        float_go(mut ui, [], mut now) { ui =>
+            let _ = ui.dialog("Box", true, style: .{ w: .Px(680.0), h: .Px(900.0) }) { ui => ui.text("In") }
+        }
+        let r = float_box(ui, "Box")
+        assert r.x > 0.0 && r.y > 0.0 && r.right() < 540.0 && r.bottom() < 300.0
+        // A limit of the app's own counts, and a size that fits is left alone
+        float_go(mut ui, [], mut now) { ui =>
+            let _ = ui.dialog("Small", true, style: .{ w: .Px(300.0), h: .Px(200.0) }) { ui => ui.text("In") }
+        }
+        assert float_box(ui, "Small").w == 300.0 && float_box(ui, "Small").h == 200.0
+    }
+}

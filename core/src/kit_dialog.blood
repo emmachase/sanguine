@@ -75,10 +75,18 @@ pub fn Ui.dialog(mut ui: Ui, title: str, open: bool, move options: DialogOptions
         max_w: (ui.size.x - WINDOW_MARGIN * 2.0).max(0.0), max_h: (ui.size.y - WINDOW_MARGIN * 2.0).max(0.0),
         clip: true, ..ui.panel_style()
     }
-    let _ = ui.start(ui.dress(move base, move style))
+    let most = vec2(base.max_w, base.max_h)
+    let _ = ui.start(held_in(ui.dress(move base, move style), most))
     let stays = ui.dialog_inside(title, InDialog { bare, scroll, escape, outside }, body)
     ui.shut()
     stays
+}
+
+/// Also with a size of the app's own it isn't larger than the window.
+priv fn held_in(move s: Style, most: Vec2) -> Style {
+    s.max_w = or_else(s.max_w, most.x)
+    s.max_h = or_else(s.max_h, most.y)
+    s
 }
 
 /// How the inside of a dialog or sheet works.
@@ -196,7 +204,7 @@ pub fn Ui.sheet(mut ui: Ui, title: str, open: bool, move options: SheetOptions =
     if from != .Left { base.right = 0.0 }
     if from != .Bottom { base.top = 0.0 }
     if from != .Top { base.bottom = 0.0 }
-    let n = ui.start(ui.dress(move base, move style))
+    let n = ui.start(held_in(ui.dress(move base, move style), ui.size))
     let r = ui.laid()
     let out = match from { .Left => vec2(-r.w, 0.0), .Right => vec2(r.w, 0.0), .Top => vec2(0.0, -r.h), .Bottom => vec2(0.0, r.h) }
     ui.nodes[n].style.enter = Look { x: out.x, y: out.y }

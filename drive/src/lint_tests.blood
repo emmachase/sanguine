@@ -89,6 +89,30 @@ test "faint text is found with a color that would do" {
     assert linted({ ui => hint(mut ui, sp.WHITE, sp.rgb(0x777777), 24.0, 1.0) }) == "nothing found\n"
 }
 
+/// A black text on a white page, with a box behind it that's its neighbor.
+priv fn on_backdrop(mut ui: sp.Ui, back: sp.Style, w: f32) {
+    ui.stack(key: "page", bg: sp.WHITE) { ui =>
+        put_open(mut ui, 0.0, 0.0, 200.0, 100.0)
+        ui.block(back.clone())
+        put(mut ui, 0.0, 0.0, w, 100.0)
+        ui.col(key: "front") { ui =>
+            put_open(mut ui, 0.0, 0.0, 200.0, 100.0)
+            ui.text("Hint", key: "hint", fg: sp.BLACK, size: 14.0)
+            put(mut ui, 10.0, 10.0, 50.0, 18.0)
+        }
+    }
+}
+
+test "a box under a text counts for contrast, also when the text isn't inside of it" {
+    let dark = sp.rgb(0x101010)
+    assert linted({ ui => on_backdrop(mut ui, .{ bg: dark }, 200.0) }).contains("rgb(0x000000) on rgb(0x101010)")
+    assert linted({ ui => on_backdrop(mut ui, .{ gradient: sp.linear(dark, sp.WHITE) }, 200.0) }).contains("on rgb(0x101010)")
+    // One that isn't behind all of it, can't be seen or has a picture on it says nothing
+    assert linted({ ui => on_backdrop(mut ui, .{ bg: dark }, 40.0) }) == "nothing found\n"
+    assert linted({ ui => on_backdrop(mut ui, .{ bg: dark, opacity: 0.0 }, 200.0) }) == "nothing found\n"
+    assert linted({ ui => on_backdrop(mut ui, .{ bg: dark, image: sp.ImageId { n: 1 }, label: " " }, 200.0) }) == "nothing found\n"
+}
+
 test "opacity counts for contrast" {
     // White on black at 0.5 is 0x808080 with 5.28, at 0.4 it's 0x666666 with 3.66
     assert linted({ ui => hint(mut ui, sp.BLACK, sp.WHITE, 14.0, 0.5) }) == "nothing found\n"
@@ -301,6 +325,16 @@ test "a matrix says where something is wrong and puts the window back" {
         in 12 windows: 3 widths, 2 scales, dark and light
 
         """
+}
+
+test "a matrix says when the app only has one theme to look at" {
+    let app = Pretend { always_dark: true }
+    let ui = small_window()
+    let d = Drive.new()
+    let text = app.says(mut d, mut ui, "lint --matrix --rule contrast")
+    assert text.contains("all of them dark\nnot checked: light. The app chooses its theme itself")
+    app.always_dark = false
+    assert app.says(mut d, mut ui, "lint --matrix --rule contrast").ends_with("2 scales, dark and light\n")
 }
 
 /// Has every font but "Intre"

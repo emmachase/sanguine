@@ -91,7 +91,14 @@ priv enum Did { Next, Stay(Turn), Then(Turn) }
 priv struct Seen { finding: Finding, at: Vec<u64> }
 
 @derive(Copy)
-priv struct Setting { w: f32, scale: f32, dark: bool }
+priv struct Setting {
+    w: f32
+    scale: f32
+    /// What the system said
+    dark: bool
+    /// What the app made of it
+    looks_dark: bool
+}
 
 pub struct Drive {
     refs: Refs
@@ -624,7 +631,9 @@ priv fn Drive.check_still(mut d: Drive, ui: sp.Ui) -> Did {
 
 fn Drive.lint_pass(mut d: Drive, ui: sp.Ui) {
     let nth = d.settings.len()
-    d.settings.push(Setting { w: ui.size.x, scale: ui.scale, dark: ui.dark })
+    d.settings.push(Setting {
+        w: ui.size.x, scale: ui.scale, dark: ui.dark, looks_dark: ui.theme.bg.luminance() < ui.theme.text.luminance(),
+    })
     let found = lint(ui, mut d.refs)
     if !d.restless.is_empty() {
         found.push(Finding {
@@ -871,7 +880,17 @@ priv fn Drive.tell_lint(mut d: Drive, ui: sp.Ui) {
     }
     let n = d.settings.len()
     let text = findings_text(found, wanted)
-    if n > 1 { text.push("in $n windows: 3 widths, 2 scales, dark and light\n") }
+    if n > 1 {
+        let darks: u64 = 0
+        for s in d.settings { if s.looks_dark { darks += 1 } }
+        if darks > 0 && darks < n {
+            text.push("in $n windows: 3 widths, 2 scales, dark and light\n")
+        } else {
+            let (one, other) = if darks == n { ("dark", "light") } else { ("light", "dark") }
+            text.push("in $n windows: 3 widths, 2 scales, all of them $one\n")
+            text.push("not checked: $other. The app chooses its theme itself, so switch it there and lint again\n")
+        }
+    }
     d.settings = []
     d.finish(true, move text, [])
 }

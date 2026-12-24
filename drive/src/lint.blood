@@ -42,6 +42,8 @@ priv struct Lint {
     sem_at: Vec<u32>
     /// For each node what it's stacked on: nodes with different layers may cover each other
     layer: Vec<u32>
+    /// For each node whether some of what's in it may lie on the rest
+    piled: Vec<bool>
     /// For each node its place in [[sp.Ui.order]], more is further up
     height: Vec<u64>
     found: Vec<Finding> = []
@@ -52,15 +54,17 @@ pub fn lint(ui: sp.Ui, mut refs: Refs) -> Vec<Finding> {
     let sem_at: Vec<u32> = Vec.filled(ui.nodes.len(), sp.NIL)
     for i in 0..sems.len() { sem_at[sems[i].node] = i.to_u32() }
     let layer: Vec<u32> = []
+    let piled: Vec<bool> = Vec.filled(ui.nodes.len(), false)
     for n in 0..ui.nodes.len() {
         let p = ui.nodes[n].parent
         let own = p == sp.NIL || ui.nodes[n].style.place != .Inline || ui.nodes[p].style.flow == .Stack
             || ui.nodes[n].style.z != 0
         layer.push(if own { n.to_u32() } else { layer[p] })
+        if own && p != sp.NIL { piled[p] = true }
     }
     let height: Vec<u64> = Vec.filled(ui.nodes.len(), 0u64)
     for i in 0..ui.order.len() { height[ui.order[i]] = i }
-    let l = Lint { sems, sem_at, layer, height }
+    let l = Lint { sems, sem_at, layer, piled, height }
     for n in 0..ui.nodes.len() {
         if ui.is_gone(n) { continue }
         lint_overflow(ui, n, mut l, mut refs)
@@ -74,7 +78,7 @@ pub fn lint(ui: sp.Ui, mut refs: Refs) -> Vec<Finding> {
     lint_overlaps(ui, mut l, mut refs)
     lint_active(ui, mut l, mut refs)
     lint_keys(ui, mut l, mut refs)
-    let Lint { sems: _, sem_at: _, layer: _, height: _, found } = move l
+    let Lint { sems: _, sem_at: _, layer: _, piled: _, height: _, found } = move l
     found
 }
 
@@ -180,8 +184,9 @@ priv fn lint_font(ui: sp.Ui, n: u64, mut l: Lint, mut refs: Refs) {
 
 priv fn over(top: sp.Color, under: sp.Color, opacity: f32) -> sp.Color { sp.Color { a: 1.0, ..under.mix(top, top.a * opacity) } }
 
-/// What's painted behind node `n`, with every stop of a gradient that's in between, and how opaque `n` is.
-priv fn behind(ui: sp.Ui, n: u64) -> (Vec<sp.Color>, f32) {
+/// What's painted behind node `n`, with every stop of a gradient that's in between, and how opaque `n` is. No colors when
+/// a picture or something painted by hand is behind it.
+priv fn behind(ui: sp.Ui, l: Lint, n: u64) -> (Vec<sp.Color>, f32) {
     let chain: Vec<u32> = []
     let at = n.to_u32()
     while at != sp.NIL {
@@ -192,19 +197,67 @@ priv fn behind(ui: sp.Ui, n: u64) -> (Vec<sp.Color>, f32) {
     let colors: Vec<sp.Color> = [ui.theme.bg]
     let opacity: f32 = 1.0
     for c in chain {
+        backdrops(ui, l, c, n, opacity, mut colors)
         opacity = opacity * ui.nodes[c].style.opacity
-        let bg = ui.nodes[c].style.bg
-        if bg.is_set() && bg.a > 0.0 { for x in mut colors { x = over(bg, x, opacity) } }
-        let g = ui.nodes[c].style.gradient
-        if g.kind == .None { continue }
-        let mixed: Vec<sp.Color> = []
-        for stop in [g.c0, g.c1, g.c2, g.c3] {
-            if !stop.is_set() { continue }
-            for x in colors { mixed.push(over(stop, x, opacity)) }
-        }
-        if mixed.len() > 0 && mixed.len() < 64 { colors = move mixed }
+        paint_on(ui, c, opacity, mut colors)
     }
     (move colors, opacity)
+}
+
+/// The background of a node over what's there. An opaque one makes unknown colors known again.
+priv fn paint_on(ui: sp.Ui, n: u32, opacity: f32, mut colors: Vec<sp.Color>) {
+    let bg = ui.nodes[n].style.bg
+    if bg.is_set() && bg.a > 0.0 {
+        if colors.is_empty() && bg.a * opacity > 0.99 { colors.push(bg) }
+        for x in mut colors { x = over(bg, x, opacity) }
+    }
+    let g = ui.nodes[n].style.gradient
+    if g.kind == .None { return }
+    let mixed: Vec<sp.Color> = []
+    for stop in [g.c0, g.c1, g.c2, g.c3] {
+        if !stop.is_set() { continue }
+        for x in colors { mixed.push(over(stop, x, opacity)) }
+    }
+    if mixed.len() > 0 && mixed.len() < 64 { colors = move mixed }
+}
+
+/// Boxes next to `c` that lie under it and so behind the text `n` in it: a stack's first ones, or absolute ones.
+priv fn backdrops(ui: sp.Ui, l: Lint, c: u32, n: u64, opacity: f32, mut colors: Vec<sp.Color>) {
+    let parent = ui.nodes[c].parent
+    // Floats start over from the window, and most parents have nothing of the kind
+    if parent == sp.NIL || !l.piled[parent] || ui.nodes[c].style.place.floats() { return }
+    let text = ui.kept[ui.nodes[n].kept].laid
+    let b = ui.nodes[parent].first
+    while b != sp.NIL {
+        if b != c && l.height[b] < l.height[c] && !ui.nodes[b].style.place.floats() {
+            let m = b
+            while m < ui.nodes.len() && (m == b || (ui.nodes[m].parent != sp.NIL && ui.nodes[m].parent >= b)) {
+                if !ui.is_gone(m.to_u64()) && covers(ui.kept[ui.nodes[m].kept].laid, text) {
+                    let seen = opacity * opacity_in(ui, m, b)
+                    let by_hand = ui.nodes[m].marks_to > ui.nodes[m].marks_from || ui.nodes[m].style.image.n != 0
+                    paint_on(ui, m, seen, mut colors)
+                    if by_hand && seen > 0.01 { colors.clear() }
+                }
+                m += 1
+            }
+        }
+        b = ui.nodes[b].next
+    }
+}
+
+priv fn covers(a: sp.Rect, b: sp.Rect) -> bool {
+    a.x <= b.x + 0.5 && a.y <= b.y + 0.5 && a.right() >= b.right() - 0.5 && a.bottom() >= b.bottom() - 0.5
+}
+
+/// How opaque `n` is within `outer`, both included.
+priv fn opacity_in(ui: sp.Ui, n: u32, outer: u32) -> f32 {
+    let o: f32 = 1.0
+    let at = n
+    while at != sp.NIL && at >= outer {
+        o = o * ui.nodes[at].style.opacity
+        at = ui.nodes[at].parent
+    }
+    o
 }
 
 priv fn worst_contrast(fg: sp.Color, opacity: f32, behind: Vec<sp.Color>) -> (f32, sp.Color) {
@@ -237,7 +290,8 @@ priv fn lint_contrast(ui: sp.Ui, n: u64, mut l: Lint, mut refs: Refs) {
     fg = fg.or_else(ui.theme.text)
     size = sp.or_else(size, ui.theme.size)
     if ui.text_of(n).trim().is_empty() { return }
-    let (colors, opacity) = behind(ui, n)
+    let (colors, opacity) = behind(ui, l, n)
+    if colors.is_empty() { return }
     if opacity * fg.a <= 0.01 { return }
     // Rich text: the first part that's too faint speaks for all
     for i in ui.nodes[n].spans_from.to_u64()..ui.nodes[n].spans_to.to_u64() {
