@@ -68,6 +68,12 @@ pub fn Ui.edit_area(mut ui: Ui, mut text: str, lines: u32, move how: Editing = .
     r
 }
 
+/// The text of an area, for whoever asks what's in it.
+fn Ui.edited_text(ui: Ui, id: u64) -> str {
+    let found = ui.input.fields.find_index { f => f.id == id }
+    if found is .Some(i) { own_text(ui.input.fields[i].area.text) } else { "" }
+}
+
 /// The text size of the open node, as far as styles say.
 priv fn Ui.text_size_here(ui: Ui) -> f32 {
     let at = ui.here()
@@ -143,7 +149,7 @@ priv fn Ui.declare_area(mut ui: Ui, mut f: EditField, mut a: AreaText, how: Edit
     }
     let anchor = a.part_at(top)
     let selected = if shown { f.editor.selection() } else { EditRange {} }
-    a.shown.clear()
+    let before = std.mem.take(mut a.shown)
     if a.text.is_empty() && !f.editor.is_composing() { ui.show_hint(how.hint, how.text_align, false) }
     let y: f32 = 0.0
     for s in spans {
@@ -180,6 +186,8 @@ priv fn Ui.declare_area(mut ui: Ui, mut f: EditField, mut a: AreaText, how: Edit
         }
         y = a.parts[s.to - 1].y + a.parts[s.to - 1].h
     }
+    // Paras are given to other texts after a while, so they only count until here
+    for s in before { if s.part < a.parts.len() { a.parts[s.part].para = NIL } }
     if a.height() > y { ui.block(h: .Px(a.height() - y)) }
     if shown && ui.active && !how.read_only { pin.caret = f.show_caret(mut ui, how.fg) }
     ui.shut()

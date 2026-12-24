@@ -122,6 +122,21 @@ test "of a long text only what's seen is declared, and typing shapes one line" {
     }
 }
 
+test "lines that were seen long ago are forgotten" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest { text: many_lines(60) }
+        play_area(mut ui, mut app, [[], [type_key(.Tab)]])
+        for i in 0u64..8 { play_area(mut ui, mut app, [[type_key(.PageDown)]]) }
+        for i in 0..PARA_LIFE * 2 { play_area(mut ui, mut app, [[]]) }
+        for i in 0u64..70 { play_area(mut ui, mut app, [[type_key(.Up)]]) }
+        // 60 lines, of which 9 have two
+        assert area_editor(ui).caret == 0
+        for i in 0u64..68 { play_area(mut ui, mut app, [[type_key(.Down)]]) }
+        assert line_around(app.text, area_editor(ui).caret).to == app.text.len()
+    }
+}
+
 test "page keys go as far as can be seen" {
     provide { Fonts.Mono } {
         let ui = Ui.new()

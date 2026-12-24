@@ -52,7 +52,7 @@ pub fn Ui.text_area(mut ui: Ui, name: str, mut text: str, move options: AreaOpti
     ui.shut()
     let below = ui.field_below(o.helper, o.error, if o.counter { .Some(std.text.grapheme_count(text)) } else { .None }, o.limit)
     ui.said.push(Said { node: box, meaning: Meaning {
-        value: own_text(text), placeholder: o.hint.clone(), read_only: o.read_only, required: o.required,
+        edited: true, placeholder: o.hint.clone(), read_only: o.read_only, required: o.required,
         invalid: !o.error.is_empty(), described_by: below,
     } })
     ui.shut()

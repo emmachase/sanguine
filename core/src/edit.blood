@@ -133,7 +133,7 @@ pub fn Editor.selected(e: Editor, text: str) -> str {
 /// where it was as far as that still exists. There's nothing to undo then, the steps wouldn't fit anymore.
 /// Everything here calls it, a widget does too before it reads `caret`.
 pub fn Editor.sync(mut e: Editor, text: str) -> bool {
-    let hash = text.hash()
+    let hash = hash_text(text, 0)
     if e.known && e.seen_len == text.len() && e.seen_hash == hash { return false }
     let was_known = e.known
     let at_end = was_known && e.caret == e.seen_len && !e.has_selection()
@@ -160,7 +160,7 @@ fn Editor.splice(mut e: Editor, mut text: str, from: u64, to: u64, with: str) {
     out.push(text[to..])
     text = move out
     e.seen_len = text.len()
-    e.seen_hash = text.hash()
+    e.seen_hash = hash_text(text, 0)
     e.at_line_end = false
     e.goal = UNSET
 }

@@ -230,10 +230,3 @@ fn Ui.field_below(mut ui: Ui, helper: str, error: str, count: Option<u64>, limit
     }
     if says.is_empty() { 0 } else { id }
 }
-
-/// A copy that shares nothing with what it's of.
-fn own_text(text: str) -> str {
-    let own = std.text.with_capacity(text.len())
-    own.push(text)
-    own
-}

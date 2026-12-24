@@ -12,7 +12,7 @@ struct AreaPart {
     h: f32 = 0.0
     /// How wide it is on one line, not set until it was laid out
     natural: f32 = UNSET
-    /// Its lines from the last layout, or [[NIL]]
+    /// Its lines from the last layout, or [[NIL]]. Only from [[AreaText.learn]] until it's declared again.
     para: u32 = NIL
     // From what's before it
     y: f32 = 0.0
@@ -79,10 +79,7 @@ fn AreaText.update(mut a: AreaText, text: str) -> bool {
         a.parts = move parts
         for s in mut a.shown { if s.part >= last { s.part = s.part + made.len() - (last - first) } }
     }
-    // Not `clone`, which keeps sharing it
-    let own = std.text.with_capacity(text.len())
-    own.push(text)
-    a.text = move own
+    a.text = own_text(text)
     a.add_up()
     true
 }
@@ -141,7 +138,6 @@ fn AreaText.fit(mut a: AreaText, w: f32, line_h: f32) {
 /// Takes over what the last layout made of the parts that were declared.
 fn AreaText.learn(mut a: AreaText, ui: Ui) {
     let changed = false
-    for s in a.shown { if s.part < a.parts.len() { a.parts[s.part].para = NIL } }
     for s in a.shown {
         if s.part >= a.parts.len() { continue }
         let p = a.parts[s.part]

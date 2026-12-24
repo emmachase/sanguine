@@ -280,3 +280,10 @@ pub fn Ui.submitted(mut ui: Ui) -> bool {
     let yes = ui.input.submitted_in == ui.frame && ui.frame > 0 && ui.input.submitted_path.contains(ui.id())
     ui.used(yes)
 }
+
+/// A copy that shares nothing with what it's of.
+fn own_text(text: str) -> str {
+    let own = std.text.with_capacity(text.len())
+    own.push(text)
+    own
+}
