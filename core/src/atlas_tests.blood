@@ -120,3 +120,17 @@ test "what the system or a page has no room for is made smaller and drawn larger
         assert a.slots[put(mut a, 'b', 20)].grow == 1.0
     }
 }
+
+test "low glyphs share a shelf that was made for high ones" {
+    provide { Fonts.Mono } {
+        // 64 x 64 with one page: 2 shelves of 32, then 10 glyphs of 12 x 16 that fit on them
+        let a = Atlas { side: 64, max_pages: 1, now: 1 }
+        for i in 0u32..4 { assert put(mut a, 'A' + i, 40) != NIL }
+        assert a.shelves.len() == 2 && a.shelves[0].h == 32
+        a.now = 2
+        for i in 0u32..10 { assert put(mut a, 'a' + i, 20) != NIL }
+        // And the high ones can have it back
+        a.now = 3
+        for i in 0u32..4 { assert put(mut a, 'A' + i, 40) != NIL }
+    }
+}
