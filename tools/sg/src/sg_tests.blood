@@ -79,3 +79,7 @@ test "the kind of a program is found in its header" {
     assert (try kind_at(exe)).is_err()
     assert (try kind_at(exe.view_range(0, 100))).is_err()
 }
+
+test "a program's name may have any letters" {
+    assert name_of("C:\\apps\\Größe.exe") == "Gr--e" && name_of("/opt/日本") == "--" && name_of("a/🩸.exe") == "-"
+}

@@ -831,7 +831,10 @@ priv fn Drive.tell_shot(mut d: Drive, ui: sg.Ui) fails { Refused } {
     if d.pictures.len() == 0 { fail Refused { why: "no picture: ${if d.blind_why.is_empty() { "none came from the app" } else { d.blind_why }}" } }
     let zoom = d.command.number("zoom", 1.0)?.round().clamp(1.0, 16.0).to_u64()
     let p = d.cut(ui, d.pictures[0])?
-    if zoom > 1 { p = p.enlarge(zoom) }
+    if zoom > 1 {
+        if std.num.max(p.w, p.h) * zoom > 8000 { fail Refused { why: "that would be ${p.w * zoom}x${p.h * zoom} pixels. Take a smaller part with --of '#key', or less --zoom" } }
+        p = p.enlarge(zoom)
+    }
     let png = p.to_png()
     d.finish(true, "${p.w}x${p.h} pixels\n", png)
 }

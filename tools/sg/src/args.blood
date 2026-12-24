@@ -47,9 +47,10 @@ pub fn name_of(program: str) -> str {
     let stem: str = program[from..].clone()
     if stem.ends_with(".exe") { stem = stem[0..stem.len() - 4].clone() }
     let out: str = ""
-    for i in 0..std.num.min(stem.len(), 60) {
-        let c: str = stem[i..i + 1].clone()
-        out.push(if is_name(c) { c } else { "-" })
+    for c in stem.chars() {
+        let letter = ""
+        letter.push_char(c)
+        if out.len() < 60 { out.push(if is_name(letter) { letter } else { "-" }) }
     }
     if out.is_empty() { "app" } else { out }
 }
