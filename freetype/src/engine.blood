@@ -1,0 +1,135 @@
+/// What the layer keeps between calls: the libraries, the fonts in use and which ones to look in for what.
+namespace sg.freetype
+
+/// A font in one weight and shape, which is what runs call `font`.
+struct Face {
+    // Which one it is
+    file: str
+    /// In a collection, and in the upper half the named instance of a variable font
+    index: u32
+    /// A value for every axis of a variable font
+    coords: Vec<f32>
+    /// Drawn bolder or slanted because the family has no such font
+    bold: bool
+    slanted: bool
+    /// It has an axis for the size of the text
+    sized: bool
+
+    // FreeType's and HarfBuzz's object, which take their time to open and are opened when needed
+    ft: u64 = 0
+    hb: u64 = 0
+    /// HarfBuzz's units for one em
+    em: f32 = 1.0
+    ascent: f32 = 0.0
+    descent: f32 = 0.0
+    line_gap: f32 = 0.0
+    /// The pixels it's set to in FreeType, times 64
+    px: i64 = 0
+}
+
+/// A font fontconfig proposes.
+@derive(Copy)
+struct Candidate {
+    pattern: u64
+    /// FcCharSet, which belongs to the pattern
+    coverage: u64
+    color: bool
+}
+
+/// A candidate in use, and its place in `faces`. `size` is 0 when it's the same for all sizes.
+@derive(Copy)
+struct Opened { candidate: u64, size: u32, face: u32 }
+
+/// Where to look for the glyphs of a family in a weight, best first.
+struct Choice {
+    family: str
+    weight: u32
+    italic: bool
+    /// Axes asked for by name
+    axes: str
+    /// FcFontSet and the pattern that was asked for
+    set: u64
+    asked: u64
+    fonts: Vec<Candidate>
+    opened: Vec<Opened> = []
+    /// It has all of ASCII, which then needs no search
+    ascii: bool = false
+}
+
+pub struct Engine {
+    api: Api
+    config: u64
+    library: u64 = 0
+    buffer: u64 = 0
+    unicode: u64 = 0
+    faces: Vec<Face> = []
+    choices: Vec<Choice> = []
+    /// The files of the app's own fonts, which only exist in memory
+    added: Vec<i32> = []
+    failure: str = ""
+}
+
+pub fn open_engine() -> Engine needs { Native, std.Unsafe } fails { Failed } {
+    let api = load_api()?
+    let config = Call.p0(api.config_new)
+    if config == 0 { fail Failed { why: "fontconfig can't read its configuration" } }
+    let e = Engine { api, config }
+    if Call.out(api.ft_init, mut e.library) != 0 { fail Failed { why: "FreeType doesn't start" } }
+    e.buffer = Call.p0(api.buffer_new)
+    e.unicode = Call.p0(api.unicode)
+    e
+}
+
+pub fn close_engine(move e: Engine) needs { Native, std.Unsafe } {
+    forget_choices(mut e)
+    for f in e.faces {
+        if f.hb != 0 { let _ = Call.p1(e.api.hb_font_destroy, f.hb) }
+        if f.ft != 0 { let _ = Call.p1(e.api.ft_face_done, f.ft) }
+    }
+    let _ = Call.p1(e.api.buffer_destroy, e.buffer)
+    let _ = Call.p1(e.api.ft_done, e.library)
+    let _ = Call.p1(e.api.config_destroy, e.config)
+    for fd in e.added { let _ = Sys.close(fd) }
+}
+
+fn forget_choices(mut e: Engine) needs { Native, std.Unsafe } {
+    for c in e.choices {
+        let _ = Call.p1(e.api.set_destroy, c.set)
+        let _ = Call.p1(e.api.pattern_destroy, c.asked)
+    }
+    e.choices.clear()
+}
+
+/// Makes the fonts in a file known by their families. Fontconfig only reads files, so the bytes become one that has no
+/// place in any folder.
+pub fn add_font(mut e: Engine, bytes: [u8]) -> bool needs { Native, std.Unsafe } {
+    let fd: i32 = if std.os.target() is .Linux { Sys.memfd_create(c_text("sanguine font").view_of(), 1) } else { -1 }
+    if fd < 0 { return false }
+    let at: u64 = 0
+    while at < bytes.len() {
+        let n = Sys.write(fd, bytes[at..])
+        if n <= 0 { break }
+        at += n.to_u64()
+    }
+    if at < bytes.len() || Call.file(e.api.add_file, e.config, c_text("/proc/self/fd/$fd").view_of()) != 1 {
+        let _ = Sys.close(fd)
+        return false
+    }
+    e.added.push(fd)
+    // Families that were missing until now may be in it
+    forget_choices(mut e)
+    true
+}
+
+/// The bytes until the zero.
+fn text_at(at: u64) -> str needs { std.Unsafe } {
+    if at == 0 { return "" }
+    let from = std.ffi.Ptr.from_raw<u8>(at)
+    let bytes: Vec<u8> = []
+    loop {
+        let b = from.read_at(bytes.len())
+        if b == 0 { break }
+        bytes.push(b)
+    }
+    std.text.from_utf8_lossy(bytes.view_of())
+}

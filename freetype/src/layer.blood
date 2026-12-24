@@ -1,0 +1,56 @@
+/// `sg.Fonts` for Linux. A program provides it like this, a test too. It fails with [[Failed]] when a library is
+/// missing or there are no fonts at all.
+///
+/// ```blood
+/// provide { std.Unsafe } { provide { sg.freetype.Native } { provide { sg.freetype.FreeType } { .. } } }
+/// ```
+namespace sg.freetype
+
+/// What only this layer can do.
+pub service LinuxFonts {
+    /// What went wrong last in [[sg.Fonts]], which has no way to say so. Empty if nothing did.
+    fn failure() -> str;
+}
+
+pub bundle Native = { Sys, Call }
+
+/// Keeps one [[Engine]], which every call takes in turn, so it works from any thread.
+pub layer FreeType: sg.Fonts, LinuxFonts needs { Native, std.Unsafe } fails { Failed } {
+    let state: std.sync.Shared<std.sync.Mutex<Engine>> = share_engine()?
+    defer unshare_engine(move state)
+
+    /// Text that can't be shaped comes out empty, see [[LinuxFonts.failure]].
+    fn shape(text: str, spec: sg.TextSpec, mut out: sg.Shaped) {
+        std.sync.Shared.with_mutex(state) { mut e =>
+            try { shape_text(mut e, text, spec, mut out)? } catch {
+                Failed { why } => {
+                    out = .{}
+                    e.failure = why.clone()
+                }
+            }
+        }
+    }
+
+    fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage) {
+        std.sync.Shared.with_mutex(state) { mut e =>
+            try { raster_glyph(mut e, font, glyph, px, sub, mut out)? } catch {
+                Failed { why } => {
+                    out = .{}
+                    e.failure = why.clone()
+                }
+            }
+        }
+    }
+
+    fn add(file: [u8]) -> bool { std.sync.Shared.with_mutex(state) { mut e => add_font(mut e, file) } }
+
+    fn failure() -> str { std.sync.Shared.with_mutex(state) { mut e => e.failure.clone() } }
+}
+
+fn share_engine() -> std.sync.Shared<std.sync.Mutex<Engine>> needs { Native, std.Unsafe } fails { Failed } {
+    std.sync.Shared.new_mutex<Engine>(open_engine()?)
+}
+
+fn unshare_engine(move state: std.sync.Shared<std.sync.Mutex<Engine>>) needs { Native, std.Unsafe } {
+    std.sync.Shared.release_mutex_with(move state) { move e => close_engine(move e) }
+}

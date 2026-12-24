@@ -1,0 +1,186 @@
+/// The Unicode bidirectional algorithm for one line in one paragraph, without embeddings and isolates (the invisible
+/// characters U+202A to U+202E and U+2066 to U+2069), which are ignored.
+namespace sg.freetype
+
+/// What a character does to the direction, with the names the standard has for it.
+@derive(Copy, Eq)
+pub enum Bidi {
+    /// Letters from left to right, right to left, and right to left in Arabic, where numbers behave differently
+    L, R, AL,
+    /// Digits, Arabic ones, signs before or between, units like % after them, and separators
+    EN, AN, ES, ET, CS,
+    /// Marks on what's before, invisible ones, spaces, and everything else
+    NSM, BN, WS, ON,
+}
+
+/// The class of characters where it isn't a matter of what script they belong to.
+pub fn fixed_class(c: u32) -> Option<Bidi> {
+    if (c >= '0' && c <= '9') || (c >= 0x6f0 && c <= 0x6f9) || (c >= 0x2070 && c <= 0x2089 && c != 0x207f) { return .Some(.EN) }
+    if (c >= 0x660 && c <= 0x669) || c == 0x66b || c == 0x66c { return .Some(.AN) }
+    if c >= 0x20a0 && c <= 0x20cf { return .Some(.ET) }
+    if (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) || (c >= 0xfe00 && c <= 0xfe0f) { return .Some(.BN) }
+    match c {
+        '+' | '-' | 0x2212 => .Some(.ES),
+        '#' | '$' | '%' | 0xa2 | 0xa3 | 0xa4 | 0xa5 | 0xb0 | 0xb1 | 0x66a | 0x2030 => .Some(.ET),
+        ',' | '.' | ':' | '/' | 0xa0 | 0x60c | 0x202f => .Some(.CS),
+        ' ' | '\t' | 0x2028 | 0x3000 => .Some(.WS),
+        0x200e => .Some(.L),
+        0x200f => .Some(.R),
+        0x61c => .Some(.AL),
+        0x200b | 0x200c | 0x200d | 0xfeff | 0xad => .Some(.BN),
+        _ => if c >= 0x2000 && c <= 0x200a { .Some(.WS) } else { .None },
+    }
+}
+
+/// The level of every character: even is left to right, odd right to left. The first letter decides about the whole.
+/// `text` has the characters, for pairs of brackets.
+pub fn levels(text: [u32], classes: [Bidi]) -> Vec<u8> {
+    let n = classes.len()
+    let base: u8 = 0
+    for c in classes {
+        if c == .L { break }
+        if c == .R || c == .AL {
+            base = 1
+            break
+        }
+    }
+    let c: Vec<Bidi> = []
+    for x in classes { c.push(x) }
+    let outer = direction(base)
+    weak(mut c, outer)
+    brackets(text, classes, mut c, outer)
+    neutral(mut c, outer)
+    let out: Vec<u8> = Vec.with_capacity(n)
+    for x in c {
+        // Rules I1 and I2
+        out.push(if base == 0 {
+            if x == .R { 1 } else if x == .AN || x == .EN { 2 } else { 0 }
+        } else {
+            if x == .R { 1 } else { 2 }
+        })
+    }
+    // L1: spaces at the end belong to the paragraph
+    let at = n
+    while at > 0 && (classes[at - 1] == .WS || classes[at - 1] == .BN) {
+        at -= 1
+        out[at] = base
+    }
+    out
+}
+
+priv fn direction(level: u8) -> Bidi { if level % 2 == 1 { .R } else { .L } }
+
+/// W1 to W7: numbers and what belongs to them.
+priv fn weak(mut c: Vec<Bidi>, outer: Bidi) {
+    let before = outer
+    for i in 0..c.len() {
+        // Invisible ones and marks are what they follow
+        if c[i] == .NSM || c[i] == .BN { c[i] = before }
+        before = c[i]
+    }
+    let letter = outer
+    for i in 0..c.len() {
+        if c[i] == .L || c[i] == .R || c[i] == .AL { letter = c[i] }
+        if c[i] == .EN && letter == .AL { c[i] = .AN }
+    }
+    for i in 0..c.len() {
+        if c[i] == .AL { c[i] = .R }
+    }
+    for i in 0..c.len() {
+        if i == 0 || i + 1 == c.len() { continue }
+        let (a, b) = (c[i - 1], c[i + 1])
+        if a != b { continue }
+        if a == .EN && (c[i] == .ES || c[i] == .CS) { c[i] = .EN }
+        if a == .AN && c[i] == .CS { c[i] = .AN }
+    }
+    let i: u64 = 0
+    while i < c.len() {
+        if c[i] != .ET {
+            i += 1
+            continue
+        }
+        let end = i
+        while end < c.len() && c[end] == .ET { end += 1 }
+        let number = (i > 0 && c[i - 1] == .EN) || (end < c.len() && c[end] == .EN)
+        for k in i..end { c[k] = if number { .EN } else { .ON } }
+        i = end
+    }
+    letter = outer
+    for i in 0..c.len() {
+        if c[i] == .ES || c[i] == .CS { c[i] = .ON }
+        if c[i] == .L || c[i] == .R { letter = c[i] }
+        if c[i] == .EN && letter == .L { c[i] = .L }
+    }
+}
+
+/// Numbers count as right to left for what's around them.
+priv fn strong(c: Bidi) -> Option<Bidi> {
+    match c {
+        .L => .Some(.L),
+        .R | .EN | .AN => .Some(.R),
+        _ => .None,
+    }
+}
+
+priv fn closing(c: u32) -> u32 {
+    match c {
+        '(' => ')',
+        '[' => ']',
+        '{' => '}',
+        0x3008 => 0x3009,
+        0x300a => 0x300b,
+        0x300c => 0x300d,
+        _ => 0,
+    }
+}
+
+/// N0: both brackets of a pair go the same way, that of what's in them.
+priv fn brackets(text: [u32], given: [Bidi], mut c: Vec<Bidi>, outer: Bidi) {
+    let open: Vec<(u32, u64)> = []
+    let pairs: Vec<(u64, u64)> = []
+    for i in 0..text.len() {
+        if given[i] != .ON { continue }
+        if closing(text[i]) != 0 { open.push((closing(text[i]), i)) }
+        for k in 0..open.len() {
+            let at = open.len() - 1 - k
+            if open[at].0 != text[i] { continue }
+            pairs.push((open[at].1, i))
+            open.truncate(at)
+            break
+        }
+    }
+    pairs.sort_by { a, b => a.0.cmp(b.0) }
+    for p in pairs {
+        let (same, other) = (false, false)
+        for i in (p.0 + 1)..p.1 {
+            if strong(c[i]) is .Some(s) { if s == outer { same = true } else { other = true } }
+        }
+        if !same && !other { continue }
+        let to = outer
+        if !same {
+            // Only the other direction inside: it counts when it's also what came before
+            let before = outer
+            for i in 0..p.0 { if strong(c[i]) is .Some(s) { before = s } }
+            to = before
+        }
+        c[p.0] = to
+        c[p.1] = to
+    }
+}
+
+/// N1 and N2: what's between two of the same direction goes with them, otherwise with the paragraph.
+priv fn neutral(mut c: Vec<Bidi>, outer: Bidi) {
+    let i: u64 = 0
+    while i < c.len() {
+        if strong(c[i]) is .Some(_) {
+            i += 1
+            continue
+        }
+        let end = i
+        while end < c.len() && strong(c[end]) is .None { end += 1 }
+        let before = if i == 0 { outer } else { strong(c[i - 1]) ?? outer }
+        let after = if end == c.len() { outer } else { strong(c[end]) ?? outer }
+        for k in i..end { c[k] = if before == after { before } else { outer } }
+        i = end
+    }
+}
