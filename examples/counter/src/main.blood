@@ -17,10 +17,10 @@ fn view(mut app: App, mut ui: sg.Ui) {
 fn button(mut ui: sg.Ui, label: str) -> bool {
     let t = ui.theme
     let clicked = false
-    ui.row(label: label.clone(), role: .Button, pressable: true, pad_x: 16.0, pad_y: 8.0, radius: t.radius, bg: t.raised,
+    ui.row(label: label.clone(), role: .Button, pad_x: 16.0, pad_y: 8.0, radius: t.radius, bg: t.raised,
         hover: .{ bg: t.hover }) { ui =>
         ui.text(label)
-        clicked = ui.signals().clicked
+        clicked = ui.clicked()
     }
     clicked
 }
