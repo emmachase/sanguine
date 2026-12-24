@@ -154,7 +154,7 @@ pub struct ShaderId { pub n: u32 }
 
 /// From [[Images.add]], 0 is none.
 @derive(Copy, Eq)
-pub struct ImageId { pub n: u32 }
+pub struct ImageId { pub n: u32 = 0 }
 
 /// What to draw, in order.
 @derive(Copy, Eq)

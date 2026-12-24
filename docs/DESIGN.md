@@ -104,6 +104,14 @@ factor in the shader (`Clip`), so it costs no layer.
 Pictures: `ui.images.add(w, h, move rgba)` once, `image: id` with `fit` in a style. The core keeps the pixels in case the
 graphics device is lost. The host calls `ui.sent()` after each render and `ui.resend()` after a loss.
 
+Files are decoded by the app, so that nobody carries decoders they don't use. Blood's own `image` package has PNG, JPEG,
+WebP, GIF and BMP (`blood pkg add image`) and gives the same straight RGBA:
+
+```blood
+let image.Image { w, h, pixels } = image.decode(bytes, image.Caps.default())?
+app.picture = ui.images.add(w, h, move pixels)
+```
+
 ## Text
 
 The platform only shapes and rasterizes (`service Fonts`). Breaking lines, aligning, carets, selection and caching are

@@ -3,7 +3,7 @@ namespace sg
 
 /// From `ui.outline`, valid until the end of the frame. 0 is the rounded box.
 @derive(Copy, Eq)
-pub struct OutlineId { pub n: u32 }
+pub struct OutlineId { pub n: u32 = 0 }
 
 /// An operation in points from the box's top left. To every number in `a` and `b` that of `part` is added, times the
 /// box's width where it's the first or third of four and times the height where it's the second or fourth. So
