@@ -1,0 +1,123 @@
+namespace sg
+
+priv fn tip_view(mut ui: Ui) {
+    ui.col(pad: 100.0, gap: 10.0, align: .Start, w: .Fill, h: .Fill) { ui =>
+        for name in ["One", "Two"] {
+            let _ = float_button(mut ui, name)
+            ui.tip("About $name", anchor: ui.last_id())
+        }
+        ui.row(key: "outer", pad: 20.0) { ui =>
+            ui.tip("Outer")
+            let _ = ui.start(Style { label: "Three", w: .Px(50.0), h: .Px(30.0), role: .Button, pressable: true, focusable: true })
+            ui.text("Three")
+            ui.tip("Inner")
+            ui.shut()
+        }
+        let _ = float_button(mut ui, "None")
+        let _ = ui.start(Style { key: "off", w: .Px(50.0), h: .Px(30.0), role: .Button, pressable: true, disabled: true })
+        ui.tip("Off")
+        ui.shut()
+    }
+}
+
+/// The text of the tooltip that's there.
+priv fn tip_shown(ui: Ui) -> str {
+    let n = float_node(ui, "tip")
+    if n == NIL { "" } else { ui.text_inside(n.to_u64()) }
+}
+
+test "a tooltip waits, then its neighbors come at once" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => tip_view(mut ui) }
+        let one = float_mid(ui, "One")
+        float_go(mut ui, [.Move(one)], mut now) { ui => tip_view(mut ui) }
+        assert tip_shown(ui) == "" && ui.wake_at > now + 0.4 && ui.wake_at <= now + 0.5
+        float_after(mut ui, 0.3, mut now) { ui => tip_view(mut ui) }
+        assert tip_shown(ui) == ""
+        float_after(mut ui, 0.3, mut now) { ui => tip_view(mut ui) }
+        assert tip_shown(ui) == "About One"
+        float_go(mut ui, [], mut now) { ui => tip_view(mut ui) }
+        // Above it, in the middle
+        let r = float_box(ui, "tip")
+        assert r.bottom() == float_box(ui, "One").y - 6.0 && (r.center().x - one.x).abs() < 1.0
+        assert !ui.awake && ui.wake_at == NEVER
+        float_step(mut ui, [.Move(float_mid(ui, "Two"))], 5.0, mut now) { ui => tip_view(mut ui) }
+        assert tip_shown(ui) == "About Two"
+        // Over the gap it's still quick, after a while it isn't
+        float_step(mut ui, [.Move(float_mid(ui, "None"))], 0.016, mut now) { ui => tip_view(mut ui) }
+        assert tip_shown(ui) == ""
+        float_step(mut ui, [.Move(one)], 0.2, mut now) { ui => tip_view(mut ui) }
+        assert tip_shown(ui) == "About One"
+        float_step(mut ui, [.Move(float_mid(ui, "None"))], 0.016, mut now) { ui => tip_view(mut ui) }
+        float_step(mut ui, [.Move(one)], 1.0, mut now) { ui => tip_view(mut ui) }
+        assert tip_shown(ui) == ""
+    }
+}
+
+test "the innermost tooltip is shown, and none for what's disabled" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => tip_view(mut ui) }
+        let three = float_mid(ui, "Three")
+        float_go(mut ui, [.Move(three)], mut now) { ui => tip_view(mut ui) }
+        float_after(mut ui, 0.6, mut now) { ui => tip_view(mut ui) }
+        assert tip_shown(ui) == "Inner"
+        float_go(mut ui, [.Move(three.sub(vec2(35.0, 0.0)))], mut now) { ui => tip_view(mut ui) }
+        assert tip_shown(ui) == "Outer"
+        float_go(mut ui, [.Move(float_mid(ui, "off"))], mut now) { ui => tip_view(mut ui) }
+        float_after(mut ui, 0.6, mut now) { ui => tip_view(mut ui) }
+        assert tip_shown(ui) == ""
+    }
+}
+
+test "a press takes the tooltip away, and the pointer goes through it" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => tip_view(mut ui) }
+        let two = float_mid(ui, "Two")
+        float_go(mut ui, [.Move(two)], mut now) { ui => tip_view(mut ui) }
+        float_after(mut ui, 0.6, mut now) { ui => tip_view(mut ui) }
+        float_go(mut ui, [], mut now) { ui => tip_view(mut ui) }
+        // It covers a part of "One"
+        let tip = float_box(ui, "tip")
+        let one = float_box(ui, "One")
+        assert tip.y < one.bottom()
+        assert ui.nodes[node_at(ui, vec2(tip.center().x, one.bottom() - 2.0))].style.label == "One"
+        float_go(mut ui, [float_press(two)], mut now) { ui => tip_view(mut ui) }
+        assert tip_shown(ui) == ""
+        float_go(mut ui, [float_release(two)], mut now) { ui => tip_view(mut ui) }
+        float_after(mut ui, 2.0, mut now) { ui => tip_view(mut ui) }
+        assert tip_shown(ui) == ""
+    }
+}
+
+test "the keyboard shows tooltips at once, and they describe what they're about" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => tip_view(mut ui) }
+        float_go(mut ui, [float_key(.Tab)], mut now) { ui => tip_view(mut ui) }
+        assert float_focus(ui) == "One" && tip_shown(ui) == "About One"
+        let n = float_node(ui, "One")
+        assert ui.said.any({ s => s.node == n && s.meaning.described_by == ui.nodes[float_node(ui, "tip")].id })
+        float_go(mut ui, [float_key(.Tab)], mut now) { ui => tip_view(mut ui) }
+        assert float_focus(ui) == "Two" && tip_shown(ui) == "About Two"
+        // Focus by pointer isn't a reason
+        float_go(mut ui, float_click(float_mid(ui, "One")), mut now) { ui => tip_view(mut ui) }
+        assert float_focus(ui) == "One" && tip_shown(ui) == ""
+    }
+}
+
+test "a tooltip isn't part of the name of what it's in" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => let _ = ui.button_with(key: "b") { ui => ui.text("Save"); ui.tip("Writes the file") } }
+        float_go(mut ui, [float_key(.Tab)], mut now) { ui => let _ = ui.button_with(key: "b") { ui => ui.text("Save"); ui.tip("Writes the file") } }
+        assert tip_shown(ui) == "Writes the file" && ui.text_inside(float_node(ui, "b").to_u64()) == "Save"
+    }
+}

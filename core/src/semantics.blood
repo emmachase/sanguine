@@ -196,7 +196,9 @@ pub fn Ui.text_inside(ui: Ui, n: u64) -> str {
     let out: str = ""
     let at = n
     loop {
-        if !ui.is_gone(at) {
+        // A tooltip or menu declared in a button isn't a part of its name
+        let floats = at != n && ui.nodes[at].style.place.floats()
+        if floats { at = ui.end_of(at.to_u32()).to_u64() - 1 } else if !ui.is_gone(at) {
             let own: view str = if ui.nodes[at].style.role != .Text && at != n && !ui.nodes[at].style.label.is_empty() {
                 ui.nodes[at].style.label
             } else {

@@ -1,0 +1,121 @@
+namespace sg
+
+struct ToastApp { log: str = "", open: bool = false }
+
+priv fn toast_view(mut app: ToastApp, mut ui: Ui) {
+    ui.col(pad: 20.0, gap: 10.0, align: .Start, w: .Fill, h: .Fill) { ui =>
+        if float_button(mut ui, "Archive") { ui.toast("Archived", key: "arch", action: "Undo") }
+        if float_button(mut ui, "Save") { ui.toast("Saved") }
+        if ui.toast_pressed("arch") { app.log.push("undo ") }
+        app.open = ui.dialog("Box", app.open) { ui => ui.text("Hi") }
+    }
+}
+
+test "a toast comes with motion, and goes on its own" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = ToastApp {}
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => toast_view(mut app, mut ui) }
+        assert !float_there(ui, "toasts")
+        let at = float_mid(ui, "Save")
+        float_step(mut ui, float_click(at), 0.016, mut now) { ui => toast_view(mut app, mut ui) }
+        assert ui.awake
+        for _ in 0u64..3 { float_after(mut ui, 0.016, mut now) { ui => toast_view(mut app, mut ui) } }
+        let n = float_node(ui, "Saved")
+        assert n != NIL && ui.kept[ui.nodes[n].kept].channels.now[8] < 1.0
+        float_go(mut ui, [], mut now) { ui => toast_view(mut app, mut ui) }
+        let r = float_box(ui, "Saved")
+        assert r.right() == 784.0 && r.bottom() == 584.0
+        // It wakes the app when it's over, and is gone then
+        assert ui.wake_at > now + 3.0 && ui.wake_at < now + 4.0
+        float_after(mut ui, ui.wake_at - now + 0.001, mut now) { ui => toast_view(mut app, mut ui) }
+        assert !float_there(ui, "Saved") && ui.awake
+        float_go(mut ui, [], mut now) { ui => toast_view(mut app, mut ui) }
+        float_after(mut ui, 2.0, mut now) { ui => toast_view(mut app, mut ui) }
+        assert !float_there(ui, "toasts") && ui.wake_at == NEVER
+    }
+}
+
+test "toasts stack, the same one starts over, and time stands still under the pointer" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = ToastApp {}
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => toast_view(mut app, mut ui) }
+        let save = float_click(float_mid(ui, "Save"))
+        let archive = float_click(float_mid(ui, "Archive"))
+        float_go(mut ui, save.clone(), mut now) { ui => toast_view(mut app, mut ui) }
+        float_after(mut ui, 2.5, mut now) { ui => toast_view(mut app, mut ui) }
+        float_go(mut ui, archive.clone(), mut now) { ui => toast_view(mut app, mut ui) }
+        assert float_box(ui, "arch").y == float_box(ui, "Saved").bottom() + 8.0
+        float_go(mut ui, save.clone(), mut now) { ui => toast_view(mut app, mut ui) }
+        assert ui.floats.toasts.items.len() == 2 && ui.floats.toasts.items[0].left > 2.5
+        // Held by the pointer, for as long as it's there
+        let on = float_box(ui, "arch").center()
+        float_go(mut ui, [.Move(on)], mut now) { ui => toast_view(mut app, mut ui) }
+        assert ui.wake_at == NEVER
+        float_after(mut ui, 60.0, mut now) { ui => toast_view(mut app, mut ui) }
+        assert float_there(ui, "Saved") && float_there(ui, "arch")
+        float_go(mut ui, [.Move(vec2(5.0, 5.0))], mut now) { ui => toast_view(mut app, mut ui) }
+        assert ui.wake_at < now + 4.0
+        float_after(mut ui, 3.9, mut now) { ui => toast_view(mut app, mut ui) }
+        assert !float_there(ui, "Saved") && float_there(ui, "arch")
+        // Not more than four
+        for i in 0u64..6 { ui.toast("Number $i") }
+        float_go(mut ui, [], mut now) { ui => toast_view(mut app, mut ui) }
+        assert !float_there(ui, "Number 1") && float_there(ui, "Number 2") && float_there(ui, "Number 5")
+    }
+}
+
+test "the action of a toast is told once, also above a dialog and by keyboard" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = ToastApp {}
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => toast_view(mut app, mut ui) }
+        ui.toast("Archived", key: "arch", action: "Undo")
+        app.open = true
+        float_go(mut ui, [], mut now) { ui => toast_view(mut app, mut ui) }
+        float_go(mut ui, float_click(float_mid(ui, "Undo")), mut now) { ui => toast_view(mut app, mut ui) }
+        assert app.log == "undo " && app.open && !float_there(ui, "arch")
+        app.open = false
+        float_go(mut ui, [], mut now) { ui => toast_view(mut app, mut ui) }
+        ui.toast("Archived", key: "arch", action: "Undo")
+        float_go(mut ui, [], mut now) { ui => toast_view(mut app, mut ui) }
+        ui.set_focus(0)
+        float_go(mut ui, [], mut now) { ui => toast_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.Tab), float_key(.Tab), float_key(.Tab)], mut now) { ui => toast_view(mut app, mut ui) }
+        assert float_focus(ui) == "Undo" && ui.wake_at == NEVER
+        float_go(mut ui, [float_key(.Enter)], mut now) { ui => toast_view(mut app, mut ui) }
+        assert app.log == "undo undo " && !float_there(ui, "arch")
+        // Escape closes the one with the focus
+        ui.toast("Archived", key: "arch", action: "Undo")
+        float_go(mut ui, [], mut now) { ui => toast_view(mut app, mut ui) }
+        ui.set_focus(ui.nodes[float_node(ui, "Close")].id)
+        float_go(mut ui, [], mut now) { ui => toast_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.Escape)], mut now) { ui => toast_view(mut app, mut ui) }
+        assert app.log == "undo undo " && !float_there(ui, "arch")
+    }
+}
+
+test "a toast is pushed away, and doesn't block what's beside it" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = ToastApp {}
+        let now: f64 = 0.0
+        ui.size = vec2(260.0, 100.0)
+        ui.toast("A message that's much too long for a window as small as this one", tone: .Danger, secs: 0.0)
+        float_go(mut ui, [], mut now) { ui => toast_view(mut app, mut ui) }
+        let r = ui.kept[ui.nodes[ui.nodes[float_node(ui, "toasts")].first].kept].shown
+        assert r.x >= 16.0 && r.right() == 244.0
+        assert ui.semantics().any({ s => s.role == .Alert }) && ui.wake_at == NEVER
+        // In the box around them, but not on one
+        assert ui.nodes[node_at(ui, vec2(4.0, r.y + 4.0))].style.key != "toasts"
+        let at = vec2(r.x + 20.0, r.center().y)
+        float_go(mut ui, [.Move(at), float_press(at)], mut now) { ui => toast_view(mut app, mut ui) }
+        float_step(mut ui, [.Move(at.add(vec2(150.0, 0.0)))], 0.2, mut now) { ui => toast_view(mut app, mut ui) }
+        float_go(mut ui, [float_release(at.add(vec2(150.0, 0.0)))], mut now) { ui => toast_view(mut app, mut ui) }
+        assert ui.floats.toasts.items.is_empty()
+    }
+}

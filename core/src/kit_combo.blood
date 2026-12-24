@@ -467,11 +467,16 @@ fn fit_of(text: str, query: str) -> u32 {
 /// Says on a field that a list belongs to it, and which row is marked.
 priv fn Ui.tell_list_of(mut ui: Ui, field: u64, list: u64, active: u64) {
     let n = ui.find_node(field)
-    for i in 0..ui.said.len() {
-        if ui.said[i].node == n {
-            ui.said[i].meaning.expanded = .Open
-            ui.said[i].meaning.controls = list
-            ui.said[i].meaning.active = active
-        }
-    }
+    if n == NIL { return }
+    let i = ui.said_of(n)
+    ui.said[i].meaning.expanded = .Open
+    ui.said[i].meaning.controls = list
+    ui.said[i].meaning.active = active
+}
+
+/// Where in [[Ui.said]] the meaning of a node is that counts, to add to it. Makes one if there's none.
+fn Ui.said_of(mut ui: Ui, n: u32) -> u64 {
+    for back in 1..=ui.said.len() { if ui.said[ui.said.len() - back].node == n { return ui.said.len() - back } }
+    ui.said.push(Said { node: n, meaning: .{} })
+    ui.said.len() - 1
 }
