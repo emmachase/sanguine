@@ -113,7 +113,7 @@ pub struct ParaLine {
     pub x: f32
     pub w: f32
     /// The end with those spaces, but without a newline
-    pub tail: u32
+    pub tail: u32 = 0
     /// Ends with an ellipsis, which `w` includes
     pub dots: bool = false
     /// Its text runs from right to left
