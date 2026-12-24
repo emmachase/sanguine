@@ -1,0 +1,61 @@
+namespace sg.cocoa
+
+test "scrolling is told apart by its phases" {
+    // An ordinary wheel
+    assert turned(false, 0, 0) == .Now(P_NOTCH)
+    // Two fingers: they rest, begin, move, stop and leave
+    assert turned(true, 32, 0) == .Not && turned(true, BEGAN, 0) == .Now(P_MOVING) && turned(true, CHANGED, 0) == .Now(P_MOVING)
+    assert turned(true, STATIONARY, 0) == .Now(P_MOVING) && turned(true, ENDED, 0) == .Maybe && turned(true, CANCELLED, 0) == .Maybe
+    // What comes after
+    assert turned(true, 0, BEGAN) == .Now(P_COASTING) && turned(true, 0, CHANGED) == .Now(P_COASTING)
+    assert turned(true, 0, ENDED) == .Now(P_ENDED)
+    // A mouse with a fine wheel
+    assert turned(true, 0, 0) == .Now(P_MOVING)
+}
+
+test "edges are the first points of a window and corners reach further" {
+    // 300 by 200, and y goes up
+    for (x, y, edge) in [
+        (1.0f64, 100.0f64, LEFT), (298.0, 100.0, RIGHT), (150.0, 1.0, BOTTOM), (150.0, 199.0, TOP), (150.0, 100.0, 0), (4.0, 100.0, 0),
+        (1.0, 190.0, LEFT | TOP), (290.0, 1.0, RIGHT | BOTTOM), (10.0, 10.0, 0), (-3.0, 100.0, LEFT), (299.0, 202.0, RIGHT | TOP),
+    ] { assert edge_at(.{ x, y }, 300.0, 200.0) == edge }
+}
+
+priv fn same(a: Box, x: f64, y: f64, w: f64, h: f64) -> bool { a.x == x && a.y == y && a.w == w && a.h == h }
+
+test "a pulled edge leaves the other side where it is" {
+    let from = Box { x: 100.0, y: 50.0, w: 300.0, h: 200.0 }
+    let by = Pair { x: 20.0, y: 10.4 }
+    assert same(pulled(from, RIGHT, by, .{}, 28.0), 100.0, 50.0, 320.0, 200.0)
+    assert same(pulled(from, LEFT, by, .{}, 28.0), 120.0, 50.0, 280.0, 200.0)
+    assert same(pulled(from, TOP, by, .{}, 28.0), 100.0, 50.0, 300.0, 210.0)
+    // Up by 10.4 makes it 189.6 high, which is 190
+    assert same(pulled(from, BOTTOM, by, .{}, 28.0), 100.0, 60.0, 300.0, 190.0)
+}
+
+test "limits are about the inside, and the edge stops there" {
+    let from = Box { x: 100.0, y: 50.0, w: 300.0, h: 200.0 }
+    let limits = Limits { min_w: 250.0, min_h: 100.0, max_w: 350.0, max_h: 180.0 }
+    // The bar is 28: at least 128 and at most 208 high
+    assert same(pulled(from, LEFT | BOTTOM, .{ x: 500.0, y: 500.0 }, limits, 28.0), 150.0, 122.0, 250.0, 128.0)
+    assert same(pulled(from, RIGHT | TOP, .{ x: 500.0, y: 500.0 }, limits, 28.0), 100.0, 50.0, 350.0, 208.0)
+    // Without limits something is left
+    assert pulled(from, RIGHT, .{ x: -900.0 }, .{}, 0.0).w == 1.0
+}
+
+test "the last area at a point counts" {
+    let areas = [area(.Bar, sg.rect(0.0, 0.0, 300.0, 32.0)), area(.Inside, sg.rect(100.0, 4.0, 50.0, 24.0)), area(.Close, sg.rect(270.0, 0.0, 30.0, 32.0))]
+    assert area_at(areas, 50.0, 10.0) == A_BAR && area_at(areas, 120.0, 10.0) == A_INSIDE
+    assert area_at(areas, 280.0, 31.0) == A_CLOSE && area_at(areas, 280.0, 32.0) == A_INSIDE
+}
+
+test "only web and mail addresses are opened" {
+    assert is_safe_url("HTTPS://a.b") && is_safe_url("mailto:a@b.c") && !is_safe_url("file:///Applications/a.app") && !is_safe_url("a")
+}
+
+test "one kind for any file allows all of them" {
+    let pictures = sg.FileKind { name: "Pictures", endings: ["png", "jpg"] }
+    assert endings_of([pictures.clone(), .{ name: "More", endings: ["jpg", "gif"] }]) == ["png", "jpg", "gif"]
+    assert endings_of([pictures.clone(), .{ name: "All", endings: ["*"] }]).len() == 0
+    assert endings_of([pictures.clone(), .{ name: "All", endings: [] }]).len() == 0
+}

@@ -1,0 +1,48 @@
+/// Wheels and touchpads.
+namespace sg.cocoa
+
+/// Points for a line of a wheel, as browsers have it: 3 lines are 100
+const LINE: f32 = 33.333332
+
+/// How long after the fingers left a touchpad it can begin to coast, in seconds. macOS sends that as gestures of its own
+/// and doesn't say beforehand whether there will be one.
+const MAY_COAST: f64 = 0.06
+
+// NSEventPhase
+const BEGAN: u64 = 1
+const STATIONARY: u64 = 2
+const CHANGED: u64 = 4
+const ENDED: u64 = 8
+const CANCELLED: u64 = 16
+
+// How [[Rec.n]] says [[sg.Phase]]
+const P_NOTCH: u32 = 0
+const P_MOVING: u32 = 1
+const P_COASTING: u32 = 2
+const P_ENDED: u32 = 3
+
+const PHASES: [sg.Phase; 4] = [.Notch, .Moving, .Coasting, .Ended]
+
+@derive(Copy, Eq)
+enum Turned {
+    /// Tell the tree with this phase
+    Now(u32)
+    /// The fingers are gone. That's the end, unless it coasts before [[MAY_COAST]] is over.
+    Maybe
+    /// Nothing moved
+    Not
+}
+
+/// What a scroll event means. `phase` is about the fingers, `momentum` about what comes after them.
+fn turned(precise: bool, phase: u64, momentum: u64) -> Turned {
+    if !precise { return .Now(P_NOTCH) }
+    if momentum & (ENDED | CANCELLED) != 0 { return .Now(P_ENDED) }
+    if momentum != 0 { return .Now(P_COASTING) }
+    if phase & (ENDED | CANCELLED) != 0 { return .Maybe }
+    // Wheels with fine steps have no phases.
+    if phase == 0 || phase & (BEGAN | STATIONARY | CHANGED) != 0 { return .Now(P_MOVING) }
+    .Not
+}
+
+/// A line away from the hand makes things a tenth larger.
+fn pinch_scale(lines: f32) -> f32 { std.f32.pow(1.1, lines) }

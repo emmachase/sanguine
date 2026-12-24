@@ -1,0 +1,95 @@
+/// Rectangles of windows. The desktop's y goes up, as AppKit has it.
+namespace sg.cocoa
+
+/// NSPoint and NSSize
+@derive(Copy)
+@repr(C)
+struct Pair { x: f64 = 0.0, y: f64 = 0.0 }
+
+/// NSRect
+@derive(Copy)
+@repr(C)
+struct Box { x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0 }
+
+const TOP: u32 = 1
+const BOTTOM: u32 = 2
+const LEFT: u32 = 4
+const RIGHT: u32 = 8
+
+/// How far inside of the window its edges begin
+const GRIP: f64 = 4.0
+/// Corners are easier to hit
+const CORNER: f64 = 12.0
+
+/// Which edges of a window of this size are at a point that counts from its lower left corner, 0 for none.
+fn edge_at(p: Pair, w: f64, h: f64) -> u32 {
+    if edges_near(p, w, h, GRIP) == 0 { 0 } else { edges_near(p, w, h, CORNER) }
+}
+
+fn edges_near(p: Pair, w: f64, h: f64, reach: f64) -> u32 {
+    let across = if p.x < reach { LEFT } else if p.x >= w - reach { RIGHT } else { 0 }
+    let up = if p.y < reach { BOTTOM } else if p.y >= h - reach { TOP } else { 0 }
+    across | up
+}
+
+/// Sizes a window's inside may have, 0 for no limit.
+@derive(Copy)
+struct Limits { min_w: f64 = 0.0, min_h: f64 = 0.0, max_w: f64 = 0.0, max_h: f64 = 0.0 }
+
+fn within(x: f64, least: f64, most: f64) -> f64 {
+    let a = std.num.max(x.round(), std.num.max(least, 1.0))
+    if most > 0.0 { std.num.min(a, most) } else { a }
+}
+
+/// `from` after an edge was pulled by `by`. The other side stays where it is. `bar` is how much higher the window is than
+/// its inside.
+fn pulled(from: Box, edge: u32, by: Pair, limits: Limits, bar: f64) -> Box {
+    let out = from
+    if edge & (LEFT | RIGHT) != 0 {
+        out.w = within(from.w + (if edge & LEFT != 0 { 0.0 - by.x } else { by.x }), limits.min_w, limits.max_w)
+        if edge & LEFT != 0 { out.x = from.x + from.w - out.w }
+    }
+    if edge & (TOP | BOTTOM) != 0 {
+        let most = if limits.max_h > 0.0 { limits.max_h + bar } else { 0.0 }
+        out.h = within(from.h + (if edge & BOTTOM != 0 { 0.0 - by.y } else { by.y }), limits.min_h + bar, most)
+        if edge & BOTTOM != 0 { out.y = from.y + from.h - out.h }
+    }
+    out
+}
+
+/// A part of the window that acts like a piece of a title bar, in points from its top left.
+@derive(Copy, Eq)
+@repr(C)
+pub struct Area { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub kind: u32 }
+
+/// Parts of an own title bar. Where they overlap, the later one counts.
+@derive(Copy, Eq)
+pub enum Part {
+    /// Moves the window, and does what the user has chosen for a double click there
+    Bar
+    /// Only for an app that draws these itself. Without a Close the window keeps the three buttons of macOS, on the left.
+    Minimize
+    Maximize
+    Close
+    /// Ordinary, for things on the bar
+    Inside
+}
+
+const A_INSIDE: u32 = 0
+const A_BAR: u32 = 1
+const A_MINIMIZE: u32 = 2
+const A_MAXIMIZE: u32 = 3
+const A_CLOSE: u32 = 4
+
+pub fn area(part: Part, r: sg.Rect) -> Area {
+    let kind = match part {
+        .Bar => A_BAR, .Minimize => A_MINIMIZE, .Maximize => A_MAXIMIZE, .Close => A_CLOSE, .Inside => A_INSIDE,
+    }
+    Area { x: r.x, y: r.y, w: r.w, h: r.h, kind }
+}
+
+fn area_at(areas: [Area], x: f32, y: f32) -> u32 {
+    let found = A_INSIDE
+    for a in areas { if x >= a.x && y >= a.y && x < a.x + a.w && y < a.y + a.h { found = a.kind } }
+    found
+}

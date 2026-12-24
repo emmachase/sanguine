@@ -1,0 +1,172 @@
+/// Keys, text and input methods. The view is an NSTextInputClient without a text of its own: input methods see an empty
+/// one, so what needs the text around the caret, like the menu of accents for a held key, isn't there.
+namespace sg.cocoa
+
+fn add_typing(c: u64) needs { Native, std.Unsafe } {
+    let _ = Objc.class_addProtocol(c, Objc.objc_getProtocol(c"NSTextInputClient"))
+    method(c, c"insertText:replacementRange:", Callbacks.insert_address().raw(), c"v@:@{_NSRange=QQ}")
+    method(c, c"setMarkedText:selectedRange:replacementRange:", Callbacks.mark_address().raw(), c"v@:@{_NSRange=QQ}{_NSRange=QQ}")
+    method(c, c"unmarkText", Callbacks.unmark_address().raw(), c"v@:")
+    method(c, c"selectedRange", Callbacks.selected_address().raw(), c"{_NSRange=QQ}@:")
+    method(c, c"markedRange", Callbacks.marked_address().raw(), c"{_NSRange=QQ}@:")
+    method(c, c"hasMarkedText", Callbacks.has_marked_address().raw(), c"B@:")
+    method(c, c"attributedSubstringForProposedRange:actualRange:", Callbacks.no_text_address().raw(), c"@@:{_NSRange=QQ}^{_NSRange=QQ}")
+    method(c, c"validAttributesForMarkedText", Callbacks.attributes_address().raw(), c"@@:")
+    method(c, c"firstRectForCharacterRange:actualRange:", Callbacks.caret_address().raw(),
+        c"{CGRect={CGPoint=dd}{CGSize=dd}}@:{_NSRange=QQ}^{_NSRange=QQ}")
+    method(c, c"characterIndexForPoint:", Callbacks.index_address().raw(), c"Q@:{CGPoint=dd}")
+    method(c, c"doCommandBySelector:", Callbacks.command_address().raw(), c"v@::")
+}
+
+/// A key and then the text it types, as on other systems. A key that an input method takes isn't told to the app.
+fn on_key(mem: u64, view: u64, event: u64, down: bool) needs { Native, std.Unsafe } {
+    let mods = mod_bits(get(event, c"modifierFlags"))
+    let code = Msg.code(msg(), event, sel(c"keyCode")).to_u32()
+    let plain = first_char(text_of(call(event, c"charactersByApplyingModifiers:", 0)))
+    let rec = Rec { kind: if down { E_KEY_DOWN } else { E_KEY_UP }, n: plain, m: code & 0xff, mods }
+    if !down {
+        send(mem, rec)
+        return
+    }
+    if is(event, c"isARepeat") { rec.m |= 0x100 }
+    let before = state(mem)
+    let count = before.events.len
+    send(mem, rec)
+    // Not there when the app is far behind
+    let at = if state(mem).events.len > count { newest(mem) } else { 0 }
+    if before.typing {
+        // With Command it's a shortcut, never text
+        if mods & 8 == 0 { set(view, c"interpretKeyEvents:", array_of(event)) }
+        if before.marked != 0 || state(mem).marked != 0 { take_back(at) }
+    } else if mods & 10 == 0 {
+        send(mem, Rec { kind: E_TEXT, text: get(get(event, c"characters"), c"retain") })
+    }
+}
+
+fn first_char(text: str) -> u32 { if text.is_empty() { 0 } else { std.text.decode_char(text, 0).c } }
+
+/// What an input method gives is a string, or one with attributes. The result has to be released.
+fn plain_string(text: u64) -> u64 needs { Native } {
+    let has_more = Msg.flag1(msg(), text, sel(c"isKindOfClass:"), class(c"NSAttributedString"))
+    get(if has_more { get(text, c"string") } else { text }, c"copy")
+}
+
+/// Ends a composition. The text itself, if it's kept, comes after this.
+fn end_marked(mem: u64) needs { Native, std.Unsafe } {
+    let old = state(mem).marked
+    if old == 0 { return }
+    with(mem) { mut s =>
+        s.marked = 0
+        s.marked_caret = 0
+    }
+    tell(old, c"release")
+    send(mem, Rec { kind: E_COMPOSE })
+}
+
+@target(os: "macos")
+@c_fn("sg_mac_insert")
+pub fn sg_mac_insert(view: u64, cmd: u64, text: u64, move replace: Span) {
+    provide { std.Unsafe } { provide { Native } {
+        let mem = memory_of(view)
+        if mem == 0 { return }
+        end_marked(mem)
+        send(mem, Rec { kind: E_TEXT, text: plain_string(text) })
+    } }
+}
+
+@target(os: "macos")
+@c_fn("sg_mac_mark")
+pub fn sg_mac_mark(view: u64, cmd: u64, text: u64, move selected: Span) {
+    provide { std.Unsafe } { provide { Native } {
+        let mem = memory_of(view)
+        if mem == 0 { return }
+        let new = plain_string(text)
+        if get(new, c"length") == 0 {
+            tell(new, c"release")
+            end_marked(mem)
+            return
+        }
+        let old = state(mem).marked
+        let caret = selected.at + selected.count
+        with(mem) { mut s =>
+            s.marked = new
+            s.marked_caret = caret
+        }
+        if old != 0 { tell(old, c"release") }
+        send(mem, Rec { kind: E_COMPOSE, n: caret.to_u32(), text: get(new, c"retain") })
+    } }
+}
+
+/// What was composed stays as it is.
+@target(os: "macos")
+@c_fn("sg_mac_unmark")
+pub fn sg_mac_unmark(view: u64, cmd: u64) {
+    provide { std.Unsafe } { provide { Native } {
+        let mem = memory_of(view)
+        if mem == 0 || state(mem).marked == 0 { return }
+        let text = get(state(mem).marked, c"retain")
+        end_marked(mem)
+        send(mem, Rec { kind: E_TEXT, text })
+    } }
+}
+
+@target(os: "macos")
+@c_fn("sg_mac_selected")
+pub fn sg_mac_selected(view: u64, cmd: u64) -> Span {
+    provide { std.Unsafe } { provide { Native } {
+        let mem = memory_of(view)
+        if mem == 0 { Span {} } else { Span { at: state(mem).marked_caret } }
+    } }
+}
+
+@target(os: "macos")
+@c_fn("sg_mac_marked")
+pub fn sg_mac_marked(view: u64, cmd: u64) -> Span {
+    provide { std.Unsafe } { provide { Native } {
+        let mem = memory_of(view)
+        let marked = if mem == 0 { 0 } else { state(mem).marked }
+        if marked == 0 { Span { at: NOT_FOUND } } else { Span { count: get(marked, c"length") } }
+    } }
+}
+
+@target(os: "macos")
+@c_fn("sg_mac_has_marked")
+pub fn sg_mac_has_marked(view: u64, cmd: u64) -> bool {
+    provide { std.Unsafe } { provide { Native } {
+        let mem = memory_of(view)
+        mem != 0 && state(mem).marked != 0
+    } }
+}
+
+@target(os: "macos")
+@c_fn("sg_mac_no_text")
+pub fn sg_mac_no_text(view: u64, cmd: u64, move range: Span, actual: u64) -> u64 { 0 }
+
+@target(os: "macos")
+@c_fn("sg_mac_attributes")
+pub fn sg_mac_attributes(view: u64, cmd: u64) -> u64 {
+    provide { std.Unsafe } { provide { Native } { get(class(c"NSArray"), c"array") } }
+}
+
+/// Where the caret is on the desktop, for the input method's list.
+@target(os: "macos")
+@c_fn("sg_mac_caret")
+pub fn sg_mac_caret(view: u64, cmd: u64, move range: Span, actual: u64) -> Box {
+    provide { std.Unsafe } { provide { Native } {
+        let mem = memory_of(view)
+        if mem == 0 { return Box {} }
+        let s = state(mem)
+        let corner = Pair { x: s.caret.x, y: s.h.to_f64() - s.caret.y - s.caret.h }
+        let on_screen = Msg.pair_of(msg(), s.window, sel(c"convertPointToScreen:"), corner)
+        Box { x: on_screen.x, y: on_screen.y, w: s.caret.w, h: s.caret.h }
+    } }
+}
+
+@target(os: "macos")
+@c_fn("sg_mac_index")
+pub fn sg_mac_index(view: u64, cmd: u64, move at: Pair) -> u64 { NOT_FOUND }
+
+/// Keys that do something instead of typing. The tree has them as keys already, and without this AppKit beeps.
+@target(os: "macos")
+@c_fn("sg_mac_command")
+pub fn sg_mac_command(view: u64, cmd: u64, what: u64) {}

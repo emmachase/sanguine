@@ -1,0 +1,37 @@
+/// These need macOS and somebody logged in. The window never takes the focus.
+namespace sg.cocoa
+
+@target(os: "macos")
+test "a window opens, has a size, hears a wake and closes on macOS" {
+    provide { std.Unsafe } { provide { Native } {
+        let w = open(.{ title: "Test", w: 320.0, h: 200.0 })?
+        assert w.layer() != 0 && is(w.layer(), c"isOpaque")
+        let sized = false
+        for e in w.events() { if e is .Resize { w, h, scale } { sized = w == 320.0 && h == 200.0 && scale >= 1.0 } }
+        assert sized
+        w.resize(400.0, 240.0)
+        sized = false
+        for e in w.events() { if e is .Resize { w, h, .. } { sized = w == 400.0 && h == 240.0 } }
+        assert sized
+        // Sleeping takes as long as it was told to
+        let start = seconds()
+        while wait([w], 0.2) == .Events { let _ = w.events() }
+        assert seconds() - start < 1.0
+        w.waker().wake()
+        start = seconds()
+        while wait([w], 5.0) != .Poked && seconds() - start < 5.0 { let _ = w.events() }
+        assert seconds() - start < 1.0
+        w.close()
+        assert !w.is_open() && w.events().len() == 0
+    } }
+}
+
+@target(os: "macos")
+test "a screen's refresh comes, on macOS 14 and later" {
+    provide { std.Unsafe } { provide { Native } {
+        let w = open(.{ w: 200.0, h: 100.0 })?
+        w.show(.Quiet)
+        if state(w.mem).link != 0 { assert w.wait_for_refresh(2.0) }
+        w.close()
+    } }
+}
