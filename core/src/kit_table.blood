@@ -351,7 +351,7 @@ priv fn sort_of(ui: Ui, table: u64) -> Option<Sort> {
 pub fn Ui.column_widths(mut ui: Ui, key: str) -> Vec<f32> {
     let k = ui.index.lookup(ui.id_inside(key)) ?? return []
     if ui.kept[k].state.is_empty() { return [] }
-    let r = bind.reader(ui.kept[k].state) catch { _ => return [] }
+    let r = bind.reader(ui.kept[k].state) ?? return []
     let w = bind.Pack.unpack<TableWidths>(ui.kept[k].state, mut r) ?? return []
     let TableWidths { all } = move w
     all

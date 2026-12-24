@@ -35,7 +35,6 @@ pub fn Ui.splitter(mut ui: Ui, label: str, mut size: f32, limits: Range, move ho
     let style = std.mem.replace(mut how.style, Style {})
     if style.key.is_empty() { style.key = label.clone() }
     let _ = ui.start(ui.dress(move line, move style))
-    let id = ui.id()
     let was = size
     let st = SplitPlace {}
     ui.state(SplitPlace {}) { mut s =>
