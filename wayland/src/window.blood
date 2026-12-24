@@ -147,9 +147,13 @@ pub fn open(move options: Options) -> Window needs { Native, std.Unsafe } fails 
     w.start_typing()?
     // Without contents, which asks for the size
     w.wire.send(w.surface, 6, [])
-    while !w.configured {
-        w.wire.roundtrip()?
-        for e in w.wire.take()? { w.handle(e)? }
+    loop {
+        w.collect()?
+        if w.configured { break }
+        let fds: Vec<PollFd> = []
+        if !w.before_sleep(mut fds) { continue }
+        sleep_on(mut fds, FOREVER)
+        w.after_sleep(fds.view_of())?
     }
     w.measure()
     w
