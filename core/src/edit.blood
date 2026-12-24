@@ -65,6 +65,8 @@ pub struct Editor {
     pub multiline: bool = false
     /// A password: shown as dots, can't be copied, and moving by words gives nothing away
     pub secret: bool = false
+    /// Can be selected and copied, but not changed
+    pub read_only: bool = false
     /// The most characters, as the user counts them. 0 for any number.
     pub max: u64 = 0
     /// How many lines Page Up and Page Down go
@@ -448,8 +450,16 @@ priv fn Editor.go_lines<L: EditLines>(mut e: Editor, text: str, lines: L, by: u6
 /// end of the selection.
 pub fn Editor.press<L: EditLines>(mut e: Editor, text: str, lines: L, line: u64, x: f32, clicks: u32, extend: bool) {
     let _ = e.sync(text)
-    e.end_compose()
     let row = std.num.min(line, lines.total() - 1)
+    if e.is_composing() {
+        // `lines` have what's composed in them, so this is only good for one place
+        let at = e.from_view(text, lines.at_x(row, x))
+        e.end_compose()
+        e.grain = .Char
+        e.move_to(text, at, extend)
+        e.pivot = EditRange { from: e.anchor, to: e.anchor }
+        return
+    }
     e.grain = if extend || clicks <= 1 { .Char } else if clicks == 2 { .Word } else { .Line }
     if extend {
         e.pivot = EditRange { from: e.anchor, to: e.anchor }
@@ -554,6 +564,7 @@ pub fn Editor.from_view(e: Editor, text: str, shown: u64) -> u64 {
 /// `lines` may be from before the last change, then up and down are only roughly right.
 pub fn Editor.handle<L: EditLines>(mut e: Editor, mut text: str, event: Event, lines: L, now: f64) -> EditReply {
     let r = EditReply {}
+    if e.read_only && !(event is .KeyDown { .. }) { return r }
     match event {
         .Text(typed) => {
             e.end_compose()
@@ -592,6 +603,18 @@ fn Editor.key<L: EditLines>(mut e: Editor, mut text: str, key: Key, mods: Mods, 
     }
     let word = mods.ctrl || mods.alt
     let command = (mods.ctrl || mods.super_key) && !mods.alt
+    if e.read_only {
+        if command && key == .A {
+            e.select_all(text)
+        } else if (command && key is .C | .X) || (mods.ctrl && key == .Insert) {
+            r.copy = some_text(e.selected(text))
+        } else if key == .Enter && (!e.multiline || command) {
+            r.submitted = true
+        } else {
+            r.used = false
+        }
+        return r
+    }
     match key {
         .Backspace => r.changed = e.delete(mut text, if mods.super_key { .LineStart } else if word { .WordLeft } else { .Left }, now)
         .Delete => {

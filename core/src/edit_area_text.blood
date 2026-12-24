@@ -1,0 +1,241 @@
+/// A long text in parts, one for each line as it was written, so that only parts that change are shaped again and only
+/// those that can be seen are declared. How high the others are is a guess until they have been seen.
+namespace sg
+
+@derive(Copy)
+struct AreaPart {
+    /// Bytes of the text, without the newline
+    from: u64
+    to: u64
+    /// How many lines it wraps to, and how high that is
+    lines: u64 = 1
+    h: f32 = 0.0
+    /// How wide it is on one line, not set until it was laid out
+    natural: f32 = UNSET
+    /// Its lines from the last layout, or [[NIL]]
+    para: u32 = NIL
+    // From what's before it
+    y: f32 = 0.0
+    first: u64 = 0
+}
+
+/// A part that was declared, and the node of its text.
+@derive(Copy)
+struct AreaShown { part: u64, id: u64 }
+
+struct AreaText {
+    text: str = ""
+    parts: Vec<AreaPart> = []
+    shown: Vec<AreaShown> = []
+    /// The width it's wrapped to, 0 while nobody knows
+    w: f32 = 0.0
+    line_h: f32 = 0.0
+    /// What the guesses are made with: how wide so many bytes were
+    seen_w: f32 = 0.0
+    seen_len: u64 = 0
+    guess_h: f32 = 0.0
+    guess_known: bool = false
+}
+
+/// Takes over a text. Returns whether it's another one. Parts that stayed the same keep what's known about them.
+fn AreaText.update(mut a: AreaText, text: str) -> bool {
+    let old: [u8] = a.text
+    let new: [u8] = text
+    let start = old.common_prefix_len(new)
+    if start == old.len() && start == new.len() && a.parts.len() > 0 { return false }
+    let same = common_suffix_len(old, new, std.num.min(old.len(), new.len()) - start)
+    let old_len = old.len()
+    let old_end = old_len - same
+
+    // Parts `first` to `last` are looked at again. A newline can have three bytes, or change with what's next to it.
+    let count = a.parts.len()
+    let first = if count == 0 { 0 } else { a.part_at_byte(start) }
+    while first > 0 && a.parts[first].from >= start { first -= 1 }
+    let last = std.num.min(first + 1, count)
+    if count > 0 { last = std.num.max(last, a.part_at_byte(old_end)) }
+    while last < count && a.parts[last].from < old_end + 3 { last += 1 }
+
+    let from = if count == 0 { 0 } else { a.parts[first].from }
+    let until = if last < count { a.parts[last].from + text.len() - old_len } else { text.len() + 1 }
+    let made = split_lines(text, from, until)
+    for i in 0..made.len() {
+        // Most likely about as high as what was there
+        if first + i < last {
+            let was = a.parts[first + i]
+            made[i] = AreaPart { from: made[i].from, to: made[i].to, lines: was.lines, h: was.h, natural: was.natural }
+        } else { a.guess(mut made[i]) }
+    }
+    for i in last..count {
+        a.parts[i].from = a.parts[i].from + text.len() - old_len
+        a.parts[i].to = a.parts[i].to + text.len() - old_len
+    }
+    if made.len() == last - first {
+        for i in 0..made.len() { a.parts[first + i] = made[i] }
+    } else {
+        let parts = Vec.with_capacity<AreaPart>(count + made.len())
+        for i in 0..first { parts.push(a.parts[i]) }
+        parts.append_copy(made)
+        for i in last..count { parts.push(a.parts[i]) }
+        a.parts = move parts
+        for s in mut a.shown { if s.part >= last { s.part = s.part + made.len() - (last - first) } }
+    }
+    // Not `clone`, which keeps sharing it
+    let own = std.text.with_capacity(text.len())
+    own.push(text)
+    a.text = move own
+    a.add_up()
+    true
+}
+
+/// How many bytes at the end are the same, `most` at most.
+priv fn common_suffix_len(a: [u8], b: [u8], most: u64) -> u64 {
+    let n: u64 = 0
+    while n + 8 <= most
+        && std.bytes.load_u64_le(a, a.len() - n - 8) == std.bytes.load_u64_le(b, b.len() - n - 8) { n += 8 }
+    while n < most && a[a.len() - n - 1] == b[b.len() - n - 1] { n += 1 }
+    n
+}
+
+/// Lines from byte `from` on, up to the one that starts at `until`.
+priv fn split_lines(text: str, from: u64, until: u64) -> Vec<AreaPart> {
+    let out: Vec<AreaPart> = []
+    let at = from
+    loop {
+        let end = line_end(text, at)
+        out.push(AreaPart { from: at, to: end })
+        if end >= text.len() { return out }
+        at = end + newline_len(text, end)
+        if at >= until { return out }
+    }
+}
+
+/// How wide a byte is, on average.
+priv fn AreaText.byte_w(a: AreaText) -> f32 {
+    if a.seen_len > 0 { a.seen_w / a.seen_len.to_f32() } else { a.line_h * 0.4 }
+}
+
+/// Guesses the height of a part.
+priv fn AreaText.guess(a: AreaText, mut p: AreaPart) {
+    let w = or_else(p.natural, (p.to - p.from).to_f32() * a.byte_w())
+    p.lines = if a.w > 0.0 { std.num.max((w / a.w - 0.001).ceil().to_u64(), 1) } else { 1 }
+    p.h = p.lines.to_f32() * a.line_h
+}
+
+/// Guesses again when there's something new to go by. `line_h` counts until a line was seen.
+fn AreaText.fit(mut a: AreaText, w: f32, line_h: f32) {
+    if a.line_h <= 0.0 { a.line_h = line_h }
+    let known = a.seen_len > 0
+    if w == a.w && a.line_h == a.guess_h && known == a.guess_known { return }
+    a.w = w
+    a.guess_h = a.line_h
+    a.guess_known = known
+    for i in 0..a.parts.len() {
+        if a.parts[i].para != NIL { continue }
+        let p = a.parts[i]
+        a.guess(mut p)
+        a.parts[i] = p
+    }
+    a.add_up()
+}
+
+/// Takes over what the last layout made of the parts that were declared.
+fn AreaText.learn(mut a: AreaText, ui: Ui) {
+    let changed = false
+    for s in a.shown { if s.part < a.parts.len() { a.parts[s.part].para = NIL } }
+    for s in a.shown {
+        if s.part >= a.parts.len() { continue }
+        let p = a.parts[s.part]
+        let text: view str = a.text[p.from..p.to]
+        let para = ui.para_seen(s.id, text)
+        if para == NIL { continue }
+        let l: view Para = ui.texts.paras[para]
+        if !is_set(p.natural) {
+            a.seen_w += l.natural_w
+            a.seen_len += p.to - p.from
+        }
+        a.line_h = l.lines[0].h
+        if p.h != l.h || p.lines != l.lines.len() { changed = true }
+        a.parts[s.part] = AreaPart { para, h: l.h, lines: l.lines.len(), natural: l.natural_w, ..p }
+    }
+    if changed { a.add_up() }
+}
+
+priv fn AreaText.add_up(mut a: AreaText) {
+    let y: f64 = 0.0
+    let line: u64 = 0
+    for p in mut a.parts {
+        p.y = y.to_f32()
+        p.first = line
+        y += p.h.to_f64()
+        line += p.lines
+    }
+}
+
+fn AreaText.height(a: AreaText) -> f32 {
+    if a.parts.len() == 0 { return 0.0 }
+    let p = a.parts[a.parts.len() - 1]
+    p.y + p.h
+}
+
+/// The part that byte `at` is in, or whose newline it's at.
+fn AreaText.part_at_byte(a: AreaText, at: u64) -> u64 { a.last_part { p => p.from <= at } }
+/// The part at a height, the first or last when it's outside.
+fn AreaText.part_at(a: AreaText, y: f32) -> u64 { a.last_part { p => p.y <= y } }
+priv fn AreaText.part_of_line(a: AreaText, line: u64) -> u64 { a.last_part { p => p.first <= line } }
+
+/// The last part for which something holds that's true up to some part, or the first.
+@inline
+priv fn AreaText.last_part(a: AreaText, holds: (AreaPart) -> bool) -> u64 {
+    let lo: u64 = 0
+    let hi = a.parts.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if holds(a.parts[mid]) { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+/// Its lines for [[Editor]]. `texts` is that of the [[Ui]], for as long as something is asked.
+struct AreaLines { area: AreaText, texts: Texts }
+
+/// The line at a height.
+fn AreaLines.line_at(l: AreaLines, y: f32) -> u64 {
+    let p = l.area.parts[l.area.part_at(y)]
+    if p.para != NIL { return p.first + l.texts.paras[p.para].line_at(y - p.y) }
+    let nth = if l.area.line_h > 0.0 { ((y - p.y).max(0.0) / l.area.line_h).to_u64() } else { 0 }
+    p.first + std.num.min(nth, p.lines - 1)
+}
+
+/// Where a line of a part that wasn't laid out may start.
+priv fn AreaLines.guess_start(l: AreaLines, p: AreaPart, nth: u64) -> u64 {
+    if nth >= p.lines { return p.to }
+    std.num.max(p.from, std.text.floor_char_boundary(l.area.text, p.from + (p.to - p.from) * nth / p.lines))
+}
+
+impl EditLines for AreaLines {
+    fn total(l: AreaLines) -> u64 {
+        let p = l.area.parts[l.area.parts.len() - 1]
+        p.first + p.lines
+    }
+    fn bytes(l: AreaLines, line: u64) -> EditRange {
+        let p = l.area.parts[l.area.part_of_line(line)]
+        let nth = line - p.first
+        if p.para == NIL { return EditRange { from: l.guess_start(p, nth), to: l.guess_start(p, nth + 1) } }
+        let r = l.texts.paras[p.para].bytes(nth)
+        EditRange { from: r.from + p.from, to: r.to + p.from }
+    }
+    fn x_at(l: AreaLines, line: u64, at: u64) -> f32 {
+        let p = l.area.parts[l.area.part_of_line(line)]
+        let nth = line - p.first
+        if p.para == NIL { return (at - std.num.min(at, l.guess_start(p, nth))).to_f32() * l.area.byte_w() }
+        l.texts.paras[p.para].x_at(nth, std.num.max(at, p.from) - p.from)
+    }
+    fn at_x(l: AreaLines, line: u64, x: f32) -> u64 {
+        let p = l.area.parts[l.area.part_of_line(line)]
+        let nth = line - p.first
+        if p.para != NIL { return p.from + l.texts.paras[p.para].at_x(nth, x) }
+        let w = l.area.byte_w()
+        let along = if w > 0.0 { (x.max(0.0) / w).to_u64() } else { 0 }
+        std.num.min(l.guess_start(p, nth) + along, l.guess_start(p, nth + 1))
+    }
+}

@@ -46,6 +46,8 @@ pub fn Ui.finish(mut ui: Ui) -> Outcome needs { Fonts } {
     retire(mut ui)
     layout(mut ui)
     if ui.again { return .Again }
+    settle_edits(mut ui)
+    if ui.again { return .Again }
     arrange(mut ui)
     move_on(mut ui)
     settle_input(mut ui)

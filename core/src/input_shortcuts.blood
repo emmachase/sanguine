@@ -137,6 +137,10 @@ fn edits_text(key: Key, mods: Mods, lines: bool) -> bool {
 /// focus, shortcuts, moving the focus, pressing what has it, and then whoever has it can read it with [[Ui.key]].
 fn key_down(mut ui: Ui, key: Key, mods: Mods, repeat: bool) {
     let focus = ui.find_node(ui.focus)
+    if focus != NIL && (ui.nodes[focus].asks & ASK_ALL_KEYS) != 0 {
+        ui.input.keys.push(.KeyDown { key, mods, repeat })
+        return
+    }
     let shortcut = shortcut_for(ui, key, mods, focus)
     if key == .Escape {
         if ui.input.carry is .Some(_) {
@@ -154,7 +158,8 @@ fn key_down(mut ui: Ui, key: Key, mods: Mods, repeat: bool) {
     }
     let asks = if focus == NIL { 0 } else { ui.nodes[focus].asks }
     let edits = (asks & ASK_KEYS) != 0
-    if edits && edits_text(key, mods, (asks & ASK_LINES) != 0) {
+    let tabs = (asks & ASK_TABS) != 0 && key == .Tab && mods.is_plain() && !mods.shift
+    if edits && (tabs || edits_text(key, mods, (asks & ASK_LINES) != 0)) {
         ui.input.keys.push(.KeyDown { key, mods, repeat })
         return
     }

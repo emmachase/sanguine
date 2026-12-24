@@ -89,6 +89,13 @@ pub struct Input {
     link_clicked: u32 = 0
     link_path: Vec<u64> = []
 
+    // See `edit_field`
+    fields: Vec<EditField> = []
+    pins: Vec<EditPin> = []
+    /// Where Enter was pressed in a field: the pass, the field and all around it
+    submitted_in: u64 = 0
+    submitted_path: Vec<u64> = []
+
     // What the platform was told
     cursor: Cursor = .Default
     ime: Option<Rect> = .None

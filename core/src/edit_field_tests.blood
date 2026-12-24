@@ -15,3 +15,78 @@ priv fn live_frame(mut ui: Ui, move events: Vec<Event>, now: f64, view: (mut Ui)
         assert passes <= PASSES
     }
 }
+
+/// Frames until nothing is left to do.
+priv fn live_settle(mut ui: Ui, mut now: f64, view: (mut Ui) -> ()) needs { Fonts } {
+    for i in 0u64..200 {
+        now += 0.016
+        let _ = live_frame(mut ui, [], now) { mut ui => view(mut ui) }
+        if !ui.awake { return }
+    }
+    assert false
+}
+
+/// A bare line 60 wide at 10, 10 without padding.
+priv fn test_line(mut ui: Ui, mut text: str, move how: Editing = .{}) -> EditReply {
+    let _ = ui.start(.{
+        key: "line", role: .TextField, focusable: true, place: .Absolute, left: 10.0, top: 10.0, w: .Px(60.0), flow: .Row,
+    })
+    let r = ui.edit_line(mut text, move how)
+    ui.shut()
+    r
+}
+
+/// Where a node's caret is in the window, if it has one.
+priv fn test_caret(ui: Ui) -> Option<Rect> {
+    for i in 0..ui.nodes.len() {
+        if ui.nodes[i].style.w is .Px(w) && w == CARET_W { return .Some(ui.kept[ui.nodes[i].kept].laid) }
+    }
+    .None
+}
+
+/// Its left edge without the half that's before the letter, -1 without a caret.
+priv fn test_caret_x(ui: Ui) -> f32 { if test_caret(ui) is .Some(r) { r.x + CARET_W * 0.5 } else { -1.0 } }
+
+/// The rectangles of what's selected, in the window.
+priv fn test_selected(ui: Ui) -> Vec<Rect> {
+    let out: Vec<Rect> = []
+    for n in ui.nodes {
+        if n.style.ghost && n.style.bg.a == 0.4 { out.push(ui.kept[n.kept].shown) }
+    }
+    out
+}
+
+test "a line is typed into, and its caret is never late" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let text: str = ""
+        let batches: Vec<Vec<Event>> = [
+            [], [press_at(15.0, 15.0), release_at(15.0, 15.0)], [.Text("a")], [.Text("bc")], [type_key(.Left)],
+            [type_key(.Backspace)],
+        ]
+        let xs: Vec<f32> = []
+        for batch in batches {
+            let _ = live_frame(mut ui, batch.clone(), 0.0) { mut ui => let _ = test_line(mut ui, mut text) }
+            xs.push(test_caret_x(ui))
+        }
+        assert text == "ac" && ui.focus == top_id("line")
+        // At the start it isn't moved to the left
+        assert xs == [-1.0, 10.75, 16.0, 28.0, 22.0, 16.0]
+        assert ui.input.ime is .Some(_)
+    }
+}
+
+test "a line scrolls sideways to the caret" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let text: str = "0123456789abcdef"
+        let batches: Vec<Vec<Event>> = [[], [press_at(11.0, 15.0), release_at(11.0, 15.0)], [type_key(.End)], [type_key(.Left)], [type_key(.Home)]]
+        let xs: Vec<f32> = []
+        for batch in batches {
+            let _ = live_frame(mut ui, batch.clone(), 0.0) { mut ui => let _ = test_line(mut ui, mut text) }
+            xs.push(test_caret_x(ui))
+        }
+        // 16 letters are 96 wide and the caret 1.5, in 60. Home shows it from the start.
+        assert (xs[2] - 68.5).abs() < 0.01 && (xs[3] - 62.5).abs() < 0.01 && xs[4] == 10.75
+    }
+}

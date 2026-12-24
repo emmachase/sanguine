@@ -1,0 +1,205 @@
+/// Editing text of many lines in a node that scrolls.
+namespace sg
+
+/// How many line heights above and below what can be seen are declared too.
+const AREA_SPARE: f32 = 4.0
+
+/// Edits text of any number of lines in the open node, which has to be `focusable` and `scroll_y`. Only the lines that
+/// can be seen are declared, so its length hardly matters. `lines` is how high the area gets before it scrolls, for the
+/// first layout.
+pub fn Ui.edit_area(mut ui: Ui, mut text: str, lines: u32, move how: Editing = .{}) -> EditReply {
+    let id = ui.id()
+    let field = ui.here()
+    let kept = ui.nodes[field].kept
+    let pad = ui.nodes[field].style.padding()
+    let f = ui.take_field(id)
+    let off = is_disabled(ui, field)
+    f.editor.multiline = true
+    f.editor.read_only = how.read_only
+    f.editor.max = how.limit
+
+    // What the last layout said
+    let a = std.mem.replace(mut f.area, AreaText {})
+    let first_time = a.parts.len() == 0
+    a.learn(ui)
+    let held = a.part_at(ui.kept[kept].scroll.y - pad.t)
+    let into = if first_time { 0.0f32 } else { ui.kept[kept].scroll.y - pad.t - a.parts[held].y }
+    if a.update(text) {
+        let _ = f.editor.sync(text)
+        held = std.num.min(held, a.parts.len() - 1)
+    }
+    let room = if ui.rect_of(f.text_id) is .Some(r) { r.w } else { 0.0 }
+    let was = a.parts[held].y
+    a.fit(room, ui.text_size_here() * 1.3)
+    if a.parts[held].y != was && ui.kept[kept].scroll.y > 0.0 {
+        // Guesses changed, but what can be seen stays
+        ui.kept[kept].scroll.y = a.parts[held].y + into + pad.t
+        ui.kept[kept].scroll_to.y = ui.kept[kept].scroll.y
+    }
+
+    let turn = f.take_focus(mut ui, off)
+    let r = EditReply {}
+    if !off {
+        let view_h = ui.kept[kept].laid.h
+        f.editor.page = if a.line_h > 0.0 { std.num.max((view_h / a.line_h).to_u64(), 2) - 1 } else { 10 }
+        let keys = f.with_tabs(ui.take_keys(true, how.tabs && !f.leaving), how.tabs)
+        let press = f.take_press(mut ui)
+        if keys.len() > 0 || press != .None {
+            let at = f.point_in(ui, f.text_id)
+            let lines = AreaLines { area: move a, texts: std.mem.replace(mut ui.texts, Texts.new()) }
+            r = f.type_in(mut ui, mut text, move keys, lines)
+            if press == .Down {
+                f.editor.end_compose()
+                let clicks = ui.signals().clicks
+                f.editor.press(text, lines, lines.line_at(at.y), at.x, clicks, ui.input.mods.shift)
+            } else if press == .Held {
+                f.editor.drag(text, lines, lines.line_at(at.y), at.x)
+            }
+            let AreaLines { area, texts } = move lines
+            ui.texts = move texts
+            a = move area
+            if r.changed { let _ = a.update(text) }
+        }
+    }
+    if f.held { let _ = scroll_past_edge(mut ui, kept, ui.input.pointer) }
+    ui.declare_area(mut f, mut a, how, off, lines)
+    f.area = move a
+    ui.keep_field(move f)
+    r
+}
+
+/// The text size of the open node, as far as styles say.
+priv fn Ui.text_size_here(ui: Ui) -> f32 {
+    let at = ui.here()
+    while at != NIL {
+        if is_set(ui.nodes[at].style.size) { return ui.nodes[at].style.size }
+        at = ui.nodes[at].parent
+    }
+    ui.theme.size
+}
+
+/// Turns Tab into text, and notices Escape.
+priv fn EditField.with_tabs(mut f: EditField, move keys: Vec<Event>, tabs: bool) -> Vec<Event> {
+    if !tabs { return keys }
+    let out: Vec<Event> = []
+    for e in move keys {
+        if e is .KeyDown { key, .. } {
+            f.leaving = key == .Escape
+            if key == .Tab && !f.editor.read_only {
+                out.push(.Text("\t"))
+                continue
+            }
+        }
+        out.push(move e)
+    }
+    out
+}
+
+/// A range of parts that are declared.
+@derive(Copy)
+priv struct AreaSpan { from: u64, to: u64 }
+
+priv fn Ui.declare_area(mut ui: Ui, mut f: EditField, mut a: AreaText, how: Editing, off: bool, lines: u32) {
+    let field = ui.here()
+    let kept = ui.nodes[field].kept
+    let pad = ui.nodes[field].style.padding()
+    let view_h = if ui.kept[kept].laid.h > 0.0 { ui.kept[kept].laid.h } else { (lines.to_f32() * a.line_h).min(ui.size.y) }
+    let shown = ui.focus == f.id && !off
+    let at = a.part_at_byte(f.editor.caret)
+    if f.reveal && shown {
+        // Far away there's nothing laid out yet, so go there first
+        let p = a.parts[at]
+        let top = ui.kept[kept].scroll.y - pad.t
+        if p.y > top + view_h || p.y + p.h < top {
+            let y = scroll_showing(top + pad.t, view_h, p.y + pad.t, a.line_h).max(0.0)
+            ui.kept[kept].scroll.y = y
+            ui.kept[kept].scroll_to.y = y
+        }
+    }
+    let top = ui.kept[kept].scroll.y - pad.t
+    let spare = a.line_h * AREA_SPARE + (if shown { view_h } else { 0.0 })
+    let seen = AreaSpan { from: a.part_at(top - spare), to: a.part_at(top + view_h + spare) + 1 }
+    let spans: Vec<AreaSpan> = [seen]
+    if shown {
+        // Up and Down need the lines around the caret
+        let near = AreaSpan { from: at - std.num.min(at, 1), to: std.num.min(at + 2, a.parts.len()) }
+        if near.to < seen.from {
+            spans = [near, seen]
+        } else if near.from > seen.to {
+            spans = [seen, near]
+        } else {
+            spans = [AreaSpan { from: std.num.min(near.from, seen.from), to: std.num.max(near.to, seen.to) }]
+        }
+    }
+
+    let holder = ui.start(Style { motion: .None, layout_motion: .None })
+    f.text_id = ui.nodes[holder].id
+    let last = a.parts[seen.to - 1]
+    let pin = EditPin {
+        frame: ui.frame, field, area: field, reveal: f.reveal, types: !how.read_only,
+        from: a.parts[seen.from].y + pad.t, to: if seen.to == a.parts.len() { std.f32.INFINITY } else { last.y + last.h + pad.t },
+        // Before the first layout nobody knows how high a line is
+        stale: a.shown.len() == 0,
+    }
+    let anchor = a.part_at(top)
+    let selected = if shown { f.editor.selection() } else { EditRange {} }
+    a.shown.clear()
+    if a.text.is_empty() && !f.editor.is_composing() { ui.show_hint(how.hint, how.text_align, false) }
+    let y: f32 = 0.0
+    for s in spans {
+        if a.parts[s.from].y > y { ui.block(h: .Px(a.parts[s.from].y - y)) }
+        for i in s.from..s.to {
+            let p = a.parts[i]
+            let box = ui.start(Style {})
+            if i == anchor && top > 0.0 {
+                pin.anchor = box
+                pin.anchor_y = p.y + pad.t
+            }
+            let part = EditRange { from: std.num.max(selected.from, p.from), to: std.num.min(selected.to, p.to) }
+            let past = !selected.is_empty() && selected.from <= p.to && selected.to > p.to
+            if part.from < part.to || past {
+                if p.para == NIL { pin.stale = true } else {
+                    let inside = if part.from < part.to { EditRange { from: part.from - p.from, to: part.to - p.from } } else { EditRange {} }
+                    ui.show_selected(p.para, inside, past)
+                }
+            }
+            let text: view str = a.text[p.from..p.to]
+            let id = if i == at && shown {
+                pin.text = ui.declare_caret_part(f.editor, text, f.editor.caret - p.from, how)
+                pin.spot = TextSpot {
+                    at: (f.editor.caret - p.from + f.editor.composing_caret).to_u32(), upstream: f.editor.at_line_end,
+                }
+                ui.nodes[pin.text].id
+            } else {
+                let n = ui.start_text(text, .{}, area_text_style(text, how))
+                ui.shut()
+                ui.nodes[n].id
+            }
+            ui.shut()
+            a.shown.push(AreaShown { part: i, id })
+        }
+        y = a.parts[s.to - 1].y + a.parts[s.to - 1].h
+    }
+    if a.height() > y { ui.block(h: .Px(a.height() - y)) }
+    if shown && ui.active && !how.read_only { pin.caret = f.show_caret(mut ui, how.fg) }
+    ui.shut()
+    ui.input.pins.push(pin)
+}
+
+priv fn area_text_style(text: str, how: Editing) -> Style {
+    Style { pad_r: CARET_W, text_align: how.text_align, role: if text.is_empty() { .Text } else { .None } }
+}
+
+/// The part with the caret, and what's being composed there.
+priv fn Ui.declare_caret_part(mut ui: Ui, e: Editor, text: str, at: u64, how: Editing) -> u32 {
+    let n = if e.is_composing() {
+        let whole = text[..at].clone()
+        whole.push(e.composing)
+        whole.push(text[at..])
+        ui.start_text(whole, EditRange { from: at, to: at + e.composing.len() }, area_text_style(whole, how))
+    } else {
+        ui.start_text(text, .{}, area_text_style(text, how))
+    }
+    ui.shut()
+    n
+}
