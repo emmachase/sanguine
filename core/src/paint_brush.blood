@@ -1,0 +1,567 @@
+/// Writes the arrays of a [[Scene]] over those of the last frame, and notices on the way whether anything differs.
+namespace sg
+
+/// Where painting is: how points become pixels, what cuts, and what's inherited.
+@derive(Copy)
+struct Spot {
+    /// Pixels per point and where point 0, 0 is, in the space of `xform`
+    k: f32 = 1.0
+    tx: f32 = 0.0
+    ty: f32 = 0.0
+    xform: u32 = 0
+    /// Nothing outside this can be seen
+    cut: Rect = .{}
+    /// The GPU cuts there anyway, so `cut` only decides what to skip
+    soft: bool = true
+    clip: u32 = 0
+    /// How many clips are behind `clip`, itself included
+    depth: u32 = 0
+    /// Goes into the colors
+    opacity: f32 = 1.0
+    /// What layers around this do, for nodes that are painted outside of them
+    outer: f32 = 1.0
+    /// Edges are where they are instead of on whole pixels
+    moving: bool = false
+    /// The scale animates, so glyphs come in steps
+    scaling: bool = false
+    fg: Color = WHITE
+    text_size: f32 = 14.0
+}
+
+@inline(always)
+fn Spot.px(s: Spot, p: Vec2) -> Vec2 { vec2(p.x * s.k + s.tx, p.y * s.k + s.ty) }
+
+fn Spot.px_rect(s: Spot, r: Rect) -> Rect { rect(r.x * s.k + s.tx, r.y * s.k + s.ty, r.w * s.k, r.h * s.k) }
+
+/// Bigger or smaller around `middle`, in points.
+fn Spot.grown(s: Spot, by: f32, middle: Vec2) -> Spot {
+    Spot { k: s.k * by, tx: s.tx + middle.x * s.k * (1.0 - by), ty: s.ty + middle.y * s.k * (1.0 - by), ..s }
+}
+
+@derive(Copy)
+struct Later { node: u32, spot: Spot }
+
+/// Rounded clips behind each other. The last of the 4 is kept for a plain rectangle.
+const ROUND_CLIPS: u32 = 3
+
+/// What painting keeps from frame to frame, and the scene while it's written.
+pub struct Brush {
+    scene: Scene = .{}
+    // How much of the arrays in `scene` is written, the rest is from the last frame
+    quads: u32 = 0
+    clips: u32 = 0
+    xforms: u32 = 0
+    data: u32 = 0
+    changed: bool = false
+    old_steps: Vec<Step> = []
+    /// The first quad that isn't in a step yet
+    run: u32 = 0
+    window: Rect = .{}
+    /// How many layers are open, and what the last one covers
+    layers: u32 = 0
+    reach: Rect = .{}
+    /// The last ext of a box, since neighbors often look the same
+    last_box: u32 = 0
+    last_cut: u32 = 0
+
+    atlas: Atlas = .{}
+    later: Vec<Later> = []
+    rects: Vec<Rect> = []
+    spots: Vec<Spot> = []
+    bands: Bands = .{}
+    points: Vec<Vec2> = []
+    parts: Vec<PathPart> = []
+    dashed: Vec<Vec2> = []
+
+    // For canvas.blood
+    pool: MarkPool = .{}
+    old_marks: Vec<Mark> = []
+    old_pool: MarkPool = .{}
+    canvases: Vec<u32> = []
+    resized_at: f64 = -1.0
+    resized: u32 = 0
+    labels: Labels
+    icons: Icons
+    image_sizes: Map<u32, Vec2>
+}
+
+fn Brush.new() -> Brush { Brush { labels: Labels.new(), icons: Icons.new(), image_sizes: Map.new() } }
+
+fn Brush.start(mut b: Brush, w: u32, h: u32) {
+    if b.scene.w != w || b.scene.h != h { b.changed = true }
+    b.scene.w = w
+    b.scene.h = h
+    b.quads = 0
+    b.clips = 0
+    b.xforms = 0
+    b.data = 0
+    b.run = 0
+    b.layers = 0
+    b.reach = Rect {}
+    b.last_box = 0
+    b.last_cut = 0
+    b.window = rect(0.0, 0.0, w.to_f32(), h.to_f32())
+    std.mem.swap(mut b.old_steps, mut b.scene.steps)
+    b.scene.steps.clear()
+    b.atlas.now += 1
+    b.atlas.patches.clear()
+    // Entry 0 means none
+    let _ = b.put([0.0f32; 4])
+    let _ = b.put_clip(Clip { rect: Rect {} })
+    let _ = b.put_xform(Affine {})
+}
+
+fn Brush.end(mut b: Brush) {
+    b.flush()
+    if b.scene.quads.len() != b.quads || b.scene.clips.len() != b.clips || b.scene.xforms.len() != b.xforms
+        || b.scene.data.len() != b.data || b.scene.steps.len() != b.old_steps.len() { b.changed = true }
+    b.scene.quads.truncate(b.quads.to_u64())
+    b.scene.clips.truncate(b.clips.to_u64())
+    b.scene.xforms.truncate(b.xforms.to_u64())
+    b.scene.data.truncate(b.data.to_u64())
+    if !b.changed {
+        for i in 0..b.scene.steps.len() { if b.scene.steps[i] != b.old_steps[i] { b.changed = true } }
+    }
+    std.mem.swap(mut b.scene.atlas, mut b.atlas.patches)
+    b.scene.same = !b.changed && b.scene.atlas.is_empty()
+    b.changed = false
+}
+
+/// Appends an entry to [[Scene.data]].
+@inline
+fn Brush.put(mut b: Brush, v: [f32; 4]) -> u32 {
+    let i = b.data
+    b.data += 1
+    if i < b.scene.data.len() {
+        let old = b.scene.data[i]
+        if old[0] != v[0] || old[1] != v[1] || old[2] != v[2] || old[3] != v[3] {
+            b.scene.data[i] = v
+            b.changed = true
+        }
+    } else {
+        b.scene.data.push(v)
+        b.changed = true
+    }
+    i
+}
+
+fn Brush.put_clip(mut b: Brush, c: Clip) -> u32 {
+    let i = b.clips
+    b.clips += 1
+    if i < b.scene.clips.len() {
+        let old = b.scene.clips[i]
+        if old.rect != c.rect || old.radii != c.radii || old.parent != c.parent || old.xform != c.xform {
+            b.scene.clips[i] = c
+            b.changed = true
+        }
+    } else {
+        b.scene.clips.push(c)
+        b.changed = true
+    }
+    i
+}
+
+fn Brush.put_xform(mut b: Brush, m: Affine) -> u32 {
+    let i = b.xforms
+    b.xforms += 1
+    if i < b.scene.xforms.len() {
+        let old = b.scene.xforms[i]
+        if old.a != m.a || old.b != m.b || old.c != m.c || old.d != m.d || old.tx != m.tx || old.ty != m.ty {
+            b.scene.xforms[i] = m
+            b.changed = true
+        }
+    } else {
+        b.scene.xforms.push(m)
+        b.changed = true
+    }
+    i
+}
+
+@inline
+fn Brush.put_quad(mut b: Brush, q: Quad) -> u32 {
+    let i = b.quads
+    b.quads += 1
+    if i < b.scene.quads.len() {
+        let old = b.scene.quads[i]
+        if old.rect.x != q.rect.x || old.rect.y != q.rect.y || old.rect.w != q.rect.w || old.rect.h != q.rect.h
+            || old.color != q.color || old.shape != q.shape || old.clip != q.clip || old.xform != q.xform
+            || old.a != q.a || old.b != q.b || old.c != q.c {
+            b.scene.quads[i] = q
+            b.changed = true
+        }
+    } else {
+        b.scene.quads.push(q)
+        b.changed = true
+    }
+    if b.layers > 0 { b.reach = b.reach.union(b.on_window(q.rect, q.xform)) }
+    i
+}
+
+/// The box around a rectangle once it's turned.
+fn Brush.on_window(b: Brush, r: Rect, xform: u32) -> Rect {
+    if xform == 0 { return r }
+    let m = b.scene.xforms[xform]
+    turned_box(r, m.a, m.b, m.c, m.d, m.tx, m.ty)
+}
+
+fn turned_box(r: Rect, a: f32, b: f32, c: f32, d: f32, tx: f32, ty: f32) -> Rect {
+    let w = r.w.abs() * 0.5
+    let h = r.h.abs() * 0.5
+    let mx = r.x + w
+    let my = r.y + h
+    let half_w = a.abs() * w + c.abs() * h
+    let half_h = b.abs() * w + d.abs() * h
+    rect(a * mx + c * my + tx - half_w, b * mx + d * my + ty - half_h, half_w * 2.0, half_h * 2.0)
+}
+
+/// Makes a step of the quads since the last one.
+fn Brush.flush(mut b: Brush) {
+    if b.quads > b.run { b.scene.steps.push(.Quads { first: b.run, count: b.quads - b.run }) }
+    b.run = b.quads
+}
+
+/// Keeps the quads since the last [[Brush.flush]] out of every step, for steps that name a quad themselves.
+fn Brush.aside(mut b: Brush, step: Step) {
+    b.scene.steps.push(step)
+    b.run = b.quads
+}
+
+/// Opens a layer and returns what [[Brush.end_layer]] needs: its step and what the layer around it covers so far.
+fn Brush.begin_layer(mut b: Brush, opacity: f32, blur: f32) -> (u64, Rect) {
+    b.flush()
+    let at = b.scene.steps.len()
+    let around = b.reach
+    b.scene.steps.push(.Begin { bounds: Rect {}, opacity, blur })
+    b.layers += 1
+    b.reach = Rect {}
+    (at, around)
+}
+
+fn Brush.end_layer(mut b: Brush, opened: (u64, Rect), opacity: f32, blur: f32) {
+    b.flush()
+    b.layers -= 1
+    let bounds = whole_box(b.reach.inset(-3.0 * blur)).intersect(b.window)
+    if b.scene.steps.len() == opened.0 + 1 || bounds.is_empty() {
+        b.scene.steps.truncate(opened.0)
+        b.reach = opened.1
+        return
+    }
+    b.scene.steps[opened.0] = .Begin { bounds, opacity, blur }
+    b.scene.steps.push(.End)
+    b.reach = opened.1.union(bounds)
+}
+
+/// The whole pixels a rectangle touches.
+fn whole_box(r: Rect) -> Rect {
+    let x = r.x.floor()
+    let y = r.y.floor()
+    rect(x, y, r.right().ceil() - x, r.bottom().ceil() - y)
+}
+
+/// Edges on whole pixels, so that neighbors meet and lines are sharp. What's there at all keeps at least one pixel.
+@inline
+fn snap_rect(r: Rect) -> Rect {
+    let x = r.x.round()
+    let y = r.y.round()
+    let w = (r.x + r.w).round() - x
+    let h = (r.y + r.h).round() - y
+    rect(x, y, if r.w > 0.0 { w.max(1.0) } else { 0.0 }, if r.h > 0.0 { h.max(1.0) } else { 0.0 })
+}
+
+// Clipping
+
+/// Everything after this is cut to `r`, in pixels.
+fn Brush.clip_to(mut b: Brush, s: Spot, r: Rect, radii: Corners) -> Spot {
+    let out = Spot { cut: s.cut.intersect(r), soft: false, ..s }
+    if s.depth < ROUND_CLIPS && !out.cut.is_empty() && radii.tl.max(radii.tr).max(radii.br).max(radii.bl) > 0.0 {
+        out.clip = b.put_clip(Clip { rect: r, radii, parent: s.clip, xform: s.xform })
+        out.depth += 1
+    }
+    out
+}
+
+/// The innermost clip that touches `r`, 0 if `r` is safely inside of all.
+@inline
+fn Brush.clip_of(b: Brush, s: Spot, r: Rect) -> u32 {
+    let i = s.clip
+    while i != 0 {
+        let c = b.scene.clips[i]
+        if c.xform != s.xform || !inside_rounded(c, r) { return i }
+        i = c.parent
+    }
+    0
+}
+
+priv fn inside_rounded(c: Clip, r: Rect) -> bool {
+    let l = r.x - c.rect.x
+    let t = r.y - c.rect.y
+    let e = c.rect.right() - r.right()
+    let b = c.rect.bottom() - r.bottom()
+    if l < 0.0 || t < 0.0 || e < 0.0 || b < 0.0 { return false }
+    let radius = c.radii.tl.max(c.radii.tr).max(c.radii.br).max(c.radii.bl)
+    // Clear of the corners in one direction, or inside the square that a round corner leaves
+    let x = l.min(e)
+    let y = t.min(b)
+    x >= radius || y >= radius || x.min(y) >= radius * 0.29290
+}
+
+/// `s.cut` as a clip on the GPU, for what can't be trimmed here.
+fn Brush.cut_clip(mut b: Brush, s: Spot) -> u32 {
+    if s.depth > ROUND_CLIPS { return s.clip }
+    let c = Clip { rect: s.cut, parent: s.clip, xform: s.xform }
+    if b.last_cut != 0 {
+        let old = b.scene.clips[b.last_cut]
+        if old.rect == c.rect && old.parent == c.parent && old.xform == c.xform { return b.last_cut }
+    }
+    b.last_cut = b.put_clip(c)
+    b.last_cut
+}
+
+/// Turns everything after this around a point in pixels, clockwise.
+fn Brush.turn(mut b: Brush, s: Spot, turns: f32, middle: Vec2) -> Spot {
+    let part = turns - turns.floor()
+    if part == 0.0 { return s }
+    let (sin, cos) = (part * std.f32.TAU).sin_cos()
+    let out = s
+    if !s.soft {
+        out.clip = b.cut_clip(s)
+        out.depth = b.clip_depth(out.clip)
+    }
+    let tx = middle.x - cos * middle.x + sin * middle.y
+    let ty = middle.y - sin * middle.x - cos * middle.y
+    let p = b.scene.xforms[s.xform]
+    let m = Affine {
+        a: p.a * cos + p.c * sin, b: p.b * cos + p.d * sin,
+        c: p.c * cos - p.a * sin, d: p.d * cos - p.b * sin,
+        tx: p.a * tx + p.c * ty + p.tx, ty: p.b * tx + p.d * ty + p.ty,
+    }
+    let det = m.a * m.d - m.b * m.c
+    m.ia = m.d / det
+    m.ib = (0.0 - m.b) / det
+    m.ic = (0.0 - m.c) / det
+    m.id = m.a / det
+    out.xform = b.put_xform(m)
+    // What can be seen, turned back: x = cos (x' - tx) + sin (y' - ty)
+    out.cut = turned_box(s.cut, cos, 0.0 - sin, sin, cos, 0.0 - cos * tx - sin * ty, sin * tx - cos * ty)
+    out.soft = true
+    out
+}
+
+fn Brush.clip_depth(b: Brush, clip: u32) -> u32 {
+    let n: u32 = 0
+    let i = clip
+    while i != 0 {
+        n += 1
+        i = b.scene.clips[i].parent
+    }
+    n
+}
+
+// Shapes
+
+/// How a box looks, in pixels.
+@derive(Copy)
+struct BoxLook {
+    radii: Corners = .{}
+    border: Edges = .{}
+    border_color: Color = CLEAR
+    smooth: f32 = 0.0
+    fill: Color = CLEAR
+    /// Over `fill` when it isn't 0
+    gradient: u32 = 0
+}
+
+/// A box, trimmed to what can be seen where that leaves its corners alone. Opacity is taken from `s`.
+fn Brush.box(mut b: Brush, s: Spot, r: Rect, look: BoxLook) {
+    let q = b.boxed(s, r, look)
+    if q.rect.w <= 0.0 { return }
+    if q.a == 0 && look.gradient == 0 && look.fill.a <= 0.0 { return }
+    q.b = look.gradient
+    q.color = if look.gradient != 0 { 0xffff_ffff } else { look.fill.alpha(s.opacity).pack() }
+    let _ = b.put_quad(q)
+}
+
+/// The rect, ext and clip of a box or image. Empty when nothing of it can be seen.
+fn Brush.boxed(mut b: Brush, s: Spot, r: Rect, look: BoxLook) -> Quad {
+    let shown = r.intersect(s.cut)
+    if shown.is_empty() { return Quad { rect: Rect {} } }
+    let e = if look.border_color.a > 0.0 { look.border } else { Edges {} }
+    let c = look.radii
+    let area = r
+    let clip: u32 = 0
+    if !s.soft && shown != r {
+        // Corners reach further along the sides when they are smooth
+        let far = 1.0 + look.smooth
+        let l = shown.x - r.x
+        let t = shown.y - r.y
+        let right = r.right() - shown.right()
+        let bottom = r.bottom() - shown.bottom()
+        let fits = (l <= 0.0 || l >= e.l.max(c.tl.max(c.bl) * far)) && (t <= 0.0 || t >= e.t.max(c.tl.max(c.tr) * far))
+            && (right <= 0.0 || right >= e.r.max(c.tr.max(c.br) * far))
+            && (bottom <= 0.0 || bottom >= e.b.max(c.bl.max(c.br) * far))
+        if fits {
+            area = shown
+            if l > 0.0 {
+                e.l = 0.0
+                c.tl = 0.0
+                c.bl = 0.0
+            }
+            if t > 0.0 {
+                e.t = 0.0
+                c.tl = 0.0
+                c.tr = 0.0
+            }
+            if right > 0.0 {
+                e.r = 0.0
+                c.tr = 0.0
+                c.br = 0.0
+            }
+            if bottom > 0.0 {
+                e.b = 0.0
+                c.bl = 0.0
+                c.br = 0.0
+            }
+        } else { clip = b.cut_clip(s) }
+    }
+    if clip == 0 { clip = b.clip_of(s, area) }
+    let a = if e == (Edges {}) && c == (Corners {}) { 0 } else { b.box_ext(c, e, look.border_color.alpha(s.opacity), look.smooth) }
+    Quad { rect: area, clip, xform: s.xform, a }
+}
+
+fn Brush.box_ext(mut b: Brush, c: Corners, e: Edges, color: Color, smooth: f32) -> u32 {
+    let v0 = [c.tl, c.tr, c.br, c.bl]
+    let v1 = [e.l, e.t, e.r, e.b]
+    let v2 = if e == (Edges {}) { [0.0f32; 4] } else { [color.r, color.g, color.b, color.a] }
+    let v3 = [smooth, 0.0f32, 0.0, 0.0]
+    let i = b.last_box
+    if i != 0 && same4(b.scene.data[i], v0) && same4(b.scene.data[i + 1], v1) && same4(b.scene.data[i + 2], v2)
+        && same4(b.scene.data[i + 3], v3) { return i }
+    b.last_box = b.put(v0)
+    let _ = b.put(v1)
+    let _ = b.put(v2)
+    let _ = b.put(v3)
+    b.last_box
+}
+
+@inline
+fn same4(a: [f32; 4], b: [f32; 4]) -> bool { a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3] }
+
+/// Radii that fit, all made smaller by the same factor as CSS does it.
+fn fit_radii(c: Corners, w: f32, h: f32) -> Corners {
+    let most = c.tl.max(c.tr).max(c.br).max(c.bl)
+    if most <= 0.0 { return Corners {} }
+    if most * 2.0 <= w.min(h) { return c }
+    let f: f32 = 1.0
+    if c.tl + c.tr > w { f = f.min(w / (c.tl + c.tr)) }
+    if c.bl + c.br > w { f = f.min(w / (c.bl + c.br)) }
+    if c.tl + c.bl > h { f = f.min(h / (c.tl + c.bl)) }
+    if c.tr + c.br > h { f = f.min(h / (c.tr + c.br)) }
+    Corners { tl: c.tl * f, tr: c.tr * f, br: c.br * f, bl: c.bl * f }
+}
+
+/// The radii of a box `e` further in.
+fn inner_radii(c: Corners, e: Edges) -> Corners {
+    Corners {
+        tl: (c.tl - e.l.max(e.t)).max(0.0), tr: (c.tr - e.r.max(e.t)).max(0.0),
+        br: (c.br - e.r.max(e.b)).max(0.0), bl: (c.bl - e.l.max(e.b)).max(0.0),
+    }
+}
+
+fn inner_rect(r: Rect, e: Edges) -> Rect {
+    rect(r.x + e.l, r.y + e.t, (r.w - e.l - e.r).max(0.0), (r.h - e.t - e.b).max(0.0))
+}
+
+/// Something whose quad only covers it, so its rect can be trimmed freely.
+fn Brush.cover(mut b: Brush, s: Spot, q: Quad) {
+    let shown = q.rect.intersect(s.cut)
+    if shown.is_empty() { return }
+    let area = if s.soft { q.rect } else { shown }
+    let _ = b.put_quad(Quad { rect: area, clip: b.clip_of(s, area), xform: s.xform, ..q })
+}
+
+/// Something that depends on its quad's rect, so it needs a clip where it's cut.
+fn Brush.whole(mut b: Brush, s: Spot, q: Quad) {
+    let shown = q.rect.intersect(s.cut)
+    if shown.is_empty() { return }
+    let clip = if !s.soft && shown != q.rect { b.cut_clip(s) } else { b.clip_of(s, q.rect) }
+    let _ = b.put_quad(Quad { clip, xform: s.xform, ..q })
+}
+
+/// The shadow of the box `r`, in pixels. `inner` falls into the box instead of around it.
+fn Brush.shadow(mut b: Brush, s: Spot, r: Rect, radii: Corners, shadow: Shadow, inner: bool) {
+    if !(shadow.color.a * s.opacity > 0.0) { return }
+    let spread = if inner { 0.0 - shadow.spread } else { shadow.spread } * s.k
+    let sigma = (shadow.blur * 0.5 * s.k).max(0.0)
+    let from = r.offset(vec2(shadow.x * s.k, shadow.y * s.k)).inset(0.0 - spread)
+    let covers = if inner { r } else { from.inset(-3.0 * sigma - 1.0) }
+    if from.is_empty() && !inner { return }
+    if covers.intersect(s.cut).is_empty() { return }
+    // Sharp corners stay sharp when the shadow is larger
+    let round = Corners {
+        tl: if radii.tl > 0.0 { (radii.tl + spread).max(0.0) } else { 0.0 },
+        tr: if radii.tr > 0.0 { (radii.tr + spread).max(0.0) } else { 0.0 },
+        br: if radii.br > 0.0 { (radii.br + spread).max(0.0) } else { 0.0 },
+        bl: if radii.bl > 0.0 { (radii.bl + spread).max(0.0) } else { 0.0 },
+    }
+    let c = fit_radii(round, from.w, from.h)
+    let a = b.put([from.x, from.y, from.w, from.h])
+    let _ = b.put([c.tl, c.tr, c.br, c.bl])
+    let _ = b.put([sigma, 0.0f32, 0.0, 0.0])
+    let _ = b.put([r.x, r.y, r.w, r.h])
+    let _ = b.put([radii.tl, radii.tr, radii.br, radii.bl])
+    b.cover(s, Quad {
+        rect: covers, color: shadow.color.alpha(s.opacity).pack(), shape: if inner { .InnerShadow } else { .Shadow }, a,
+    })
+}
+
+/// Writes a gradient over the box `r` in pixels and returns its place, 0 when it has no colors. `under` shows
+/// through where the gradient is clear, so one quad is enough for both.
+fn Brush.gradient(mut b: Brush, g: Gradient, r: Rect, under: Color, opacity: f32) -> u32 {
+    if g.kind == .None { return 0 }
+    let given = [g.c0, g.c1, g.c2, g.c3]
+    let given_at = [g.s0, g.s1, g.s2, g.s3]
+    let count: u32 = 0
+    for c in given { if c.is_set() { count += 1 } }
+    if count == 0 { return 0 }
+    let kind: f32 = if g.kind == .Linear { 1.0 } else if g.kind == .Radial { 2.0 } else { 3.0 }
+    let at = vec2(r.x + g.at.x * r.w, r.y + g.at.y * r.h)
+    let first = b.put([kind, count.to_f32(), 0.0f32, 0.0])
+    let _ = match g.kind {
+        .Linear => {
+            // As long as it takes for the corners to have the first and last color
+            let (sin, cos) = (g.angle * std.f32.TAU).sin_cos()
+            let half = (r.w * cos).abs() * 0.5 + (r.h * sin).abs() * 0.5
+            let c = r.center()
+            b.put([c.x - cos * half, c.y - sin * half, c.x + cos * half, c.y + sin * half])
+        }
+        .Radial => {
+            // Through the farthest corner, in the shape of the box
+            let rx = (at.x - r.x).max(r.right() - at.x) * 1.4142135
+            let ry = (at.y - r.y).max(r.bottom() - at.y) * 1.4142135
+            b.put([at.x, at.y, rx, ry])
+        }
+        _ => b.put([at.x, at.y, g.angle, 0.0f32])
+    }
+    let places = [0.0f32; 4]
+    let n: u64 = 0
+    let last: f32 = 0.0
+    for i in 0..4u64 {
+        let c = given[i]
+        if !c.is_set() { continue }
+        let _ = b.put(over(c, under, opacity))
+        let even = if count > 1 { n.to_f32() / (count - 1).to_f32() } else { 0.0 }
+        last = or_else(given_at[i], even).clamp(0.0, 1.0).max(last)
+        places[n] = last
+        n += 1
+    }
+    let _ = b.put(places)
+    first
+}
+
+/// `c` painted over `under`, not premultiplied.
+priv fn over(c: Color, under: Color, opacity: f32) -> [f32; 4] {
+    let rest = under.a * (1.0 - c.a)
+    let a = c.a + rest
+    if rest <= 0.0 || a <= 0.0 { return [c.r, c.g, c.b, c.a * opacity] }
+    [(c.r * c.a + under.r * rest) / a, (c.g * c.a + under.g * rest) / a, (c.b * c.a + under.b * rest) / a, a * opacity]
+}

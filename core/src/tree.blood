@@ -70,6 +70,8 @@ pub struct Kept {
     pub scroll: Vec2 = .{}
     pub scroll_to: Vec2 = .{}
     pub scroll_max: Vec2 = .{}
+    /// The size a canvas was last drawn for, in points
+    pub drawn: Vec2 = .{}
     /// Whatever [[Ui.state]] keeps here, packed
     pub state: Vec<u8> = []
 }

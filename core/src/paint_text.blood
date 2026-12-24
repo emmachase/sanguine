@@ -1,0 +1,154 @@
+/// Text of a [[Para]] as glyphs from the atlas.
+namespace sg
+
+/// Glyphs larger than this many pixels don't get a copy for each quarter pixel, which nobody would see
+const BIG_GLYPH: f32 = 96.0
+/// and larger than this they are rasterized at this size and drawn larger, so that a few can't fill the atlas.
+const HUGE_GLYPH: f32 = 320.0
+
+/// How a run of glyphs is drawn.
+@derive(Copy)
+struct GlyphLook {
+    /// The size to rasterize, in sixteenths of a pixel
+    px16: u32
+    /// How much larger it's drawn than rasterized
+    grow: f32 = 1.0
+    quarters: bool = true
+    color: u32
+    /// All of it can be seen, with this clip
+    inside: bool = false
+    clip: u32 = 0
+}
+
+/// Baselines are on whole pixels at rest and glyphs on quarters. While the scale animates, glyphs come in sizes a
+/// quarter octave apart and are drawn a little larger or smaller, so not every frame makes new ones.
+fn glyph_look(s: Spot, size: f32, color: Color) -> GlyphLook {
+    let px = size * s.k
+    let made = if s.scaling { ((px.max(1.0).log2() * 4.0).round() * 0.25).exp2() } else { px }
+    made = made.min(HUGE_GLYPH)
+    let px16 = (made * GLYPH_STEPS + 0.5).to_u32()
+    GlyphLook {
+        px16, grow: if s.scaling || px > HUGE_GLYPH { px / (px16.to_f32() / GLYPH_STEPS).max(0.01) } else { 1.0 },
+        quarters: !s.scaling && px <= BIG_GLYPH, color: color.alpha(s.opacity).pack(),
+    }
+}
+
+/// `at` is the text's box, in points.
+fn paint_para(mut b: Brush, s: Spot, para: Para, at: Rect) needs { Fonts } {
+    if s.fg.a * s.opacity < SEEN || para.lines.is_empty() { return }
+    let look = glyph_look(s, s.text_size, s.fg)
+    if look.px16 == 0 { return }
+    let origin = s.px(vec2(at.x, at.y))
+    // Accents and slanted letters can stick out this far
+    let room = s.text_size * s.k
+    let area = rect(origin.x, origin.y, at.w.max(para.w) * s.k, at.h.max(para.h) * s.k).inset(0.0 - room)
+    if !touches(area, s.cut) { return }
+    look.inside = area.intersect(s.cut) == area
+    look.clip = b.clip_of(s, area)
+    // The first line that can be seen
+    let lo: u64 = 0
+    let hi = para.lines.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if origin.y + (para.lines[mid].y + para.lines[mid].h) * s.k + room < s.cut.y { lo = mid + 1 } else { hi = mid }
+    }
+    for i in lo..para.lines.len() {
+        let line = para.lines[i]
+        if origin.y + line.y * s.k - room > s.cut.bottom() { return }
+        let base = origin.y + line.base * s.k
+        paint_line(mut b, s, look, para.shaped, line, origin.x + line.x * s.k, if s.moving { base } else { base.round() })
+    }
+}
+
+/// The glyphs of one line from left to right. Runs are taken in logical order here. Where directions mix, layout
+/// knows the visual order and this is the only place to change.
+priv fn paint_line(mut b: Brush, s: Spot, look: GlyphLook, shaped: Shaped, line: ParaLine, x: f32, base: f32) needs { Fonts } {
+    let pen = x
+    for run in shaped.runs {
+        if run.end <= line.start || run.start >= line.end { continue }
+        let (from, to) = glyphs_between(shaped, run, line.start, line.end)
+        pen = paint_glyphs(mut b, s, look, shaped, run.font, from, to, pen, base)
+    }
+}
+
+/// The glyphs of a run whose clusters start in a range of bytes. Clusters rise in a run, or fall from right to left.
+fn glyphs_between(shaped: Shaped, run: TextRun, start: u32, end: u32) -> (u32, u32) {
+    if run.start >= start && run.end <= end { return (run.first, run.first + run.count) }
+    let back = run.level % 2 == 1
+    let from = if back { run_split(shaped, run, end, true) } else { run_split(shaped, run, start, false) }
+    let to = if back { run_split(shaped, run, start, true) } else { run_split(shaped, run, end, false) }
+    (from, to)
+}
+
+/// The first glyph of the run at or after byte `at`, or before it when they run back.
+priv fn run_split(shaped: Shaped, run: TextRun, at: u32, back: bool) -> u32 {
+    let lo = run.first
+    let hi = run.first + run.count
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let passed = if back { shaped.glyphs[mid].cluster < at } else { shaped.glyphs[mid].cluster >= at }
+        if passed { hi = mid } else { lo = mid + 1 }
+    }
+    lo
+}
+
+/// Draws glyphs `from` to `to` with the pen at `x`, and returns where the pen is then.
+fn paint_glyphs(
+    mut b: Brush, s: Spot, look: GlyphLook, shaped: Shaped, font: u32, from: u32, to: u32, x: f32, base: f32,
+) -> f32 needs { Fonts } {
+    let pen = x
+    for i in from..to {
+        let g = shaped.glyphs[i]
+        b.glyph(s, look, font, g.id, pen + g.dx * s.k, base + g.dy * s.k)
+        pen += g.advance * s.k
+    }
+    pen
+}
+
+@inline
+priv fn Brush.glyph(mut b: Brush, s: Spot, look: GlyphLook, font: u32, id: u32, x: f32, y: f32) needs { Fonts } {
+    let sub: u32 = 0
+    let left = x
+    if look.quarters {
+        let quarter = (x * 4.0 + 0.5).floor()
+        left = (quarter * 0.25).floor()
+        sub = (quarter - left * 4.0).to_u32()
+    } else if look.grow == 1.0 && !s.moving { left = x.round() }
+    let slot = b.atlas.glyph(font, id, look.px16, sub)
+    if slot == NIL { return }
+    let g = b.atlas.slots[slot]
+    if g.shelf == NIL { return }
+    let r = rect(left + g.left * look.grow, y + g.top * look.grow, g.w * look.grow, g.h * look.grow)
+    let q = Quad {
+        rect: r, color: if g.color { 0x00ff_ffff | (look.color & 0xff00_0000) } else { look.color },
+        shape: if g.color { .ColorGlyph } else { .Glyph }, clip: look.clip, xform: s.xform, a: g.at, b: g.page, c: g.size,
+    }
+    if look.inside {
+        let _ = b.put_quad(q)
+    } else { b.cut_glyph(s, q) }
+}
+
+/// Trims by whole texels where glyph and edge are on whole pixels, and clips on the GPU otherwise.
+@inline(never)
+priv fn Brush.cut_glyph(mut b: Brush, s: Spot, q: Quad) {
+    let shown = q.rect.intersect(s.cut)
+    if shown.is_empty() { return }
+    if shown == q.rect || s.soft {
+        let _ = b.put_quad(Quad { clip: b.clip_of(s, q.rect), ..q })
+        return
+    }
+    let x = shown.x - q.rect.x
+    let y = shown.y - q.rect.y
+    let w = q.c & 0xffff
+    let h = q.c >> 16
+    let exact = q.rect.w == w.to_f32() && q.rect.h == h.to_f32() && x.fract() == 0.0 && y.fract() == 0.0
+        && shown.w.fract() == 0.0 && shown.h.fract() == 0.0
+    if exact {
+        let _ = b.put_quad(Quad {
+            rect: shown, clip: b.clip_of(s, shown), a: q.a + (x.to_u32() | (y.to_u32() << 16)),
+            c: shown.w.to_u32() | (shown.h.to_u32() << 16), ..q
+        })
+    } else {
+        let _ = b.put_quad(Quad { clip: b.cut_clip(s), ..q })
+    }
+}

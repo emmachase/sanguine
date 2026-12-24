@@ -6,6 +6,18 @@ namespace sg
 // Gradient in Scene.data: [0] kind (1 linear, 2 radial, 3 conic), stops (up to 8), 1 to mix in Oklab, -,
 // [1] linear: from, to. Radial: middle, radii. Conic: middle, start in turns, -.
 // then the colors, not premultiplied, then their places 0 to 1, 4 to an entry.
+//
+// What the core settled on where this file left room:
+// - Counts and indices in Scene.data are floats with whole values. Positions are absolute, not from the quad's corner.
+// - Every quad with a gradient has white as its color. Opacity is already in the colors of the stops, the same as in a
+//   box's border color.
+// - The start of a conic gradient is in turns clockwise from the right, like that of an Arc.
+// - The rect of a Box or Image is the box itself, so its soft edge reaches outside. For Shadow, Segment, Arc, Path
+//   and Sdf it already includes a pixel for that.
+// - A dash is as long as the space after it, and the first one starts at distance 0. Caps are at both ends of a dash.
+// - The first index of a band counts from the first of the packed indices, and an index counts curves of the same path.
+//   A band also lists the curves up to 1 pixel outside it.
+// - Blurs, also those of a Step, are standard deviations in pixels. A shadow's `blur` in a style is twice that, like in CSS.
 
 /// How the numbers of a [[Quad]] are read. "ext" is an index into [[Scene.data]], whose entries are 4 floats, and
 /// 0 is none. All lengths are pixels in the space of the quad's `xform`.
@@ -120,13 +132,15 @@ pub struct ShaderId { pub n: u32 }
 pub struct ImageId { pub n: u32 }
 
 /// What to draw, in order.
-@derive(Copy)
+@derive(Copy, Eq)
 pub enum Step {
     /// A range of [[Scene.quads]]
     Quads { first: u32, count: u32 }
-    /// Quad `quad`, a Box, filled by an app's shader instead of `color`, with 4 entries of numbers at `data`
+    /// Quad `quad`, a Box, filled by an app's shader instead of `color`, with 4 entries of numbers at `data`.
+    /// Like that of `Backdrop`, it isn't in the range of any `Quads`. The alpha of its color is the opacity.
     Custom { quad: u32, shader: ShaderId, data: u32 }
-    /// What follows goes into a layer of its own, painted at `End` with this opacity and blur
+    /// What follows goes into a layer of its own, painted at `End` with this opacity and blur. `bounds` are whole
+    /// pixels of the window, with room for the blur.
     Begin { bounds: Rect, opacity: f32, blur: f32 }
     End
     /// Blurs what's painted so far inside quad `quad`
@@ -147,6 +161,8 @@ pub struct Scene {
     pub steps: Vec<Step> = []
     /// New glyphs, uploaded once before drawing. A renderer that lost its textures says so with [[Ui.forget_atlas]].
     pub atlas: Vec<AtlasPatch> = []
+    /// Nothing differs from the scene painted before, so there's nothing to draw
+    pub same: bool = false
 }
 
 /// New pixels for one of the two glyph atlases, to upload before drawing.

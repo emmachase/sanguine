@@ -1,0 +1,96 @@
+namespace sg
+
+priv fn put(mut a: Atlas, glyph: u32, px: u32) -> u32 needs { Fonts } { a.glyph(1, glyph, px * 16, 0) }
+
+test "a glyph is rasterized once and has an empty frame" {
+    provide { Fonts.Mono } {
+        let a = Atlas {}
+        let first = put(mut a, 'a', 20)
+        assert put(mut a, 'a', 20) == first
+        assert a.patches.len() == 1
+        // Mono makes 10 x 14 of 255, and the frame adds one on each side
+        let p = a.patches[0]
+        assert p.w == 12 && p.h == 16 && p.x == 0 && p.y == 0 && p.page == 0 && !p.color
+        assert p.pixels.len() == 12 * 16
+        assert p.pixels[0] == 0 && p.pixels[12] == 0 && p.pixels[13] == 255 && p.pixels[22] == 255 && p.pixels[23] == 0
+        assert p.pixels[15 * 12 + 5] == 0 && p.pixels[14 * 12 + 5] == 255
+        let s = a.slots[first]
+        assert s.at == (1 | (1 << 16)) && s.size == (10 | (14 << 16)) && s.top == -14.0
+    }
+}
+
+test "font, size and quarter each make a glyph of their own" {
+    provide { Fonts.Mono } {
+        let a = Atlas {}
+        let _ = a.glyph(1, 'a', 320, 0)
+        let _ = a.glyph(1, 'a', 320, 1)
+        let _ = a.glyph(1, 'a', 321, 0)
+        let _ = a.glyph(2, 'a', 320, 0)
+        assert a.patches.len() == 4
+        // Behind each other on one shelf
+        assert a.patches[1].x == 12 && a.patches[3].x == 36 && a.shelves.len() == 1
+    }
+}
+
+test "a space takes no room" {
+    provide { Fonts.Mono } {
+        let a = Atlas {}
+        let s = put(mut a, ' ', 20)
+        assert a.slots[s].w == 0.0 && a.patches.is_empty() && put(mut a, ' ', 20) == s
+    }
+}
+
+test "the shelf unused for longest makes room" {
+    provide { Fonts.Mono } {
+        // 64 x 64 with one page: 4 shelves of 16, each with 5 glyphs of 12
+        let a = Atlas { side: 64, max_pages: 1 }
+        for i in 0u32..20 {
+            a.now = (i / 5).to_u64() + 1
+            assert put(mut a, 'A' + i, 20) != NIL
+        }
+        assert a.shelves.len() == 4
+        // The first shelf is used again, so the second one is oldest
+        a.now = 5
+        for i in 0u32..5 { let _ = put(mut a, 'A' + i, 20) }
+        a.now = 6
+        a.patches.clear()
+        let new = put(mut a, 'z', 20)
+        assert a.slots[new].shelf == 1
+        assert a.patches.len() == 1 && a.patches[0].x == 0 && a.patches[0].y == 16
+        assert a.find(glyph_key(1, 'A', 320, 0)) != NIL
+        assert a.find(glyph_key(1, 'F', 320, 0)) == NIL
+        assert a.find(glyph_key(1, 'K', 320, 0)) != NIL
+    }
+}
+
+test "what this frame uses is never thrown out" {
+    provide { Fonts.Mono } {
+        let a = Atlas { side: 64, max_pages: 1, now: 1 }
+        for i in 0u32..20 { assert put(mut a, 'A' + i, 20) != NIL }
+        assert put(mut a, 'z', 20) == NIL
+        a.now = 2
+        assert put(mut a, 'z', 20) != NIL
+    }
+}
+
+test "low shelves give way to a high glyph" {
+    provide { Fonts.Mono } {
+        let a = Atlas { side: 64, max_pages: 1, now: 1 }
+        for i in 0u32..20 { let _ = put(mut a, 'A' + i, 20) }
+        a.now = 2
+        let big = put(mut a, 'B', 60)
+        assert big != NIL
+        assert a.slots[big].at == (1 | (1 << 16))
+        assert a.find(glyph_key(1, 'A', 320, 0)) == NIL
+    }
+}
+
+test "a new page comes before throwing out what was just used" {
+    provide { Fonts.Mono } {
+        let a = Atlas { side: 64, max_pages: 2, now: 1 }
+        for i in 0u32..20 { let _ = put(mut a, 'A' + i, 20) }
+        a.now = 2
+        let s = put(mut a, 'z', 20)
+        assert a.slots[s].page == 1 && a.find(glyph_key(1, 'A', 320, 0)) != NIL
+    }
+}
