@@ -201,9 +201,46 @@ fn move_on(mut ui: Ui) {
     ui.motions.moved = ui.motions.tick
     ui.motions.size = ui.size
     ui.motions.scale = ui.scale
-    ui.motions.runs.moving = 0
     take_signals(mut ui)
     take_drives(mut ui)
+    walk(mut ui, tempo)
+    // What hangs on a node that's declared later went by where that was before. Now it's known, and no time passes.
+    for _ in 0..MOST_WALKS {
+        if !hangs_wrong(ui) { break }
+        walk(mut ui, Tempo { dt: 0.0, ..tempo })
+    }
+    if ui.motions.runs.moving > 0 || ui.motions.ghosts > 0 {
+        ui.awake = true
+        ui.unsettled = true
+    }
+}
+
+/// How many nodes may hang on each other, each on one declared after it
+const MOST_WALKS: u32 = 4
+
+/// Something isn't next to its anchor.
+priv fn hangs_wrong(ui: Ui) -> bool {
+    for s in ui.texts.sides {
+        let k = ui.index.lookup(s.id) ?? continue
+        let n = hanging_node(ui, k)
+        if n == NIL { continue }
+        let at = hangs_at(ui, s.id, ui.nodes[n].style) ?? continue
+        let to = ui.kept[k].channels.to
+        if (at.x - to[0]).abs() > 0.01 || (at.y - to[1]).abs() > 0.01 { return true }
+    }
+    false
+}
+
+/// The node of this frame at place `k` of [[Ui.kept]], also when it plays its exit.
+priv fn hanging_node(ui: Ui, k: u32) -> u32 {
+    if ui.kept[k].node != NIL { return ui.kept[k].node }
+    for n in 0..ui.nodes.len() { if ui.nodes[n].kept == k { return n.to_u32() } }
+    NIL
+}
+
+/// Every node a step further, parents first.
+priv fn walk(mut ui: Ui, tempo: Tempo) {
+    ui.motions.runs.moving = 0
     let above = std.mem.take(mut ui.motions.above)
     above.clear()
     above.reserve(ui.nodes.len() + 1)
@@ -216,17 +253,21 @@ fn move_on(mut ui: Ui) {
         let parent = nodes[n].parent
         if ui.kept[k].leaving { settle_ghost(mut nodes[n], mut ui.kept[k]) }
         // What belongs to the window moves in it, not with the node it's declared in
-        let target = if in_window(nodes[n].style.place) && !ui.kept[k].leaving { ui.kept[k].laid } else { nodes[n].rect }
+        let in_win = in_window(nodes[n].style.place)
+        let target = if in_win && !ui.kept[k].leaving { ui.kept[k].laid } else { nodes[n].rect }
+        // Neither does what hangs on another node, which goes along with the edge it's lined up with
+        if !in_win && nodes[n].style.place.floats() && hangs_at(ui, nodes[n].id, nodes[n].style) is .Some(at) {
+            target = at
+            in_win = true
+        }
         let from = if parent == NIL { 0 } else { parent.to_u64() + 1 }
-        let down = move_node(nodes, n, mut ui.kept[k], mut ui.motions.runs, target, above[from], tempo)
+        let out = above[from]
+        if in_win { out.origin = Vec2 {} }
+        let down = move_node(nodes, n, mut ui.kept[k], mut ui.motions.runs, target, out, tempo)
         above.push(down)
     }
     ui.nodes = move nodes
     ui.motions.above = move above
-    if ui.motions.runs.moving > 0 || ui.motions.ghosts > 0 {
-        ui.awake = true
-        ui.unsettled = true
-    }
 }
 
 /// Placed in the window, wherever it's declared.
@@ -313,7 +354,7 @@ priv fn move_node(
         kept.motion.gone = true
     }
     let floats = nodes[n].style.place.floats()
-    let origin = if in_window(nodes[n].style.place) { Vec2 {} } else { above.origin }
+    let origin = above.origin
     let shown = Rect {
         x: origin.x + kept.channels.now[0] + kept.channels.now[4], y: origin.y + kept.channels.now[1] + kept.channels.now[5],
         w: kept.channels.now[2].max(0.0), h: kept.channels.now[3].max(0.0),
@@ -484,7 +525,7 @@ priv fn still_bits(style: Style, how: Manner, look: Motion, tempo: Tempo) -> u32
     if how.place is .None || tempo.resized { jump |= PLACE_BITS }
     if how.snap || tempo.reduced { jump |= BODY_BITS }
     // What's next to something else stays there
-    if style.anchor != 0 && style.place.floats() { jump |= PLACE_BITS }
+    if style.place.floats() && (style.anchor != 0 || !in_window(style.place)) { jump |= PLACE_BITS }
     jump
 }
 

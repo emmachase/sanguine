@@ -182,3 +182,116 @@ test "an arrow points at the middle of the anchor from any side" {
         }
     }
 }
+
+/// A pill whose right edge stays at `right` and that's getting wider, with a popover next to it. `inside` the pill, or
+/// after it, or declared before all of it.
+@derive(Copy)
+struct PillView { w: f32 = 100.0, right: f32 = 500.0, place: Place = .Below, align: Align = .End, where: u32 = 0, open: bool = true, anchor: u64 = 0 }
+
+priv fn pill_view(mut v: PillView, mut ui: Ui) {
+    if v.where == 2 { pill_popover(v, mut ui, v.anchor) }
+    ui.row(w: .Px(v.right), h: .Fill, pad_t: 200.0) { ui =>
+        ui.block(w: .Fill)
+        ui.row(key: "pill", w: .Px(v.w), h: .Px(v.w * 0.5)) { ui => if v.where == 0 { pill_popover(v, mut ui, 0) } }
+        v.anchor = ui.last_id()
+        if v.where == 1 { pill_popover(v, mut ui, v.anchor) }
+    }
+}
+
+priv fn pill_popover(v: PillView, mut ui: Ui, anchor: u64) {
+    let _ = ui.popover(v.open, anchor: anchor, place: v.place, align: v.align, style: .{ w: .Px(60.0), h: .Px(40.0) }) { ui =>
+        ui.block(key: "in it", w: .Px(10.0), h: .Px(10.0))
+    }
+}
+
+/// How far the popover is from where it belongs next to the pill as it's seen right now.
+priv fn pill_miss(v: PillView, ui: Ui) -> f32 {
+    let p = float_box(ui, "pill")
+    let b = float_box(ui, "popover")
+    let beside = v.place is .LeftOf | .RightOf
+    let along = match v.align {
+        .End => if beside { b.bottom() - p.bottom() } else { b.right() - p.right() },
+        .Center => if beside { b.center().y - p.center().y } else { b.center().x - p.center().x },
+        _ => if beside { b.y - p.y } else { b.x - p.x },
+    }
+    let away = match v.place {
+        .Below => b.y - p.bottom(),
+        .Above => p.y - b.bottom(),
+        .RightOf => b.x - p.right(),
+        _ => p.x - b.right(),
+    }
+    let inner = float_box(ui, "in it")
+    along.abs().max((away - 4.0).abs()).max((inner.x - b.x - 12.0).abs())
+}
+
+test "a popover stays at the edge it's lined up with while its anchor moves" {
+    provide { Fonts.Mono } {
+        for place in [Place.Below, Place.Above, Place.LeftOf, Place.RightOf] {
+            for align in [Align.Start, Align.Center, Align.End] {
+                for where in 0u32..3 {
+                    let ui = Ui.new()
+                    let v = PillView { place, align, where }
+                    let now: f64 = 0.0
+                    // One that comes before its anchor only knows it from the second frame on
+                    for _ in 0..2 { float_go(mut ui, [], mut now) { ui => pill_view(mut v, mut ui) } }
+                    assert pill_miss(v, ui) < 0.02
+                    v.w = 160.0
+                    let moved = false
+                    for _ in 0..60 {
+                        float_after(mut ui, 0.016, mut now) { ui => pill_view(mut v, mut ui) }
+                        let w = float_box(ui, "pill").w
+                        moved = moved || (w > 110.0 && w < 150.0)
+                        assert pill_miss(v, ui) < 0.02
+                    }
+                    assert moved && !ui.awake && float_box(ui, "pill").w == 160.0
+                }
+            }
+        }
+    }
+}
+
+test "a popover at an edge that doesn't move doesn't move either, also while it closes" {
+    provide { Fonts.Mono } {
+        for where in 0u32..3 {
+            let ui = Ui.new()
+            let v = PillView { where }
+            let now: f64 = 0.0
+            for _ in 0..2 { float_go(mut ui, [], mut now) { ui => pill_view(mut v, mut ui) } }
+            v.w = 160.0
+            let closing: u32 = 0
+            for i in 0..12 {
+                if i == 4 { v.open = false }
+                float_after(mut ui, 0.016, mut now) { ui => pill_view(mut v, mut ui) }
+                for n in 0..ui.nodes.len() {
+                    if ui.nodes[n].style.key != "popover" { continue }
+                    let k = ui.nodes[n].kept
+                    if ui.kept[k].leaving { closing += 1 }
+                    // Closing it shrinks a little toward the middle of the pill, so its left edge is what stays
+                    let shown = ui.kept[k].shown
+                    assert (shown.center().x - shown.w * 0.5 * ui.kept[k].channels.now[6] - 440.0).abs() < 0.05
+                }
+            }
+            assert closing > 3
+        }
+    }
+}
+
+test "a popover that has no room at the window's edge stays in the window while its anchor moves" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let v = PillView { w: 20.0, right: 40.0, align: .End }
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => pill_view(mut v, mut ui) }
+        assert float_box(ui, "popover").x == WINDOW_MARGIN
+        v.right = 100.0
+        let last = WINDOW_MARGIN
+        for _ in 0..60 {
+            float_after(mut ui, 0.016, mut now) { ui => pill_view(mut v, mut ui) }
+            let b = float_box(ui, "popover")
+            assert (b.x - (float_box(ui, "pill").right() - 60.0).max(WINDOW_MARGIN)).abs() < 0.02
+            assert b.x >= last - 0.02
+            last = b.x
+        }
+        assert last == 40.0
+    }
+}

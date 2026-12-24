@@ -87,6 +87,7 @@ fn layout(mut ui: Ui) needs { Fonts } {
     }
     std.mem.swap(mut ui.texts.sides, mut ui.texts.old_sides)
     ui.texts.sides.clear()
+    keep_hanging(mut ui)
     for r in roots { place_root(mut ui, mut boxes, mut flex, r) }
     for i in 0..boxes.len() {
         if boxes[i].layer == NIL { continue }

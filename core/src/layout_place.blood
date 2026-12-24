@@ -5,9 +5,16 @@ namespace sp
 /// How close to the window's edges a floating node may get.
 pub const WINDOW_MARGIN: f32 = 8.0
 
-/// The side a floating node is on, kept while it fits there so it doesn't flicker.
+/// How a floating node hangs on its anchor. The side is kept while it fits there so it doesn't flicker.
 @derive(Copy)
-struct PlacedSide { id: u64, wanted: Place, side: Place }
+struct PlacedSide {
+    id: u64
+    wanted: Place
+    side: Place
+    /// 0 when it's at a point of the window
+    anchor: u64
+    align: Align
+}
 
 /// Places a node that isn't in a flow, after those it depends on.
 fn place_root(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: u32) needs { Fonts } {
@@ -130,7 +137,7 @@ fn place_floating(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: 
     let parent = boxes[r].parent
     let anchor = if ui.nodes[r].style.anchor == 0 { parent } else { node_of(ui, ui.nodes[r].style.anchor) }
     if anchor == NIL { anchor = parent }
-    let win = rect(0.0, 0.0, ui.size.x, ui.size.y).inset(WINDOW_MARGIN)
+    let win = float_room(ui)
     let near = win
     let left = ui.nodes[r].style.left
     let top = ui.nodes[r].style.top
@@ -158,29 +165,67 @@ fn place_floating(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: 
         let before = (if beside { near.x - win.x } else { near.y - win.y }) - offset
         let after = (if beside { win.right() - near.right() } else { win.bottom() - near.bottom() }) - offset
         side = choose_side(ui, ui.nodes[r].id, wanted, if beside { w } else { h }, before, after)
-        ui.texts.sides.push(PlacedSide { id: ui.nodes[r].id, wanted, side })
+        let holds = if at_point || anchor == NIL { 0 } else { ui.nodes[anchor].id }
+        ui.texts.sides.push(PlacedSide { id: ui.nodes[r].id, wanted, side, anchor: holds, align })
         if !beside {
             let room = if side == .Above { before } else { after }
             // With next to no room on both sides it goes over the anchor
             if h > room && room >= h.min(MIN_ROOM) { h = room }
         }
-        x = match side {
-            .RightOf => near.right() + offset,
-            .LeftOf => near.x - offset - w,
-            _ => line_up(align, near.x, near.w, w) + or_else(left, 0.0),
-        }
-        y = match side {
-            .Below => near.bottom() + offset,
-            .Above => near.y - offset - h,
-            _ => line_up(align, near.y, near.h, h) + or_else(top, 0.0),
-        }
+        let at = next_to(near, side, align, offset, vec2(left, top), vec2(w, h))
+        x = at.x
+        y = at.y
         // At a point it goes to the other side of it, so it doesn't open under the pointer
         if at_point && !beside && x + w > win.right() && near.x - w >= win.x { x = near.x - w }
     }
     layer_heights(mut ui, mut boxes, mut flex, r, h)
-    let p = vec2(x.min(win.right() - w).max(win.x), y.min(win.bottom() - h).max(win.y))
-    p = in_parent(ui, boxes, r, p)
+    let p = in_parent(ui, boxes, r, kept_in(win, vec2(x, y), vec2(w, h)))
     boxes[r].at = [p.x, p.y]
+}
+
+/// Where floating nodes may be.
+priv fn float_room(ui: Ui) -> Rect { rect(0.0, 0.0, ui.size.x, ui.size.y).inset(WINDOW_MARGIN) }
+
+/// Where something of this size goes on a side of `near`. `along` moves it along that side, where it's set.
+priv fn next_to(near: Rect, side: Place, align: Align, offset: f32, along: Vec2, size: Vec2) -> Vec2 {
+    let x = match side {
+        .RightOf => near.right() + offset,
+        .LeftOf => near.x - offset - size.x,
+        _ => line_up(align, near.x, near.w, size.x) + or_else(along.x, 0.0),
+    }
+    let y = match side {
+        .Below => near.bottom() + offset,
+        .Above => near.y - offset - size.y,
+        _ => line_up(align, near.y, near.h, size.y) + or_else(along.y, 0.0),
+    }
+    vec2(x, y)
+}
+
+priv fn kept_in(win: Rect, p: Vec2, size: Vec2) -> Vec2 {
+    vec2(p.x.min(win.right() - size.x).max(win.x), p.y.min(win.bottom() - size.y).max(win.y))
+}
+
+/// Where a node that hangs on another is in the window while that one moves: at the edges of it that can be seen now,
+/// not at those it will have. `None` when it doesn't hang on anything, or that's gone.
+fn hangs_at(ui: Ui, id: u64, style: Style) -> Option<Rect> {
+    for s in ui.texts.sides {
+        if s.id != id { continue }
+        let laid = ui.kept[ui.index.lookup(id) ?? return .None].laid
+        if s.anchor == 0 { return .Some(laid) }
+        let near = ui.kept[ui.index.lookup(s.anchor) ?? return .None].shown
+        let size = vec2(laid.w, laid.h)
+        let p = kept_in(float_room(ui), next_to(near, s.side, s.align, style.offset, vec2(style.left, style.top), size), size)
+        return .Some(rect(p.x, p.y, laid.w, laid.h))
+    }
+    .None
+}
+
+/// What plays its exit isn't laid out, but goes on hanging where it did.
+fn keep_hanging(mut ui: Ui) {
+    for s in ui.texts.old_sides {
+        let k = ui.index.lookup(s.id) ?? NIL
+        if k != NIL && ui.kept[k].motion.ghost_in == ui.frame { ui.texts.sides.push(s) }
+    }
 }
 
 /// A floating node isn't made lower than this to fit beside its anchor.
