@@ -1,0 +1,383 @@
+/// A window from the app's side. Everything here is called by the thread that opened it, except [[Waker.wake]].
+namespace sg.win
+
+/// Sizes are of the inside, in points. 0 is no limit.
+pub struct Options {
+    pub title: str = ""
+    pub w: f32 = 800.0
+    pub h: f32 = 600.0
+    pub min_w: f32 = 0.0
+    pub min_h: f32 = 0.0
+    pub max_w: f32 = 0.0
+    pub max_h: f32 = 0.0
+    /// The user can't resize it
+    pub fixed: bool = false
+    /// The app draws the title bar and says where it is with [[Window.areas]]
+    pub own_bar: bool = false
+    pub backdrop: Backdrop = .None
+    /// How long a new size waits for a frame in it, in milliseconds
+    pub patience: u32 = 100
+    /// Where it was last time, from [[Window.placement]]. Goes before `w` and `h`.
+    pub placement: Option<Placement> = .None
+    /// Another desktop to open on, for tests. Such a window never takes the focus, whatever it's told.
+    pub desktop: u64 = 0
+}
+
+/// What Windows paints where the app's pixels are transparent.
+@derive(Copy, Eq)
+pub enum Backdrop { None, Mica, Acrylic, MicaAlt }
+
+/// The title bar's color
+@derive(Copy, Eq)
+pub enum Look { Light, Dark, System }
+
+/// Why a window didn't open, with the code from Windows.
+@derive(Copy, Eq)
+pub struct NotOpened { pub step: Step, pub code: u32 }
+
+@derive(Copy, Eq)
+pub enum Step { Memory, Thread, Class, Window }
+
+/// A handle. All of its functions do nothing after [[Window.close]].
+@derive(Copy, Eq)
+pub struct Window { priv mem: u64, priv thread: u64 }
+
+/// Why [[wait]] came back.
+@derive(Copy, Eq)
+pub enum Woke {
+    /// There are events in one of the windows
+    Events
+    /// By a [[Waker]]
+    Poked
+    /// The handle at this place in the list
+    Handle(u32)
+    TimeOut
+}
+
+/// Opens it hidden, so there's something to see from the start: call [[Window.show]] after the first frame.
+pub fn open(options: Options) -> Window needs { Sys, std.Unsafe } fails { NotOpened } {
+    // Fails when it was already set, which is fine
+    let _ = User.SetProcessDpiAwarenessContext(-4)
+    let mem = Kernel.VirtualAlloc(0, BLOCK_SIZE, 0x3000, 4)
+    if mem == 0 { fail NotOpened { step: .Memory, code: Kernel.GetLastError() } }
+    let title = rec_with(Rec {}, options.title)
+    let place = options.placement ?? Placement {}
+    poke(mem + AT_OWN, Own {
+        w: options.w, h: options.h, min_w: options.min_w, min_h: options.min_h, max_w: options.max_w,
+        max_h: options.max_h, fixed: options.fixed, own_bar: options.own_bar, title: title.text,
+        placed: options.placement is .Some(_), place: Box32 { l: place.x, t: place.y, r: place.x + place.w, b: place.y + place.h },
+        desktop: options.desktop, patience: options.patience, cursor: ARROW,
+        backdrop: match options.backdrop { .None => 0, .Mica => 2, .Acrylic => 3, .MicaAlt => 4 },
+    })
+    poke(mem + AT_SHARED, SharedPart {
+        event: new_event(), poke: new_event(), presented: new_event(), ready: new_event(), desktop: options.desktop,
+    })
+    let id: u32 = 0
+    let thread = Kernel.CreateThread(0, 0, User.thread_address().raw(), mem, 0, mut id)
+    let code = Kernel.GetLastError()
+    let w = Window { mem, thread }
+    if thread != 0 {
+        // The thread can also end without a word
+        let _ = Kernel.WaitForMultipleObjects(2, [shared(mem).ready, thread], 0, FOREVER)
+    }
+    free_text(title)
+    let s = shared(mem)
+    if s.window != 0 { return w }
+    release(w)
+    if thread == 0 { fail NotOpened { step: .Thread, code } }
+    fail NotOpened { step: if s.failed_at == 1 { .Class } else { .Window }, code: s.failed }
+}
+
+fn new_event() -> u64 needs { Kernel } { Kernel.CreateEventW(0, 0, 0, 0) }
+
+/// Closes the window and its thread. The swapchain has to be gone by then.
+pub fn Window.close(mut w: Window) needs { Sys, std.Unsafe } {
+    if w.mem == 0 { return }
+    let free = end_dialogs(w.mem)
+    with(w.mem) { mut s => s.closing = true }
+    let s = shared(w.mem)
+    let _ = Kernel.SetEvent(s.presented)
+    let _ = User.PostMessageW(s.window, WM_COMMANDS, 0, 0)
+    // It answers at once, unless something holds its thread. Better to leave its memory then than to pull it away.
+    if Kernel.WaitForSingleObject(w.thread, 5000) == 0 && free { release(w) }
+    w = Window { mem: 0, thread: 0 }
+}
+
+/// An open dialog goes first, as it needs its window to do so. False when it stays.
+fn end_dialogs(mem: u64) -> bool needs { Sys, std.Unsafe } {
+    for i in 0u32..300 {
+        let s = shared(mem)
+        if s.guests == 0 { return true }
+        // Now and then, because it may only just be opening
+        if i % 10 == 0 && s.guest != 0 { Calls.call(s.end_guest, mem, s.window, 0, 0, s.guest.to_u64()) }
+        Kernel.Sleep(10)
+    }
+    false
+}
+
+/// After its thread ended.
+fn release(w: Window) needs { Sys, std.Unsafe } {
+    while next_event(w.mem) is .Some(rec) { free_text(rec) }
+    while next_command(w.mem) is .Some(rec) { free_text(rec) }
+    let s = shared(w.mem)
+    for h in [s.event, s.presented, s.ready, w.thread] { if h != 0 { let _ = Kernel.CloseHandle(h) } }
+    // Someone may still hold a Waker, whose handle must not become something else's
+    if !s.poke_lent { let _ = Kernel.CloseHandle(s.poke) }
+    let _ = Kernel.VirtualFree(w.mem, 0, 0x8000)
+}
+
+pub fn Window.is_open(w: Window) -> bool { w.mem != 0 }
+
+/// The `HWND`, for the renderer.
+pub fn Window.handle(w: Window) -> u64 needs { Kernel, std.Unsafe } { if w.mem == 0 { 0 } else { shared(w.mem).window } }
+
+/// Everything that happened since the last time, oldest first.
+pub fn Window.events(w: Window) -> Vec<sg.Event> needs { Kernel, std.Unsafe } {
+    let out: Vec<sg.Event> = []
+    if w.mem == 0 { return out }
+    while next_event(w.mem) is .Some(rec) {
+        let units = if rec.text == 0 { Vec.new<u16>() } else { read_units(rec.text, rec.len) }
+        free_text(rec)
+        if event_of(rec, units) is .Some(e) { out.push(e.clone()) }
+    }
+    out
+}
+
+/// Sleeps until there's an event in one of `windows`, someone wakes them, one of `handles` is set or `ms` are over.
+/// 0% CPU meanwhile. Takes at most 64 handles, of which each window needs two.
+pub fn wait(windows: [Window], handles: [u64], ms: u32) -> Woke needs { Kernel, std.Unsafe } {
+    let all: Vec<u64> = []
+    for w in windows { if w.mem != 0 {
+        let s = shared(w.mem)
+        if s.events.len > 0 { return .Events }
+        all.push(s.event)
+        all.push(s.poke)
+    } }
+    let own_count = all.len()
+    for h in handles { all.push(h) }
+    assert all.len() <= 64
+    if all.len() == 0 {
+        Kernel.Sleep(ms)
+        return .TimeOut
+    }
+    let start = seconds()
+    let left = ms
+    loop {
+        let r = Kernel.WaitForMultipleObjects(all.len().to_u32(), all, 0, left)
+        if r.to_u64() >= all.len() { return .TimeOut }
+        if r.to_u64() >= own_count { return .Handle(r - own_count.to_u32()) }
+        if r % 2 == 1 { return .Poked }
+        // The event may be about something that was already taken out
+        for w in windows { if w.mem != 0 && shared(w.mem).events.len > 0 { return .Events } }
+        if ms != FOREVER {
+            let spent = ((seconds() - start) * 1000.0).to_u32()
+            if spent >= ms { return .TimeOut }
+            left = ms - spent
+        }
+    }
+}
+
+/// Wakes [[wait]] from any thread. Good for as long as the program runs.
+@derive(Copy, Eq)
+pub struct Waker { priv event: u64 }
+
+pub fn Window.waker(w: Window) -> Waker needs { Kernel, std.Unsafe } {
+    if w.mem == 0 { return Waker { event: 0 } }
+    with(w.mem) { mut s => s.poke_lent = true }
+    Waker { event: shared(w.mem).poke }
+}
+
+pub fn Waker.wake(w: Waker) needs { Kernel } {
+    if w.event != 0 { let _ = Kernel.SetEvent(w.event) }
+}
+
+/// Call this after presenting a frame of this size in pixels. While the user resizes, the window waits for it.
+pub fn Window.presented(w: Window, width: u32, height: u32) needs { Kernel, std.Unsafe } {
+    if w.mem == 0 { return }
+    with(w.mem) { mut s =>
+        s.shown_w = width
+        s.shown_h = height
+        s.late = false
+    }
+    let _ = Kernel.SetEvent(shared(w.mem).presented)
+}
+
+/// Where a window is, in pixels of the desktop. `x` to `h` are of the size it goes back to.
+@derive(Copy, Eq, bind.Pack)
+pub struct Placement {
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub w: i32 = 0
+    pub h: i32 = 0
+    pub maximized: bool = false
+}
+
+pub fn Window.placement(w: Window) -> Placement needs { Kernel, User, std.Unsafe } {
+    if w.mem == 0 { return Placement {} }
+    // The app's thread may see every monitor as 100%, the window's thread doesn't
+    let before = User.SetThreadDpiAwarenessContext(-4)
+    defer { let _ = User.SetThreadDpiAwarenessContext(before) }
+    let p = Placed {}
+    if User.GetWindowPlacement(w.handle(), mut p) == 0 { return Placement {} }
+    // This rectangle counts from the corner of the monitor's part without the taskbar
+    let screen = MonitorInfo {}
+    let _ = User.GetMonitorInfoW(User.MonitorFromRect(p.usual, 2), mut screen)
+    let dx = screen.work.l - screen.all.l
+    let dy = screen.work.t - screen.all.t
+    let r = p.usual
+    Placement { x: r.l + dx, y: r.t + dy, w: r.r - r.l, h: r.b - r.t, maximized: shared(w.mem).maximized }
+}
+
+/// Runs a function of the window's thread, by its address.
+fn Window.call(w: Window, f: u64, text: str, data: u64) needs { Kernel, User, std.Unsafe } {
+    w.command(rec_with(Rec { kind: C_CALL, call: f, data }, text))
+}
+
+fn Window.command(w: Window, rec: Rec) needs { Kernel, User, std.Unsafe } {
+    if w.mem == 0 { free_text(rec) } else { send_command(w.mem, rec) }
+}
+
+/// Shows it, or brings it to the front.
+pub fn Window.show(w: Window, how: Show = .Usual) needs { Kernel, User, std.Unsafe } {
+    w.command(Rec { kind: C_SHOW, n: match how { .Usual => SHOW, .Quiet => SHOW_QUIET, .Maximized => SHOW_LARGE } })
+}
+
+@derive(Copy, Eq)
+pub enum Show {
+    Usual
+    /// Without taking the focus
+    Quiet
+    Maximized
+}
+
+/// Takes it off the screen and the taskbar. Everything else goes on.
+pub fn Window.hide(w: Window) needs { Kernel, User, std.Unsafe } { w.command(Rec { kind: C_SHOW, n: SHOW_NOT }) }
+
+pub fn Window.title(w: Window, text: str) needs { Kernel, User, std.Unsafe } { w.command(rec_with(Rec { kind: C_TITLE }, text)) }
+
+const ARROW: u32 = 32512
+
+pub fn Window.cursor(w: Window, cursor: sg.Cursor) needs { Kernel, User, std.Unsafe } {
+    let id: u32 = match cursor {
+        .Default => ARROW,
+        // Windows has no hand that grabs
+        .Pointer | .Grab | .Grabbing => 32649,
+        .Text => 32513, .Move => 32646, .NotAllowed => 32648, .Crosshair => 32515,
+        .ResizeX => 32644, .ResizeY => 32645, .ResizeNwse => 32642, .ResizeNesw => 32643,
+        .Hidden => 0,
+    }
+    w.command(Rec { kind: C_CURSOR, n: id })
+}
+
+/// Where the caret is, in points. `.None` turns input methods off.
+pub fn Window.ime(w: Window, caret: Option<sg.Rect>) needs { Kernel, User, std.Unsafe } {
+    w.command(match caret {
+        .Some(r) => Rec { kind: C_IME, n: 1, x: r.x, y: r.y, w: r.w, h: r.h },
+        .None => Rec { kind: C_IME },
+    })
+}
+
+pub fn Window.to_clipboard(w: Window, text: str) needs { Kernel, User, std.Unsafe } {
+    w.command(rec_with(Rec { kind: C_COPY }, clipboard_text(text)))
+}
+
+/// The answer is an [[sg.Event.Paste]], also when there's no text.
+pub fn Window.ask_clipboard(w: Window) needs { Kernel, User, std.Unsafe } { w.command(Rec { kind: C_PASTE }) }
+
+/// Opens web and mail addresses. Anything else could start a program, so it's ignored.
+pub fn Window.open_url(w: Window, url: str) needs { Kernel, User, std.Unsafe } {
+    if is_safe_url(url) { w.command(rec_with(Rec { kind: C_URL }, url)) }
+}
+
+fn is_safe_url(url: str) -> bool {
+    let start = std.text.lower(url)
+    start.starts_with("https://") || start.starts_with("http://") || start.starts_with("mailto:")
+}
+
+/// Moves the window's top left corner, in pixels of the desktop.
+pub fn Window.move_to(w: Window, x: i32, y: i32) needs { Kernel, User, std.Unsafe } {
+    w.command(Rec { kind: C_PLACE, n: x.to_u32(), m: y.to_u32() })
+}
+
+/// The inner size in points.
+pub fn Window.resize(w: Window, width: f32, height: f32) needs { Kernel, User, std.Unsafe } {
+    w.command(Rec { kind: C_SIZE, w: width, h: height })
+}
+
+pub fn Window.minimize(w: Window) needs { Kernel, User, std.Unsafe } { w.command(Rec { kind: C_STATE, n: 1 }) }
+/// Or back to its size before.
+pub fn Window.maximize(w: Window) needs { Kernel, User, std.Unsafe } { w.command(Rec { kind: C_STATE, n: 2 }) }
+pub fn Window.restore(w: Window) needs { Kernel, User, std.Unsafe } { w.command(Rec { kind: C_STATE, n: 3 }) }
+
+pub fn Window.look(w: Window, look: Look) needs { Kernel, User, std.Unsafe } {
+    w.command(Rec { kind: C_DARK, n: match look { .Light => 0, .Dark => 1, .System => 2 } })
+}
+
+pub fn Window.is_minimized(w: Window) -> bool needs { Kernel, std.Unsafe } { w.mem != 0 && shared(w.mem).minimized }
+pub fn Window.is_maximized(w: Window) -> bool needs { Kernel, std.Unsafe } { w.mem != 0 && shared(w.mem).maximized }
+
+/// Frames a second of the monitor it opened on.
+pub fn Window.refresh_rate(w: Window) -> u32 needs { Kernel, std.Unsafe } { if w.mem == 0 { 60 } else { shared(w.mem).hz } }
+
+/// Parts of an own title bar. Where they overlap, the later one counts.
+@derive(Copy, Eq)
+pub enum Part {
+    /// Moves the window, and maximizes it with a double click
+    Bar
+    Minimize
+    Maximize
+    Close
+    /// Ordinary, for things on the bar
+    Inside
+}
+
+pub fn area(part: Part, r: sg.Rect) -> Area {
+    let kind = match part { .Bar => HTCAPTION, .Minimize => HTMINBUTTON, .Maximize => HTMAXBUTTON, .Close => HTCLOSE, .Inside => HTCLIENT }
+    Area { x: r.x, y: r.y, w: r.w, h: r.h, kind: kind.to_u32() }
+}
+
+/// Says where the own title bar is. At most 48.
+pub fn Window.areas(w: Window, areas: [Area]) needs { Kernel, std.Unsafe } {
+    if w.mem == 0 { return }
+    let n = std.num.min(areas.len(), MAX_AREAS)
+    Kernel.AcquireSRWLockExclusive(w.mem + AT_LOCK)
+    let to = std.ffi.MutPtr.from_raw<Area>(w.mem + AT_AREAS)
+    for i in 0..n { to.write_at(i, areas[i]) }
+    let s = peek<SharedPart>(w.mem + AT_SHARED)
+    s.areas = n.to_u32()
+    poke(w.mem + AT_SHARED, s)
+    Kernel.ReleaseSRWLockExclusive(w.mem + AT_LOCK)
+}
+
+/// A clock for motion.
+pub fn seconds() -> f64 needs { Kernel } {
+    let n: i64 = 0
+    let per: i64 = 1
+    let _ = Kernel.QueryPerformanceCounter(mut n)
+    let _ = Kernel.QueryPerformanceFrequency(mut per)
+    n.to_f64() / per.to_f64()
+}
+
+/// Whether the program was started with this word.
+pub fn started_with(word: str) -> bool needs { Kernel, std.Unsafe } {
+    let line = Kernel.GetCommandLineW()
+    has_word(narrow(read_units(line, wide_len(line))), word)
+}
+
+fn has_word(line: str, word: str) -> bool { line.split(" ").any({ w => w.trim() == word }) }
+
+/// Writes a line where the program was started, if that's a place that shows it.
+pub fn complain(text: str) -> bool needs { Kernel } {
+    let wrote: u32 = 0
+    let bytes = "$text\n"
+    let err = Kernel.GetStdHandle(0xffff_fff4)
+    err != 0 && Kernel.WriteFile(err, bytes, bytes.len().to_u32(), mut wrote, 0) != 0
+}
+
+/// Says why the program can't go on, where it was started or in a box, and ends it.
+pub fn give_reason(title: str, text: str) needs { Sys, std.Unsafe } {
+    if !complain("$title: $text") {
+        let _ = User.MessageBoxW(0, wide(text), wide(title), 0x10)
+    }
+    Kernel.ExitProcess(1)
+}

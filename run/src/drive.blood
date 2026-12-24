@@ -1,0 +1,25 @@
+/// THE PLACE FOR `sg.drive`. A window without a screen asks [[driver_next]] after each painted frame what happens next.
+/// In tests that's what they sent. Started with `--drive` it's whoever drives the program, once that's merged.
+namespace sg
+
+/// What happens before the next frame.
+struct Turn { events: Vec<Event> = [], secs: f64 = 0.0, stop: bool = false }
+
+@derive(Copy)
+struct Driver {
+    /// Started with `--drive`
+    driven: bool = false
+    /// How far a test moved the time
+    secs: f64 = 0.0
+}
+
+/// `ui` is painted: its nodes, scene and requests are those of the frame that just ended.
+fn driver_next(mut d: Driver, ui: Ui) -> Turn needs { Native, std.Unsafe } {
+    if d.driven {
+        host_give_up("Can't be driven", "The driver isn't part of this build yet.")
+        return Turn { stop: true }
+    }
+    let secs = d.secs
+    d.secs = 0.0
+    Turn { secs }
+}

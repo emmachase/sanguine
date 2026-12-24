@@ -1,0 +1,42 @@
+/// The renderer and the fonts of the loop. The renderer is a STUB until `sg.d3d12.Gpu` is merged: this file is all that
+/// changes then. Nothing is drawn so far, so a window is just its frame.
+namespace sg
+
+/// What shapes text.
+pub bundle ScreenFonts = { sg.dwrite.Native }
+
+/// What draws into one window.
+struct Screen {
+    /// When the next frame may begin, only for the stub
+    due: f64 = 0.0
+}
+
+/// What became of a frame.
+@derive(Copy, Eq)
+enum Drawn {
+    Shown
+    /// Other windows cover this one (`DXGI_STATUS_OCCLUDED`), so [[screen_covered]] is asked now and then
+    Covered
+    /// The device is gone. The next frame comes with every glyph and picture again, to a new device.
+    Lost
+}
+
+/// `transparent` when something behind the window should show through. `sg.dwrite.WindowsFonts.contrast()` has the
+/// user's numbers for blending text.
+fn screen_open(window: u64, transparent: bool) -> Screen needs { Native, std.Unsafe } fails { CantOpen } { Screen {} }
+
+/// Draws the scene and shows it. `w` and `h` are the inside of the window in pixels, which may have changed.
+fn screen_draw(mut s: Screen, scene: Scene, w: u32, h: u32) -> Drawn needs { Native, std.Unsafe } { .Shown }
+
+/// Whether a covered window still is (`Present` with `DXGI_PRESENT_TEST`).
+fn screen_covered(mut s: Screen) -> bool needs { Native, std.Unsafe } { false }
+
+/// Sleeps until the next frame may begin, at most `step` seconds or so. With a swapchain this waits for its handle,
+/// exactly once for each frame that was `.Shown`.
+fn screen_wait(mut s: Screen, step: f64) needs { Native, std.Unsafe } {
+    let now = host_now()
+    if s.due > now { host_sleep(s.due - now) }
+    s.due = host_now() + step
+}
+
+fn screen_close(mut s: Screen) needs { Native, std.Unsafe } {}

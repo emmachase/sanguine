@@ -1,0 +1,282 @@
+/// The Win32 functions, structs and numbers this package uses. Handles and addresses are `u64`.
+namespace sg.win
+
+pub bundle Sys = { Kernel, User, Shell, Calls, Desk, Dialogs, sg.com.Unknown }
+
+@target(os: "windows")
+pub shareable extern service Kernel {
+    fn VirtualAlloc(at: u64, size: u64, kind: u32, protect: u32) -> u64 = "VirtualAlloc"
+    fn VirtualFree(at: u64, size: u64, kind: u32) -> i32 = "VirtualFree"
+    fn GetProcessHeap() -> u64 = "GetProcessHeap"
+    fn HeapAlloc(heap: u64, flags: u32, size: u64) -> u64 = "HeapAlloc"
+    fn HeapFree(heap: u64, flags: u32, at: u64) -> i32 = "HeapFree"
+    fn GlobalAlloc(flags: u32, size: u64) -> u64 = "GlobalAlloc"
+    fn GlobalLock(h: u64) -> u64 = "GlobalLock"
+    fn GlobalUnlock(h: u64) -> i32 = "GlobalUnlock"
+    fn GlobalSize(h: u64) -> u64 = "GlobalSize"
+    fn GlobalFree(h: u64) -> u64 = "GlobalFree"
+    fn AcquireSRWLockExclusive(at: u64) = "AcquireSRWLockExclusive"
+    fn ReleaseSRWLockExclusive(at: u64) = "ReleaseSRWLockExclusive"
+    fn CreateThread(sec: u64, stack: u64, entry: u64, arg: u64, flags: u32, mut id: u32) -> u64 = "CreateThread"
+    fn CreateEventW(sec: u64, manual: i32, set: i32, name: u64) -> u64 = "CreateEventW"
+    fn SetEvent(h: u64) -> i32 = "SetEvent"
+    fn CloseHandle(h: u64) -> i32 = "CloseHandle"
+    fn WaitForSingleObject(h: u64, ms: u32) -> u32 = "WaitForSingleObject"
+    fn WaitForMultipleObjects(n: u32, @ptr handles: [u64], all: i32, ms: u32) -> u32 = "WaitForMultipleObjects"
+    fn GetCurrentThreadId() -> u32 = "GetCurrentThreadId"
+    fn Sleep(ms: u32) = "Sleep"
+    fn GetLastError() -> u32 = "GetLastError"
+    fn GetModuleHandleW(name: u64) -> u64 = "GetModuleHandleW"
+    fn GetCommandLineW() -> u64 = "GetCommandLineW"
+    fn GetStdHandle(which: u32) -> u64 = "GetStdHandle"
+    fn WriteFile(h: u64, @ptr bytes: [u8], len: u32, mut wrote: u32, overlapped: u64) -> i32 = "WriteFile"
+    fn ExitProcess(code: u32) = "ExitProcess"
+    fn QueryPerformanceCounter(mut n: i64) -> i32 = "QueryPerformanceCounter"
+    fn QueryPerformanceFrequency(mut n: i64) -> i32 = "QueryPerformanceFrequency"
+}
+
+@target(os: "windows")
+pub shareable extern service User {
+    @c_symbol("sg_win_thread") fn thread_address() -> std.ffi.CFn<fn(u64) -> u32>
+    @c_symbol("sg_win_proc") fn proc_address() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>
+
+    fn SetProcessDpiAwarenessContext(context: i64) -> i32 = "SetProcessDpiAwarenessContext"
+    fn SetThreadDpiAwarenessContext(context: i64) -> i64 = "SetThreadDpiAwarenessContext"
+    fn GetDpiForWindow(w: u64) -> u32 = "GetDpiForWindow"
+    fn GetSystemMetricsForDpi(n: i32, dpi: u32) -> i32 = "GetSystemMetricsForDpi"
+    fn AdjustWindowRectExForDpi(mut r: Box32, style: u32, menu: i32, ex: u32, dpi: u32) -> i32 = "AdjustWindowRectExForDpi"
+    fn SystemParametersInfoW(what: u32, n: u32, mut out: u32, flags: u32) -> i32 = "SystemParametersInfoW"
+    fn SetThreadDesktop(desktop: u64) -> i32 = "SetThreadDesktop"
+
+    fn RegisterClassExW(class: WindowClass) -> u16 = "RegisterClassExW"
+    fn CreateWindowExW(ex: u32, class: u64, title: u64, style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64,
+        menu: u64, module: u64, arg: u64) -> u64 = "CreateWindowExW"
+    fn DestroyWindow(w: u64) -> i32 = "DestroyWindow"
+    fn DefWindowProcW(w: u64, msg: u32, a: u64, b: i64) -> i64 = "DefWindowProcW"
+    fn GetWindowLongPtrW(w: u64, n: i32) -> i64 = "GetWindowLongPtrW"
+    fn SetWindowLongPtrW(w: u64, n: i32, value: i64) -> i64 = "SetWindowLongPtrW"
+    fn GetMessageW(mut m: Message, w: u64, from: u32, to: u32) -> i32 = "GetMessageW"
+    fn PeekMessageW(mut m: Message, w: u64, from: u32, to: u32, flags: u32) -> i32 = "PeekMessageW"
+    fn TranslateMessage(m: Message) -> i32 = "TranslateMessage"
+    fn DispatchMessageW(m: Message) -> i64 = "DispatchMessageW"
+    fn PostMessageW(w: u64, msg: u32, a: u64, b: i64) -> i32 = "PostMessageW"
+    fn PostQuitMessage(code: i32) = "PostQuitMessage"
+    fn GetMessageTime() -> i32 = "GetMessageTime"
+    fn MsgWaitForMultipleObjectsEx(n: u32, handle: u64, ms: u32, wake: u32, flags: u32) -> u32 = "MsgWaitForMultipleObjectsEx"
+
+    fn ShowWindow(w: u64, how: i32) -> i32 = "ShowWindow"
+    fn IsWindowVisible(w: u64) -> i32 = "IsWindowVisible"
+    fn IsZoomed(w: u64) -> i32 = "IsZoomed"
+    fn IsIconic(w: u64) -> i32 = "IsIconic"
+    fn SetWindowPos(w: u64, after: u64, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32 = "SetWindowPos"
+    fn GetWindowRect(w: u64, mut r: Box32) -> i32 = "GetWindowRect"
+    fn GetClientRect(w: u64, mut r: Box32) -> i32 = "GetClientRect"
+    fn ScreenToClient(w: u64, mut p: Point32) -> i32 = "ScreenToClient"
+    fn GetWindowPlacement(w: u64, mut p: Placed) -> i32 = "GetWindowPlacement"
+    fn SetForegroundWindow(w: u64) -> i32 = "SetForegroundWindow"
+    fn MonitorFromRect(r: Box32, flags: u32) -> u64 = "MonitorFromRect"
+    fn SetWindowTextW(w: u64, text: u64) -> i32 = "SetWindowTextW"
+    fn ValidateRect(w: u64, r: u64) -> i32 = "ValidateRect"
+    fn MonitorFromWindow(w: u64, flags: u32) -> u64 = "MonitorFromWindow"
+    fn GetMonitorInfoW(monitor: u64, mut info: MonitorInfo) -> i32 = "GetMonitorInfoW"
+    fn GetDC(w: u64) -> u64 = "GetDC"
+    fn ReleaseDC(w: u64, dc: u64) -> i32 = "ReleaseDC"
+    fn GetDeviceCaps(dc: u64, n: i32) -> i32 = "GetDeviceCaps"
+    fn MessageBoxW(w: u64, @ptr text: [u16], @ptr title: [u16], flags: u32) -> i32 = "MessageBoxW"
+
+    fn SetCapture(w: u64) -> u64 = "SetCapture"
+    fn ReleaseCapture() -> i32 = "ReleaseCapture"
+    fn TrackMouseEvent(mut t: TrackMouse) -> i32 = "TrackMouseEvent"
+    fn LoadCursorW(module: u64, id: u64) -> u64 = "LoadCursorW"
+    fn SetCursor(cursor: u64) -> u64 = "SetCursor"
+    fn GetKeyState(vk: i32) -> i16 = "GetKeyState"
+    fn GetDoubleClickTime() -> u32 = "GetDoubleClickTime"
+
+    fn OpenClipboard(w: u64) -> i32 = "OpenClipboard"
+    fn CloseClipboard() -> i32 = "CloseClipboard"
+    fn EmptyClipboard() -> i32 = "EmptyClipboard"
+    fn GetClipboardData(format: u32) -> u64 = "GetClipboardData"
+    fn SetClipboardData(format: u32, h: u64) -> u64 = "SetClipboardData"
+}
+
+@target(os: "windows")
+pub shareable extern service Shell {
+    fn DwmSetWindowAttribute(w: u64, n: u32, mut value: i32, size: u32) -> i32 = "DwmSetWindowAttribute"
+    fn DwmExtendFrameIntoClientArea(w: u64, margins: Box32) -> i32 = "DwmExtendFrameIntoClientArea"
+    fn DragQueryFileW(drop: u64, n: u32, out: u64, len: u32) -> u32 = "DragQueryFileW"
+    fn DragQueryPoint(drop: u64, mut p: Point32) -> i32 = "DragQueryPoint"
+    fn DragFinish(drop: u64) = "DragFinish"
+    fn ShellExecuteW(w: u64, verb: u64, file: u64, args: u64, dir: u64, show: i32) -> u64 = "ShellExecuteW"
+    fn RegGetValueW(root: u64, @ptr key: [u16], @ptr name: [u16], flags: u32, kind: u64, mut out: u32, mut size: u32) -> i32 = "RegGetValueW"
+    fn ImmGetContext(w: u64) -> u64 = "ImmGetContext"
+    fn ImmReleaseContext(w: u64, imc: u64) -> i32 = "ImmReleaseContext"
+    fn ImmAssociateContextEx(w: u64, imc: u64, flags: u32) -> i32 = "ImmAssociateContextEx"
+    fn ImmGetCompositionStringW(imc: u64, what: u32, out: u64, bytes: u32) -> i32 = "ImmGetCompositionStringW"
+    fn ImmNotifyIME(imc: u64, action: u32, index: u32, value: u32) -> i32 = "ImmNotifyIME"
+    fn ImmSetCandidateWindow(imc: u64, form: CandidateForm) -> i32 = "ImmSetCandidateWindow"
+    fn ImmSetCompositionWindow(imc: u64, form: CompositionForm) -> i32 = "ImmSetCompositionWindow"
+}
+
+/// Functions of the window's thread that are only in the program when the app uses what starts them: nothing here names
+/// them, their address comes with the command. They get the shared memory, the window, UTF-16 with its length and a number.
+@target(os: "windows")
+pub shareable extern service Calls {
+    @indirect fn call(f: u64, mem: u64, window: u64, text: u64, len: u64, n: u64)
+}
+
+@derive(Copy, Eq)
+@repr(C)
+pub struct Point32 { pub x: i32 = 0, pub y: i32 = 0 }
+
+/// A `RECT`, and `MARGINS` where the order is left, right, top, bottom.
+@derive(Copy, Eq)
+@repr(C)
+pub struct Box32 { pub l: i32 = 0, pub t: i32 = 0, pub r: i32 = 0, pub b: i32 = 0 }
+
+@derive(Copy)
+@repr(C)
+pub struct WindowClass {
+    pub size: u32 = 80
+    pub style: u32 = 0
+    pub proc_at: u64
+    pub class_extra: i32 = 0
+    pub window_extra: i32 = 0
+    pub module: u64
+    pub icon: u64 = 0
+    pub cursor: u64 = 0
+    pub background: u64 = 0
+    pub menu: u64 = 0
+    pub name: u64
+    pub small_icon: u64 = 0
+}
+
+@derive(Copy)
+@repr(C)
+pub struct Message {
+    pub window: u64 = 0
+    pub msg: u32 = 0
+    pub a: u64 = 0
+    pub b: i64 = 0
+    pub time: u32 = 0
+    pub at: Point32 = .{}
+}
+
+@derive(Copy)
+@repr(C)
+pub struct MonitorInfo { pub size: u32 = 40, pub all: Box32 = .{}, pub work: Box32 = .{}, pub flags: u32 = 0 }
+
+/// `WINDOWPLACEMENT`
+@derive(Copy)
+@repr(C)
+pub struct Placed {
+    pub size: u32 = 44
+    pub flags: u32 = 0
+    pub show: u32 = 0
+    pub min_at: Point32 = .{}
+    pub max_at: Point32 = .{}
+    pub usual: Box32 = .{}
+}
+
+/// `MINMAXINFO`
+@derive(Copy)
+@repr(C)
+pub struct MinMax {
+    pub reserved: Point32
+    pub max_size: Point32
+    pub max_at: Point32
+    pub min_track: Point32
+    pub max_track: Point32
+}
+
+@derive(Copy)
+@repr(C)
+pub struct TrackMouse { pub size: u32 = 24, pub flags: u32, pub window: u64, pub hover: u32 = 0 }
+
+@derive(Copy)
+@repr(C)
+pub struct CandidateForm { pub index: u32 = 0, pub style: u32, pub at: Point32, pub area: Box32 }
+
+@derive(Copy)
+@repr(C)
+pub struct CompositionForm { pub style: u32, pub at: Point32, pub area: Box32 = .{} }
+
+const WM_DESTROY: u32 = 0x02
+const WM_SIZE: u32 = 0x05
+const WM_SETFOCUS: u32 = 0x07
+const WM_KILLFOCUS: u32 = 0x08
+const WM_PAINT: u32 = 0x0f
+const WM_CLOSE: u32 = 0x10
+const WM_ERASEBKGND: u32 = 0x14
+const WM_SETTINGCHANGE: u32 = 0x1a
+const WM_SETCURSOR: u32 = 0x20
+const WM_GETMINMAXINFO: u32 = 0x24
+const WM_DISPLAYCHANGE: u32 = 0x7e
+const WM_NCCREATE: u32 = 0x81
+const WM_NCCALCSIZE: u32 = 0x83
+const WM_NCHITTEST: u32 = 0x84
+const WM_NCMOUSEMOVE: u32 = 0xa0
+const WM_NCLBUTTONDOWN: u32 = 0xa1
+const WM_NCLBUTTONUP: u32 = 0xa2
+const WM_NCLBUTTONDBLCLK: u32 = 0xa3
+const WM_KEYDOWN: u32 = 0x100
+const WM_KEYUP: u32 = 0x101
+const WM_CHAR: u32 = 0x102
+const WM_SYSKEYDOWN: u32 = 0x104
+const WM_SYSKEYUP: u32 = 0x105
+const WM_SYSCHAR: u32 = 0x106
+const WM_UNICHAR: u32 = 0x109
+const WM_IME_STARTCOMPOSITION: u32 = 0x10d
+const WM_IME_ENDCOMPOSITION: u32 = 0x10e
+const WM_IME_COMPOSITION: u32 = 0x10f
+const WM_SYSCOMMAND: u32 = 0x112
+const WM_MOUSEMOVE: u32 = 0x200
+const WM_LBUTTONDOWN: u32 = 0x201
+const WM_LBUTTONUP: u32 = 0x202
+const WM_LBUTTONDBLCLK: u32 = 0x203
+const WM_RBUTTONDOWN: u32 = 0x204
+const WM_RBUTTONUP: u32 = 0x205
+const WM_RBUTTONDBLCLK: u32 = 0x206
+const WM_MBUTTONDOWN: u32 = 0x207
+const WM_MBUTTONUP: u32 = 0x208
+const WM_MBUTTONDBLCLK: u32 = 0x209
+const WM_MOUSEWHEEL: u32 = 0x20a
+const WM_XBUTTONDOWN: u32 = 0x20b
+const WM_XBUTTONUP: u32 = 0x20c
+const WM_XBUTTONDBLCLK: u32 = 0x20d
+const WM_MOUSEHWHEEL: u32 = 0x20e
+const WM_CAPTURECHANGED: u32 = 0x215
+const WM_DROPFILES: u32 = 0x233
+const WM_COPYDATA: u32 = 0x4a
+const WM_IME_SETCONTEXT: u32 = 0x281
+const WM_NCMOUSELEAVE: u32 = 0x2a2
+const WM_MOUSELEAVE: u32 = 0x2a3
+const WM_DPICHANGED: u32 = 0x2e0
+/// Ours: there are commands
+const WM_COMMANDS: u32 = 0x8000
+/// Ours: something about the tray icon
+const WM_TRAY: u32 = 0x8001
+
+const HTCLIENT: i64 = 1
+const HTCAPTION: i64 = 2
+const HTMINBUTTON: i64 = 8
+const HTMAXBUTTON: i64 = 9
+const HTTOP: i64 = 12
+const HTTOPLEFT: i64 = 13
+const HTTOPRIGHT: i64 = 14
+const HTCLOSE: i64 = 20
+
+const WS_OVERLAPPEDWINDOW: u32 = 0x00cf_0000
+/// Without `WS_THICKFRAME` and `WS_MAXIMIZEBOX`
+const WS_FIXED: u32 = 0x00ca_0000
+const WS_EX_ACCEPTFILES: u32 = 0x10
+const WS_EX_NOACTIVATE: u32 = 0x0800_0000
+const WS_EX_NOREDIRECTIONBITMAP: u32 = 0x0020_0000
+
+const SWP_NOSIZE: u32 = 1
+const SWP_NOMOVE: u32 = 2
+const SWP_NOZORDER: u32 = 4
+const SWP_NOACTIVATE: u32 = 16
+const SWP_FRAMECHANGED: u32 = 32
+
+const WAIT_TIMEOUT: u32 = 0x102
+pub const FOREVER: u32 = 0xffff_ffff
