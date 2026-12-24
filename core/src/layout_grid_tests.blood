@@ -1,0 +1,325 @@
+/// With `Fonts.Mono` at size 10, so every character is 6 wide and a line is 12 high.
+namespace sg
+
+test "a Fit column is as wide as its widest cell in any row, and Fill gets the rest" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        test_layout(mut ui) { ui =>
+            ui.grid(key: "g", w: .Px(200.0), columns: [.Fit, .Fill, .Px(40.0)], gap: 8.0) { ui =>
+                ui.text("ab", key: "a")
+                ui.text("aaaaaaaaaaaaa bbbbb", key: "b")
+                ui.block(key: "c", h: .Px(5.0))
+                ui.text("abcd", key: "d")
+                ui.block(key: "e", w: .Px(10.0), h: .Px(5.0), self_align: .Some(.End))
+                ui.block(key: "f", w: .Part(0.5), h: .Px(5.0))
+            }
+            ui.grid(key: "h", w: .Px(200.0), columns: [.Part(0.25), .Share(1.0), .Share(3.0)]) { ui =>
+                for i in 0u64..3 { ui.block(key: "h$i", h: .Px(5.0)) }
+            }
+        }
+        // 24 + 8 + 120 + 8 + 40, and 19 characters are 114
+        assert is_near(test_rect(ui, "a"), 0.0, 0.0, 24.0, 12.0)
+        assert is_near(test_rect(ui, "b"), 32.0, 0.0, 120.0, 12.0)
+        assert is_near(test_rect(ui, "c"), 160.0, 0.0, 40.0, 5.0)
+        assert is_near(test_rect(ui, "d"), 0.0, 20.0, 24.0, 12.0)
+        assert is_near(test_rect(ui, "e"), 142.0, 27.0, 10.0, 5.0)
+        assert is_near(test_rect(ui, "f"), 160.0, 20.0, 20.0, 5.0)
+        assert test_rect(ui, "g").h == 32.0
+        // 50 of 200, then 150 as 1 to 3
+        assert is_near(test_rect(ui, "h1"), 50.0, 0.0, 37.5, 5.0)
+        assert is_near(test_rect(ui, "h2"), 87.5, 0.0, 112.5, 5.0)
+    }
+}
+
+test "a grid that isn't stretched is as wide as its columns want" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        test_layout(mut ui) { ui =>
+            ui.grid(key: "g", self_align: .Some(.Start), columns: [.Fit, .Fill, .Share(2.0), .Px(7.0)], gap: 1.0) { ui =>
+                ui.text("ab")
+                ui.block(w: .Px(10.0), h: .Px(1.0))
+                ui.block(w: .Px(40.0), h: .Px(1.0))
+            }
+            // 10 characters over both columns, which are 25 each then
+            ui.grid(key: "e", self_align: .Some(.Start), cols: 2, gap: 10.0) { ui =>
+                ui.text("ab")
+                ui.text("ab")
+                ui.text("abcdefghij", span: 2)
+            }
+        }
+        // 12 + 20 + 40 + 7 + 3, as the second share needs 20 for each 1
+        assert test_rect(ui, "g").w == 82.0
+        assert test_rect(ui, "e").w == 60.0
+    }
+}
+
+test "a cell over Fit columns widens them evenly by what's missing, and not at all next to Fill" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        test_layout(mut ui) { ui => ui.grid(w: .Px(200.0), columns: [.Fit, .Fit, .Fill], gap: 10.0) { ui =>
+            ui.text("ab", key: "a")
+            ui.text("abcd", key: "b")
+            ui.block(key: "c", h: .Px(5.0))
+            ui.text("abcdefghij", key: "d", span: 2)
+            ui.block(h: .Px(5.0))
+            ui.block(h: .Px(5.0))
+            ui.block(key: "e", min_w: 90.0, h: .Px(5.0), span: 2)
+            ui.text("abc", key: "f", span: 2)
+        } }
+        // 60 - 12 - 24 - 10 = 14, so 7 for each. The last fits as it is.
+        assert is_near(test_rect(ui, "a"), 0.0, 0.0, 19.0, 12.0)
+        assert is_near(test_rect(ui, "b"), 29.0, 0.0, 31.0, 12.0)
+        assert is_near(test_rect(ui, "c"), 70.0, 0.0, 130.0, 5.0)
+        assert is_near(test_rect(ui, "d"), 0.0, 22.0, 60.0, 12.0)
+        assert is_near(test_rect(ui, "e"), 29.0, 44.0, 171.0, 5.0)
+        assert is_near(test_rect(ui, "f"), 0.0, 59.0, 60.0, 12.0)
+    }
+}
+
+test "a span wider than the grid is cut to it" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        test_layout(mut ui) { ui =>
+            ui.grid(w: .Px(110.0), cols: 2, gap: 10.0) { ui =>
+                ui.block(key: "a", h: .Px(5.0))
+                ui.block(key: "b", h: .Px(5.0), span: 9)
+                ui.block(key: "c", h: .Px(5.0), span: 0)
+            }
+            // 3 columns of 40
+            ui.grid(key: "g", w: .Px(120.0), col_min: 35.0) { ui =>
+                ui.block(key: "d", h: .Px(5.0), span: 2)
+                ui.block(key: "e", h: .Px(5.0), span: 2)
+                ui.block(key: "f", h: .Px(5.0))
+                ui.block(key: "h", h: .Px(5.0), span: 4)
+            }
+        }
+        assert is_near(test_rect(ui, "a"), 0.0, 0.0, 50.0, 5.0)
+        assert is_near(test_rect(ui, "b"), 0.0, 15.0, 110.0, 5.0)
+        assert is_near(test_rect(ui, "c"), 0.0, 30.0, 50.0, 5.0)
+        assert is_near(test_rect(ui, "d"), 0.0, 0.0, 80.0, 5.0)
+        assert is_near(test_rect(ui, "e"), 0.0, 5.0, 80.0, 5.0)
+        assert is_near(test_rect(ui, "f"), 80.0, 5.0, 40.0, 5.0)
+        assert is_near(test_rect(ui, "h"), 0.0, 10.0, 120.0, 5.0)
+    }
+}
+
+test "later cells flow around a row_span, which gets the height it needs" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        test_layout(mut ui) { ui =>
+            ui.grid(key: "g", w: .Px(100.0), cols: 3, gap: 5.0) { ui =>
+                ui.block(key: "a", h: .Px(50.0), row_span: 2)
+                ui.block(key: "b", h: .Px(10.0))
+                // Only one column is left next to b
+                ui.block(key: "c", h: .Px(10.0), span: 2)
+                ui.block(key: "d", h: .Px(10.0))
+            }
+            // All the way down, which is 2 rows, and then nothing is left of it
+            ui.grid(key: "s", w: .Px(100.0), columns: [.Px(20.0), .Fill], gap: 5.0) { ui =>
+                ui.block(key: "side", row_span: 1000)
+                ui.block(h: .Px(10.0))
+                ui.block(key: "t", h: .Px(10.0))
+                ui.block(key: "u", h: .Px(10.0), span: 2)
+            }
+        }
+        // 50 - 10 - 10 - 5 = 25, so 12.5 more for each of the two rows
+        assert is_near(test_rect(ui, "a"), 0.0, 0.0, 30.0, 50.0)
+        assert is_near(test_rect(ui, "b"), 35.0, 0.0, 30.0, 10.0)
+        assert is_near(test_rect(ui, "c"), 35.0, 27.5, 65.0, 10.0)
+        assert is_near(test_rect(ui, "d"), 0.0, 55.0, 30.0, 10.0)
+        assert test_rect(ui, "g").h == 65.0
+        assert is_near(test_rect(ui, "side"), 0.0, 0.0, 20.0, 25.0)
+        assert is_near(test_rect(ui, "t"), 25.0, 15.0, 75.0, 10.0)
+        assert is_near(test_rect(ui, "u"), 0.0, 30.0, 100.0, 10.0)
+        assert test_rect(ui, "s").h == 40.0
+    }
+}
+
+test "rows under a cell that fills share the height, unless one of them does already" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        test_layout(mut ui) { ui => ui.row { ui =>
+            ui.grid(w: .Px(100.0), h: .Px(100.0), cols: 2) { ui =>
+                ui.block(key: "a", h: .Fill, row_span: 2)
+                ui.block(h: .Px(10.0))
+                ui.block(key: "b", h: .Px(10.0))
+                ui.block(key: "c", h: .Px(20.0))
+            }
+            ui.grid(w: .Px(100.0), h: .Px(100.0), cols: 2) { ui =>
+                ui.block(key: "d", h: .Fill, row_span: 2)
+                ui.block(h: .Px(10.0))
+                ui.block(key: "e", h: .Fill)
+                ui.block(key: "f", h: .Px(20.0))
+            }
+        } }
+        // 80 for two rows
+        assert is_near(test_rect(ui, "a"), 0.0, 0.0, 50.0, 80.0)
+        assert is_near(test_rect(ui, "b"), 50.0, 40.0, 50.0, 10.0)
+        assert is_near(test_rect(ui, "c"), 0.0, 80.0, 50.0, 20.0)
+        assert is_near(test_rect(ui, "d"), 0.0, 0.0, 50.0, 80.0)
+        assert is_near(test_rect(ui, "e"), 50.0, 10.0, 50.0, 70.0)
+        assert is_near(test_rect(ui, "f"), 0.0, 80.0, 50.0, 20.0)
+    }
+}
+
+test "with too little width Fit columns shrink down to their longest word" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        for w in [100.0f32, 40.0] {
+            test_layout(mut ui) { ui => ui.grid(key: "g", w: .Px(w), columns: [.Fit, .Fit, .Px(20.0)]) { ui =>
+                ui.text("aaaa bbbb cc", key: "a")
+                ui.text("aaaaaaaa bb", key: "b")
+                ui.block(key: "c", h: .Px(5.0))
+            } }
+            if w == 100.0 {
+                // 72 + 66 + 20 is 58 too much, of the 48 + 18 they can give
+                assert is_near(test_rect(ui, "a"), 0.0, 0.0, 29.818, 36.0)
+                assert is_near(test_rect(ui, "b"), 29.818, 0.0, 50.182, 36.0)
+                assert is_near(test_rect(ui, "c"), 80.0, 0.0, 20.0, 5.0)
+            } else {
+                assert is_near(test_rect(ui, "b"), 24.0, 0.0, 48.0, 36.0)
+                assert is_near(test_rect(ui, "c"), 72.0, 0.0, 20.0, 5.0)
+            }
+        }
+        // Fill is never narrower than its longest word, and the Fit column gives way for it
+        test_layout(mut ui) { ui => ui.grid(w: .Px(80.0), columns: [.Fit, .Fill]) { ui =>
+            ui.text("aaaa bbbb cc", key: "a")
+            ui.text("aaaaaa bb", key: "b")
+        } }
+        assert is_near(test_rect(ui, "a"), 0.0, 0.0, 44.0, 24.0)
+        assert is_near(test_rect(ui, "b"), 44.0, 0.0, 36.0, 24.0)
+    }
+}
+
+test "a long word over several columns keeps them from getting too narrow" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        test_layout(mut ui) { ui => ui.grid(w: .Px(10.0), columns: [.Fit, .Fit]) { ui =>
+            ui.text("aa aa", key: "a")
+            ui.text("bb bb bb bb", key: "b")
+            ui.text("cccccccc", key: "c", span: 2)
+        } }
+        // 30 and 66 at best, 12 and 12 at least. The 24 missing for 48 go 18 to 54.
+        assert is_near(test_rect(ui, "a"), 0.0, 0.0, 18.0, 24.0)
+        assert is_near(test_rect(ui, "b"), 18.0, 0.0, 30.0, 24.0)
+        assert is_near(test_rect(ui, "c"), 0.0, 24.0, 48.0, 12.0)
+    }
+}
+
+test "min_w of a cell widens its column, max_w only limits the cell" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        test_layout(mut ui) { ui => ui.grid(w: .Px(200.0), columns: [.Fit, .Fit, .Fill]) { ui =>
+            ui.text("ab", min_w: 30.0)
+            ui.text("aaaa bbbb", key: "b", max_w: 30.0)
+            ui.block(key: "c", max_w: 40.0, h: .Px(5.0), self_align: .Some(.End))
+            ui.text("ab", key: "d")
+            ui.text("abcdefgh", key: "e")
+        } }
+        // 48 for e, and b has 2 lines in 30
+        assert is_near(test_rect(ui, "b"), 30.0, 0.0, 30.0, 24.0)
+        assert is_near(test_rect(ui, "d"), 0.0, 24.0, 30.0, 12.0)
+        assert is_near(test_rect(ui, "e"), 30.0, 24.0, 48.0, 12.0)
+        assert test_rect(ui, "c").right() == 200.0
+    }
+}
+
+test "texts in a row of a grid stand on one line, and the grid on its first" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        test_layout(mut ui) { ui => ui.row(align: .Baseline) { ui =>
+            ui.grid(key: "g", columns: [.Fit, .Fit], gap: 4.0, align: .Baseline) { ui =>
+                ui.text("ab", key: "a")
+                ui.text("b", key: "b", size: 20.0)
+                ui.block(key: "box", w: .Px(5.0), h: .Px(5.0))
+                ui.text("c", key: "c")
+                ui.text("d", key: "d", row_span: 2)
+                ui.text("e", key: "e", size: 20.0)
+                ui.block(w: .Px(5.0), h: .Px(1.0))
+            }
+            ui.grid(key: "h", columns: [.Fit, .Fit]) { ui =>
+                ui.block(w: .Px(5.0), h: .Px(30.0))
+                ui.text("a", self_align: .Some(.End))
+            }
+            ui.text("t", key: "t")
+        } }
+        // They stand 9 below their tops, or 18 when large. The second grid's text is 18 down, so 27.
+        assert test_rect(ui, "g").y == 9.0 && test_rect(ui, "h").y == 0.0 && test_rect(ui, "t").y == 18.0
+        assert is_near(test_rect(ui, "a"), 0.0, 9.0, 12.0, 12.0)
+        assert is_near(test_rect(ui, "b"), 16.0, 0.0, 12.0, 24.0)
+        assert test_rect(ui, "box").y == 32.0 && test_rect(ui, "c").y == 28.0
+        assert test_rect(ui, "d").y == 53.0 && test_rect(ui, "e").y == 44.0
+        // 24 + 4 + 12 + 4 + 24 + 4 + 1
+        assert test_rect(ui, "g").h == 73.0
+    }
+}
+
+test "a grid in a cell of another" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        test_layout(mut ui) { ui => ui.grid(w: .Px(100.0), columns: [.Fit, .Fill], gap: 6.0) { ui =>
+            ui.grid(key: "in", columns: [.Fit, .Fit], gap: 4.0) { ui =>
+                ui.text("ab")
+                ui.text("abc", key: "a")
+                ui.text("a", key: "b", span: 2)
+            }
+            ui.grid(columns: [.Fill, .Share(2.0)]) { ui =>
+                ui.block(h: .Px(1.0))
+                ui.block(key: "c", h: .Px(1.0))
+            }
+            ui.block(key: "d", h: .Px(1.0))
+        } }
+        // 12 + 4 + 18, which leaves 60 as 20 and 40
+        assert is_near(test_rect(ui, "in"), 0.0, 0.0, 34.0, 28.0)
+        assert is_near(test_rect(ui, "a"), 16.0, 0.0, 18.0, 12.0)
+        assert is_near(test_rect(ui, "b"), 0.0, 16.0, 34.0, 12.0)
+        assert is_near(test_rect(ui, "c"), 20.0, 0.0, 40.0, 1.0)
+        assert is_near(test_rect(ui, "d"), 0.0, 34.0, 34.0, 1.0)
+    }
+}
+
+test "cells never lie on each other, and come in the order they're declared" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let seed: u32 = 7
+        for round in 0u32..60 {
+            let cells: Vec<(u32, u32)> = []
+            for _ in 0u64..25 {
+                seed = (seed * 75 + 74) % 65537
+                cells.push(((seed % 7) / 2 + 1, (seed / 7 % 9) / 2 + 1))
+            }
+            test_layout(mut ui) { ui => ui.grid(w: .Px(400.0), cols: 1 + round % 6, gap: 2.0) { ui =>
+                for c in cells { ui.block(h: .Fill, min_h: 3.0, span: c.0, row_span: c.1) }
+            } }
+            for i in 2..ui.nodes.len() {
+                let a = ui.nodes[i].rect
+                assert a.w > 1.0 && a.h > 2.9 && a.right() < 400.1
+                if i == 2 { continue }
+                let last = ui.nodes[i - 1].rect
+                assert a.y > last.y + 0.5 || (a.y > last.y - 0.01 && a.x > last.right())
+                for k in 2..i {
+                    let b = ui.nodes[k].rect
+                    assert a.x > b.right() + 1.9 || b.x > a.right() + 1.9 || a.y > b.bottom() + 1.9 || b.y > a.bottom() + 1.9
+                }
+            }
+        }
+    }
+}
+
+test "laying out a grid again allocates nothing" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        test_layout(mut ui) { ui => for i in 0u64..20 {
+            ui.grid(columns: [.Fit, .Fill, .Fit], gap: 8.0, align: .Baseline) { ui =>
+                ui.text("Name $i", row_span: 2)
+                ui.text("Something longer", size: 20.0)
+                ui.text("Open")
+                ui.text("More of it", span: 2)
+            }
+        } }
+        layout(mut ui)
+        let before = std.perf.heap_allocs()
+        layout(mut ui)
+        assert std.perf.heap_allocs() == before
+    }
+}

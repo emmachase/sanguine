@@ -61,3 +61,31 @@ pub fn bench_layout_first(mut b: std.perf.Bencher) -> u64 {
         ui.nodes.len()
     }
 }
+
+/// 5000 boxes with nothing special about them, in groups of 10.
+priv fn declare_plain(mut ui: Ui) {
+    ui.begin([], 0.0)
+    for _ in 0u64..50 { ui.col { ui =>
+        for _ in 0u64..9 { ui.row { ui =>
+            for _ in 0u64..10 { ui.block(w: .Px(12.0), h: .Px(12.0)) }
+        } }
+    } }
+}
+
+/// What a [[Style]] costs: building one for every node, moving it into the tree and dropping the last ones.
+pub fn bench_layout_declare(mut b: std.perf.Bencher) -> u64 {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        while b.step() { declare_plain(mut ui) }
+        ui.nodes.len()
+    }
+}
+
+pub fn bench_layout_plain(mut b: std.perf.Bencher) -> u64 {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        declare_plain(mut ui)
+        while b.step() { layout(mut ui) }
+        ui.nodes.len()
+    }
+}

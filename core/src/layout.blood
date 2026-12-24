@@ -43,6 +43,13 @@ struct LBox {
     after: [f32; 2]
     cols: u32
     col_min: f32
+    /// Where its columns are in [[GridWork.columns]], [[NIL]] for equal ones
+    track: u32 = NIL
+    /// As a cell of a grid
+    col: u32 = 0
+    row: u32 = 0
+    span: u32 = 1
+    row_span: u32 = 1
 
     /// The smallest and the preferred size
     low: [f32; 2] = [0.0f32; 2]
@@ -68,7 +75,7 @@ fn layout(mut ui: Ui) needs { Fonts } {
     let flex = std.mem.take(mut ui.texts.flex)
     let roots = std.mem.take(mut ui.texts.roots)
     gather(mut ui, mut boxes, mut roots)
-    measure(mut boxes, 0, 0, boxes.len(), NIL, false)
+    measure(mut boxes, mut flex, mut ui.texts.grid, 0, 0, boxes.len(), NIL, false)
     for r in roots {
         if ui.nodes[r].style.place != .Inline { continue }
         layer_widths(mut ui, mut boxes, mut flex, r, root_size(boxes[r], 0, ui.size.x))
@@ -136,6 +143,7 @@ priv fn gather(mut ui: Ui, mut boxes: Vec<LBox>, mut roots: Vec<u32>) needs { Fo
     ui.texts.look_of.clear()
     ui.texts.scrollers.clear()
     ui.texts.baselines = false
+    ui.texts.grid.columns.clear()
     let base = theme_look(ui.theme)
     ui.texts.looks.push(base)
     for i in 0..ui.nodes.len() {
@@ -159,10 +167,12 @@ priv fn gather(mut ui: Ui, mut boxes: Vec<LBox>, mut roots: Vec<u32>) needs { Fo
             if parent != NIL && ui.nodes[i].style.place == .Absolute { boxes[parent].board += 1 }
         } else {
             b.layer = boxes[parent].layer
+            if boxes[parent].flow == .Grid { b.use_spans(ui.nodes[i].style) }
             let last = boxes[parent].last
             if last == NIL { boxes[parent].first = n } else { boxes[last].next = n }
             boxes[parent].last = n
         }
+        if b.flow == .Grid { b.use_columns(mut ui.texts.grid, ui.nodes[i].style.columns) }
         if b.scrolls[0] || b.scrolls[1] { ui.texts.scrollers.push(n) }
         if b.own == .Baseline { ui.texts.baselines = true }
         if ui.nodes[i].style.image.n != 0 && ui.nodes[i].first == NIL {
@@ -238,19 +248,19 @@ priv fn root_size(b: LBox, a: u64, room: f32) -> f32 {
 fn layer_widths(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: u32, w: f32) needs { Fonts } {
     boxes[r].size[0] = w
     for i in r..boxes[r].end {
-        if boxes[i].layer == r { arrange_inside(mut boxes, mut flex, 0, i) }
+        if boxes[i].layer == r { arrange_inside(mut boxes, mut flex, mut ui.texts.grid, 0, i) }
     }
     for i in r..boxes[r].end {
         if boxes[i].para != NIL && boxes[i].layer == r { wrap_node(mut ui, mut boxes[i]) }
     }
-    measure(mut boxes, 1, r.to_u64(), boxes[r].end.to_u64(), r, ui.texts.baselines)
+    measure(mut boxes, mut flex, mut ui.texts.grid, 1, r.to_u64(), boxes[r].end.to_u64(), r, ui.texts.baselines)
 }
 
 /// Lays out what's inside root `r` for a height, after [[layer_widths]].
 fn layer_heights(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: u32, h: f32) {
     boxes[r].size[1] = h
     for i in r..boxes[r].end {
-        if boxes[i].layer == r { arrange_inside(mut boxes, mut flex, 1, i) }
+        if boxes[i].layer == r { arrange_inside(mut boxes, mut flex, mut ui.texts.grid, 1, i) }
     }
     for i in 0..ui.texts.scrollers.len() {
         let n = ui.texts.scrollers[i]
