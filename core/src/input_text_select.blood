@@ -2,7 +2,7 @@
 ///
 /// `selectable` on a text lets it be selected by itself. On a container all text in it is one selection, from its start to
 /// its end as declared. Text on something that's pressed, and in fields, has no part in it. There's one selection in a
-/// window at a time. It goes away with a press anywhere else, except on what has `keep_focus`, like the items of menus.
+/// window at a time. It goes away with a press anywhere else, except in menus and on what has `keep_focus`.
 ///
 /// ```
 /// ui.col(selectable: true) { ui => for p in app.report { ui.text(p) } }

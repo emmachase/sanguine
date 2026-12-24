@@ -322,7 +322,8 @@ pub fn Para.rects(p: Para, from: u32, to: u32, mut out: Vec<Rect>) {
         if newline && from <= l.tail && to > l.tail {
             let w = l.h * 0.25
             let n = out.len()
-            if n > first && !l.rtl { out[n - 1].w += w } else { out.push(rect(if l.rtl { l.x - w } else { l.x }, l.y, w, l.h)) }
+            let end = if cells.is_empty() { l.x } else { cells[cells.len() - 1].x + cells[cells.len() - 1].w }
+            if n > first && !l.rtl { out[n - 1].w += w } else { out.push(rect(if l.rtl { l.x - w } else { end }, l.y, w, l.h)) }
         }
     }
 }

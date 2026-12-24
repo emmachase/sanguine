@@ -53,14 +53,15 @@ fn press_text(mut ui: Ui, hit: u32, at: Vec2, clicks: u32, mods: Mods) -> bool {
         ui.input.link_held = link
         ui.input.link_node = ui.nodes[hit].id
     }
-    if !press_selectable(mut ui, hit, at, clicks, mods) && !keeps_focus(ui, hit) { ui.input.pick = TextPick {} }
+    if !press_selectable(mut ui, hit, at, clicks, mods) && !keeps_selection(ui, hit) { ui.input.pick = TextPick {} }
     link != 0
 }
 
-priv fn keeps_focus(ui: Ui, n: u32) -> bool {
+/// What's pressed may be for the selected text, like an item of a menu that copies it.
+priv fn keeps_selection(ui: Ui, n: u32) -> bool {
     let at = n
     while at != NIL {
-        if ui.nodes[at].style.keep_focus { return true }
+        if ui.nodes[at].style.keep_focus || ui.nodes[at].style.role == .Menu { return true }
         at = ui.nodes[at].parent
     }
     false

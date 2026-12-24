@@ -201,6 +201,10 @@ test "a selection is a rectangle per line" {
         assert out.len() == 3
         assert is_near(out[0], 6.0, 0.0, 9.0, 12.0) && is_near(out[1], 0.0, 12.0, 3.0, 12.0)
         assert is_near(out[2], 0.0, 24.0, 6.0, 12.0)
+        out.clear()
+        // Only the newline: after the two letters
+        test_para("aa\n\nb", 60.0).rects(2, 3, mut out)
+        assert out.len() == 1 && is_near(out[0], 12.0, 0.0, 3.0, 12.0)
     }
 }
 
