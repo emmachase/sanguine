@@ -20,6 +20,8 @@ pub struct Node {
     /// What a [[Painter]] recorded for it, a range in [[Ui.marks]]
     pub marks_from: u32 = 0
     pub marks_to: u32 = 0
+    /// What input it wants, set by `ui.clicked()` and the like, see `ASK_PRESS`
+    pub asks: u32 = 0
 
     // Filled in by layout
     /// Relative to the parent, before scrolling
@@ -70,6 +72,8 @@ pub struct Kept {
     pub scroll: Vec2 = .{}
     pub scroll_to: Vec2 = .{}
     pub scroll_max: Vec2 = .{}
+    /// For a group, which node in it had the focus last
+    pub last_focus: u64 = 0
     /// Whatever [[Ui.state]] keeps here, packed
     pub state: Vec<u8> = []
 }
@@ -92,6 +96,14 @@ pub struct Signals {
     pub drag_ended: bool = false
     /// Where the pointer is, from the node's top left
     pub at: Vec2 = .{}
+    /// The button went down just now, for the `clicks`th time in a row
+    pub press_started: bool = false
+    pub clicks: u32 = 0
+    /// How far the wheel turned, for nodes that asked with [[Ui.wheel]]
+    pub wheel: Vec2 = .{}
+    /// For popovers: pressed somewhere else, or Escape
+    pub outside: bool = false
+    pub escaped: bool = false
     pub submitted: bool = false
     pub changed: bool = false
 }

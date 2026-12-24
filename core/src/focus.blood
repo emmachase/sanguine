@@ -1,0 +1,263 @@
+/// Who has the keyboard. Tab and Shift+Tab go through the tree in order, inside the topmost modal node. What's in a
+/// group (`arrows` in its [[Style]]) counts as one for Tab, and arrow keys go through it.
+namespace sg
+
+/// Which arrow keys move the focus between what's inside a node.
+@derive(Copy, Eq)
+pub enum Arrows {
+    None
+    /// Left and Right, for toolbars and tabs
+    X
+    /// Up and Down, for lists and menus
+    Y
+    /// All four, for grids
+    Both
+}
+
+/// A popover or dialog that's open, and what had the focus before it, in which layer.
+@derive(Copy)
+struct InputLayer { id: u64, opener: u64, opener_layer: u64 }
+
+/// One node Tab or arrows can go to.
+@derive(Copy)
+struct FocusStop {
+    node: u32
+    id: u64
+    parent: u64
+    /// The nearest group around it, or [[NIL]]
+    group: u32
+}
+
+/// Gives the keyboard to a node, also to one that's declared later in this pass. It's seen only if the keyboard was
+/// used last. 0 for none.
+pub fn Ui.set_focus(mut ui: Ui, id: u64) { ui.input.want_focus = .Some(id) }
+
+/// All nodes that can have the focus, in tree order.
+fn focus_stops(ui: Ui) -> Vec<FocusStop> {
+    let out: Vec<FocusStop> = []
+    if ui.nodes.len() == 0 { return out }
+    let (from, to) = reachable(ui, ui.layers())
+    let off: Vec<bool> = []
+    let groups: Vec<u32> = []
+    for n in 0..to {
+        let p = ui.nodes[n].parent
+        off.push(ui.nodes[n].style.disabled || (p != NIL && off[p]))
+        // A menu opened from a toolbar isn't part of the toolbar
+        let group = if p == NIL || ui.nodes[n].style.starts_layer() { NIL } else if ui.nodes[p].style.arrows != .None { p } else { groups[p] }
+        groups.push(group)
+        if n >= from && ui.nodes[n].style.focusable && !off[n] {
+            out.push(FocusStop { node: n, id: ui.nodes[n].id, parent: if p == NIL { 0 } else { ui.nodes[p].id }, group })
+        }
+    }
+    out
+}
+
+fn focus_to(mut ui: Ui, id: u64) {
+    ui.focus = id
+    ui.focus_shown = ui.input.by_keyboard && id != 0
+    if ui.focus_shown { ui.scroll_to(id) }
+}
+
+fn focus_by_pointer(mut ui: Ui, hit: u32, on_pressable: bool) {
+    let at = hit
+    let found = NIL
+    while at != NIL {
+        if ui.nodes[at].style.disabled { return }
+        if found == NIL && ui.nodes[at].style.focusable { found = at }
+        if ui.nodes[at].style.starts_layer() { break }
+        at = ui.nodes[at].parent
+    }
+    if found != NIL {
+        ui.focus = ui.nodes[found].id
+        ui.focus_shown = false
+    } else if !on_pressable {
+        // A press on nothing takes the focus away, one on a toolbar's button doesn't
+        ui.focus = 0
+        ui.focus_shown = false
+    }
+}
+
+/// Tab. The next one after where the focus is, around the end to the first.
+fn focus_step(mut ui: Ui, back: bool) {
+    let stops = focus_stops(ui)
+    let at = ui.find_node(ui.focus)
+    // Of a group only one counts: the one with the focus, or that had it last, or the first
+    let tabs: Vec<FocusStop> = []
+    for i in 0..stops.len() {
+        let s = stops[i]
+        if s.group == NIL || s.node == group_entry(ui, stops, s.group, at) { tabs.push(s) }
+    }
+    if tabs.len() == 0 { return }
+    let to = if back { tabs[tabs.len() - 1].id } else { tabs[0].id }
+    if at != NIL {
+        if back {
+            for i in 0..tabs.len() { if tabs[i].node < at { to = tabs[i].id } }
+        } else {
+            for i in 0..tabs.len() {
+                if tabs[i].node > at {
+                    to = tabs[i].id
+                    break
+                }
+            }
+        }
+    }
+    focus_to(mut ui, to)
+}
+
+priv fn group_entry(ui: Ui, stops: Vec<FocusStop>, group: u32, focused: u32) -> u32 {
+    let last = ui.kept[ui.nodes[group].kept].last_focus
+    let first = NIL
+    let was = NIL
+    for s in stops {
+        if s.group != group { continue }
+        if s.node == focused { return focused }
+        if first == NIL { first = s.node }
+        if s.id == last { was = s.node }
+    }
+    if was != NIL { was } else { first }
+}
+
+/// Arrows, Home and End inside the group of the focus. `false` when they mean nothing there.
+fn focus_in_group(mut ui: Ui, key: Key) -> bool {
+    let stops = focus_stops(ui)
+    let here = stops.find_index { s => s.id == ui.focus }
+    let .Some(i) = here else { return false }
+    let group = stops[i].group
+    if group == NIL { return false }
+    let axis = ui.nodes[group].style.arrows
+    let mates: Vec<FocusStop> = []
+    let at: u64 = 0
+    for s in stops {
+        if s.id == ui.focus { at = mates.len() }
+        if s.group == group { mates.push(s) }
+    }
+    let last = mates.len() - 1
+    let to = match key {
+        .Home => 0
+        .End => last
+        .Left if axis == .X || axis == .Both => if at == 0 { 0 } else { at - 1 }
+        .Right if axis == .X || axis == .Both => if at == last { last } else { at + 1 }
+        .Up if axis == .Y => if at == 0 { 0 } else { at - 1 }
+        .Down if axis == .Y => if at == last { last } else { at + 1 }
+        .Up if axis == .Both => mate_across(ui, mates, at, true)
+        .Down if axis == .Both => mate_across(ui, mates, at, false)
+        _ => return false
+    }
+    focus_to(mut ui, mates[to].id)
+    true
+}
+
+/// In a grid, the one above or below. Goes by where they are, so columns don't matter.
+priv fn mate_across(ui: Ui, mates: Vec<FocusStop>, at: u64, up: bool) -> u64 {
+    let from = ui.kept[ui.nodes[mates[at].node].kept].shown.center()
+    let best = at
+    let score: f32 = 0.0
+    for i in 0..mates.len() {
+        let r = ui.kept[ui.nodes[mates[i].node].kept].shown
+        // Its near edge has to be past the middle of this one, otherwise it's in the same row
+        if (if up { r.bottom() > from.y } else { r.y < from.y }) || i == at { continue }
+        let c = r.center()
+        let s = (c.x - from.x).abs() + (c.y - from.y).abs() * 2.0
+        if best == at || s < score {
+            best = i
+            score = s
+        }
+    }
+    best
+}
+
+/// After layout: opening and closing layers, [[Ui.set_focus]], and nodes that went away.
+fn settle_focus(mut ui: Ui) {
+    let closed = settle_layers(mut ui)
+    let wanted = ui.input.want_focus
+    ui.input.want_focus = .None
+    let stops = focus_stops(ui)
+    let gone = ui.focus != 0 && ui.find_node(ui.focus) == NIL
+    if wanted is .Some(id) && (id == 0 || stops.find_index({ s => s.id == id }) is .Some(_)) {
+        focus_to(mut ui, id)
+    } else if closed is .Some(opener) && (gone || ui.focus == 0) {
+        focus_to(mut ui, opener)
+    } else if gone {
+        let next = heir(ui, stops)
+        focus_to(mut ui, next)
+    }
+    hold_in_modal(mut ui, stops)
+
+    ui.input.focus_layer = layer_id_of(ui, ui.find_node(ui.focus))
+    for s in stops {
+        if s.id == ui.focus && s.group != NIL {
+            let k = ui.nodes[s.group].kept
+            ui.kept[k].last_focus = s.id
+        }
+    }
+    ui.input.focus_order = move stops
+}
+
+/// When a modal node opens, the focus goes into it.
+priv fn hold_in_modal(mut ui: Ui, stops: Vec<FocusStop>) {
+    let (from, to) = reachable(ui, ui.layers())
+    if from == 0 { return }
+    let at = ui.find_node(ui.focus)
+    if at != NIL && at >= from && at < to { return }
+    let first = if stops.len() > 0 { stops[0].id } else { 0 }
+    if ui.focus != first { focus_to(mut ui, first) }
+}
+
+/// Who gets the focus of a node that's gone: the next one beside it, the one before, or whatever came next.
+priv fn heir(ui: Ui, stops: Vec<FocusStop>) -> u64 {
+    let old = ui.input.focus_order
+    let found = old.find_index { s => s.id == ui.focus }
+    let .Some(i) = found else { return 0 }
+    for beside in [true, false] {
+        for j in (i + 1)..old.len() {
+            if (!beside || old[j].parent == old[i].parent) && can_focus(stops, old[j].id) { return old[j].id }
+        }
+        for j in 0..i {
+            let k = i - 1 - j
+            if (!beside || old[k].parent == old[i].parent) && can_focus(stops, old[k].id) { return old[k].id }
+        }
+    }
+    0
+}
+
+priv fn can_focus(stops: Vec<FocusStop>, id: u64) -> bool { stops.find_index({ s => s.id == id }) is .Some(_) }
+
+/// The floating or modal node around `n`, 0 for the window.
+fn layer_id_of(ui: Ui, n: u32) -> u64 {
+    let at = n
+    while at != NIL {
+        if is_layer(ui, at) { return ui.nodes[at].id }
+        at = ui.nodes[at].parent
+    }
+    0
+}
+
+priv fn is_layer(ui: Ui, n: u32) -> bool {
+    ui.nodes[n].style.starts_layer() || (ui.nodes[n].asks & (ASK_OUTSIDE | ASK_ESCAPE)) != 0
+}
+
+/// Remembers what had the focus when a layer opens. When the one with the focus closes, says who gets it back.
+priv fn settle_layers(mut ui: Ui) -> Option<u64> {
+    let opener: Option<u64> = .None
+    // The focus was in this one, or nowhere, which counts for the last one to close
+    let was_in = ui.input.focus_layer
+    for back in 0..ui.input.layers.len() {
+        let l = ui.input.layers[ui.input.layers.len() - 1 - back]
+        if ui.find_node(l.id) != NIL { continue }
+        if was_in == l.id || (ui.focus == 0 && opener is .None) {
+            // If that's gone as well, the one that opened the layer it was in
+            was_in = l.opener_layer
+            if ui.find_node(l.opener) != NIL { opener = .Some(l.opener) }
+        }
+    }
+    let open: Vec<InputLayer> = []
+    for l in ui.input.layers { if ui.find_node(l.id) != NIL { open.push(l) } }
+    for i in 0..ui.nodes.len() {
+        let id = ui.nodes[i].id
+        if is_layer(ui, i.to_u32()) && open.find_index({ l => l.id == id }) is .None {
+            open.push(InputLayer { id, opener: ui.focus, opener_layer: ui.input.focus_layer })
+        }
+    }
+    ui.input.layers = move open
+    opener
+}

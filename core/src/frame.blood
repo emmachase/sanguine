@@ -11,7 +11,8 @@ pub fn Ui.begin(mut ui: Ui, move events: Vec<Event>, now: f64) {
         ui.dt = (now - ui.now).to_f32().clamp(0.0, 0.05)
         ui.now = now
     }
-    ui.requests.clear()
+    // What an earlier pass of this frame asked for still counts
+    if !ui.again { ui.requests.clear() }
     route(mut ui, move events)
     ui.again = false
     ui.frame += 1

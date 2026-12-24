@@ -215,6 +215,8 @@ pub struct Style {
     pub ghost: bool = false
     /// Tab stays inside, and what's outside can't be pressed
     pub modal: bool = false
+    /// Tab sees what can have the focus in it as one, and these keys move between them
+    pub arrows: Arrows = .None
 }
 
 /// The inner margins after `pad_l` over `pad_x` over `pad`.

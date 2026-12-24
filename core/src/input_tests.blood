@@ -1,0 +1,523 @@
+namespace sg
+
+// These don't use Ui.finish: layout is by hand here. A node's `left`, `top`, `w` and `h` say where it is in the window
+// before scrolling.
+
+priv fn test_len(l: Len) -> f32 { match l { .Px(x) => x, _ => 0.0 } }
+
+priv fn test_layout(mut ui: Ui) {
+    for i in 0..ui.nodes.len() {
+        let s = Rect {
+            x: or_else(ui.nodes[i].style.left, 0.0), y: or_else(ui.nodes[i].style.top, 0.0),
+            w: test_len(ui.nodes[i].style.w), h: test_len(ui.nodes[i].style.h),
+        }
+        let k = ui.nodes[i].kept
+        let p = ui.nodes[i].parent
+        let shown = s
+        let visible = s
+        ui.nodes[i].rect = s
+        if p != NIL {
+            let outer = Rect { x: or_else(ui.nodes[p].style.left, 0.0), y: or_else(ui.nodes[p].style.top, 0.0) }
+            ui.nodes[i].rect = s.offset(vec2(-outer.x, -outer.y))
+        }
+        let at = p
+        while at != NIL {
+            let a = ui.nodes[at].kept
+            if ui.nodes[at].style.scroll_x || ui.nodes[at].style.scroll_y {
+                shown = shown.offset(vec2(-ui.kept[a].scroll.x, -ui.kept[a].scroll.y))
+                visible = shown.intersect(ui.kept[a].visible)
+                ui.kept[a].scroll_max.x = ui.kept[a].scroll_max.x.max(ui.nodes[i].rect.right() - ui.nodes[at].rect.w)
+                ui.kept[a].scroll_max.y = ui.kept[a].scroll_max.y.max(ui.nodes[i].rect.bottom() - ui.nodes[at].rect.h)
+                break
+            }
+            at = ui.nodes[at].parent
+        }
+        ui.kept[k].shown = shown
+        ui.kept[k].visible = visible
+        ui.kept[k].scroll_max = .{}
+    }
+}
+
+/// A whole frame, what a host does. Returns how many passes it took.
+priv fn frame_of(mut ui: Ui, move events: Vec<Event>, now: f64, view: (mut Ui) -> ()) -> u32 {
+    ui.begin(move events, now)
+    let passes: u32 = 1
+    loop {
+        view(mut ui)
+        ui.open.clear()
+        if !ui.again {
+            test_layout(mut ui)
+            settle_input(mut ui)
+            if !ui.again { return passes }
+        }
+        ui.begin([], now)
+        passes += 1
+        assert passes <= PASSES
+    }
+}
+
+priv fn press_at(x: f32, y: f32, clicks: u32 = 1) -> Event { .Down { at: vec2(x, y), button: .Left, clicks, mods: .{} } }
+priv fn release_at(x: f32, y: f32) -> Event { .Up { at: vec2(x, y), button: .Left, mods: .{} } }
+priv fn type_key(key: Key, mods: Mods = .{}) -> Event { .KeyDown { key, mods, repeat: false } }
+priv fn wheel_at(x: f32, y: f32, dy: f32, precise: bool = false) -> Event {
+    .Wheel { at: vec2(x, y), dx: 0.0, dy, precise, mods: .{} }
+}
+
+/// A button for tests: a box that says whether it was clicked.
+priv fn test_button(mut ui: Ui, key: str, x: f32, y: f32, w: f32 = 40.0, h: f32 = 20.0) -> bool {
+    let _ = ui.start(.{ key: key.clone(), left: x, top: y, w: .Px(w), h: .Px(h), pressable: true, focusable: true })
+    let hit = ui.clicked()
+    ui.shut()
+    hit
+}
+
+/// The id of a node with this key right in the window.
+priv fn top_id(key: str) -> u64 { id_of(id_of(0, "window"), key) }
+
+test "a click is a press and a release inside" {
+    let ui = Ui.new()
+    let clicks: u32 = 0
+    let _ = frame_of(mut ui, [], 0.0) { mut ui => if test_button(mut ui, "a", 10.0, 10.0) { clicks += 1 } }
+    let _ = frame_of(mut ui, [press_at(20.0, 20.0)], 0.1) { mut ui => if test_button(mut ui, "a", 10.0, 10.0) { clicks += 1 } }
+    assert clicks == 0 && ui.input.held == top_id("a")
+    let _ = frame_of(mut ui, [release_at(20.0, 20.0)], 0.2) { mut ui => if test_button(mut ui, "a", 10.0, 10.0) { clicks += 1 } }
+    assert clicks == 1 && ui.input.held == 0
+    // Released outside
+    let _ = frame_of(mut ui, [press_at(20.0, 20.0), release_at(90.0, 20.0)], 0.3) { mut ui => if test_button(mut ui, "a", 10.0, 10.0) { clicks += 1 } }
+    // Pressed outside
+    let _ = frame_of(mut ui, [press_at(90.0, 20.0), release_at(20.0, 20.0)], 0.4) { mut ui => if test_button(mut ui, "a", 10.0, 10.0) { clicks += 1 } }
+    let _ = frame_of(mut ui, [], 0.5) { mut ui => if test_button(mut ui, "a", 10.0, 10.0) { clicks += 1 } }
+    assert clicks == 1
+}
+
+test "the node that was pressed keeps the pointer" {
+    let ui = Ui.new()
+    let seen: str = ""
+    for step in 0u64..4 {
+        let events: Vec<Event> = match step {
+            1 => [press_at(20.0, 20.0)]
+            2 => [.Move(vec2(70.0, 20.0))]
+            3 => [release_at(70.0, 20.0)]
+            _ => []
+        }
+        seen = ""
+        let _ = frame_of(mut ui, move events, step.to_f64() * 0.1) { mut ui =>
+            seen = ""
+            for key in ["a", "b"] {
+                let _ = ui.start(.{ key: key.clone(), left: if key == "a" { 10.0 } else { 60.0 }, top: 10.0, w: .Px(40.0), h: .Px(20.0) })
+                if ui.pressed() { seen.push("$key pressed ") }
+                if ui.hovered() { seen.push("$key hovered ") }
+                if ui.clicked() { seen.push("$key clicked ") }
+                ui.shut()
+            }
+        }
+        if step == 1 { assert seen == "a pressed a hovered " }
+        if step == 2 { assert seen == "a pressed " }
+        if step == 3 { assert seen == "b hovered " }
+    }
+}
+
+test "two clicks at once are two clicks, and what's painted knows of both" {
+    let ui = Ui.new()
+    let count: u32 = 0
+    let label: u32 = 0
+    let _ = frame_of(mut ui, [], 0.0) { mut ui => if test_button(mut ui, "a", 0.0, 0.0) { count += 1 } }
+    let events: Vec<Event> = [press_at(5.0, 5.0), release_at(5.0, 5.0), press_at(5.0, 5.0, 2), release_at(5.0, 5.0)]
+    let frames: u32 = 0
+    let most: u32 = 0
+    loop {
+        let passes = frame_of(mut ui, move events, 0.1) { mut ui =>
+            // Declared before the button
+            label = count
+            if test_button(mut ui, "a", 0.0, 0.0) { count += 1 }
+        }
+        assert label == count
+        frames += 1
+        if passes > most { most = passes }
+        if !ui.awake { break }
+        events = []
+    }
+    assert count == 2 && frames == 2 && most == 3
+}
+
+test "keys, clicks and text come once and in order, however they are cut into frames" {
+    for seed in 0u64..30 {
+        let rng = std.rand.seeded(seed)
+        let ui = Ui.new()
+        let got: str = ""
+        let expected: str = ""
+        let events: Vec<Event> = []
+        // The field has the focus from the start
+        let _ = frame_of(mut ui, [], 0.0) { mut ui => ui.set_focus(top_id("field")); log_view(mut ui, mut got) }
+        for i in 0u64..40 {
+            match rng.below(4) {
+                0 => {
+                    events.push(type_key(.X))
+                    events.push(.Text("x"))
+                    events.push(.KeyUp { key: .X, mods: .{} })
+                    expected.push("X't'")
+                }
+                1 => {
+                    events.push(press_at(5.0, 5.0))
+                    events.push(release_at(5.0, 5.0))
+                    expected.push("a")
+                }
+                2 => {
+                    events.push(.Move(vec2(50.0, 5.0)))
+                    events.push(press_at(55.0, 5.0))
+                    events.push(release_at(55.0, 5.0))
+                    expected.push("b")
+                }
+                _ => {
+                    events.push(type_key(.Left))
+                    expected.push("L")
+                }
+            }
+        }
+        let now: f64 = 0.0
+        events.reverse()
+        while events.len() > 0 || ui.awake {
+            let batch: Vec<Event> = []
+            for j in 0..rng.below(12) { if events.try_pop() is .Some(e) { batch.push(e.clone()) } }
+            now += 0.016
+            let _ = frame_of(mut ui, move batch, now) { mut ui => log_view(mut ui, mut got) }
+            assert now < 60.0
+        }
+        assert got == expected
+    }
+}
+
+/// Two buttons that leave the focus alone, and a field.
+priv fn log_view(mut ui: Ui, mut log: str) {
+    for key in ["a", "b"] {
+        let _ = ui.start(.{ key: key.clone(), left: if key == "a" { 0.0 } else { 50.0 }, top: 0.0, w: .Px(40.0), h: .Px(20.0) })
+        if ui.clicked() { log.push(key) }
+        ui.shut()
+    }
+    let _ = ui.start(.{ key: "field", left: 0.0, top: 100.0, w: .Px(40.0), h: .Px(20.0), focusable: true })
+    for e in ui.take_keys() {
+        match e {
+            .KeyDown { key, .. } => log.push(if key == .X { "X" } else { "L" })
+            .Text(t) => log.push("'t'")
+            _ => {}
+        }
+    }
+    ui.shut()
+}
+
+test "text after Enter waits for what Enter does" {
+    let ui = Ui.new()
+    let got: str = ""
+    let open = false
+    let events: Vec<Event> = []
+    for i in 0u64..3 {
+        let _ = frame_of(mut ui, move events, i.to_f64()) { mut ui =>
+            if i == 0 { ui.set_focus(top_id("go")) }
+            if test_button(mut ui, "go", 0.0, 0.0) {
+                open = true
+                ui.set_focus(top_id("field"))
+            }
+            if open {
+                let _ = ui.start(.{ key: "field", left: 0.0, top: 50.0, w: .Px(9.0), h: .Px(9.0), focusable: true })
+                for e in ui.take_keys() { if e is .Text(t) { got.push(t) } }
+                ui.shut()
+            }
+        }
+        events = if i == 0 { [type_key(.Enter), .Text("\r"), .Text("hi")] } else { [] }
+    }
+    assert got == "hi"
+}
+
+/// The key of the node on top at a point.
+priv fn key_at(ui: Ui, x: f32, y: f32) -> str {
+    let n = node_at(ui, vec2(x, y))
+    if n == NIL { "none" } else { ui.nodes[n].style.key.clone() }
+}
+
+test "later siblings are above earlier ones, floating nodes above everything" {
+    let ui = Ui.new()
+    let _ = frame_of(mut ui, [], 0.0) { mut ui =>
+        ui.col(key: "one", left: 0.0, top: 0.0, w: .Px(100.0), h: .Px(100.0)) { ui =>
+            ui.block(key: "badge", place: .Absolute, left: 80.0, top: 0.0, w: .Px(40.0), h: .Px(20.0))
+            ui.block(key: "menu", place: .Below, left: 0.0, top: 50.0, w: .Px(200.0), h: .Px(20.0))
+        }
+        ui.col(key: "two", left: 90.0, top: 0.0, w: .Px(100.0), h: .Px(100.0)) { ui =>
+            ui.block(key: "child", left: 150.0, top: 0.0, w: .Px(40.0), h: .Px(100.0))
+        }
+        ui.block(key: "tip", place: .Above, ghost: true, left: 0.0, top: 0.0, w: .Px(200.0), h: .Px(200.0))
+    }
+    assert key_at(ui, 10.0, 10.0) == "one"
+    assert key_at(ui, 85.0, 10.0) == "badge"
+    // Where they overlap the second is above, with all that's in it
+    assert key_at(ui, 95.0, 10.0) == "two"
+    assert key_at(ui, 160.0, 10.0) == "child"
+    assert key_at(ui, 95.0, 60.0) == "menu"
+    assert key_at(ui, 160.0, 60.0) == "menu"
+    assert key_at(ui, 300.0, 300.0) == "window" && key_at(ui, 900.0, 0.0) == "none"
+}
+
+test "a ghost lets the pointer through, except to buttons in it" {
+    let ui = Ui.new()
+    let _ = frame_of(mut ui, [], 0.0) { mut ui =>
+        ui.block(key: "under", left: 0.0, top: 0.0, w: .Px(100.0), h: .Px(100.0))
+        ui.col(key: "over", ghost: true, left: 0.0, top: 0.0, w: .Px(100.0), h: .Px(100.0)) { ui =>
+            ui.block(key: "words", left: 0.0, top: 0.0, w: .Px(100.0), h: .Px(20.0))
+            let _ = test_button(mut ui, "button", 0.0, 50.0)
+        }
+    }
+    assert key_at(ui, 10.0, 10.0) == "under"
+    assert key_at(ui, 10.0, 60.0) == "button"
+}
+
+test "a modal node blocks what's outside of it" {
+    let ui = Ui.new()
+    let clicked: str = ""
+    for i in 0u64..3 {
+        let events: Vec<Event> = if i == 1 {
+            [press_at(5.0, 5.0), release_at(5.0, 5.0)]
+        } else if i == 2 {
+            [press_at(205.0, 5.0), release_at(205.0, 5.0)]
+        } else { [] }
+        let _ = frame_of(mut ui, move events, i.to_f64()) { mut ui =>
+            if test_button(mut ui, "behind", 0.0, 0.0) { clicked.push("behind ") }
+            ui.col(key: "dialog", place: .Center, modal: true, left: 200.0, top: 0.0, w: .Px(100.0), h: .Px(100.0)) { ui =>
+                if test_button(mut ui, "ok", 200.0, 0.0) { clicked.push("ok ") }
+            }
+            if test_button(mut ui, "after", 0.0, 0.0) { clicked.push("after ") }
+        }
+    }
+    assert clicked == "ok "
+}
+
+test "disabled things swallow clicks" {
+    let ui = Ui.new()
+    let clicks: u32 = 0
+    for i in 0u64..2 {
+        let events: Vec<Event> = if i == 1 { [press_at(5.0, 5.0), release_at(5.0, 5.0)] } else { [] }
+        let _ = frame_of(mut ui, move events, i.to_f64()) { mut ui =>
+            ui.row(key: "card", left: 0.0, top: 0.0, w: .Px(100.0), h: .Px(100.0)) { ui =>
+                if ui.clicked() { clicks += 1 }
+                ui.row(key: "off", left: 0.0, top: 0.0, w: .Px(50.0), h: .Px(50.0), disabled: true) { ui =>
+                    if test_button(mut ui, "button", 0.0, 0.0) { clicks += 1 }
+                }
+            }
+        }
+    }
+    assert clicks == 0
+}
+
+test "double and right clicks" {
+    let ui = Ui.new()
+    let seen: str = ""
+    for i in 0u64..4 {
+        let at = vec2(5.0, 5.0)
+        let events: Vec<Event> = match i {
+            1 => [press_at(5.0, 5.0), release_at(5.0, 5.0), press_at(5.0, 5.0, 2), release_at(5.0, 5.0)]
+            3 => [.Down { at, button: .Right, clicks: 1, mods: .{} }, .Up { at, button: .Right, mods: .{} }]
+            _ => []
+        }
+        let _ = frame_of(mut ui, move events, i.to_f64()) { mut ui =>
+            ui.row(key: "list", left: 0.0, top: 0.0, w: .Px(100.0), h: .Px(100.0)) { ui =>
+                if ui.right_clicked() { seen.push("menu ") }
+                ui.row(key: "item", left: 0.0, top: 0.0, w: .Px(50.0), h: .Px(50.0)) { ui =>
+                    if ui.clicked() { seen.push("click ") }
+                    if ui.double_clicked() { seen.push("double ") }
+                }
+            }
+        }
+    }
+    assert seen == "click click double menu "
+}
+
+test "dragging starts after 4 points with all of the way, and isn't a click" {
+    let ui = Ui.new()
+    let sum = vec2(0.0, 0.0)
+    let log: str = ""
+    for i in 0u64..6 {
+        let events: Vec<Event> = match i {
+            1 => [press_at(10.0, 10.0)]
+            2 => [.Move(vec2(13.0, 10.0))]
+            3 => [.Move(vec2(15.0, 10.0)), .Move(vec2(20.0, 12.0))]
+            4 => [.Move(vec2(200.0, 12.0))]
+            5 => [release_at(10.0, 10.0)]
+            _ => []
+        }
+        let _ = frame_of(mut ui, move events, i.to_f64()) { mut ui =>
+            ui.row(key: "card", left: 0.0, top: 0.0, w: .Px(100.0), h: .Px(100.0)) { ui =>
+                if ui.drag_started() { log.push("start$i ") }
+                sum = sum.add(ui.drag())
+                if ui.drag_ended() { log.push("end$i ") }
+                if test_button(mut ui, "button", 0.0, 0.0) { log.push("clicked ") }
+            }
+        }
+        if i == 2 { assert sum == vec2(0.0, 0.0) }
+        if i == 3 { assert sum == vec2(10.0, 2.0) && ui.input.held == top_id("card") }
+        if i == 4 { assert sum == vec2(190.0, 2.0) }
+    }
+    assert log == "start3 end5 " && sum == vec2(0.0, 0.0)
+}
+
+test "what is under the pointer is worked out again after layout" {
+    let ui = Ui.new()
+    let hovered: str = ""
+    let y: f32 = 0.0
+    for i in 0u64..3 {
+        let events: Vec<Event> = if i == 1 { [.Move(vec2(5.0, 5.0))] } else { [] }
+        if i == 2 { y = 50.0 }
+        let _ = frame_of(mut ui, move events, i.to_f64()) { mut ui =>
+            hovered = ""
+            for key in ["a", "b"] {
+                let top = if key == "a" { y } else { 50.0 - y }
+                ui.row(key: "$key", left: 0.0, top: top, w: .Px(40.0), h: .Px(40.0)) { ui =>
+                    if ui.hovered() { hovered.push(key) }
+                    ui.row(key: "in", left: 0.0, top: top, w: .Px(10.0), h: .Px(10.0)) { ui =>
+                        if ui.hovered() { hovered.push(" in $key ") }
+                    }
+                }
+            }
+        }
+        if i == 1 { assert hovered == "a in a " }
+    }
+    // The boxes changed places while the pointer stood still
+    assert hovered == "b in b "
+}
+
+test "only the topmost popover hears of a press outside or Escape, and the press goes nowhere else" {
+    let ui = Ui.new()
+    let depth: u64 = 2
+    let clicks: u32 = 0
+    for i in 0u64..5 {
+        let events: Vec<Event> = match i {
+            1 => [press_at(105.0, 105.0), release_at(105.0, 105.0)]
+            2 => [press_at(5.0, 5.0), release_at(5.0, 5.0)]
+            3 => [type_key(.Escape)]
+            4 => [press_at(5.0, 5.0), release_at(5.0, 5.0)]
+            _ => []
+        }
+        let _ = frame_of(mut ui, move events, i.to_f64()) { mut ui =>
+            if test_button(mut ui, "opener", 0.0, 0.0) { clicks += 1 }
+            if depth >= 1 {
+                ui.col(key: "menu", place: .Below, left: 100.0, top: 0.0, w: .Px(50.0), h: .Px(200.0)) { ui =>
+                    if ui.dismissed() { depth = 0 }
+                    if depth == 2 {
+                        ui.col(key: "submenu", place: .RightOf, left: 100.0, top: 100.0, w: .Px(50.0), h: .Px(50.0)) { ui =>
+                            if ui.dismissed() { depth = 1 }
+                        }
+                    }
+                }
+            }
+        }
+        assert depth == [2u64, 2, 1, 0, 0][i]
+    }
+    assert clicks == 1
+}
+
+test "things are carried from one node to another" {
+    let ui = Ui.new()
+    let log: str = ""
+    let pull: f32 = 0.0
+    for i in 0u64..8 {
+        let events: Vec<Event> = match i {
+            1 | 5 => [press_at(5.0, 5.0)]
+            2 | 6 => [.Move(vec2(105.0, 5.0))]
+            3 => [.Move(vec2(205.0, 5.0))]
+            4 => [release_at(205.0, 5.0)]
+            7 => [type_key(.Escape), release_at(205.0, 5.0)]
+            _ => []
+        }
+        let _ = frame_of(mut ui, move events, i.to_f64()) { mut ui =>
+            log = std.text.trim_matches(log, "~")
+            ui.row(key: "card", left: 0.0, top: 0.0, w: .Px(50.0), h: .Px(50.0)) { ui =>
+                if ui.carry("card", 7) { log.push("~") }
+            }
+            for kind in ["file", "card"] {
+                ui.row(key: "$kind", left: if kind == "file" { 100.0 } else { 200.0 }, top: 0.0, w: .Px(50.0), h: .Px(50.0)) { ui =>
+                    if ui.drop_over(kind) && !(ui.dropped(kind) is .Some(_)) { pull += 1.0 }
+                    if ui.dropped(kind) is .Some(id) { log.push("$kind got $id;") }
+                }
+            }
+        }
+        if i == 2 { assert ui.carried() is .Some(_) && log == "~" && pull == 0.0 }
+        if i == 3 { assert pull > 0.0 }
+    }
+    assert log == "card got 7;" && ui.carried() is .None
+}
+
+test "a quick drag and drop in one batch arrives" {
+    let ui = Ui.new()
+    let got: u64 = 0
+    let events: Vec<Event> = []
+    for i in 0u64..5 {
+        let _ = frame_of(mut ui, move events, i.to_f64()) { mut ui =>
+            ui.row(key: "from", left: 0.0, top: 0.0, w: .Px(50.0), h: .Px(50.0)) { ui => let _ = ui.carry("card", 3) }
+            ui.row(key: "to", left: 100.0, top: 0.0, w: .Px(50.0), h: .Px(50.0)) { ui =>
+                if ui.dropped("card") is .Some(id) { got += id }
+            }
+        }
+        events = if i == 0 { [press_at(5.0, 5.0), .Move(vec2(60.0, 5.0)), .Move(vec2(105.0, 5.0)), release_at(105.0, 5.0)] } else { [] }
+    }
+    assert got == 3
+}
+
+test "dropped files go to the node that asks for them" {
+    let ui = Ui.new()
+    let got: Vec<str> = []
+    for i in 0u64..2 {
+        let events: Vec<Event> = if i == 1 { [.Drop { at: vec2(5.0, 5.0), paths: ["a.txt", "b.txt"] }] } else { [] }
+        let _ = frame_of(mut ui, move events, i.to_f64()) { mut ui =>
+            ui.row(key: "area", left: 0.0, top: 0.0, w: .Px(50.0), h: .Px(50.0)) { ui =>
+                for path in ui.dropped_files() { got.push(path.clone()) }
+                ui.block(key: "icon", left: 0.0, top: 0.0, w: .Px(50.0), h: .Px(50.0))
+            }
+        }
+    }
+    assert got == ["a.txt", "b.txt"]
+}
+
+test "the platform hears of the cursor, the caret and the clipboard once" {
+    let ui = Ui.new()
+    let cursors: u32 = 0
+    let carets: Vec<f32> = []
+    let copies: u32 = 0
+    for i in 0u64..5 {
+        let events: Vec<Event> = match i {
+            1 => [.Move(vec2(5.0, 15.0))]
+            2 => [press_at(5.0, 15.0), release_at(5.0, 15.0)]
+            4 => [.Move(vec2(300.0, 300.0))]
+            _ => []
+        }
+        let _ = frame_of(mut ui, move events, i.to_f64()) { mut ui =>
+            ui.row(key: "field", left: 0.0, top: 10.0, w: .Px(50.0), h: .Px(20.0), focusable: true, cursor: .Text) { ui =>
+                if ui.clicked() { ui.copy_text("x") }
+                if ui.focused() { ui.ime(rect(4.0, 2.0, 1.0, 16.0)) }
+            }
+        }
+        for r in ui.requests {
+            match r {
+                .Cursor(c) => {
+                    cursors += 1
+                    assert c == (if i == 1 { Cursor.Text } else { Cursor.Default })
+                }
+                .Ime(.Some(at)) => carets.push(at.y)
+                .Copy(_) => copies += 1
+                _ => {}
+            }
+        }
+    }
+    // Relative to the node it would be 2
+    assert cursors == 2 && carets == [12.0f32] && copies == 1
+}
+
+test "losing the window lets go of everything without a click" {
+    let ui = Ui.new()
+    let clicks: u32 = 0
+    for i in 0u64..3 {
+        let events: Vec<Event> = match i {
+            1 => [press_at(5.0, 5.0), .Focus(false)]
+            2 => [.Focus(true), release_at(5.0, 5.0)]
+            _ => []
+        }
+        let _ = frame_of(mut ui, move events, i.to_f64()) { mut ui => if test_button(mut ui, "a", 0.0, 0.0) { clicks += 1 } }
+    }
+    assert clicks == 0 && ui.input.held == 0 && ui.active
+}

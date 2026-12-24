@@ -92,7 +92,7 @@ pub struct EditReply {
     pub changed: bool = false
     /// Enter in a single line, or Ctrl+Enter
     pub submitted: bool = false
-    /// For [[Ui.copy]]
+    /// For [[Ui.copy_text]]
     pub copy: Option<str> = .None
     /// Ask with [[Ui.paste]]
     pub paste: bool = false
