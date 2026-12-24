@@ -1,0 +1,113 @@
+namespace gallery
+
+/// What the app's own shaders are good for. Each is an .hlsl file beside this one, and `shaders custom` made the .blood
+/// file with its bytes.
+struct Shading {
+    liquid: sp.ShaderId = sp.ShaderId { n: 0 }
+    foil: sp.ShaderId = sp.ShaderId { n: 0 }
+    press: sp.ShaderId = sp.ShaderId { n: 0 }
+    heat: sp.ShaderId = sp.ShaderId { n: 0 }
+    photo: sp.ImageId = sp.ImageId { n: 0 }
+    pulse: sp.ImageId = sp.ImageId { n: 0 }
+    filled: f32 = 0.6
+    split: f32 = 0.45
+    how: u64 = 0
+    lines: f32 = 8.0
+    soft: bool = true
+}
+
+const PULSE_W: u32 = 48
+const PULSE_H: u32 = 16
+
+/// Numbers for the heat map, one in each pixel: beats that fade towards the higher tones.
+fn pulse() -> Vec<u8> {
+    let out: Vec<u8> = []
+    for y in 0..PULSE_H { for x in 0..PULSE_W {
+        let tone = (PULSE_H - 1 - y).to_f32() / PULSE_H.to_f32()
+        let v: f32 = 0.06
+        for (at, high, wide) in [(6.0f32, 0.9f32, 2.2f32), (11.0, 0.5, 3.0), (22.0, 1.0, 2.4), (27.0, 0.6, 3.2), (38.0, 0.85, 2.2), (43.0, 0.45, 3.0)] {
+            let away = (x.to_f32() - at - 3.0 * tone) / wide
+            v += high * (0.0 - away * away - tone * tone * 5.0).exp()
+        }
+        v += 0.015 * (x.to_f32() * 1.7 + y.to_f32() * 2.3).sin()
+        let b = (v.clamp(0.0, 1.0) * 255.0).to_u8()
+        for part in [b, b, b, 255u8] { out.push(part) }
+    } }
+    out
+}
+
+priv fn four(c: sp.Color) -> [f32; 4] { [c.r, c.g, c.b, 1.0] }
+
+fn shading_page(mut s: Shading, mut ui: sp.Ui) {
+    let t = ui.theme
+    let blood = sp.rgb(0xc4142f)
+    ui.grid(cols: 2, gap: 24.0) { ui =>
+        panel(mut ui, "A gauge that's alive") { ui =>
+            let time = if ui.reduced_motion { 0.0 } else { ui.elapsed().to_f32() }
+            // It sloshes as long as the level is on its way
+            let level = ui.animate("level", s.filled, .Spring { response: 0.9, bounce: 0.25 })
+            let slosh = ui.animate("slosh", ((s.filled - level).abs() * 5.0).min(1.0), sp.SMOOTH)
+            let rim = four(if t.is_dark() { t.muted } else { t.line })
+            ui.canvas(w: .Fill, h: .Px(200.0), role: .Image, label: "A bag, ${(s.filled * 100.0).round().to_u32()}% full") { mut p =>
+                let bag = Liquid { time, level: level.clamp(0.0, 1.0), slosh: slosh.clamp(0.0, 1.0), ink: four(blood), rim }
+                p.shader(s.liquid, sp.rect(0.0, 0.0, p.size.x, p.size.y), bag.numbers())
+            }
+            let _ = ui.slider("Filled", mut s.filled, sp.range(0.0, 1.0))
+        }
+        panel(mut ui, "Foil under the pointer") { ui =>
+            ui.row(w: .Fill, h: .Px(200.0), justify: .Center, align: .Center) { ui => foil_card(s, mut ui) }
+            ui.text("Move the pointer over the card", fg: t.muted, size: 12.0)
+        }
+        panel(mut ui, "A picture in print") { ui =>
+            let (ink, paper) = match s.how {
+                0 => (sp.rgb(0x7a0f22), sp.rgb(0xf6e7d8))
+                _ => (sp.rgb(0x2a0a2e), sp.rgb(0xffb38a))
+            }
+            ui.canvas(w: .Fill, h: .Px(200.0), radius: 12.0, clip: true, role: .Image, label: "A moon over hills, partly printed") { mut p =>
+                let print = Press {
+                    photo: s.photo.n.to_f32(), split: s.split, how: s.how.to_f32(), shape: PHOTO_W.to_f32() / PHOTO_H.to_f32(),
+                    ink: four(ink), paper: four(paper),
+                }
+                p.shader(s.press, sp.rect(0.0, 0.0, p.size.x, p.size.y), print.numbers())
+            }
+            let _ = ui.slider("Split", mut s.split, sp.range(0.0, 1.0))
+            let _ = ui.segmented("Print", mut s.how, ["Dots", "Inks", "Pixels"], w: .Fill)
+        }
+        panel(mut ui, "A heat map") { ui =>
+            ui.canvas(w: .Fill, h: .Px(200.0), radius: 12.0, clip: true, role: .Image, label: "A pulse over time, higher tones above") { mut p =>
+                let map = Heat {
+                    cells: sp.vec2(PULSE_W.to_f32(), PULSE_H.to_f32()), numbers: s.pulse.n.to_f32(), lines: s.lines,
+                    soft: if s.soft { 1.0 } else { 0.0 },
+                }
+                p.shader(s.heat, sp.rect(0.0, 0.0, p.size.x, p.size.y), map.numbers())
+            }
+            let _ = ui.slider("Lines", mut s.lines, sp.range(0.0, 16.0, step: 1.0), disabled: !s.soft)
+            let _ = ui.switch("Smooth", mut s.soft)
+        }
+    }
+}
+
+/// The light follows the pointer, and rests in a corner when there's none.
+priv fn foil_card(s: Shading, mut ui: sp.Ui) {
+    ui.stack(
+        key: "card", role: .Group, label: "Crimson Pact", w: .Px(132.0), h: .Px(196.0), radius: 14.0, clip: true, border: 1.0,
+        border_color: sp.rgb(0xffd7a8).alpha(0.5), shadow: sp.Shadow { y: 8.0, blur: 24.0, color: sp.BLACK.alpha(0.4) },
+        hover: .{ scale: 1.03 },
+    ) { ui =>
+        let on = ui.hovered()
+        let at = ui.at()
+        let x = ui.animate("x", if on { at.x / 132.0 } else { 0.2 })
+        let y = ui.animate("y", if on { at.y / 196.0 } else { 0.15 })
+        let lit = ui.animate("lit", if on { 1.0 } else { 0.45 }, sp.SMOOTH)
+        ui.canvas(w: .Fill, h: .Fill, role: .Image, label: " ") { mut p =>
+            let foil = Foil { light: sp.vec2(x, y), lit, base: four(sp.rgb(0x5a0d20)) }
+            p.shader(s.foil, sp.rect(0.0, 0.0, p.size.x, p.size.y), foil.numbers())
+        }
+        ui.col(w: .Fill, h: .Fill, justify: .End, ghost: true) { ui =>
+            ui.col(w: .Fill, pad_x: 12.0, pad_y: 10.0, gap: 2.0, bg: sp.rgb(0x1c0710).alpha(0.86)) { ui =>
+                ui.text("Crimson Pact", fg: sp.WHITE, weight: .Semibold, size: 13.0)
+                ui.text("★★★★★", fg: sp.rgb(0xffc36b), size: 11.0)
+            }
+        }
+    }
+}

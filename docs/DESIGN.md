@@ -112,6 +112,11 @@ ui.block(image: photo, blur: 32.0, blur_by: .{ from: near, reach: 500.0 })
 `s.beyond(.Bottom)` is everything below a box. With a negative reach the blur grows inside the shape, or inside the box
 itself when there's no `from`.
 
+An app's own shader fills a rectangle of a canvas: `p.shader(app.heat, area, map.numbers())`. It's an HLSL file with
+`struct Params` and `float4 shade(Pixel p, Params u)`, gets up to 16 numbers and can read pictures with `image(id, uv, lod)`,
+so larger data comes in as a picture. `shaders custom file.hlsl` makes the Blood file with its bytes. The gallery's page
+Shaders has a gauge, a foil, a print and a heat map.
+
 Pictures: `ui.images.add(w, h, move rgba)` once, `image: id` with `fit` in a style. The core keeps the pixels in case the
 graphics device is lost. The host calls `ui.sent()` after each render and `ui.resend()` after a loss.
 

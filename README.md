@@ -64,7 +64,7 @@ blood build sp.tool.main -o sp.exe           # the tool, `sp new my-app` makes a
 | [docs/apps.md](docs/apps.md) | the loop, threads, dialogs, tray and window: what an app needs around its view |
 | [docs/widgets.md](docs/widgets.md) | the widgets and how to write your own |
 | [docs/agents.md](docs/agents.md) | driving an app from a shell |
-| [examples](examples) | a counter and the gallery |
+| [examples](examples) | a counter and the gallery, with shaders of its own |
 | [docs/third-party.md](docs/third-party.md) | what comes from others |
 
 Windows works from end to end. On Linux (Vulkan, Wayland) windows, drawing, text, input, file dialogs, notifications and the
