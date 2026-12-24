@@ -146,7 +146,7 @@ fn Brush.end(mut b: Brush) {
     }
     // Those that weren't sent yet stay in front
     for patch in move std.mem.take(mut b.atlas.patches) { b.scene.atlas.push(move patch) }
-    b.scene.same = !b.changed && b.scene.atlas.is_empty() && b.scene.images.is_empty()
+    b.scene.same = b.scene.same && !b.changed && b.scene.atlas.is_empty() && b.scene.images.is_empty()
     b.changed = false
 }
 

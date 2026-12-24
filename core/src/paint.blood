@@ -205,9 +205,12 @@ priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
         if style.gradient.kind != .None { look.gradient = b.gradient(style.gradient, r, look.fill, s.opacity) }
         let line = border.l.max(border.t).max(border.r).max(border.b)
         if look.fill.a > 0.0 || look.gradient != 0 || (line > 0.0 && border_color.a > 0.0) { b.outlined(s, o, look) }
-        if cuts || picture.size.x > 0.0 {
+        // A blurred picture is cut with its layer
+        if spill > 0.0 { b.picture(s, r, Corners {}, picture, spill) }
+        let pictured = picture.size.x > 0.0 && spill == 0.0
+        if cuts || pictured {
             let clipped = b.clip_to_outline(s, o, line)
-            if picture.size.x > 0.0 { b.picture(if spill > 0.0 { s } else { clipped }, r, Corners {}, picture, spill) }
+            if pictured { b.picture(clipped, r, Corners {}, picture, 0.0) }
             if cuts { inner = clipped }
         }
     } else {

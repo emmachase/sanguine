@@ -68,6 +68,7 @@ priv fn tilted(p: Vec2, center: Vec2, sin: f32, cos: f32) -> Vec2 {
 // SVG path text
 
 /// Reads numbers and command letters. `ok` turns false at the first thing that's neither.
+@derive(Copy)
 struct SvgReader { at: u64 = 0, ok: bool = true }
 
 fn svg_skip(text: [u8], mut r: SvgReader) {
@@ -242,7 +243,7 @@ fn read_svg_path(text: [u8], mut ops: Vec<PathOp>) {
 }
 
 /// From the two ends of an arc to its middle and angles, as the SVG standard has it in its appendix B.2.4.
-fn push_svg_arc(mut ops: Vec<PathOp>, from: Vec2, to: Vec2, radii: Vec2, tilt: f32, large: bool, clockwise: bool) {
+priv fn push_svg_arc(mut ops: Vec<PathOp>, from: Vec2, to: Vec2, radii: Vec2, tilt: f32, large: bool, clockwise: bool) {
     if from == to { return }
     if radii.x == 0.0 || radii.y == 0.0 {
         ops.push(PathOp { verb: .Line, c: to })

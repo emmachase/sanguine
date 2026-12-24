@@ -190,7 +190,7 @@ pub struct Scene {
     pub atlas: Vec<AtlasPatch> = []
     /// Done before drawing, in order, and gone after
     pub images: Vec<ImageChange> = []
-    /// Nothing differs from the scene painted before, so there's nothing to draw
+    /// Nothing differs from what was painted when [[Ui.sent]] was last called, so there's nothing to draw
     pub same: bool = false
 }
 

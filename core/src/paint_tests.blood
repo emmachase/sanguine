@@ -541,6 +541,61 @@ test "glyphs that weren't sent wait for the next render" {
     }
 }
 
+test "a change that was never drawn isn't forgotten by painting again" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        same_test_view(mut ui, "", RED)
+        assert !ui.scene.same
+        paint(mut ui)
+        assert !ui.scene.same
+        ui.sent()
+        paint(mut ui)
+        assert ui.scene.same
+    }
+}
+
+test "a fourth rounded clip inside three others cuts straight" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.col(w: .Px(50.0), h: .Px(50.0), radius: 5.0, clip: true) { ui =>
+                ui.col(w: .Px(48.0), h: .Px(48.0), radius: 5.0, clip: true) { ui =>
+                    ui.col(w: .Px(46.0), h: .Px(46.0), radius: 5.0, clip: true) { ui =>
+                        ui.col(w: .Px(44.0), h: .Px(44.0), radius: 5.0, clip: true) { ui =>
+                            ui.block(w: .Px(60.0), h: .Px(60.0), bg: RED)
+                        }
+                    }
+                }
+            }
+        }
+        let q = ui.scene.quads[0]
+        assert ui.scene.quads.len() == 1 && q.rect == rect(0.0, 0.0, 44.0, 44.0)
+        let c = q.clip
+        let depth: u32 = 0
+        while c != 0 {
+            c = ui.scene.clips[c].parent
+            depth += 1
+        }
+        assert depth == 3
+    }
+}
+
+test "a blurred picture in an outline is cut to the outline" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let pic = ui.images.add(1, 1, Vec.zeroed_u8(4))
+        paint_view(mut ui) { ui =>
+            let o = ui.outline { s => s.oval(Edges {}) }
+            ui.block(outline: o, image: pic, left: 50.0, top: 30.0, w: .Px(20.0), h: .Px(20.0), blur: 2.0)
+        }
+        assert ui.scene.quads.len() == 1 && ui.scene.quads[0].rect == rect(43.0, 23.0, 34.0, 34.0)
+        assert ui.scene.steps[0] is .Begin { clip: c, .. } && c == 1
+        let c = ui.scene.clips[1]
+        assert c.kind == .Sdf && c.radii.tl == 1.0 && c.rect == rect(50.0, 30.0, 20.0, 20.0)
+        assert same4(entry(ui, c.data + 1), [60.0, 40.0, 10.0, 10.0]) && entry(ui, c.data)[0] == 3.0
+    }
+}
+
 test "glyphs come in steps while the scale animates" {
     provide { Fonts.Mono } {
         let ui = Ui.new()

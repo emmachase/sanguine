@@ -236,3 +236,31 @@ test "marks and outlines of a node that's leaving are kept" {
         assert ui.marks[n.marks_from] is .Path { from, .. } && ui.brush.pool.ops[from + 1].c == vec2(9.0, 9.0)
     }
 }
+
+test "a large drawing that's kept is a layer the renderer can keep too" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let keeps: Vec<u64> = []
+        for color in [RED, RED, BLUE] {
+            paint_view(mut ui) { ui =>
+                ui.canvas(keep: 7, w: .Px(100.0), h: .Px(50.0)) { p =>
+                    for i in 0u32..300 { p.rect(rect(i.to_f32() * 0.1, 0.0, 9.0, 9.0), color: WHITE) }
+                }
+                ui.block(top: 60.0, w: .Px(9.0), h: .Px(9.0), bg: color)
+            }
+            keeps.push(first_keep(ui))
+        }
+        assert keeps[0] != 0 && keeps[1] == keeps[0] && keeps[2] == keeps[0] && !ui.scene.same
+    }
+}
+
+test "a picture in a canvas is cut to its corners" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let pic = ui.images.add(2, 1, Vec.zeroed_u8(8))
+        paint_canvas(mut ui) { p => p.image(pic, rect(5.0, 5.0, 20.0, 20.0), radius: 4.0, fit: .Cover) }
+        let q = ui.scene.quads[0]
+        assert q.shape == .Image && q.b == pic.n && q.rect == rect(15.0, 15.0, 20.0, 20.0)
+        assert same4(entry(ui, q.a), [4.0, 4.0, 4.0, 4.0]) && same4(entry(ui, q.c), [0.25, 0.0, 0.5, 1.0])
+    }
+}

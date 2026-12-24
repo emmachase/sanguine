@@ -1,0 +1,79 @@
+/// How long painting takes when nothing changed, which is what a window at rest or with one small animation costs.
+namespace sg
+
+/// 1000 list rows of 5 nodes: a rounded box with a border, an icon-sized dot, two texts and a button-like box, about 20
+/// letters each row. A fifth of them fits into the window when it's `short`.
+priv fn bench_rows(short: bool) -> Ui {
+    let ui = Ui.new()
+    provide { Fonts.Mono } {
+        paint_view(mut ui) { ui =>
+            for i in 0u32..1000 {
+                let top = i.to_f32() * (if short { 24.0 } else { 0.1 })
+                ui.row(left: 4.0, top: top, w: .Px(180.0), h: .Px(22.0), bg: rgb(0x1d181b), radius: 6.0, border: 1.0) { ui =>
+                    ui.block(left: 4.0, top: 4.0, w: .Px(14.0), h: .Px(14.0), bg: RED, radius: 7.0)
+                    ui.text("Item $i", left: 24.0, top: 4.0)
+                    ui.text("12 minutes", left: 80.0, top: 4.0, fg: BLUE)
+                    ui.block(left: 150.0, top: 4.0, w: .Px(20.0), h: .Px(14.0), bg: BLUE, radius: 3.0)
+                }
+            }
+        }
+        if short {
+            ui.size = vec2(200.0, 4800.0)
+            paint(mut ui)
+        }
+        ui.sent()
+        paint(mut ui)
+    }
+    move ui
+}
+
+priv fn bench_paint(mut b: std.perf.Bencher, move ui: Ui) -> u64 {
+    let quads: u64 = 0
+    provide { Fonts.Mono } {
+        while b.step() {
+            paint(mut ui)
+            quads += ui.scene.quads.len()
+        }
+    }
+    quads
+}
+
+/// All 5000 nodes can be seen, about 18000 quads
+pub fn bench_paint_all_seen(mut b: std.perf.Bencher) -> u64 { bench_paint(mut b, bench_rows(false)) }
+
+/// 5000 nodes, of which a fifth can be seen
+pub fn bench_paint_scrolled(mut b: std.perf.Bencher) -> u64 { bench_paint(mut b, bench_rows(true)) }
+
+pub fn bench_paint_icons(mut b: std.perf.Bencher) -> u64 {
+    let ui = Ui.new()
+    provide { Fonts.Mono } {
+        paint_view(mut ui) { ui =>
+            for i in 0u32..100 {
+                ui.icon("M12 21C5 15 2 12 2 8a5 5 0 0 1 10-1.5A5 5 0 0 1 22 8c0 4-3 7-10 13z", w: .Px(20.0), h: .Px(20.0), left: i.to_f32())
+            }
+        }
+    }
+    bench_paint(mut b, move ui)
+}
+
+pub fn bench_paint_chart(mut b: std.perf.Bencher) -> u64 {
+    let ui = Ui.new()
+    provide { Fonts.Mono } {
+        paint_view(mut ui) { ui => ui.canvas(w: .Px(200.0), h: .Px(100.0)) { p =>
+            let points = Vec.from_fn(2000) { i => vec2(i.to_f32() * 0.1, 50.0 + 40.0 * (i.to_f32() * 0.05).sin()) }
+            p.polyline(points, width: 1.5)
+        } }
+    }
+    bench_paint(mut b, move ui)
+}
+
+test "painting the same again allocates nothing" {
+    let ui = bench_rows(false)
+    provide { Fonts.Mono } {
+        paint(mut ui)
+        assert ui.scene.same && ui.scene.quads.len() > 15000
+        let allocs = std.perf.heap_allocs()
+        paint(mut ui)
+        assert std.perf.heap_allocs() == allocs
+    }
+}
