@@ -14,6 +14,8 @@ pub trait EditLines {
     fn x_at(l: Self, line: u64, at: u64) -> f32;
     /// The place between two characters that's nearest to `x`
     fn at_x(l: Self, line: u64, x: f32) -> u64;
+    /// Where the character that's at `x` starts, whichever way it's read
+    fn under(l: Self, line: u64, x: f32) -> Option<u64>;
 }
 
 /// For fields with one line where nobody clicks: all of it is one line, and every byte is a point wide.
@@ -25,6 +27,7 @@ impl EditLines for OneLine {
     fn bytes(l: OneLine, line: u64) -> EditRange { EditRange { from: 0, to: l.len } }
     fn x_at(l: OneLine, line: u64, at: u64) -> f32 { at.to_f32() }
     fn at_x(l: OneLine, line: u64, x: f32) -> u64 { std.num.min(x.max(0.0).to_u64(), l.len) }
+    fn under(l: OneLine, line: u64, x: f32) -> Option<u64> { if x >= 0.0 && x < l.len.to_f32() { .Some(x.to_u64()) } else { .None } }
 }
 
 @derive(Copy, Eq)
@@ -502,8 +505,8 @@ fn Editor.unit_at<L: EditLines>(e: Editor, text: str, lines: L, line: u64, x: f3
     if e.secret { return EditRange { from: 0, to: text.len() } }
     if e.grain == .Line { return line_around(text, at) }
     // `at` is the nearer side of the character, the word needs the character itself
-    let on_left = at > 0 && x < lines.x_at(line, shown)
-    word_around(text, if on_left { std.text.prev_grapheme(text, at) } else { at })
+    let over = if lines.under(line, x) is .Some(n) { caret_near(text, e.from_view(text, n)) } else { at }
+    word_around(text, over)
 }
 
 // Showing

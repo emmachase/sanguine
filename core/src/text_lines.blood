@@ -299,6 +299,12 @@ pub fn Para.hit_line(p: Para, line: u64, x: f32) -> TextSpot {
     best
 }
 
+/// Where the character at `x` in a line starts.
+fn Para.char_under(p: Para, line: u64, x: f32) -> Option<u64> {
+    for c in p.cells(line) { if x >= c.x && x < c.x + c.w { return .Some(c.from.to_u64()) } }
+    .None
+}
+
 /// Adds rectangles as high as their lines that cover bytes `from` to `to`, for a selection. A newline is a narrow one,
 /// also after the last line when `to` is past the end.
 pub fn Para.rects(p: Para, from: u32, to: u32, mut out: Vec<Rect>) {

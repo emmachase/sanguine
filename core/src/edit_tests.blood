@@ -42,6 +42,13 @@ impl EditLines for EditTestLines {
         }
         at
     }
+    fn under(l: EditTestLines, line: u64, x: f32) -> Option<u64> {
+        if x < 0.0 { return .None }
+        let r = l.lines[line]
+        let at = r.from
+        for _ in 0..(x / 10.0).to_u64() { if at < r.to { at = std.text.next_grapheme(l.text, at) } }
+        if at < r.to { .Some(at) } else { .None }
+    }
 }
 
 priv fn key_event(key: Key, mods: Mods = .{}) -> Event { .KeyDown { key, mods, repeat: false } }
@@ -427,4 +434,28 @@ test "random typing without pauses undoes to the start, whatever was joined" {
         while e.redo(mut text) {}
         assert text == end
     }
+}
+
+test "pressing twice takes the word under the pointer, beside a line and from right to left" {
+    let text: str = "one two\nthree four"
+    let lines = edit_test_lines(text, 40)
+    let e = Editor { multiline: true }
+    e.press(text, lines, 1, -5.0, 2, false)
+    assert text[e.selection().from..e.selection().to] == "three"
+    provide { Fonts.TestBidi } {
+        // From 90 down to 60, 6 each
+        for (x, word) in [(89.0f32, "אב"), (85.0, "אב"), (83.0, "אב"), (79.0, "אב"), (71.0, "גד"), (61.0, "גד")] { assert word_under("אב גד", x) == word }
+        // The other way in the middle, from 36 down to 18
+        for (x, word) in [(7.0f32, "ab"), (19.0, "אבג"), (22.0, "אבג"), (35.0, "אבג"), (43.0, "cd"), (53.0, "cd")] {
+            assert word_under("ab אבג cd", x) == word
+        }
+    }
+}
+
+/// What pressing twice at `x` selects in a line 90 wide.
+priv fn word_under(text: str, x: f32) -> str needs { Fonts } {
+    let p = test_para(text, 90.0)
+    let e = Editor {}
+    e.press(p.text, p, 0, x, 2, false)
+    p.text[e.selection().from..e.selection().to].clone()
 }

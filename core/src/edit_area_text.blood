@@ -234,4 +234,10 @@ impl EditLines for AreaLines {
         let along = if w > 0.0 { (x.max(0.0) / w).to_u64() } else { 0 }
         std.num.min(l.guess_start(p, nth) + along, l.guess_start(p, nth + 1))
     }
+    fn under(l: AreaLines, line: u64, x: f32) -> Option<u64> {
+        let p = l.area.parts[l.area.part_of_line(line)]
+        if p.para == NIL { return .None }
+        let at = l.texts.paras[p.para].under(line - p.first, x) ?? return .None
+        .Some(p.from + at)
+    }
 }
