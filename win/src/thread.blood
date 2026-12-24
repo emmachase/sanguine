@@ -264,7 +264,7 @@ fn on_message(mem: u64, window: u64, msg: u32, a: u64, b: i64) -> i64 needs { Sy
         WM_SYSCOMMAND => { if a & 0xfff0 != 0xf100 || b == 0x20 { return User.DefWindowProcW(window, msg, a, b) } },
         WM_CHAR => on_char(mem, a.to_u32()),
         WM_UNICHAR => {
-            if a != 0xffff { send_event(mem, Rec { kind: E_TEXT, n: a.to_u32() }) }
+            if a != 0xffff && is_text(a.to_u32()) { send_event(mem, Rec { kind: E_TEXT, n: a.to_u32() }) }
             return 1
         },
         WM_IME_SETCONTEXT => return User.DefWindowProcW(window, msg, a, b & ~0x8000_0000i64),
@@ -438,9 +438,18 @@ fn on_leave(mem: u64, bar: bool) needs { Kernel, std.Unsafe } {
     // From the inside to the bar and back isn't leaving
     if (if bar { o.inside } else { o.in_bar }) { return }
     send_event(mem, Rec { kind: E_LEAVE })
+    // Presses on the bar don't hold the pointer, so nobody says when the button is released out there
+    if o.bar_pressed != 0 { end_bar_press(mem, -1.0, -1.0) }
 }
 
+fn end_bar_press(mem: u64, x: f32, y: f32) needs { Kernel, std.Unsafe } {
+    with_own(mem) { mut o => o.bar_pressed = 0 }
+    send_event(mem, Rec { kind: E_UP, x, y })
+}
+
+/// There are 5 buttons, whatever else other programs send.
 fn on_down(mem: u64, window: u64, button: u32, b: i64) needs { Sys, std.Unsafe } {
+    if button > 4 { return }
     let p = point_of(b)
     let o = own(mem)
     let slack = User.GetSystemMetricsForDpi(36, o.dpi)
@@ -458,9 +467,14 @@ fn on_down(mem: u64, window: u64, button: u32, b: i64) needs { Sys, std.Unsafe }
 }
 
 fn on_up(mem: u64, button: u32, b: i64) needs { Sys, std.Unsafe } {
+    if button > 4 { return }
     let p = point_of(b)
     let o = own(mem)
-    if o.held & (1 << button) == 0 { return }
+    if o.held & (1 << button) == 0 {
+        // Pressed on a button of the own title bar, and released beside it
+        if button == 0 && o.bar_pressed != 0 { end_bar_press(mem, points(p.x, o.dpi), points(p.y, o.dpi)) }
+        return
+    }
     with_own(mem) { mut o => o.held &= ~(1 << button) }
     if o.held == 1 << button { let _ = User.ReleaseCapture() }
     send_event(mem, Rec { kind: E_UP, n: button, x: points(p.x, o.dpi), y: points(p.y, o.dpi), mods: mods_now() })

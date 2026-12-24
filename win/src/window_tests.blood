@@ -573,3 +573,83 @@ test "short waits are exact, so that slow animations are even" {
         let _ = TestSys.CloseDesktop(desktop)
     } }
 }
+
+test "a press on a button of the own title bar always ends" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, Options { w: 400.0, h: 300.0, own_bar: true })?
+        let _ = present_until(w, 400.0, 300.0)
+        let h = w.handle()
+        // On the close button, and released over the inside
+        let _ = User.PostMessageW(h, WM_NCLBUTTONDOWN, 20, lparam_at(100, 100))
+        let _ = User.PostMessageW(h, WM_LBUTTONUP, 0, lparam_at(50, 60))
+        let first = events_until(w, { e => e is .Up { .. } })
+        assert !first.any({ e => e is .Close })
+        // The same outside of the window, which only says that the pointer left
+        let _ = User.PostMessageW(h, WM_NCLBUTTONDOWN, 20, lparam_at(100, 100))
+        let _ = User.PostMessageW(h, WM_NCMOUSELEAVE, 0, 0)
+        let second = events_until(w, { e => e is .Up { .. } })
+        assert second.any({ e => e is .Up { at, .. } && at.x == -1.0 }) && !second.any({ e => e is .Close })
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "odd buttons and characters from other programs do nothing" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, .{})?
+        let h = w.handle()
+        // The third and the 99th extra button, and Backspace as WM_UNICHAR
+        let _ = User.PostMessageW(h, WM_XBUTTONDOWN, 0x0003_0000, 0)
+        let _ = User.PostMessageW(h, WM_XBUTTONUP, 0x0063_0000, 0)
+        let _ = User.PostMessageW(h, WM_UNICHAR, 8, 0)
+        let _ = User.PostMessageW(h, WM_UNICHAR, 0x1f600, 0)
+        let _ = User.PostMessageW(h, WM_CLOSE, 0, 0)
+        let text = ""
+        for e in events_until(w, { e => e is .Close }) {
+            assert !(e is .Down { .. }) && !(e is .Up { .. })
+            if e is .Text(t) { text.push(t) }
+        }
+        assert text == "😀"
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
+
+@target(os: "windows")
+shareable extern service TestLoop {
+    @c_symbol("sg_win_test_loop") fn address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
+}
+
+/// Runs a loop for half a second, as an open menu does, and then answers.
+@target(os: "windows")
+@c_fn("sg_win_test_loop")
+pub fn sg_win_test_loop(mem: u64, window: u64, text: u64, len: u64, data: u64) {
+    provide { std.Unsafe } { provide { Sys } {
+        let until = seconds() + 0.5
+        while seconds() < until {
+            let m = Message {}
+            if User.PeekMessageW(mut m, 0, 0, 0, 1) != 0 { let _ = User.DispatchMessageW(m) } else { Kernel.Sleep(1) }
+        }
+        give_answer(mem, text, len, 0, 0)
+    } }
+}
+
+test "a window does what the app wants while a menu is open" {
+    provide { std.Unsafe } { provide { TestAll, TestLoop } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, Options { patience: 0 })?
+        let _ = events_until(w, { e => e is .Visible(true) })
+        w.call(TestLoop.address().raw(), "menu", 0)
+        w.hide()
+        // Let the loop begin, so that this command comes in the middle of it
+        Kernel.Sleep(100)
+        w.show(.Quiet)
+        let seen: Vec<bool> = []
+        for e in events_until(w, { e => e is .Answer { .. } }) { if e is .Visible(on) { seen.push(on) } }
+        assert seen == [false, true]
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}
