@@ -34,7 +34,12 @@ fn run_command(mem: u64, window: u64, rec: Rec) needs { Sys, std.Unsafe } {
             with_own(mem) { mut o => o.theme = rec.n }
             paint_bar(window, own(mem))
         },
-        C_CALL => Calls.call(rec.call, mem, window, rec.text, rec.len, rec.data),
+        C_CALL => {
+            // A menu runs a loop of its own. Commands that wait or come meanwhile get a message to be run in there.
+            with(mem) { mut s => s.called = s.commands.len > 0 }
+            if shared(mem).called { let _ = User.PostMessageW(window, WM_COMMANDS, 0, 0) }
+            Calls.call(rec.call, mem, window, rec.text, rec.len, rec.data)
+        },
         _ => {},
     }
 }

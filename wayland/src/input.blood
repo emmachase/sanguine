@@ -75,6 +75,9 @@ fn Window.seat_has(mut w: Window, what: u32) needs { Native, std.Unsafe } fails 
             w.mouse.pinch = w.wire.make(w.gestures, 1, "zwp_pointer_gesture_pinch_v1", 1, [0, w.mouse.at])?
         }
     } else if (what & 1) == 0 && w.mouse.at != 0 {
+        // It doesn't say goodbye
+        w.pointer_left()
+        w.stop_glide()
         w.cursor_gone()
         w.wire.end(mut w.mouse.pinch, 0)
         w.wire.end(mut w.mouse.at, 1)
@@ -144,13 +147,14 @@ pub fn edge_at(p: sg.Vec2, size: sg.Vec2) -> u32 {
     across | down
 }
 
-priv fn Window.pointer_left(mut w: Window) {
-    // Moving or resizing the window takes the release away from us
-    for code in std.mem.take(mut w.mouse.held) {
-        w.events.push(.Up { at: w.mouse.pos, button: button_of(code), mods: w.keys.mods })
-    }
+fn Window.pointer_left(mut w: Window) {
     if w.mouse.edge == 0 { w.events.push(.Leave) }
     w.mouse.edge = 0
+    // Moving or resizing the window takes the release away from us, and so does whatever covers it in the middle of a
+    // press. That's a release that hits nothing.
+    for code in std.mem.take(mut w.mouse.held) {
+        w.events.push(.Up { at: sg.vec2(-1.0, -1.0), button: button_of(code), mods: w.keys.mods })
+    }
 }
 
 /// BTN_LEFT and the ones after it
@@ -339,12 +343,17 @@ fn Window.key_event(mut w: Window, e: Incoming) needs { Native, std.Unsafe } fai
             w.key(e.uint(2), e.uint(3) != 0)
         },
         4 => w.keys.take_mods(e),
-        5 => {
-            w.keys.rate = if e.int(0) > 0 { 1.0 / e.int(0).to_f64() } else { 0.0 }
-            w.keys.delay = e.int(1).to_f64() / 1000.0
-        },
+        5 => w.keys.set_repeat(e.int(0), e.int(1)),
         _ => {},
     }
+}
+
+/// `rate` is how often in a second, 0 for never, and `delay` milliseconds before the first.
+fn Keyboard.set_repeat(mut k: Keyboard, rate: i32, delay: i32) {
+    k.rate = if rate > 0 { 1.0 / rate.to_f64() } else { 0.0 }
+    k.delay = delay.to_f64() / 1000.0
+    // Also for a key that's held right now
+    if k.rate == 0.0 { k.repeat_at = FOREVER }
 }
 
 /// The user's layout, as text in a file.

@@ -111,13 +111,19 @@ priv fn Gpu.lose(mut gpu: Gpu, why: str) needs { Native, std.Unsafe } fails { Fa
 }
 
 priv fn Gpu.draw_frame(mut gpu: Gpu, scene: sg.Scene) -> Drawn needs { Native, std.Unsafe } fails { Failed } {
-    if scene.w == 0 || scene.h == 0 { return .{} }
+    let empty = scene.w == 0 || scene.h == 0
+    if empty && scene.images.is_empty() && scene.atlas.is_empty() { return .{} }
     gpu.resize(scene.w, scene.h)?
     gpu.begin_commands()?
     gpu.trim_pool()
     gpu.fill_buffer(scene)?
     for change in scene.images { gpu.change_image(change)? }
     gpu.list_readable()
+    if empty {
+        // The glyphs and pictures only come once
+        gpu.submit()
+        return .{}
+    }
 
     if gpu.layer != 0 && !gpu.take_drawable() {
         // The window is covered or has no size. Pictures and glyphs did arrive.

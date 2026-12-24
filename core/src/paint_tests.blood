@@ -295,15 +295,32 @@ test "trimming straight through a rounded box only loses the corners outside" {
         let ui = Ui.new()
         paint_view(mut ui) { ui =>
             ui.col(w: .Px(50.0), h: .Px(50.0), clip: true) { ui =>
-                ui.block(top: 40.0, w: .Px(50.0), h: .Px(30.0), radius: 8.0, border: 1.0, border_color: RED)
+                ui.block(top: 30.0, w: .Px(50.0), h: .Px(40.0), radius: 8.0, border: 1.0, border_color: RED)
                 ui.block(top: 45.0, w: .Px(50.0), h: .Px(8.0), radius: 4.0, bg: RED)
             }
         }
-        assert ui.scene.quads[0].rect == rect(0.0, 40.0, 50.0, 10.0) && ui.scene.quads[0].clip == 0
+        assert ui.scene.quads[0].rect == rect(0.0, 30.0, 50.0, 20.0) && ui.scene.quads[0].clip == 0
         assert same_entry(entry(ui, 1), [8.0, 8.0, 0.0, 0.0]) && same_entry(entry(ui, 2), [1.0, 1.0, 1.0, 0.0])
         // The cut goes through the corners of the second one, so the GPU has to do it
         assert ui.scene.quads[1].rect == rect(0.0, 45.0, 50.0, 8.0) && ui.scene.quads[1].clip == 1
         assert ui.scene.clips[1].rect == rect(0.0, 0.0, 50.0, 50.0) && ui.scene.clips[1].radii == (Corners {})
+    }
+}
+
+test "a circle that's nearly scrolled away keeps its shape" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.col(w: .Px(50.0), h: .Px(50.0), clip: true) { ui =>
+                ui.block(top: 45.0, w: .Px(40.0), h: .Px(40.0), radius: 20.0, bg: RED)
+                ui.block(top: -35.0, w: .Px(40.0), h: .Px(40.0), radius: 20.0, bg: BLUE)
+                ui.block(left: 30.0, top: 20.0, w: .Px(50.0), h: .Px(12.0), radius: 3.0, smooth: 1.0, bg: RED)
+            }
+        }
+        // With what's left of the rect, the corners would shrink to it
+        for i in 0u64..2 { assert ui.scene.quads[i].rect.h == 40.0 && ui.scene.quads[i].clip == 1 }
+        // These corners have room, so nothing but the rect is needed
+        assert ui.scene.quads[2].rect == rect(30.0, 20.0, 20.0, 12.0) && ui.scene.quads[2].clip == 0
     }
 }
 
@@ -539,6 +556,19 @@ test "a scene says when it's the same as the last one" {
         ui.resend()
         same_test_view(mut ui, "ab", BLUE)
         assert !ui.scene.same && ui.scene.atlas.len() == 2
+    }
+}
+
+test "a layer with nothing in it doesn't make scenes differ" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        for i in 0u32..2 {
+            paint_view(mut ui) { ui =>
+                ui.block(w: .Px(10.0), h: .Px(10.0), bg: RED)
+                ui.row(blur: 4.0, w: .Px(30.0), h: .Px(30.0)) { ui => ui.block(w: .Px(10.0), h: .Px(10.0)) }
+            }
+            assert ui.scene.steps.len() == 1 && ui.scene.same == (i == 1)
+        }
     }
 }
 

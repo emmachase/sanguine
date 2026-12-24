@@ -280,7 +280,7 @@ fn Brush.end_layer(mut b: Brush) {
     if s.xform == 0 { bounds = bounds.intersect(whole_box(s.cut.inset(0.0 - room))) }
     if b.scene.steps.len() == l.at + 1 || bounds.is_empty() {
         b.scene.steps.truncate(l.at)
-        b.changed = true
+        b.changed = b.changed || l.changed
         b.reach = l.around
         return
     }
@@ -472,7 +472,11 @@ fn Brush.boxed(mut b: Brush, s: Spot, r: Rect, look: BoxLook) -> Quad {
         let fits = (l <= 0.0 || l >= e.l.max(c.tl.max(c.bl) * far)) && (t <= 0.0 || t >= e.t.max(c.tl.max(c.tr) * far))
             && (right <= 0.0 || right >= e.r.max(c.tr.max(c.br) * far))
             && (bottom <= 0.0 || bottom >= e.b.max(c.bl.max(c.br) * far))
-        if fits {
+        // And those that stay have to fit into the half of what's left where the GPU looks for them
+        let kept_x = (if l > 0.0 { 0.0 } else { c.tl.max(c.bl) }).max(if right > 0.0 { 0.0 } else { c.tr.max(c.br) })
+        let kept_y = (if t > 0.0 { 0.0 } else { c.tl.max(c.tr) }).max(if bottom > 0.0 { 0.0 } else { c.bl.max(c.br) })
+        let whole = (shown.w == r.w || shown.w >= kept_x * far * 2.0) && (shown.h == r.h || shown.h >= kept_y * far * 2.0)
+        if fits && whole {
             area = shown
             if l > 0.0 {
                 e.l = 0.0

@@ -68,6 +68,22 @@ test "a picture that wasn't uploaded yet isn't sent twice when the device is los
     assert ui.images.changes.len() == 1
 }
 
+test "a picture that was painted but not sent survives a lost device too" {
+    let ui = Ui.new()
+    let a = ui.images.add(1, 1, [1u8, 2, 3, 4], keep: false)
+    ui.scene.images = std.mem.take(mut ui.images.changes)
+    ui.resend()
+    assert ui.images.has(a) && ui.images.changes.is_empty() && ui.scene.images.len() == 1
+}
+
+test "there are only as many pictures as the renderers have room for" {
+    let ui = Ui.new()
+    for i in 1u32..MOST_PICTURES + 1 { assert ui.images.add(1, 1, [0u8, 0, 0, 0]).n == i }
+    assert ui.images.add(1, 1, [0u8, 0, 0, 0]).n == 0
+    ui.images.drop(ImageId { n: 7 })
+    assert ui.images.add(1, 1, [0u8, 0, 0, 0]).n == 7
+}
+
 test "the earliest wake wins" {
     let ui = new_ui()
     ui.now = 10.0

@@ -17,6 +17,8 @@ enum Outlook {
     Later
     /// The device is gone. The next frame comes with every glyph and picture again, to a new device.
     Lost
+    /// It couldn't be drawn, for a reason that may pass. The scene and what came with it have to come again.
+    Failed
 }
 
 /// Without a window it draws into memory.
@@ -74,7 +76,7 @@ fn screen_draw(mut s: Screen, scene: Scene) -> Outlook needs { Basics, std.Unsaf
 
 fn not_drawn(what: str, code: str) -> Outlook needs { Systems, std.Unsafe } {
     host_complain("A frame couldn't be drawn: $what failed with $code")
-    .Same
+    .Failed
 }
 
 /// Whether a covered window still is.

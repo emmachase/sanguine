@@ -243,3 +243,23 @@ priv fn check_layer() needs { sg.metal.Native, Pretend, std.Unsafe } fails { sg.
 test "frames go to a layer, also while its size changes or it has no room" {
     provide { std.Unsafe } { provide { sg.metal.Native, Pretend } { assert why(try check_layer()) == "" } }
 }
+
+priv fn check_no_size() needs { sg.metal.Native, Pretend, std.Unsafe } fails { sg.metal.Failed } {
+    let before = Pretend.living()
+    let gpu = sg.metal.open_with(ways(), 0, 16, 16)?
+    gpu.use_images()
+    let none = page(16, 0, 0x000000)
+    none.images.push(.Add { id: sg.ImageId { n: 1 }, w: 1, h: 1, rgba: [90, 90, 90, 255] })
+    let _ = gpu.render(none)?
+    let s = page(16, 16, 0x000000)
+    just(mut s, sg.Quad { rect: sg.rect(0.0, 0.0, 16.0, 16.0), color: 0xffffffff, shape: .Image, b: 1, flags: 1 })
+    let _ = gpu.render(s)?
+    close_to("the picture", red_at(gpu.read_back()?, 16, 8, 8).to_f32(), 90.0, 0.0)?
+    gpu.close()
+    all_well(before)?
+}
+
+@target(os: "windows")
+test "a window without a height still takes its pictures" {
+    provide { std.Unsafe } { provide { sg.metal.Native, Pretend } { assert why(try check_no_size()) == "" } }
+}

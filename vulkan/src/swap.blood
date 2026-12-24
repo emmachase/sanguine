@@ -89,7 +89,6 @@ fn Gpu.make_swapchain(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed 
     gpu.drop_swapchain()
     check(result, "vkCreateSwapchainKHR")?
     gpu.swap.chain = made
-    gpu.swap.stale = false
 
     let count: u32 = 0
     let _ = Calls.list_for(gpu.vk.swapchain_images, gpu.device, made, mut count, 0)
@@ -110,6 +109,8 @@ fn Gpu.make_swapchain(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed 
         }
         gpu.swap.painted.push(gpu.make_semaphore(.None)?)
     }
+    // Only now, so that after a failure the next frame tries again
+    gpu.swap.stale = false
 }
 
 /// The window's images and what belongs to them. The card has to be done with them.
@@ -130,6 +131,7 @@ fn Gpu.drop_swapchain(mut gpu: Gpu) needs { Native, std.Unsafe } {
 }
 
 fn Gpu.remake_swapchain(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
+    gpu.swap.stale = true
     // Presenting isn't counted by any fence
     check(Calls.wait_all(gpu.vk.device_idle, gpu.device), "vkDeviceWaitIdle")?
     gpu.make_swapchain()?

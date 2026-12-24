@@ -299,6 +299,8 @@ def try_tray(program, d):
     check("refuses what it doesn't know", "There's no Dance here" in ask(menu, m, "Dance", "()"))
     check("on any path", "There's no Introspect here" in ask("/", "org.freedesktop.DBus.Introspectable", "Introspect", "()"))
     ask(menu, m, "Event", "(isvu)", 3, "hovered", GLib.Variant("i", 0), 0)
+    # Not one of ours, and the smallest there is
+    ask(menu, m, "Event", "(isvu)", -2147483648, "clicked", GLib.Variant("i", 0), 0)
     ask(menu, m, "Event", "(isvu)", 3, "clicked", GLib.Variant("i", 0), 0)
     check("an item was pressed", app.says(), "tray item 2")
     ask(menu, m, "EventGroup", "(a(isvu))", [(1, "opened", GLib.Variant("s", "x"), 5), (1, "clicked", GLib.Variant("i", 0), 6)])

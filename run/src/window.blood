@@ -251,6 +251,11 @@ fn Window.show_frame(mut win: Window) needs { Native, std.Unsafe } {
             win.drew = true
         },
         .Same => win.ui.sent(),
+        // With the next frame that something asks for, so that what always fails doesn't keep the computer busy
+        .Failed => {
+            host_skip_frame(mut win.host)
+            win.ui.scene.same = false
+        },
         .Covered => {
             win.ui.sent()
             win.covered = true

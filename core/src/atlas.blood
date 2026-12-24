@@ -36,6 +36,8 @@ struct Shelf {
     color: bool
     y: u32
     h: u32
+    /// How high the glyphs are that go there now, less than `h` when it was made for higher ones
+    tall: u32
     /// Where the next glyph goes
     x: u32 = 0
     /// The paint it was last used in
@@ -208,12 +210,12 @@ fn Atlas.room(mut a: Atlas, w: u32, h: u32, color: bool) -> u32 {
     let tall = least32((h + step - 1) / step * step, a.side)
     for i in 0..a.shelves.len() {
         let s = a.shelves[i]
-        if s.color == color && s.h == tall && s.x + w <= a.side { return i.to_u32() }
+        if s.color == color && s.tall == tall && s.x + w <= a.side { return i.to_u32() }
     }
     let fresh = a.new_shelf(tall, color)
     if fresh != NIL { return fresh }
     let idle = a.oldest_shelf(tall, color, tall * 2, if a.now > ATLAS_IDLE { a.now - ATLAS_IDLE } else { 0 })
-    if idle != NIL { return a.clear_shelf(idle) }
+    if idle != NIL { return a.clear_shelf(idle, tall) }
     let made: u32 = 0
     for p in a.pages { if p.color == color { made += 1 } }
     if made < a.max_pages {
@@ -221,7 +223,7 @@ fn Atlas.room(mut a: Atlas, w: u32, h: u32, color: bool) -> u32 {
         return a.new_shelf(tall, color)
     }
     let old = a.oldest_shelf(tall, color, a.side, a.now)
-    if old != NIL { return a.clear_shelf(old) }
+    if old != NIL { return a.clear_shelf(old, tall) }
     // Only shelves that are too low: a whole page then, if nothing of it was used in this frame
     for page in 0..a.pages.len() {
         if a.pages[page].color == color && a.clear_page(page.to_u32()) { return a.new_shelf(tall, color) }
@@ -238,7 +240,7 @@ fn Atlas.new_shelf(mut a: Atlas, h: u32, color: bool) -> u32 {
         // Pages of a kind count from 0, as the renderer sees them
         let page: u32 = 0
         for j in 0..i { if a.pages[j].color == color { page += 1 } }
-        let shelf = Shelf { page, color, y: a.pages[i].next_y, h, used: a.now }
+        let shelf = Shelf { page, color, y: a.pages[i].next_y, h, tall: h, used: a.now }
         a.pages[i].next_y += h
         if a.shelves.find_index({ s => s.h == 0 }) is .Some(gone) {
             a.shelves[gone] = shelf
@@ -264,9 +266,11 @@ fn Atlas.oldest_shelf(a: Atlas, h: u32, color: bool, most: u32, before: u64) -> 
     best
 }
 
-fn Atlas.clear_shelf(mut a: Atlas, shelf: u32) -> u32 {
+/// Empties a shelf for glyphs of another height.
+fn Atlas.clear_shelf(mut a: Atlas, shelf: u32, tall: u32) -> u32 {
     a.drop_glyphs { s => s == shelf }
     a.shelves[shelf].x = 0
+    a.shelves[shelf].tall = tall
     a.shelves[shelf].used = a.now
     shelf
 }
@@ -279,7 +283,7 @@ fn Atlas.clear_page(mut a: Atlas, index: u32) -> bool {
     for s in a.shelves { if s.color == color && s.page == page && s.h > 0 && s.used >= a.now { return false } }
     for i in 0..a.shelves.len() {
         if a.shelves[i].color == color && a.shelves[i].page == page && a.shelves[i].h > 0 {
-            let _ = a.clear_shelf(i.to_u32())
+            let _ = a.clear_shelf(i.to_u32(), 0)
             a.shelves[i].h = 0
         }
     }

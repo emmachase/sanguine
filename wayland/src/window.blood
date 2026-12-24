@@ -44,6 +44,10 @@ pub struct Window {
 
     /// Points
     pub size: sg.Vec2
+    /// The size it goes back to from being maximized
+    pub usual: sg.Vec2
+    /// The compositor chose the size it has
+    large: bool = false
     /// Pixels per point
     pub scale: f32 = 1.0
     pub px_w: u32 = 0
@@ -115,7 +119,7 @@ pub struct Window {
 /// Opens a window. It shows up with its first frame.
 pub fn open(move options: Options) -> Window needs { Native, std.Unsafe } fails { Failed } {
     let wire = connect()?
-    let w = Window { display: wire.display, wire: move wire, size: whole(options.w, options.h) }
+    let w = Window { display: wire.display, wire: move wire, size: whole(options.w, options.h), usual: whole(options.w, options.h) }
     // A clipboard whose reader is gone would end the program otherwise
     let _ = Sys.signal(13, 1)
     if std.os.target() is .Linux { w.wake_fd = Sys.eventfd(0, 0x80800) }
@@ -414,6 +418,7 @@ pub fn Window.show_menu(w: Window, at: sg.Vec2) needs { Native, std.Unsafe } {
 pub fn Window.resize(mut w: Window, size: sg.Vec2) {
     if w.maximized || w.fullscreen || w.stuck { return }
     w.size = whole(size.x, size.y)
+    w.usual = w.size
     w.measure()
 }
 
@@ -596,16 +601,20 @@ priv fn Window.toplevel_event(mut w: Window, e: Incoming) needs { Call } {
 }
 
 /// xdg_surface.configure: what the toplevel said since the last one counts now.
-priv fn Window.take_configure(mut w: Window, serial: u32) {
+fn Window.take_configure(mut w: Window, serial: u32) {
     w.serial = serial
     if !w.configured {
         // Not bigger than the screen
         if w.bound_w > 0 { w.size.x = std.f32.min(w.size.x, w.bound_w.to_f32()) }
         if w.bound_h > 0 { w.size.y = std.f32.min(w.size.y, w.bound_h.to_f32()) }
     }
-    // 0 leaves it to us
+    let large = w.maximized || w.fullscreen || w.stuck
+    // 0 leaves it to us. Coming back from being maximized that's how it was before.
+    if w.large && !large { w.size = w.usual }
     if w.next_w > 0 { w.size.x = w.next_w.to_f32() }
     if w.next_h > 0 { w.size.y = w.next_h.to_f32() }
+    if !large { w.usual = w.size }
+    w.large = large
     let first = !w.configured
     w.configured = true
     if !first { w.measure() }

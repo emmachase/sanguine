@@ -129,7 +129,7 @@ priv fn hear_tray(desk: u64, m: Message) -> bool needs { Native, std.Unsafe } {
         },
         // Where the pointer is doesn't matter to us
         "Activate" => {
-            press_tray(desk, t, 0)
+            press_tray(desk, t, 1)
             ""
         },
         "SecondaryActivate" | "ContextMenu" | "Scroll" => "",
@@ -161,7 +161,7 @@ priv fn hear_tray(desk: u64, m: Message) -> bool needs { Native, std.Unsafe } {
         },
         "Event" => {
             let id = r.int()
-            if r.text() == "clicked" { press_tray(desk, t, id - 1) }
+            if r.text() == "clicked" { press_tray(desk, t, id) }
             ""
         },
         "EventGroup" => {
@@ -171,7 +171,7 @@ priv fn hear_tray(desk: u64, m: Message) -> bool needs { Native, std.Unsafe } {
                 let id = r.int()
                 let clicked = r.text() == "clicked"
                 r.skip("vu")
-                if clicked { press_tray(desk, t, id - 1) }
+                if clicked { press_tray(desk, t, id) }
             }
             w.texts([])
             "ai"
@@ -192,10 +192,15 @@ priv fn hear_tray(desk: u64, m: Message) -> bool needs { Native, std.Unsafe } {
     true
 }
 
-priv fn press_tray(desk: u64, t: Tray, item: i32) needs { Native, std.Unsafe } {
-    if item >= 0 && item.to_u64() < t.items.len() && !t.items[item.to_u64()].is_empty() {
-        tell(desk, .{ kind: T_ITEM, key: t.key.clone(), n: item.to_u32() })
-    }
+/// `id` is the number in the menu, see [[Writer.menu_node]].
+priv fn press_tray(desk: u64, t: Tray, id: i32) needs { Native, std.Unsafe } {
+    if t.pressed(id) is .Some(item) { tell(desk, .{ kind: T_ITEM, key: t.key.clone(), n: item }) }
+}
+
+/// Which item has this number. Any program can send one, so it can be anything.
+fn Tray.pressed(t: Tray, id: i32) -> Option<u32> {
+    if id <= 0 || id.to_u64() > t.items.len() || t.items[id.to_u64() - 1].is_empty() { return .None }
+    .Some(id.to_u32() - 1)
 }
 
 const ITEM_NAMES: str = "Category,Id,Title,Status,WindowId,IconName,IconPixmap,ToolTip,ItemIsMenu,Menu"

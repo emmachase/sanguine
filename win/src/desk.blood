@@ -141,7 +141,8 @@ fn set_tray(mem: u64, window: u64, tray: u64) needs { Sys, std.Unsafe } {
     let f = Desk.tray_event_address().raw()
     with_own(mem) { mut o => o.tray_call = f }
     if tray == 0 {
-        if old != 0 { change_tray(mem, window, 2, 0, 0) }
+        // Also the plain one that came with a notification
+        change_tray(mem, window, 2, 0, 0)
     } else {
         change_tray(mem, window, if old == 0 { 0 } else { 1 }, 0, 0)
     }
@@ -182,7 +183,8 @@ fn change_tray(mem: u64, window: u64, what: u32, title: u64, body: u64) needs { 
         copy_text(body, data + 304, 256)
         copy_text(title, data + 820, 64)
     }
-    let _ = Desk.Shell_NotifyIconW(what, data)
+    // A notification may have brought an icon already, or its icon may be gone
+    if Desk.Shell_NotifyIconW(what, data) == 0 && what < 2 { let _ = Desk.Shell_NotifyIconW(1 - what, data) }
 }
 
 /// As much of a text as fits into `room` units with its 0.

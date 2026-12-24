@@ -88,3 +88,53 @@ test "a command line is words that end with a zero" {
     assert words_of(b"./app\0--drive\0\0two words\0") == ["./app", "--drive", "", "two words"]
     assert words_of([]).is_empty()
 }
+
+/// One that isn't connected to anything.
+priv fn unconnected() -> Window {
+    let wire = Wire {
+        lib: 0, marshal: 0, destroy: 0, add_dispatcher: 0, f_dispatch_pending: 0, f_prepare_read: 0, f_read_events: 0,
+        f_cancel_read: 0, f_flush: 0, f_roundtrip: 0, f_disconnect: 0, f_version: 0, tables: 0, ours: [], log: 0,
+    }
+    Window { wire: move wire, size: sg.vec2(300.0, 200.0), usual: sg.vec2(300.0, 200.0), configured: true }
+}
+
+test "a window that was maximized goes back to its own size when the compositor doesn't know it" {
+    let w = unconnected()
+    w.resize(sg.vec2(320.0, 210.0))
+    w.maximized = true
+    w.next_w = 1920
+    w.next_h = 1080
+    w.take_configure(1)
+    assert w.size == sg.vec2(1920.0, 1080.0)
+    // Another one while it's maximized changes nothing about that
+    w.take_configure(2)
+    w.maximized = false
+    w.next_w = 0
+    w.next_h = 0
+    w.take_configure(3)
+    assert w.size == sg.vec2(320.0, 210.0)
+    // And in general 0 leaves it as it is
+    w.resize(sg.vec2(400.0, 300.0))
+    w.take_configure(4)
+    assert w.size == sg.vec2(400.0, 300.0)
+}
+
+test "a press that the compositor takes away hits nothing" {
+    let w = unconnected()
+    w.mouse.pos = sg.vec2(50.0, 60.0)
+    w.mouse.held.push(0x110)
+    w.pointer_left()
+    let events = w.take_events()
+    assert events.len() == 2 && events[0] is .Leave
+    assert events[1] is .Up { at, button, .. } && at.x == -1.0 && at.y == -1.0 && button == .Left
+}
+
+test "keys stop repeating when the compositor turns that off" {
+    let w = unconnected()
+    w.keys.repeat_at = 5.0
+    w.keys.set_repeat(0, 600)
+    assert w.next_due() == FOREVER
+    w.keys.repeat_at = 5.0
+    w.keys.set_repeat(25, 600)
+    assert w.next_due() == 5.0 && w.keys.rate == 0.04 && w.keys.delay == 0.6
+}
