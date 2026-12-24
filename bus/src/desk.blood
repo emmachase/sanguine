@@ -1,0 +1,435 @@
+/// The connection to the session's bus and who listens to it.
+///
+///     let desk = open()
+///     ... sleep on [[wait_entry]] until [[next_due]], then:
+///     turn(desk)
+///     for e in take(desk) { .. }
+///
+/// Nothing waits here except [[single]]. Each thing an app can use is a part: a function that hears every message and a
+/// few bytes it remembers. Its address is only taken by what starts it, so an app that has no tray icon doesn't have the
+/// code for one. That's why a desk is an address and not a struct: a callback can't get at one.
+namespace sg.bus
+
+/// The parts, by their place in [[Own]].
+const SETTINGS: u64 = 0
+const FILES: u64 = 1
+const NOTES: u64 = 2
+const TRAY: u64 = 3
+const SINGLE: u64 = 4
+const REVEAL: u64 = 5
+const PARTS: u64 = 6
+
+/// What a part hears: a message, that the bus is gone, or that it's the time it asked for.
+const M_MESSAGE: u32 = 0
+const M_LOST: u32 = 1
+const M_TIME: u32 = 2
+
+@derive(Copy)
+@repr(C)
+struct Part { call: u64 = 0, memory: Blob = .{} }
+
+@derive(Copy, Eq)
+@repr(u32)
+enum Stage {
+    /// There's no bus, or it's gone
+    Closed
+    /// It hasn't said yet that we may talk
+    Asking
+    Open
+}
+
+@derive(Copy)
+@repr(C)
+struct Own {
+    fd: i32 = -1
+    stage: Stage = .Closed
+    /// Of the last message sent
+    serial: u32 = 0
+    /// Counts what needs a name of its own
+    count: u32 = 0
+    /// When the files part wants to hear [[M_TIME]]
+    due: f64 = sg.wayland.FOREVER
+    out: Blob = .{}
+    came: Blob = .{}
+    /// Events for the app, see [[tell]]
+    told: Blob = .{}
+    parts: [Part; 6] = [.{}; 6]
+}
+
+const OWN_SIZE: u64 = 512
+
+fn own(desk: u64) -> Own needs { std.Unsafe } { peek<Own>(desk) }
+fn put_own(desk: u64, o: Own) needs { std.Unsafe } { poke(desk, o) }
+
+/// Connects to the session's bus, if there's one, and asks for the theme.
+pub fn open() -> u64 needs { Native, std.Unsafe } {
+    let desk = sg.wayland.Sys.malloc(OWN_SIZE)
+    assert std.mem.size_of<Own>() <= OWN_SIZE
+    let o = Own {}
+    let address = variable("DBUS_SESSION_BUS_ADDRESS")
+    if address.is_empty() { address = "unix:path=${variable("XDG_RUNTIME_DIR")}/bus" }
+    for name in socket_names(address) {
+        o.fd = connect_to(name)
+        if o.fd >= 0 { break }
+    }
+    if o.fd >= 0 {
+        o.stage = .Asking
+        // Everything at once. The answers to it come in the same order.
+        o.out.add(greeting(user_id()).view_of())
+    }
+    put_own(desk, o)
+    if o.fd >= 0 {
+        let _ = bus_call(desk, "Hello", "", .{})
+        ask_settings(desk)
+    }
+    desk
+}
+
+/// "I'm the user with this number", in hexadecimal digits of its decimal ones, and that what follows are messages.
+fn greeting(user: u32) -> Vec<u8> {
+    let out = b"\x00AUTH EXTERNAL ".to_vec()
+    for d in std.bytes.of_str("$user") { out.push_hex(d.to_u64(), 2, .Lower) }
+    out.push_bytes("\r\nBEGIN\r\n")
+    out
+}
+
+priv fn user_id() -> u32 needs { Libc } { if std.os.target() is .Linux { Libc.getuid() } else { 0 } }
+
+/// -1 when nobody is there.
+priv fn connect_to(name: str) -> i32 needs { Native } {
+    if !(std.os.target() is .Linux) { return -1 }
+    // Closed in programs we start, and never waits
+    let fd = Libc.socket(1, 0x80801, 0)
+    if fd < 0 { return -1 }
+    // sockaddr_un
+    let address: Vec<u8> = [1, 0]
+    address.push_bytes(name)
+    let len = address.len()
+    // A file's name ends with a zero
+    if name.byte(0) != 0 {
+        address.push(0)
+        len += 1
+    }
+    if Libc.connect(fd, address.view_of(), len.to_u32()) == 0 { return fd }
+    let _ = sg.wayland.Sys.close(fd)
+    -1
+}
+
+pub fn close(desk: u64) needs { Native, std.Unsafe } {
+    if desk == 0 { return }
+    let o = own(desk)
+    if o.fd >= 0 {
+        write_out(desk)
+        let _ = sg.wayland.Sys.close(o.fd)
+    }
+    o.out.free()
+    o.came.free()
+    o.told.free()
+    for i in 0..PARTS { o.parts[i].memory.free() }
+    sg.wayland.Sys.free(desk)
+}
+
+/// There's a bus to talk to.
+pub fn is_open(desk: u64) -> bool needs { std.Unsafe } { desk != 0 && own(desk).stage != .Closed }
+
+/// What to sleep on, or nothing.
+pub fn wait_entry(desk: u64) -> Option<sg.wayland.PollFd> needs { std.Unsafe } {
+    if !is_open(desk) { return .None }
+    let o = own(desk)
+    .Some(sg.wayland.PollFd { fd: o.fd, events: if o.out.used > 0 { 5 } else { 1 } })
+}
+
+/// When [[turn]] has to be called at the latest, in the time of [[sg.wayland.seconds]].
+pub fn next_due(desk: u64) -> f64 needs { std.Unsafe } { if is_open(desk) { own(desk).due } else { sg.wayland.FOREVER } }
+
+/// Whether [[take]] has something.
+pub fn has_events(desk: u64) -> bool needs { std.Unsafe } { desk != 0 && own(desk).told.used > 0 }
+
+/// Sends and reads what it can without waiting, and lets the parts hear it.
+pub fn turn(desk: u64) needs { Native, std.Unsafe } {
+    if !is_open(desk) { return }
+    write_out(desk)
+    read_in(desk)
+    loop {
+        let bytes = next_message(desk) ?? break
+        spread(desk, bytes.view_of())
+    }
+    if sg.wayland.seconds() >= next_due(desk) { let _ = hear_all(desk, M_TIME, 0, 0) }
+}
+
+priv fn write_out(desk: u64) needs { Native, std.Unsafe } {
+    let o = own(desk)
+    while o.out.used > 0 && o.stage != .Closed {
+        let n: i64 = -1
+        // A closed one doesn't end the program
+        if std.os.target() is .Linux { n = Libc.send(o.fd, o.out.bytes().view_of(), 0x4000) }
+        // Full for now, or gone, which reading finds out
+        if n <= 0 { break }
+        o.out.drop_front(n.to_u64())
+    }
+    put_own(desk, o)
+}
+
+priv fn read_in(desk: u64) needs { Native, std.Unsafe } {
+    let room: [u8; 4096] = [0; 4096]
+    loop {
+        let n: i64 = 0
+        // MSG_DONTWAIT
+        if std.os.target() is .Linux { n = Libc.recv(own(desk).fd, mut room, 0x40) }
+        if n > 0 {
+            let o = own(desk)
+            o.came.add(room[0..n.to_u64()])
+            put_own(desk, o)
+            // There was no more
+            if n < 4096 { return }
+        } else {
+            // The end, or an error. Below 0 it's mostly that there's nothing now.
+            if n == 0 || broke(desk) { lose(desk) }
+            return
+        }
+    }
+}
+
+/// Whether the connection is gone, without `errno`: then it's ready, but there's nothing to read.
+priv fn broke(desk: u64) -> bool needs { Native, std.Unsafe } {
+    let fds: Vec<sg.wayland.PollFd> = [sg.wayland.PollFd { fd: own(desk).fd, events: 0 }]
+    sg.wayland.sleep_on(mut fds, 0.0)
+    fds[0].revents != 0
+}
+
+/// The bus is gone or doesn't want us.
+priv fn lose(desk: u64) needs { Native, std.Unsafe } {
+    let o = own(desk)
+    if o.stage == .Closed { return }
+    let _ = sg.wayland.Sys.close(o.fd)
+    o.fd = -1
+    o.stage = .Closed
+    o.out.used = 0
+    o.came.used = 0
+    put_own(desk, o)
+    let _ = hear_all(desk, M_LOST, 0, 0)
+}
+
+/// Takes the next whole message out of what came.
+fn next_message(desk: u64) -> Option<Vec<u8>> needs { Native, std.Unsafe } {
+    let o = own(desk)
+    if o.stage == .Asking {
+        let bytes = o.came.bytes()
+        // "OK" and the number of the bus, in a line
+        let end = bytes.find_index { b => b == '\n' } ?? return .None
+        if end < 2 || bytes[0] != 'O' || bytes[1] != 'K' {
+            lose(desk)
+            return .None
+        }
+        o.came.drop_front(end + 1)
+        o.stage = .Open
+        put_own(desk, o)
+    }
+    if o.stage != .Open || o.came.used < 16 { return .None }
+    let size = message_size(sg.wayland.bytes_at(o.came.at, 16).view_of())
+    if size == 0 {
+        lose(desk)
+        return .None
+    }
+    if o.came.used < size { return .None }
+    let bytes = sg.wayland.bytes_at(o.came.at, size)
+    o.came.drop_front(size)
+    put_own(desk, o)
+    .Some(move bytes)
+}
+
+/// Lets the parts hear a message.
+fn spread(desk: u64, bytes: [u8]) needs { Native, std.Unsafe } {
+    let at = Blob {}
+    at.add(bytes)
+    let heard = hear_all(desk, M_MESSAGE, at.at, bytes.len)
+    at.free()
+    // Whoever calls something that isn't there would wait for the answer
+    if !heard && bytes[1] == CALL {
+        let m = read_message(bytes)
+        refuse(desk, m)
+    }
+}
+
+/// True when a part says it was for it.
+priv fn hear_all(desk: u64, what: u32, at: u64, len: u64) -> bool needs { Native, std.Unsafe } {
+    for i in 0..PARTS {
+        let call = own(desk).parts[i].call
+        if call != 0 && Libc.hear(call, desk, what, at, len) != 0 { return true }
+    }
+    false
+}
+
+/// Waits for the answer to a call, at most for `secs`.
+fn wait_for(desk: u64, serial: u32, secs: f64) -> Option<Message> needs { Native, std.Unsafe } {
+    let end = sg.wayland.seconds() + secs
+    loop {
+        write_out(desk)
+        read_in(desk)
+        loop {
+            let bytes = next_message(desk) ?? break
+            let m = read_message(bytes.view_of())
+            if m.head.reply_to == serial { return .Some(move m) }
+            spread(desk, bytes.view_of())
+        }
+        let left = end - sg.wayland.seconds()
+        let entry = wait_entry(desk) ?? return .None
+        if left <= 0.0 { return .None }
+        let fds: Vec<sg.wayland.PollFd> = [entry]
+        sg.wayland.sleep_on(mut fds, left)
+    }
+}
+
+// For the parts
+
+/// What a part remembers.
+fn memory(desk: u64, part: u64) -> Vec<u8> needs { std.Unsafe } { own(desk).parts[part].memory.bytes() }
+
+fn remember(desk: u64, part: u64, call: u64, bytes: [u8]) needs { Native, std.Unsafe } {
+    let o = own(desk)
+    let p = o.parts[part]
+    p.call = call
+    p.memory.used = 0
+    p.memory.add(bytes)
+    o.parts[part] = p
+    put_own(desk, o)
+}
+
+/// The part hears nothing from now on.
+fn forget(desk: u64, part: u64) needs { Native, std.Unsafe } { remember(desk, part, 0, []) }
+
+fn wake_at(desk: u64, due: f64) needs { std.Unsafe } {
+    let o = own(desk)
+    o.due = due
+    put_own(desk, o)
+}
+
+/// A number that's new in this connection.
+fn next_count(desk: u64) -> u32 needs { std.Unsafe } {
+    let o = own(desk)
+    o.count += 1
+    put_own(desk, o)
+    o.count
+}
+
+/// Sends a message as soon as the bus takes it, and returns its number.
+fn send(desk: u64, head: Head, body: Writer) -> u32 needs { Native, std.Unsafe } {
+    let o = own(desk)
+    if o.stage == .Closed { return 0 }
+    o.serial += 1
+    o.out.add(write_message(head, o.serial, body).view_of())
+    put_own(desk, o)
+    write_out(desk)
+    o.serial
+}
+
+/// Calls the bus itself.
+fn bus_call(desk: u64, member: str, signature: str, body: Writer) -> u32 needs { Native, std.Unsafe } {
+    send(desk, .{
+        to: "org.freedesktop.DBus", path: "/org/freedesktop/DBus", interface: "org.freedesktop.DBus",
+        member: member.clone(), signature: signature.clone(),
+    }, body)
+}
+
+/// Asks for the signals that fit a rule, or no longer.
+fn listen(desk: u64, rule: str, on: bool = true) needs { Native, std.Unsafe } {
+    let w = Writer {}
+    w.text(rule)
+    let _ = bus_call(desk, if on { "AddMatch" } else { "RemoveMatch" }, "s", w)
+}
+
+/// The rule for hearing who has a name on the bus.
+fn owner_rule(name: str) -> str {
+    "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='$name'"
+}
+
+/// Whether a message says that a name has a new owner, or none, and whether there's one.
+fn owner_changed(m: Message, name: str) -> Option<bool> {
+    if m.head.kind != SIGNAL || m.head.member != "NameOwnerChanged" || m.from != "org.freedesktop.DBus" { return .None }
+    let r = m.body.clone()
+    if r.text() != name { return .None }
+    let _ = r.text()
+    .Some(!r.text().is_empty())
+}
+
+/// Answers a call.
+fn answer(desk: u64, to: Message, signature: str = "", body: Writer = .{}) needs { Native, std.Unsafe } {
+    if to.silent { return }
+    let _ = send(desk, .{ kind: RETURN, reply_to: to.serial, to: to.from.clone(), signature: signature.clone() }, body)
+}
+
+fn refuse(desk: u64, m: Message) needs { Native, std.Unsafe } {
+    if m.silent { return }
+    let w = Writer {}
+    w.text("There's no ${m.head.member} here")
+    let _ = send(desk, .{
+        kind: ERROR, reply_to: m.serial, to: m.from.clone(), error: "org.freedesktop.DBus.Error.UnknownMethod", signature: "s",
+    }, w)
+}
+
+/// What the app is told. The numbers mean something else for each kind.
+struct Told { kind: u32, key: str = "", n: u32 = 0, paths: Vec<str> = [] }
+
+const T_DARK: u32 = 0
+const T_REDUCED: u32 = 1
+const T_CANCELLED: u32 = 2
+const T_PATHS: u32 = 3
+const T_ITEM: u32 = 4
+/// `key` lets the window come to the front. With an `n` it should right now.
+const T_TOKEN: u32 = 5
+
+fn tell(desk: u64, told: Told) needs { Native, std.Unsafe } {
+    let w = Writer {}
+    w.uint(told.kind)
+    w.uint(told.n)
+    w.text(told.key)
+    w.texts(told.paths.view_of())
+    // So that the next one starts where a reader expects it
+    w.align(4)
+    let o = own(desk)
+    o.told.add(w.bytes.view_of())
+    put_own(desk, o)
+}
+
+pub enum Event {
+    /// For the tree
+    Of(sg.Event)
+    /// What the compositor wants to see before it brings the window to the front, and whether that's to be done now
+    Token { token: str, now: bool }
+}
+
+pub fn take(desk: u64) -> Vec<Event> needs { Native, std.Unsafe } {
+    let out: Vec<Event> = []
+    if !has_events(desk) { return out }
+    let o = own(desk)
+    let r = Reader { bytes: o.told.bytes() }
+    o.told.used = 0
+    put_own(desk, o)
+    while r.at < r.bytes.len() {
+        let (kind, n) = (r.uint(), r.uint())
+        let key = r.text()
+        let paths = r.texts()
+        r.align(4)
+        out.push(match kind {
+            T_DARK => .Of(.Dark(n != 0)),
+            T_REDUCED => .Of(.ReducedMotion(n != 0)),
+            T_PATHS => .Of(.Answer { key: move key, answer: .Paths(move paths) }),
+            T_ITEM => .Of(.Answer { key: move key, answer: .Item(n) }),
+            T_TOKEN => .Token { token: move key, now: n != 0 },
+            _ => .Of(.Answer { key: move key, answer: .Cancelled }),
+        })
+    }
+    out
+}
+
+/// For what a part remembers.
+fn packed<T: bind.Pack>(value: T) -> Vec<u8> {
+    let out: Vec<u8> = []
+    value.pack(mut out.items)
+    out
+}
+
+fn unpacked<T: bind.Pack>(bytes: [u8]) -> T fails { std.Malformed } {
+    let r = bind.reader(bytes)?
+    bind.Pack.unpack(bytes, mut r)?
+}

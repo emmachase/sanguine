@@ -1,0 +1,206 @@
+/// Values as D-Bus sends them: one after the other, each at a multiple of its size. A signature says what they are, one
+/// letter each: `u` a number, `s` a text, `as` a list of texts, `a{sv}` names with values of any kind.
+namespace sg.bus
+
+pub struct Writer { pub bytes: Vec<u8> = [] }
+
+pub fn Writer.align(mut w: Writer, to: u64) { while w.bytes.len() % to != 0 { w.bytes.push(0) } }
+
+/// `y`
+pub fn Writer.byte(mut w: Writer, v: u8) { w.bytes.push(v) }
+
+/// `u`
+pub fn Writer.uint(mut w: Writer, v: u32) {
+    w.align(4)
+    w.bytes.push_u32_le(v)
+}
+
+/// `i`
+pub fn Writer.int(mut w: Writer, v: i32) { w.uint(v.to_u32()) }
+
+/// `b`
+pub fn Writer.flag(mut w: Writer, v: bool) { w.uint(if v { 1 } else { 0 }) }
+
+/// `s`, and `o` for the path of an object. The bus throws out who sends a zero inside of one.
+pub fn Writer.text(mut w: Writer, text: str) {
+    let clean = if text.contains("\0") { text.replace("\0", "") } else { text.clone() }
+    w.uint(clean.len().to_u32())
+    w.bytes.push_bytes(clean)
+    w.bytes.push(0)
+}
+
+/// `g`, which also starts a `v`: the value follows it.
+pub fn Writer.kind(mut w: Writer, signature: str) {
+    w.bytes.push(signature.len().to_u8())
+    w.bytes.push_bytes(signature)
+    w.bytes.push(0)
+}
+
+/// A list that isn't finished.
+@derive(Copy)
+pub struct OpenList { size_at: u64, from: u64 }
+
+/// Starts an `a`. `align` is 8 for `(..)` and `{..}`, 4 for texts, lists and numbers, 1 for bytes and `v`.
+pub fn Writer.open(mut w: Writer, align: u64) -> OpenList {
+    w.uint(0)
+    let size_at = w.bytes.len() - 4
+    w.align(align)
+    OpenList { size_at, from: w.bytes.len() }
+}
+
+pub fn Writer.close(mut w: Writer, list: OpenList) {
+    w.bytes.put_u32_le(list.size_at, (w.bytes.len() - list.from).to_u32())
+}
+
+/// Starts an entry of an `a{sv}`. The value follows it.
+pub fn Writer.entry(mut w: Writer, name: str, kind: str) {
+    w.align(8)
+    w.text(name)
+    w.kind(kind)
+}
+
+/// `as`
+pub fn Writer.texts(mut w: Writer, list: [str]) {
+    let all = w.open(4)
+    for t in list { w.text(t) }
+    w.close(all)
+}
+
+/// Reads values back. After anything that can't be, `broken` stays true and all it reads is empty.
+pub struct Reader { pub bytes: Vec<u8> = [], pub at: u64 = 0, pub broken: bool = false }
+
+/// Goes over `n` bytes at a multiple of `align` and returns where they start.
+priv fn Reader.pass(mut r: Reader, n: u64, align: u64) -> Option<u64> {
+    let start = (r.at + align - 1) / align * align
+    if r.broken || start > r.bytes.len() || n > r.bytes.len() - start {
+        r.broken = true
+        return .None
+    }
+    r.at = start + n
+    .Some(start)
+}
+
+/// `(..)` and `{..}` start at a multiple of 8.
+pub fn Reader.align(mut r: Reader, to: u64) { let _ = r.pass(0, to) }
+
+pub fn Reader.byte(mut r: Reader) -> u8 { if r.pass(1, 1) is .Some(at) { r.bytes[at] } else { 0 } }
+
+pub fn Reader.uint(mut r: Reader) -> u32 {
+    let at = r.pass(4, 4) ?? return 0
+    let v: u32 = 0
+    for i in 0u64..4 { v = v | (r.bytes[at + i].to_u32() << (i * 8).to_u32()) }
+    v
+}
+
+pub fn Reader.int(mut r: Reader) -> i32 { r.uint().to_i32() }
+
+pub fn Reader.flag(mut r: Reader) -> bool { r.uint() != 0 }
+
+pub fn Reader.text(mut r: Reader) -> str {
+    let n = r.uint().to_u64()
+    r.words(n)
+}
+
+pub fn Reader.kind(mut r: Reader) -> str {
+    let n = r.byte().to_u64()
+    r.words(n)
+}
+
+/// `n` bytes and a zero.
+priv fn Reader.words(mut r: Reader, n: u64) -> str {
+    let at = r.pass(n + 1, 1) ?? return ""
+    std.text.from_utf8_lossy(r.bytes.view_of()[at..at + n])
+}
+
+/// Starts a list and returns where it ends, for `while r.more(end) { .. }`.
+pub fn Reader.open(mut r: Reader, align: u64) -> u64 {
+    let n = r.uint().to_u64()
+    r.align(align)
+    let from = r.at
+    let _ = r.pass(n, 1)
+    if r.broken { return 0 }
+    r.at = from
+    from + n
+}
+
+pub fn Reader.more(r: Reader, end: u64) -> bool { !r.broken && r.at < end }
+
+pub fn Reader.texts(mut r: Reader) -> Vec<str> {
+    let out: Vec<str> = []
+    let end = r.open(4)
+    while r.more(end) { out.push(r.text()) }
+    out
+}
+
+/// Whether the next `v` is a `kind`, whose value comes next then. Otherwise it's passed over.
+pub fn Reader.holds(mut r: Reader, kind: str) -> bool {
+    let found = r.kind()
+    if found == kind { return !r.broken }
+    r.skip(found)
+    false
+}
+
+/// Passes over values.
+pub fn Reader.skip(mut r: Reader, signature: str) {
+    let i: u64 = 0
+    while i < signature.len() && !r.broken { r.skip_one(signature, mut i) }
+}
+
+/// Values can be in each other this deep.
+const DEEPEST: u64 = 64
+
+priv fn Reader.skip_one(mut r: Reader, signature: str, mut i: u64, depth: u64 = 0) {
+    if i >= signature.len() || depth > DEEPEST {
+        r.broken = true
+        return
+    }
+    let c = signature.byte(i)
+    i += 1
+    match c {
+        'y' => { let _ = r.byte() },
+        'n' | 'q' => { let _ = r.pass(2, 2) },
+        'b' | 'i' | 'u' | 'h' => { let _ = r.uint() },
+        'x' | 't' | 'd' => { let _ = r.pass(8, 8) },
+        's' | 'o' => { let _ = r.text() },
+        'g' => { let _ = r.kind() },
+        'v' => {
+            let inner = r.kind()
+            let j: u64 = 0
+            r.skip_one(inner, mut j, depth + 1)
+        },
+        'a' => {
+            let end = r.open(if i < signature.len() { align_of(signature.byte(i)) } else { 1 })
+            if !r.broken { r.at = end }
+            pass_type(signature, mut i)
+        },
+        '(' | '{' => {
+            r.align(8)
+            while i < signature.len() && signature.byte(i) != ')' && signature.byte(i) != '}' && !r.broken {
+                r.skip_one(signature, mut i, depth + 1)
+            }
+            i += 1
+        },
+        _ => r.broken = true,
+    }
+}
+
+priv fn align_of(c: u8) -> u64 {
+    match c {
+        'y' | 'g' | 'v' => 1,
+        'n' | 'q' => 2,
+        'x' | 't' | 'd' | '(' | '{' => 8,
+        _ => 4,
+    }
+}
+
+/// Goes over one whole type in a signature.
+fn pass_type(signature: str, mut i: u64) {
+    let open: u64 = 0
+    while i < signature.len() {
+        let c = signature.byte(i)
+        i += 1
+        if c == 'a' { continue }
+        if c == '(' || c == '{' { open += 1 } else if (c == ')' || c == '}') && open > 0 { open -= 1 }
+        if open == 0 { return }
+    }
+}

@@ -1,0 +1,13 @@
+/// Uses the bus without a window: does what each line of its input says and prints what it's told. For
+/// `tools/linux/fake_desktop.py`.
+Package {
+    name: "sanguine.bus.sample"
+    src: "src"
+    entry: "sg.bus.sample.main"
+    deps: [
+        Dep { name: "sanguine" },
+        Dep { name: "sanguine.wayland", allow_ffi: true },
+        Dep { name: "sanguine.bus", allow_ffi: true },
+    ]
+    ffi: Ffi {}
+}

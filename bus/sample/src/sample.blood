@@ -1,0 +1,43 @@
+namespace sg.bus.sample
+
+pub fn main() {
+    provide { std.Unsafe } { provide { sg.bus.Native } {
+        let desk = sg.bus.open()
+        sg.bus.settle(desk, 1.0)
+        say("open ${sg.bus.is_open(desk)}")
+        while listen_once(desk) {}
+        sg.bus.close(desk)
+        say("closed")
+    } }
+}
+
+fn say(text: str) needs { sg.bus.Native } { let _ = sg.wayland.write_output("$text\n") }
+
+/// False when the input ended.
+fn listen_once(desk: u64) -> bool needs { sg.bus.Native, std.Unsafe } {
+    for e in sg.bus.take(desk) {
+        match e {
+            .Of(.Dark(on)) => say("dark $on"),
+            .Of(.ReducedMotion(on)) => say("reduced $on"),
+            .Of(.Answer { key, answer }) => match answer {
+                .Paths(paths) => say("$key paths ${std.text.join(paths, "|")}"),
+                .Item(n) => say("$key item $n"),
+                .Cancelled => say("$key cancelled"),
+            },
+            .Token { token, now } => say("token $token $now"),
+            _ => {},
+        }
+    }
+    let fds: Vec<sg.wayland.PollFd> = [sg.wayland.PollFd { fd: 0, events: 1 }]
+    if sg.bus.wait_entry(desk) is .Some(entry) { fds.push(entry) }
+    sg.wayland.sleep_on(mut fds, sg.bus.next_due(desk) - sg.wayland.seconds())
+    sg.bus.turn(desk)
+    if fds[0].revents == 0 { return true }
+    let line: Vec<u8> = []
+    if !sg.wayland.read_input(mut line) { return false }
+    let words = std.text.split(std.text.from_utf8_lossy(line.view_of()).trim().clone(), " ")
+    match words[0] {
+        _ => say("what is ${words[0]}?"),
+    }
+    true
+}
