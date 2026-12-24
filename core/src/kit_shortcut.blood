@@ -1,0 +1,76 @@
+/// A field to choose a shortcut by pressing it.
+namespace sg
+
+pub struct ShortcutOptions {
+    /// Shows the name above the field
+    pub titled: bool = false
+    /// Below the field. An error takes the helper's place and makes the field red, for shortcuts that are taken.
+    pub helper: str = ""
+    pub error: str = ""
+    /// Seen while there's no shortcut, and while it waits for keys
+    pub hint: str = "None"
+    pub waiting: str = "Press keys"
+    /// What the button that empties it is called
+    pub clear: str = "Clear"
+    pub style: Style = .{}
+}
+
+/// `if ui.shortcut_field("Save", mut app.save_keys) { .. }` is `true` when the user chose another one or none. A click,
+/// Enter or Space makes it wait for keys, and the next one counts with its modifiers. Escape keeps what was, Backspace
+/// empties it, and Tab moves on. Use the value with [[Ui.shortcut_of]].
+pub fn Ui.shortcut_field(mut ui: Ui, name: str, mut keys: Option<Shortcut>, move options: ShortcutOptions = .{}) -> bool {
+    let o = move options
+    let t = ui.theme
+    let was = keys
+    let style = std.mem.replace(mut o.style, Style {})
+    let box = ui.open_field(name, move style, FieldFrame { error: !o.error.is_empty(), titled: o.titled })
+    let id = ui.nodes[box].id
+    ui.nodes[box].style.role = .Button
+    ui.nodes[box].style.pressable = true
+    if !is_disabled(ui, box) { ui.nodes[box].style.cursor = .Pointer }
+    let f = ui.take_field(id)
+    if !ui.focused() || !ui.active || is_disabled(ui, box) { f.listening = false }
+    if f.listening {
+        for e in ui.take_all_keys() {
+            // Held since it was pressed to start
+            if !f.listening || !(e is .KeyDown { repeat: false, .. }) { continue }
+            if e is .KeyDown { key, mods, .. } { f.hear(mut keys, key, mods) }
+        }
+    }
+    if ui.clicked() { f.listening = !f.listening }
+    if f.listening {
+        // From now on, before anybody else gets a key
+        ui.wants_input(ASK_ALL_KEYS)
+        ui.nodes[box].style.border_color = t.ring
+    }
+    let held = ui.input.mods.text()
+    let text = if f.listening { if held.is_empty() { o.waiting.clone() } else { held } } else if keys is .Some(k) { k.text() } else { o.hint.clone() }
+    ui.text(text, w: .Fill, lines: 1, fg: if f.listening || keys is .None { t.muted } else { t.text })
+    if keys is .Some(_) && !f.listening && ui.clear_button(o.clear) {
+        keys = .None
+    }
+    let listening = f.listening
+    ui.keep_field(move f)
+    ui.shut()
+    let below = ui.field_below(o.helper, o.error, .None, 0)
+    ui.said.push(Said { node: box, meaning: Meaning {
+        value: text, busy: listening, invalid: !o.error.is_empty(), described_by: below, live: if listening { .Polite } else { .Off },
+    } })
+    ui.shut()
+    keys != was
+}
+
+/// A key while it waits for one.
+priv fn EditField.hear(mut f: EditField, mut keys: Option<Shortcut>, key: Key, mods: Mods) {
+    // Modifiers alone, and keys without a name
+    if key == .Unknown { return }
+    f.listening = false
+    if mods.is_plain() && !mods.shift {
+        if key == .Escape { return }
+        if key == .Backspace {
+            keys = .None
+            return
+        }
+    }
+    keys = .Some(Shortcut { key, mods })
+}

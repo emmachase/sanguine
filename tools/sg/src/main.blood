@@ -7,6 +7,7 @@ sg stop                          ends it
 sg list                          the apps that run
 sg log                           what the app printed
 sg new <folder>                  a new app
+sg pack <app.exe>                without a console window, for giving it to people
 sg diff <a.png> <b.png> [out.png]  how two pictures differ, and where
 sg [-s name] [--json] <command>  -s when several apps run
 
@@ -50,6 +51,7 @@ priv fn run(all: Vec<str>) -> Reply
     match verb {
         "help" | "--help" | "-h" => return Reply { ok: true, text: "$HELP\nCommands for the app:\n${sg.drive.help_text()}" },
         "new" => return Reply { ok: true, text: new_app(rest)? },
+        "pack" => return Reply { ok: true, text: pack(rest)? },
         "diff" => return diff(rest)?,
         _ => {}
     }

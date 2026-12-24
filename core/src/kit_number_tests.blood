@@ -1,0 +1,148 @@
+/// With `Fonts.Mono` at size 10: characters are 6 wide, the field is 224 x 32 and its buttons 24 x 24.
+namespace sg
+
+struct NumberTest { value: f32 = 5.0, log: str = "" }
+
+priv fn play_number(mut ui: Ui, mut app: NumberTest, r: Range, move batches: Vec<Vec<Event>>, move options: NumberOptions = .{}) needs { Fonts } {
+    play_number_at(mut ui, mut app, r, 1.0, move batches, move options)
+}
+
+/// With `apart` seconds between the batches.
+priv fn play_number_at(mut ui: Ui, mut app: NumberTest, r: Range, apart: f64, move batches: Vec<Vec<Event>>, move options: NumberOptions = .{}) needs { Fonts } {
+    let now = ui.now
+    for batch in batches {
+        now += apart
+        let _ = live_frame(mut ui, batch.clone(), now) { mut ui =>
+            let was = app.value
+            if ui.number_field("Width", mut app.value, r, options.clone()) { app.log.push("${r.text(app.value)} ") }
+            assert app.log.len() > 0 || app.value == was
+            let _ = test_button(mut ui, "ok", 0.0, 100.0)
+        }
+    }
+}
+
+priv fn number_said(ui: Ui) -> Meaning { ui.said[field_sem(ui, "Width").said].meaning.clone() }
+
+test "a number is typed, and what isn't one yet changes nothing" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = NumberTest {}
+        let r = range(10.0, 200.0, step: 1.0)
+        app.value = 50.0
+        play_number(mut ui, mut app, r, [[], [type_key(.Tab)], [.Text("1")]])
+        // Under the least one
+        assert app.value == 50.0 && number_said(ui).invalid && number_said(ui).value == "1"
+        play_number(mut ui, mut app, r, [[.Text("2")]])
+        assert app.value == 12.0 && !number_said(ui).invalid
+        play_number(mut ui, mut app, r, [[.Text("x")]])
+        assert app.value == 12.0 && number_said(ui).invalid && number_said(ui).value == "12x"
+        play_number(mut ui, mut app, r, [[type_key(.Backspace)], [.Text(",4")]])
+        // What's typed stays, the value is on a step
+        assert app.value == 12.0 && number_said(ui).value == "12,4"
+        play_number(mut ui, mut app, r, [[type_key(.Tab)]])
+        assert ui.focus == top_id("ok") && number_said(ui).value == "12" && app.log == "12 "
+    }
+}
+
+test "leaving a number or Enter takes the nearest one, or the last that was right" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = NumberTest {}
+        let r = range(0.0, 100.0, step: 0.5)
+        play_number(mut ui, mut app, r, [[], [type_key(.Tab)], [.Text("700")], [type_key(.Enter)]])
+        assert app.value == 100.0 && number_said(ui).value == "100.0" && !number_said(ui).invalid
+        play_number(mut ui, mut app, r, [[type_key(.A, WITH_CTRL)], [.Text("abc")]])
+        assert app.value == 100.0 && number_said(ui).invalid
+        play_number(mut ui, mut app, r, [[press_at(5.0, 105.0), release_at(5.0, 105.0)]])
+        assert app.value == 100.0 && number_said(ui).value == "100.0" && !number_said(ui).invalid
+        assert app.log == "100.0 "
+    }
+}
+
+test "a number typed while the app sets another one is dropped" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = NumberTest {}
+        let r = range(0.0, 100.0, step: 1.0)
+        play_number(mut ui, mut app, r, [[], [type_key(.Tab)], [.Text("7x")]])
+        assert app.value == 5.0
+        app.value = 30.0
+        play_number(mut ui, mut app, r, [[]])
+        assert app.value == 30.0 && number_said(ui).value == "30"
+    }
+}
+
+test "a number goes in steps by keys and by the wheel" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = NumberTest {}
+        let r = range(0.0, 100.0, step: 2.0)
+        app.value = 4.0
+        // Without the focus the wheel is for the page
+        play_number(mut ui, mut app, r, [[], [wheel_at(20.0, 10.0, -50.0)]])
+        assert app.value == 4.0
+        play_number(mut ui, mut app, r, [[type_key(.Tab)], [type_key(.Up)], [type_key(.Up)], [type_key(.Down)]])
+        assert app.value == 6.0 && ui.focus == id_of(top_id("Width"), "field")
+        play_number(mut ui, mut app, r, [[type_key(.PageUp)], [type_key(.Up, WITH_SHIFT)]])
+        assert app.value == 46.0
+        play_number(mut ui, mut app, r, [[wheel_at(20.0, 10.0, -50.0)], [wheel_at(20.0, 10.0, -50.0)], [wheel_at(20.0, 10.0, 50.0)]])
+        assert app.value == 48.0
+        play_number(mut ui, mut app, r, [[type_key(.PageUp)], [type_key(.PageUp)], [type_key(.PageUp)]])
+        assert app.value == 100.0
+        let m = number_said(ui)
+        assert m.now == 100.0 && m.min == 0.0 && m.max == 100.0 && m.step == 2.0
+        // A step from what's typed
+        play_number(mut ui, mut app, r, [[type_key(.A, WITH_CTRL)], [.Text("20")], [type_key(.Down)]])
+        assert app.value == 18.0 && number_said(ui).value == "18"
+    }
+}
+
+test "the buttons of a number go on while they're held, and not past the end" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = NumberTest {}
+        let r = range(0.0, 10.0, step: 1.0)
+        play_number(mut ui, mut app, r, [[], [type_key(.Tab)]])
+        let more = button_at(ui, "More")
+        let less = button_at(ui, "Less")
+        assert more.x == 224.0 - 10.0 - 12.0 && less.x == more.x - 24.0 - 6.0
+        play_number(mut ui, mut app, r, [click_on(more), []])
+        assert app.value == 6.0 && ui.focus == id_of(top_id("Width"), "field")
+        play_number(mut ui, mut app, r, [[press_at(less.x, less.y)]])
+        assert app.value == 5.0
+        // 0.4 s until it goes on, then every 0.06
+        play_number_at(mut ui, mut app, r, 0.1, [[], [], []])
+        assert app.value == 5.0 && ui.wake_at <= ui.now + 0.11
+        play_number_at(mut ui, mut app, r, 0.11, [[], [], []])
+        assert app.value == 2.0
+        play_number_at(mut ui, mut app, r, 0.11, [[], [], [], [release_at(less.x, less.y)], []])
+        assert app.value == 0.0 && field_button_off(ui, "Less") && !field_button_off(ui, "More")
+        play_number(mut ui, mut app, r, [[], []])
+        assert app.value == 0.0
+    }
+}
+
+priv fn field_button_off(ui: Ui, name: str) -> bool {
+    for s in ui.semantics() { if s.role == .Button && s.name == name { return s.disabled } }
+    false
+}
+
+test "a number that's disabled or read only stays, small and with a long name too" {
+    provide { Fonts.Mono } {
+        let r = range(0.0, 10.0, step: 1.0)
+        for off in [false, true] {
+            let ui = Ui.new()
+            let app = NumberTest {}
+            let events: Vec<Vec<Event>> = [[], [type_key(.Tab)], [.Text("9")], [type_key(.Up)], click_on(vec2(20.0, 10.0)), [wheel_at(20.0, 10.0, -50.0)]]
+            play_number(mut ui, mut app, r, move events, read_only: !off, style: .{ disabled: off })
+            assert app.value == 5.0 && app.log == ""
+            assert (ui.focus == id_of(top_id("Width"), "field")) == !off
+        }
+        let ui = Ui.new()
+        let value: f32 = 5.0
+        let _ = live_frame(mut ui, [], 0.0) { mut ui =>
+            let _ = ui.number_field("A very long name that goes on and on and on and on and on", mut value, r, titled: true, style: .{ w: .Px(8.0) })
+        }
+        assert value == 5.0
+    }
+}

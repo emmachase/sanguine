@@ -1,0 +1,73 @@
+/// `blood bench -k edit`: an area with 10,000 lines of text (530 KB) in `Fonts.Mono`.
+namespace sg
+
+priv fn bench_edit_text() -> str {
+    let out: str = ""
+    for i in 0u64..10000 { out.push("$i: a line of text that is about as long as they are\n") }
+    out
+}
+
+/// One frame with an event, and all its passes.
+priv fn bench_edit_frame(mut ui: Ui, mut text: str, move events: Vec<Event>, now: f64) needs { Fonts } {
+    ui.begin(move events, now)
+    loop {
+        let _ = ui.text_area("Text", mut text, max_lines: 30)
+        if ui.finish() == .Painted { return }
+        ui.begin([], now)
+    }
+}
+
+/// Opened, with the focus and the caret in the middle.
+priv fn bench_edit_open(mut text: str) -> Ui needs { Fonts } {
+    let ui = Ui.new()
+    ui.size = vec2(800.0, 800.0)
+    bench_edit_frame(mut ui, mut text, [], 0.0)
+    bench_edit_frame(mut ui, mut text, [.KeyDown { key: .Tab, mods: .{}, repeat: false }], 0.1)
+    for i in 0u64..200 { bench_edit_frame(mut ui, mut text, [.KeyDown { key: .PageDown, mods: .{}, repeat: false }], 0.2) }
+    ui
+}
+
+/// A letter is typed.
+pub fn bench_edit_type(mut b: std.perf.Bencher) -> u64 {
+    provide { Fonts.Mono } {
+        let text = bench_edit_text()
+        let ui = bench_edit_open(mut text)
+        while b.step() { bench_edit_frame(mut ui, mut text, [.Text("x")], 0.3) }
+        text.len()
+    }
+}
+
+/// A new line.
+pub fn bench_edit_enter(mut b: std.perf.Bencher) -> u64 {
+    provide { Fonts.Mono } {
+        let text = bench_edit_text()
+        let ui = bench_edit_open(mut text)
+        while b.step() { bench_edit_frame(mut ui, mut text, [.KeyDown { key: .Enter, mods: .{}, repeat: false }], 0.3) }
+        text.len()
+    }
+}
+
+/// Nothing happens, as when something else moves.
+pub fn bench_edit_same(mut b: std.perf.Bencher) -> u64 {
+    provide { Fonts.Mono } {
+        let text = bench_edit_text()
+        let ui = bench_edit_open(mut text)
+        while b.step() { bench_edit_frame(mut ui, mut text, [], 0.3) }
+        text.len()
+    }
+}
+
+/// It's seen for the first time.
+pub fn bench_edit_first(mut b: std.perf.Bencher) -> u64 {
+    provide { Fonts.Mono } {
+        let text = bench_edit_text()
+        let n: u64 = 0
+        while b.step() {
+            let ui = Ui.new()
+            ui.size = vec2(800.0, 800.0)
+            bench_edit_frame(mut ui, mut text, [], 0.0)
+            n += ui.nodes.len()
+        }
+        n
+    }
+}

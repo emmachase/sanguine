@@ -21,8 +21,7 @@ enum Wish {
     Look
 }
 
-/// Whether the program can be driven. A service, so it can be left out: apps for people that count every byte put
-/// `provide { sg.NotDriven } { .. }` inside of `provide { sg.Native }`.
+/// Whether the program can be driven. A service, so that only [[Dev]] carries it.
 pub service Driving {
     fn start(mut d: Driver);
     fn next(mut d: Driver, mut ui: Ui) -> Wish;
@@ -30,7 +29,7 @@ pub service Driving {
 }
 
 pub layer NotDriven: Driving needs { sg.win.Sys, std.Unsafe } {
-    fn start(mut d: Driver) { sg.win.give_reason("Can't be driven", "This program was built without the driver.") }
+    fn start(mut d: Driver) { sg.win.give_reason("Can't be driven", "This program was built without the driver. Build it with provide { sg.Dev } instead of sg.Native, usually: blood build app.dev") }
     fn next(mut d: Driver, mut ui: Ui) -> Wish { .Go(Turn { stop: true }) }
     fn see(mut d: Driver, w: u32, h: u32, move rgba: Vec<u8>) {}
 }

@@ -51,9 +51,45 @@ pub fn Shortcut.parse(text: str) -> Option<Shortcut> {
     if key == .Unknown { .None } else { .Some(Shortcut { key, mods }) }
 }
 
+/// As people write it, `Ctrl+Shift+S`. [[Shortcut.parse]] reads it.
+pub fn Shortcut.text(s: Shortcut) -> str { "${s.mods.text()}${s.key.name()}" }
+
+/// `Ctrl+Shift+`, with a plus after each, or nothing.
+pub fn Mods.text(m: Mods) -> str {
+    let out: str = ""
+    if m.ctrl { out.push("Ctrl+") }
+    if m.super_key { out.push("Super+") }
+    if m.alt { out.push("Alt+") }
+    if m.shift { out.push("Shift+") }
+    out
+}
+
+/// What's written on a key, `?` for an unknown one.
+pub fn Key.name(key: Key) -> str {
+    if LETTER_KEYS.find_index({ k => k == key }) is .Some(i) { return "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[i..i + 1].clone() }
+    if DIGIT_KEYS.find_index({ k => k == key }) is .Some(i) { return "$i" }
+    if F_KEYS.find_index({ k => k == key }) is .Some(i) { return "F${i + 1}" }
+    let signs: [(Key, str); 11] = [
+        (Key.Minus, "-"), (Key.Equal, "="), (Key.BracketLeft, "["), (Key.BracketRight, "]"), (Key.Backslash, "\\"),
+        (Key.Semicolon, ";"), (Key.Quote, "'"), (Key.Comma, ","), (Key.Period, "."), (Key.Slash, "/"), (Key.Backquote, "`"),
+    ]
+    for i in 0..signs.len() { if signs[i].0 == key { return signs[i].1.clone() } }
+    for i in 0..KEY_NAMES.len() { if KEY_NAMES[i].1 == key { return KEY_NAMES[i].0.clone() } }
+    "?"
+}
+
 const LETTER_KEYS: [Key; 26] = [.A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V, .W, .X, .Y, .Z]
 const DIGIT_KEYS: [Key; 10] = [.D0, .D1, .D2, .D3, .D4, .D5, .D6, .D7, .D8, .D9]
 const F_KEYS: [Key; 12] = [.F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12]
+
+/// The first name of a key is the one that's shown
+const KEY_NAMES: [(str, Key); 21] = [
+    ("Enter", Key.Enter), ("Escape", Key.Escape), ("Esc", Key.Escape), ("Tab", Key.Tab), ("Space", Key.Space),
+    ("Backspace", Key.Backspace), ("Delete", Key.Delete), ("Del", Key.Delete), ("Insert", Key.Insert),
+    ("Home", Key.Home), ("End", Key.End), ("PageUp", Key.PageUp), ("PageDown", Key.PageDown),
+    ("Left", Key.Left), ("Right", Key.Right), ("Up", Key.Up), ("Down", Key.Down), ("Menu", Key.Menu),
+    ("Minus", Key.Minus), ("Equal", Key.Equal), ("Comma", Key.Comma),
+]
 
 priv fn key_named(name: str) -> Key {
     if name.len() == 0 { return .Unknown }
@@ -85,14 +121,7 @@ priv fn key_named(name: str) -> Key {
 }
 
 priv fn named_key(name: str) -> Key {
-    let names: [(str, Key); 21] = [
-        ("Enter", Key.Enter), ("Escape", Key.Escape), ("Esc", Key.Escape), ("Tab", Key.Tab), ("Space", Key.Space),
-        ("Backspace", Key.Backspace), ("Delete", Key.Delete), ("Del", Key.Delete), ("Insert", Key.Insert),
-        ("Home", Key.Home), ("End", Key.End), ("PageUp", Key.PageUp), ("PageDown", Key.PageDown),
-        ("Left", Key.Left), ("Right", Key.Right), ("Up", Key.Up), ("Down", Key.Down), ("Menu", Key.Menu),
-        ("Minus", Key.Minus), ("Equal", Key.Equal), ("Comma", Key.Comma),
-    ]
-    for i in 0..names.len() { if std.text.eq_fold(names[i].0, name) { return names[i].1 } }
+    for i in 0..KEY_NAMES.len() { if std.text.eq_fold(KEY_NAMES[i].0, name) { return KEY_NAMES[i].1 } }
     .Unknown
 }
 
@@ -137,6 +166,11 @@ fn edits_text(key: Key, mods: Mods, lines: bool) -> bool {
 /// focus, shortcuts, moving the focus, pressing what has it, and then whoever has it can read it with [[Ui.key]].
 fn key_down(mut ui: Ui, key: Key, mods: Mods, repeat: bool) {
     let focus = ui.find_node(ui.focus)
+    let leaves = key == .Tab && mods.is_plain()
+    if focus != NIL && !leaves && (ui.nodes[focus].asks & ASK_ALL_KEYS) != 0 {
+        ui.input.keys.push(.KeyDown { key, mods, repeat })
+        return
+    }
     let shortcut = shortcut_for(ui, key, mods, focus)
     if key == .Escape {
         if ui.input.carry is .Some(_) {
@@ -154,7 +188,8 @@ fn key_down(mut ui: Ui, key: Key, mods: Mods, repeat: bool) {
     }
     let asks = if focus == NIL { 0 } else { ui.nodes[focus].asks }
     let edits = (asks & ASK_KEYS) != 0
-    if edits && edits_text(key, mods, (asks & ASK_LINES) != 0) {
+    let tabs = (asks & ASK_TABS) != 0 && key == .Tab && mods.is_plain() && !mods.shift
+    if edits && (tabs || edits_text(key, mods, (asks & ASK_LINES) != 0)) {
         ui.input.keys.push(.KeyDown { key, mods, repeat })
         return
     }

@@ -1,0 +1,227 @@
+/// With `Fonts.Mono` at size 10: characters are 6 wide, lines 12 high and controls 32.
+namespace sg
+
+/// What a view of fields works on, and what came of it.
+struct FieldTest { text: str = "", log: str = "" }
+
+/// Runs `view` once for each batch, a second apart.
+priv fn play_fields(mut ui: Ui, mut app: FieldTest, move batches: Vec<Vec<Event>>, view: (mut Ui, mut FieldTest) -> ()) needs { Fonts } {
+    let now = ui.now
+    for batch in batches {
+        now += 1.0
+        let _ = live_frame(mut ui, batch.clone(), now) { mut ui => view(mut ui, mut app) }
+    }
+}
+
+priv fn field_box(ui: Ui, name: str) -> Rect { ui.kept[ui.nodes[ui.find_node(id_of(top_id(name), "field"))].kept].shown }
+
+/// Its entry for screen readers.
+priv fn field_sem(ui: Ui, name: str) -> Sem {
+    let id = id_of(top_id(name), "field")
+    for s in ui.semantics() { if s.id == id { return s.clone() } }
+    assert false
+    Sem { id: 0, node: 0, parent: 0, depth: 0, role: .None }
+}
+
+/// The middle of the button with this name.
+priv fn button_at(ui: Ui, name: str) -> Vec2 {
+    for s in ui.semantics() { if s.role == .Button && s.name == name { return s.bounds.center() } }
+    vec2(-1.0, -1.0)
+}
+
+priv fn click_on(p: Vec2) -> Vec<Event> { [press_at(p.x, p.y), release_at(p.x, p.y)] }
+
+test "a field: mouse, keyboard, what it returns and what it says about itself" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest {}
+        let batches: Vec<Vec<Event>> = [
+            [], [press_at(20.0, 10.0), release_at(20.0, 10.0)], [.Text("Ada")], [type_key(.Enter)],
+            [type_key(.Tab)], [.Text("x")],
+        ]
+        play_fields(mut ui, mut app, move batches) { mut ui, mut app =>
+            if ui.text_field("Name", mut app.text, hint: "Who") { app.log.push("changed ") }
+            if ui.submitted() { app.log.push("submitted ") }
+            let _ = test_button(mut ui, "ok", 0.0, 100.0)
+        }
+        assert app.text == "Ada" && app.log == "changed submitted " && ui.focus == top_id("ok")
+        let s = field_sem(ui, "Name")
+        assert s.role == .TextField && s.name == "Name" && s.value == "Ada" && s.focusable
+        let box = field_box(ui, "Name")
+        assert box.h == 32.0 && box.w == 224.0
+    }
+}
+
+test "Tab selects all of a field, a click doesn't" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest { text: "one two" }
+        play_fields(mut ui, mut app, [[], [type_key(.Tab)]]) { mut ui, mut app => let _ = ui.text_field("Name", mut app.text) }
+        let all = test_selected(ui)
+        assert all.len() == 1 && all[0].w == 42.0
+        play_fields(mut ui, mut app, [[.Text("x")], [type_key(.Z, WITH_CTRL)], [type_key(.C, WITH_CTRL)]]) { mut ui, mut app =>
+            let _ = ui.text_field("Name", mut app.text)
+        }
+        // Undo selects it again
+        assert app.text == "one two" && ui.requests.find_index({ r => r is .Copy(_) }) is .Some(_)
+        play_fields(mut ui, mut app, [click_on(vec2(20.0, 10.0))]) { mut ui, mut app => let _ = ui.text_field("Name", mut app.text) }
+        assert test_selected(ui).len() == 0 && test_caret(ui) is .Some(_)
+    }
+}
+
+test "a selection is dragged and lies behind the text" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest { text: "one two" }
+        // The text starts at the padding, 8 * 1.25
+        play_fields(mut ui, mut app, [[], [press_at(10.0, 10.0), .Move(vec2(29.0, 40.0))], []]) { mut ui, mut app =>
+            let _ = ui.text_field("Name", mut app.text)
+        }
+        let s = test_selected(ui)
+        assert s.len() == 1 && s[0].x == 10.0 && s[0].w == 18.0 && s[0].h == 12.0
+        // Two clicks on "two"
+        play_fields(mut ui, mut app, [[release_at(29.0, 40.0)], [press_at(40.0, 10.0, 2), release_at(40.0, 10.0)], [.Text("2")]]) { mut ui, mut app =>
+            let _ = ui.text_field("Name", mut app.text)
+        }
+        assert app.text == "one 2"
+    }
+}
+
+test "what an input method composes is shown with a line and its caret, and isn't in the text" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest { text: "ab" }
+        play_fields(mut ui, mut app, [[], click_on(vec2(16.5, 10.0)), [.Compose { text: "にほ", caret: 3 }]]) { mut ui, mut app =>
+            let _ = ui.text_field("Name", mut app.text)
+        }
+        assert app.text == "ab" && ui.text_pool.starts_with("aにほb")
+        let under = ui.spans.find_index { s => s.underline }
+        assert under is .Some(1) && ui.spans[1].from == 1 && ui.spans[1].to == 7
+        assert (test_caret_x(ui) - 22.0).abs() < 0.01
+        // The window of the input method goes there
+        assert ui.input.ime is .Some(_)
+        if ui.input.ime is .Some(r) { assert (r.x - 21.25).abs() < 0.01 && r.h == 12.0 }
+        play_fields(mut ui, mut app, [[.Text("日")]]) { mut ui, mut app => let _ = ui.text_field("Name", mut app.text) }
+        assert app.text == "a日b" && ui.spans.len() == 0
+    }
+}
+
+test "a password shows dots until it's asked for" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest { text: "geheim" }
+        play_fields(mut ui, mut app, [[]]) { mut ui, mut app => let _ = ui.text_field("Password", mut app.text, password: true) }
+        assert !ui.text_pool.contains("geheim") && ui.text_pool.contains("••••••")
+        let s = field_sem(ui, "Password")
+        assert s.value == "" && ui.said[s.said].meaning.secret
+        let show = button_at(ui, "Show")
+        play_fields(mut ui, mut app, [click_on(show)]) { mut ui, mut app => let _ = ui.text_field("Password", mut app.text, password: true) }
+        assert ui.text_pool.contains("geheim") && button_at(ui, "Hide").x > 0.0 && field_sem(ui, "Password").value == ""
+    }
+}
+
+test "the clear button empties the field, keeps the focus and can be undone" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest { text: "abc" }
+        play_fields(mut ui, mut app, [[], [type_key(.Tab)]]) { mut ui, mut app => if ui.search_field("Find", mut app.text) { app.log.push("!") } }
+        let clear = button_at(ui, "Clear")
+        play_fields(mut ui, mut app, [click_on(clear)]) { mut ui, mut app => if ui.search_field("Find", mut app.text) { app.log.push("!") } }
+        assert app.text == "" && app.log == "!" && ui.focus == id_of(top_id("Find"), "field") && button_at(ui, "Clear").x < 0.0
+        play_fields(mut ui, mut app, [[type_key(.Z, WITH_CTRL)]]) { mut ui, mut app => if ui.search_field("Find", mut app.text) { app.log.push("!") } }
+        assert app.text == "abc"
+        play_fields(mut ui, mut app, [[type_key(.Escape)]]) { mut ui, mut app => if ui.search_field("Find", mut app.text) { app.log.push("!") } }
+        assert app.text == "" && app.log == "!!!"
+    }
+}
+
+test "read only and disabled fields" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest { text: "abc" }
+        play_fields(mut ui, mut app, [[], [type_key(.Tab)], [.Text("x")], [type_key(.Backspace)], [type_key(.X, WITH_CTRL)]]) { mut ui, mut app =>
+            let _ = ui.text_field("Name", mut app.text, read_only: true)
+        }
+        assert app.text == "abc" && ui.requests.find_index({ r => r is .Copy(_) }) is .Some(_) && test_caret(ui) is .None
+        let off = Ui.new()
+        play_fields(mut off, mut app, [[], click_on(vec2(20.0, 10.0)), [type_key(.Tab)], [.Text("x")]]) { mut ui, mut app =>
+            let _ = ui.text_field("Name", mut app.text, style: .{ disabled: true })
+        }
+        assert app.text == "abc" && off.focus == 0 && field_sem(off, "Name").disabled
+        assert off.nodes[off.find_node(top_id("Name"))].style.opacity == OFF
+    }
+}
+
+test "errors, helpers, titles, limits and what's before and after" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest { text: "ab" }
+        play_fields(mut ui, mut app, [[], [type_key(.Tab)], [type_key(.End)], [.Text("cdef")]]) { mut ui, mut app =>
+            let _ = ui.text_field("Price", mut app.text, titled: true, helper: "Without tax", error: "Too much", before: "$",
+                limit: 4, counter: true, required: true, style: .{ w: .Fill })
+        }
+        assert app.text == "abcd"
+        let s = field_sem(ui, "Price")
+        let says: view Meaning = ui.said[s.said].meaning
+        assert says.invalid && says.required && says.described_by != 0
+        assert ui.text_inside(ui.find_node(says.described_by).to_u64()) == "Too much"
+        assert ui.text_pool.contains("4/4") && !ui.text_pool.contains("Without tax") && ui.text_pool.starts_with("Price$")
+        assert s.bounds.w == 400.0
+    }
+}
+
+test "a very small field and a very long name" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest { text: "some text" }
+        let name = "A name that goes on and on and on and on and on and on and on and on and on and on and on"
+        play_fields(mut ui, mut app, [[], [type_key(.Tab)], [type_key(.End)]]) { mut ui, mut app =>
+            let _ = ui.text_field(name, mut app.text, titled: true, password: true, style: .{ w: .Px(12.0) })
+        }
+        assert field_box(ui, name).w >= 12.0 && ui.focus != 0
+    }
+}
+
+test "the caret blinks by asking for a frame, and stays on while typing" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let text: str = ""
+        let on: Vec<bool> = []
+        for i in 0u64..8 {
+            let events: Vec<Event> = if i == 1 { [press_at(20.0, 10.0), release_at(20.0, 10.0)] } else if i == 6 { [.Text("a")] } else { [] }
+            let _ = live_frame(mut ui, move events, i.to_f64() * 0.3) { mut ui => let _ = ui.text_field("Name", mut text) }
+            for n in ui.nodes { if n.style.w is .Px(w) && w == CARET_W { on.push(n.style.opacity == 1.0) } }
+            if i > 1 { assert ui.wake_at > ui.now && ui.wake_at < ui.now + 0.54 }
+        }
+        // Pressed at 0.3: off from 0.83 to 1.36, and typed at 1.8
+        assert on == [true, true, false, false, true, true, true]
+    }
+}
+
+test "the caret glides over a letter and jumps over many" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let text: str = "a long line"
+        let _ = live_frame(mut ui, [], 0.0) { mut ui => let _ = ui.text_field("Name", mut text) }
+        let _ = live_frame(mut ui, click_on(vec2(10.0, 10.0)), 0.1) { mut ui => let _ = ui.text_field("Name", mut text) }
+        live_settle(mut ui, 0.2) { mut ui => let _ = ui.text_field("Name", mut text) }
+        let from = shown_caret(ui)
+        let _ = live_frame(mut ui, [type_key(.Right)], 3.6) { mut ui => let _ = ui.text_field("Name", mut text) }
+        let _ = live_frame(mut ui, [], 3.616) { mut ui => let _ = ui.text_field("Name", mut text) }
+        let on_way = shown_caret(ui)
+        assert on_way > from && on_way < 15.25
+        live_settle(mut ui, 4.0) { mut ui => let _ = ui.text_field("Name", mut text) }
+        assert (shown_caret(ui) - 15.25).abs() < 0.01
+        let _ = live_frame(mut ui, [type_key(.End)], 9.0) { mut ui => let _ = ui.text_field("Name", mut text) }
+        assert (shown_caret(ui) - 75.25).abs() < 0.01
+        ui.reduced_motion = true
+        let _ = live_frame(mut ui, [type_key(.Left)], 9.1) { mut ui => let _ = ui.text_field("Name", mut text) }
+        assert (shown_caret(ui) - 69.25).abs() < 0.01
+    }
+}
+
+/// Where the caret is painted.
+priv fn shown_caret(ui: Ui) -> f32 {
+    for n in ui.nodes { if n.style.w is .Px(w) && w == CARET_W { return ui.kept[n.kept].shown.x } }
+    -1.0
+}

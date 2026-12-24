@@ -130,9 +130,18 @@ pub fn Ui.dismissed(mut ui: Ui) -> bool {
 }
 
 /// Keys, text and what the input method does, for a node that edits text and has the focus. Keys that edit then don't
-/// fire shortcuts. `lines`: Enter, Up and Down are for it too.
-pub fn Ui.take_keys(mut ui: Ui, lines: bool = false) -> Vec<Event> {
-    ui.wants_input(if lines { ASK_KEYS | ASK_LINES } else { ASK_KEYS })
+/// fire shortcuts. `lines`: Enter, Up and Down are for it too. `tabs`: and Tab.
+pub fn Ui.take_keys(mut ui: Ui, lines: bool = false, tabs: bool = false) -> Vec<Event> {
+    ui.wants_input(ASK_KEYS | (if lines { ASK_LINES } else { 0 }) | (if tabs { ASK_TABS } else { 0 }))
+    if ui.focus != ui.id() { return [] }
+    let _ = ui.used(ui.input.keys.len() > 0)
+    std.mem.take(mut ui.input.keys)
+}
+
+/// Every key while the open node has the focus, also Escape and what would be a shortcut. For setting shortcuts.
+/// Only Tab and Shift+Tab still move on.
+pub fn Ui.take_all_keys(mut ui: Ui) -> Vec<Event> {
+    ui.wants_input(ASK_ALL_KEYS)
     if ui.focus != ui.id() { return [] }
     let _ = ui.used(ui.input.keys.len() > 0)
     std.mem.take(mut ui.input.keys)

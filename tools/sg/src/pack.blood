@@ -1,0 +1,24 @@
+/// `sg pack`: the last step before giving a program to people.
+namespace sg.tool
+
+/// Where the kind of a Windows program is written, or why there's none.
+pub fn kind_at(exe: [u8]) -> u64 fails { Trouble } {
+    let bad = "this isn't a 64 bit Windows program"
+    if exe.len < 64 || exe[0] != 'M' || exe[1] != 'Z' { fail Trouble { why: bad } }
+    let pe = exe[60].to_u64() | exe[61].to_u64() << 8 | exe[62].to_u64() << 16 | exe[63].to_u64() << 24
+    // The optional header is 24 bytes behind the signature and starts with 0x20b when it's for 64 bits
+    if exe.len < pe + 94 || exe[pe] != 'P' || exe[pe + 1] != 'E' || exe[pe + 24] != 0x0b || exe[pe + 25] != 0x02 { fail Trouble { why: bad } }
+    pe + 92
+}
+
+/// Blood only builds console programs, for which Windows opens a console window next to the app's own.
+pub fn pack(words: Vec<str>) -> str needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    if words.len() != 1 { fail Trouble { why: "say which program: sg pack my-app.exe" } }
+    let exe = std.sys.Fs.read(words[0])?
+    let at = kind_at(exe)?
+    if exe[at] == 2 { return "${words[0]} is ready already\n" }
+    if exe[at] != 3 { fail Trouble { why: "this is neither a console program nor one with windows" } }
+    exe[at] = 2
+    std.sys.Fs.write(words[0], exe)?
+    "${words[0]} opens without a console now, ${exe.len() / 1024} KB\n"
+}

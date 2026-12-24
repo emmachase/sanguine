@@ -61,6 +61,21 @@ test "a folder's name becomes a namespace" {
     assert app_name("C:\\code\\My App-2") == "my_app_2"
     assert app_name("2048") == "app_2048"
     assert app_name("sg") == "sg_app"
-    assert workspace_text(["core", "run"]) == "Workspace {\n    members: [\"app\", \"sanguine/core\", \"sanguine/run\"]\n}\n"
+    assert workspace_text(["core", "run"]) == "Workspace {\n    members: [\"app\", \"dev\", \"sanguine/core\", \"sanguine/run\"]\n}\n"
     assert filled("entry: \"@name.main\"", "x") == "entry: \"x.main\""
+}
+
+test "the kind of a program is found in its header" {
+    let exe = Vec.filled<u8>(300, 0)
+    exe[0] = 'M'
+    exe[1] = 'Z'
+    exe[60] = 0x80
+    exe[128] = 'P'
+    exe[129] = 'E'
+    exe[152] = 0x0b
+    exe[153] = 0x02
+    assert kind_at(exe)? == 220
+    exe[152] = 0
+    assert (try kind_at(exe)).is_err()
+    assert (try kind_at(exe.view_range(0, 100))).is_err()
 }

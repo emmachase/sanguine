@@ -1,0 +1,175 @@
+/// A field for a number.
+namespace sg
+
+pub struct NumberOptions {
+    /// Shows the name above the field
+    pub titled: bool = false
+    /// Below the field. An error takes the helper's place and makes the field red.
+    pub helper: str = ""
+    pub error: str = ""
+    /// Short text before and after the number, like a unit
+    pub before: str = ""
+    pub after: str = ""
+    /// Shows buttons for less and more
+    pub buttons: bool = true
+    pub read_only: bool = false
+    pub required: bool = false
+    /// Takes the focus when it appears
+    pub autofocus: bool = false
+    /// What the buttons are called
+    pub less: str = "Less"
+    pub more: str = "More"
+    pub style: Style = .{}
+}
+
+/// How many steps Page Up, Page Down and an arrow with Shift go
+const NUMBER_PAGE: f32 = 10.0
+/// How far to scroll for a step, in points. A notch of the wheel is always one.
+const NUMBER_SCROLL: f32 = 24.0
+/// A button that's held down goes on after this long, and then again after each of these, in seconds
+const NUMBER_HOLD: f64 = 0.4
+const NUMBER_NEXT: f64 = 0.06
+
+const MINUS_PATH: str = "M6 11h12v2H6z"
+const PLUS_PATH: str = "M11 6h2v5h5v2h-5v5h-2v-5H6v-2h5z"
+
+/// `if ui.number_field("Width", mut app.width, range(0.0, 500.0, step: 1.0), after: "px") { .. }` is `true` when the user
+/// changed the value. Arrow keys, Page Up and Down, the wheel while it has the focus, and buttons go in steps.
+/// `value` is always allowed: what's typed stays as it is, red while it's no number of the range, and counts as soon as
+/// it is one. When the field is left or with Enter, the nearest value that's allowed is taken, or the last one that was.
+pub fn Ui.number_field(mut ui: Ui, name: str, mut value: f32, r: Range, move options: NumberOptions = .{}) -> bool {
+    let o = move options
+    let was = value
+    let style = std.mem.replace(mut o.style, Style {})
+    let align = style.text_align
+    let fg = style.fg
+    let id = ui.field_id(if style.key.is_empty() { name } else { style.key })
+    let bad = ui.draft_is_bad(id, value, r)
+    let box = ui.open_field(name, move style, FieldFrame { titled: o.titled, error: bad || !o.error.is_empty() })
+    if o.autofocus { ui.focus_new() }
+    let f = ui.take_field(id)
+    // The app set another one meanwhile
+    if f.draft is .Some(_) && f.draft_of != value { f.draft = .None }
+    let works = !o.read_only && !is_disabled(ui, box)
+    if works {
+        let steps = ui.number_keys() + f.number_wheel(mut ui)
+        if steps != 0.0 { f.step_number(mut value, r, steps) }
+    }
+    if !ui.focused() || !works { f.settle_number(mut value, r) }
+
+    ui.field_text(o.before)
+    let shown = if f.draft is .Some(t) { t.clone() } else { r.text(value) }
+    // `edit_line` takes it again
+    ui.keep_field(move f)
+    let e = ui.edit_line(mut shown, Editing { read_only: o.read_only, text_align: align, fg })
+    f = ui.take_field(id)
+    if e.changed {
+        if number_typed(shown, r) is .Some(v) { value = r.snap(v) }
+        f.draft = .Some(shown.clone())
+        f.draft_of = value
+    }
+    if e.submitted { f.settle_number(mut value, r) }
+    ui.field_text(o.after)
+    if o.buttons && !o.read_only {
+        let steps: f32 = 0.0
+        let held = false
+        for up in [false, true] {
+            let end = if up { r.high() } else { r.low() }
+            let face: view str = if up { PLUS_PATH } else { MINUS_PATH }
+            ui.open_field_button(if up { o.more } else { o.less }, false, value == end && f.draft is .None)
+            ui.icon(face)
+            let by = f.hold_button(mut ui)
+            steps += if up { by } else { -by }
+            held = held || ui.signals_here().pressed
+            ui.shut()
+        }
+        if !held { f.again_at = 0.0 }
+        if steps != 0.0 { f.step_number(mut value, r, steps) }
+    }
+    // Whoever reads the screen hears what's typed
+    let says = if f.draft is .Some(t) { t.clone() } else { r.text(value) }
+    ui.keep_field(move f)
+    ui.shut()
+    let below = ui.field_below(o.helper, o.error, .None, 0)
+    ui.said.push(Said { node: box, meaning: Meaning {
+        value: says, now: value, min: r.low(), max: r.high(), step: r.step, read_only: o.read_only, required: o.required,
+        invalid: bad || !o.error.is_empty(), described_by: below,
+    } })
+    ui.shut()
+    value != was
+}
+
+/// The number that was typed, if it's one of the range. A comma is a point too.
+priv fn number_typed(text: str, r: Range) -> Option<f32> {
+    let v = parse_number(text) ?? return .None
+    if v >= r.low() && v <= r.high() { .Some(v) } else { .None }
+}
+
+priv fn parse_number(text: str) -> Option<f32> {
+    let plain = text.trim().replace(",", ".").replace("\u{2212}", "-")
+    let v = std.num.parse_f32(plain) catch { Malformed => return .None }
+    if v.is_nan() || v.abs() == std.f32.INFINITY { .None } else { .Some(v) }
+}
+
+/// What's being typed isn't a value yet.
+priv fn Ui.draft_is_bad(ui: Ui, id: u64, value: f32, r: Range) -> bool {
+    if ui.focus != id { return false }
+    let i = ui.input.fields.find_index({ f => f.id == id }) ?? return false
+    if ui.input.fields[i].draft is .Some(t) { ui.input.fields[i].draft_of == value && number_typed(t, r) is .None } else { false }
+}
+
+/// Ends typing: the nearest value of the range, or the one from before when it isn't a number.
+priv fn EditField.settle_number(mut f: EditField, mut value: f32, r: Range) {
+    if f.draft is .Some(t) { if parse_number(t) is .Some(v) { value = r.snap(v) } }
+    f.draft = .None
+}
+
+priv fn EditField.step_number(mut f: EditField, mut value: f32, r: Range, steps: f32) {
+    f.settle_number(mut value, r)
+    let to = value + r.stride() * steps
+    value = r.snap(to)
+}
+
+/// Steps from keys, more is up.
+priv fn Ui.number_keys(mut ui: Ui) -> f32 {
+    let steps: f32 = 0.0
+    let arrow = if ui.input.mods.shift { NUMBER_PAGE } else { 1.0 }
+    while ui.key(.Up) { steps += arrow }
+    while ui.key(.Down) { steps -= arrow }
+    while ui.key(.PageUp) { steps += NUMBER_PAGE }
+    while ui.key(.PageDown) { steps -= NUMBER_PAGE }
+    steps
+}
+
+/// Steps from the wheel, only while the field has the focus, so that scrolling a page changes nothing.
+priv fn EditField.number_wheel(mut f: EditField, mut ui: Ui) -> f32 {
+    if !ui.focused() {
+        f.rolled = 0.0
+        return 0.0
+    }
+    let w = ui.wheel()
+    let dy = w.delta.y
+    if dy == 0.0 { return 0.0 }
+    if w.phase == .Notch { return if dy > 0.0 { -1.0 } else { 1.0 } }
+    f.rolled += dy
+    let steps = (f.rolled / NUMBER_SCROLL).trunc()
+    f.rolled -= steps * NUMBER_SCROLL
+    -steps
+}
+
+/// How often the open button does its thing now: when it's pressed, and again and again while it's held.
+priv fn EditField.hold_button(mut f: EditField, mut ui: Ui) -> f32 {
+    let s = ui.signals_here()
+    if s.press_started {
+        f.again_at = ui.now + NUMBER_HOLD
+        let _ = ui.used(true)
+        return 1.0
+    }
+    // Pressed by a tool for people who don't use the pointer
+    if ui.clicked() && f.again_at == 0.0 { return 1.0 }
+    if !s.pressed || f.again_at == 0.0 { return 0.0 }
+    let due = ui.now >= f.again_at
+    if due { f.again_at = ui.now + NUMBER_NEXT }
+    ui.wake_in(f.again_at - ui.now)
+    if due { 1.0 } else { 0.0 }
+}
