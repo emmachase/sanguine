@@ -299,3 +299,48 @@ test "suggestions and searching work with the library's own fields" {
         assert app.fruit == 4 && float_focus(ui) == "Fruit"
     }
 }
+
+test "a combo box that's disabled while it's open closes and keeps the choice" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let now: f64 = 0.0
+        let c: u64 = 1
+        let off = false
+        float_go(mut ui, [], mut now) { ui => let _ = ui.combo("Fruit", mut c, FRUITS, style: .{ disabled: off }) }
+        for key in [Key.Tab, .F4, .Down] {
+            float_go(mut ui, [float_key(key)], mut now) { ui => let _ = ui.combo("Fruit", mut c, FRUITS, style: .{ disabled: off }) }
+        }
+        assert float_there(ui, "list")
+        off = true
+        float_go(mut ui, [], mut now) { ui => let _ = ui.combo("Fruit", mut c, FRUITS, style: .{ disabled: off }) }
+        assert c == 1 && !float_there(ui, "list")
+    }
+}
+
+test "a combo box may show as many rows as there are" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let now: f64 = 0.0
+        let c: u64 = 1
+        for keys in [[Key.Tab, .PageDown], [.Home, .F4], [.PageDown, .Enter]] {
+            float_go(mut ui, [float_key(k) for k in keys], mut now) { ui => let _ = ui.combo("Fruit", mut c, FRUITS, rows: std.u64.MAX) }
+            if keys[0] != .Home { assert c == 5 }
+        }
+    }
+}
+
+test "a combo box is as wide with every choice, whatever script it's in" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let now: f64 = 0.0
+        let c: u64 = 0
+        let items: Vec<str> = ["Русский", "English (US)"]
+        let w: Vec<f32> = []
+        for i in 0u64..2 {
+            c = i
+            float_go(mut ui, [], mut now) { ui => ui.row { ui => let _ = ui.combo("Language", mut c, items) } }
+            w.push(float_box(ui, "Language").w)
+        }
+        assert w[0] == w[1]
+    }
+}

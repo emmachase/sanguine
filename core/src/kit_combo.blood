@@ -214,17 +214,29 @@ priv fn Ui.start_combo(mut ui: Ui, label: str, chosen: u64, items: [str], hint: 
             ui.text(items[chosen], lines: 1, nowrap: true)
         } else { ui.text(hint, fg: t.muted, lines: 1, nowrap: true) }
         let longest = items.len()
-        let most = hint.len()
+        let most = rough_width(hint)
         for i in 0..items.len() {
-            if items[i].len() > most {
-                most = items[i].len()
+            // It's never wider than it has bytes
+            if items[i].len() <= most { continue }
+            let w = rough_width(items[i])
+            if w > most {
+                most = w
                 longest = i
             }
         }
         ui.make_room_for(if longest < items.len() { items[longest] } else { hint })
     }
     ui.menu_mark(DOWN_ICON, (size * 0.9).round())
+    // Without the focus it would take what's marked
+    if is_disabled(ui, ui.here()) { ui.close_for(ui.id()) }
     ui.id()
+}
+
+/// In letters, where those of Chinese, Japanese and Korean count as two.
+priv fn rough_width(text: str) -> u64 {
+    let n: u64 = 0
+    for c in text.chars() { n += if c >= 0x1100 { 2 } else { 1 } }
+    n
 }
 
 /// As wide as `text`, and nothing else: it isn't seen, and isn't told to anyone either.
@@ -264,7 +276,7 @@ priv fn Ui.closed_combo(mut ui: Ui, id: u64, mut chosen: u64, items: [str], rows
     let to = at
     if ui.plain_key(.Down) { to = if at > last { 0 } else { at + 1 } }
     if ui.plain_key(.Up) { to = if at > last { last } else if at == 0 { 0 } else { at - 1 } }
-    if ui.plain_key(.PageDown) { to = if at > last { 0 } else { at + rows } }
+    if ui.plain_key(.PageDown) { to = if at > last { 0 } else { at + std.num.min(rows, items.len()) } }
     if ui.plain_key(.PageUp) { to = if at > last || at < rows { 0 } else { at - rows } }
     if ui.plain_key(.Home) { to = 0 }
     if ui.plain_key(.End) { to = last }
@@ -322,7 +334,7 @@ priv fn Ui.list_keys(mut ui: Ui, node: u64, list: ListRows, rows: u64, ends: boo
     let to = at
     if ui.shortcut_on(node, Shortcut { key: .Down }) { to = at + 1 }
     if ui.shortcut_on(node, Shortcut { key: .Up }) { to = if at == 0 { 0 } else { at - 1 } }
-    if ui.shortcut_on(node, Shortcut { key: .PageDown }) { to = at + rows }
+    if ui.shortcut_on(node, Shortcut { key: .PageDown }) { to = at + std.num.min(rows, list.count) }
     if ui.shortcut_on(node, Shortcut { key: .PageUp }) { to = if at < rows { 0 } else { at - rows } }
     if ends {
         if ui.shortcut_on(node, Shortcut { key: .Home }) { to = 0 }
