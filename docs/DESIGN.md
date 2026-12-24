@@ -118,13 +118,40 @@ in the core, so text behaves the same everywhere. `ui.rich` makes one paragraph 
 | `sanguine.dwrite` | `dwrite` | `Fonts` with DirectWrite | yes |
 | `sanguine.wayland` | `wayland` | Wayland window, input, clipboard | yes |
 | `sanguine.freetype` | `freetype` | `Fonts` with fontconfig, HarfBuzz and FreeType | yes |
-| `sanguine.vulkan` | `vulkan` | The renderer for Linux | yes |
+| `sanguine.vulkan` | `vulkan` | The renderer for Linux, on Windows only without a window | yes |
+| `sanguine.pictures` | `pictures` | Scenes that every renderer has to draw alike, compared by `vulkan/pictures` | no |
 | `sanguine.mac` | `mac` | AppKit, Metal, Core Text | yes |
 | `sanguine.drive` | `drive` | Agent protocol, snapshots, lint, record and replay | no |
 | `sanguine.run` | `run` | `sg.open`, the loop, choosing the platform | no |
 | `sg` | `tools/sg` | The command line tool | no |
 
 All of them use `namespace sg` or one below it (`sg.win`, `sg.d3d12`, ..).
+
+## Platforms
+
+An app has the same source everywhere. `run/src/{host,wayland,fonts,screen}.blood` know the systems, nothing else in `run`
+does. Blood has no files or bundles for one system only, so `sg.Native` names the services of all of them, and a function
+that calls one branches on `std.os.target()` directly. Blood cuts the other branches out of each function, but still
+compiles every function that any system's code calls. So:
+
+- What calls a foreign function that other systems lack (`@target` on it) asks `std.os.target()` in that same function,
+  as in `wayland/src/sys.blood`. lld on Windows wants every name, even in code nobody reaches.
+- The services of `win`, `dwrite` and `d3d12` have no `@target`, since linkers for ELF drop such code first. This saves a
+  branch in a hundred functions. Whether Apple's linker does the same isn't tested.
+
+What a platform has to provide:
+
+- A window for `Host`: open, close, events as `sg.Event`, sleeping on several windows until something happens or a time,
+  a waker for other threads, and when the next frame may be painted (`host_ready`, `host_pace`), or a renderer that waits
+  (`screen_wait`). It says when nobody sees the window (`host_covered` or `screen_covered`).
+- `Fonts` for `SystemFonts`: opening, shaping, rasterizing and adding a font.
+- A renderer for `Screen`: open for a window or in memory, `render(scene)` with lost and hidden, reading back, shaders.
+- For `--drive`, without a window: arguments, standard input and output, sleeping, the time.
+- Tray, notifications, dialogs, one instance and start at login may be missing. They return false or do nothing.
+
+Linux needs Wayland and Vulkan 1.2 with descriptor indexing and timeline semaphores (Mesa's lavapipe will do), and has no
+dialogs, menus, tray, notifications, single instance or start at login yet. Where the compositor draws no title bars
+(GNOME) a window has none unless the app has its own (`own_bar`). `tools/linux/fake_compositor.py` tests windows.
 
 ## Small programs
 
