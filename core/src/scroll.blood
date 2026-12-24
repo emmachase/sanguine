@@ -184,6 +184,7 @@ pub struct Rolls {
     lists: Vec<OpenList> = []
     tables: Vec<OpenTable> = []
     sorts: Vec<TableSort> = []
+    trees: Vec<OpenTree> = []
 }
 
 @derive(Copy)

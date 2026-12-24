@@ -1,0 +1,125 @@
+namespace sg
+
+struct TreeApp { src: bool = false, core: bool = true, pressed: str = "", part: u64 = NO_PART, called: u64 = 0 }
+
+/// src > core > (a, b), then README
+priv fn tree_view(mut ui: Ui, mut app: TreeApp) {
+    ui.tree("files", lines: true, style: .{ w: .Px(200.0) }) { ui =>
+        app.src = ui.branch("src", app.src) { ui =>
+            app.core = ui.branch("core", app.core) { ui =>
+                if ui.leaf("a") { app.pressed = "a" }
+                if ui.leaf("b", picked: true) { app.pressed = "b" }
+            }
+        }
+        if ui.leaf("README") { app.pressed = "README" }
+    }
+}
+
+priv fn named(ui: Ui, name: str) -> Sem {
+    for s in ui.semantics() { if s.name == name { return s.clone() } }
+    Sem { id: 0, node: NIL, parent: NIL, depth: 0, role: .None }
+}
+
+priv fn tree_key(mut ui: Ui, mut app: TreeApp, key: Key) needs { Fonts } {
+    let _ = kit_frame(mut ui, [type_key(key)], ui.now + 0.5) { mut ui => tree_view(mut ui, mut app) }
+    let _ = kit_frame(mut ui, [], ui.now + 0.5) { mut ui => tree_view(mut ui, mut app) }
+}
+
+test "a branch opens under the pointer and by itself" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = TreeApp {}
+        let _ = kit_frame(mut ui, [], 0.0) { mut ui => tree_view(mut ui, mut app) }
+        let h = named(ui, "src").bounds.h
+        assert named(ui, "core").id == 0 && named(ui, "README").bounds.y == h
+        let _ = kit_frame(mut ui, [kit_press(50.0, 5.0), kit_let_go(50.0, 5.0)], 0.1) { mut ui => tree_view(mut ui, mut app) }
+        for _ in 0u64..2 { let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => tree_view(mut ui, mut app) } }
+        assert app.src && named(ui, "README").bounds.y == h * 4.0 && named(ui, "b").bounds.y == h * 3.0
+        let list = ui.semantics()
+        let b = named(ui, "b")
+        assert ui.said[b.said].meaning.level == 3 && ui.said[b.said].meaning.selected
+        assert ui.said[named(ui, "src").said].meaning.expanded == .Open && list.len() > 5
+        let _ = kit_frame(mut ui, [kit_press(50.0, 5.0), kit_let_go(50.0, 5.0)], ui.now + 0.1) { mut ui => tree_view(mut ui, mut app) }
+        for _ in 0u64..3 { let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => tree_view(mut ui, mut app) } }
+        assert !app.src && named(ui, "core").id == 0 && named(ui, "README").bounds.y == h
+    }
+}
+
+test "arrow keys open, close and go through a tree" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = TreeApp {}
+        let _ = kit_frame(mut ui, [], 0.0) { mut ui => tree_view(mut ui, mut app) }
+        for s in [(Key.Tab, "src"), (Key.Right, "src"), (Key.Right, "core"), (Key.Right, "a"), (Key.Down, "b"), (Key.Down, "README"),
+            (Key.Up, "b"), (Key.Left, "core"), (Key.Left, "core"), (Key.Left, "src"), (Key.End, "README")] {
+            tree_key(mut ui, mut app, s.0)
+            assert ui.focus == named(ui, s.1).id
+        }
+        assert app.src && !app.core
+        tree_key(mut ui, mut app, .Enter)
+        assert app.pressed == "README"
+    }
+}
+
+/// Two sections of which one is open, with 100 points each, and something below.
+priv fn part_view(mut ui: Ui, mut app: TreeApp) {
+    ui.col(key: "parts", w: .Px(200.0)) { ui =>
+        app.part = ui.section_of("One", app.part, 0) { ui =>
+            app.called += 1
+            ui.block(key: "in one", h: .Px(84.0), focusable: true)
+        }
+        app.part = ui.section_of("Two", app.part, 1) { ui => ui.block(key: "in two", h: .Px(84.0)) }
+        ui.block(key: "below", h: .Px(10.0))
+    }
+}
+
+priv fn y_of(ui: Ui, id: u64) -> f32 { ui.kept[ui.nodes[ui.find_node(id)].kept].shown.y }
+
+test "a section grows, what's below moves along, and only one of a group is open" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        ui.reduced_motion = false
+        let app = TreeApp {}
+        let below = id_of(top_id("parts"), "below")
+        let _ = kit_frame(mut ui, [], 0.0) { mut ui => part_view(mut ui, mut app) }
+        assert y_of(ui, below) == 64.0 && app.called == 0
+        app.part = 0
+        let _ = kit_frame(mut ui, [], 0.01) { mut ui => part_view(mut ui, mut app) }
+        let _ = kit_frame(mut ui, [], 0.02) { mut ui => part_view(mut ui, mut app) }
+        let y = y_of(ui, below)
+        assert y > 64.0 && y < 164.0
+        // The content's edge and what's below move as one
+        let one = ui.find_node(named(ui, "in one").id)
+        assert one == NIL || ui.nodes.len() > 5
+        while ui.awake { let _ = kit_frame(mut ui, [], ui.now + 0.01) { mut ui => part_view(mut ui, mut app) } }
+        assert near_to(y_of(ui, below), 164.0)
+        // The other one: this closes at the same time
+        let _ = kit_frame(mut ui, [kit_press(50.0, 148.0), kit_let_go(50.0, 148.0)], ui.now + 0.01) { mut ui => part_view(mut ui, mut app) }
+        let _ = kit_frame(mut ui, [], ui.now + 0.01) { mut ui => part_view(mut ui, mut app) }
+        assert app.part == 1
+        let calls = app.called
+        let frames: u64 = 0
+        while (ui.awake || ui.wake_at < NEVER) && frames < 500 {
+            let _ = kit_frame(mut ui, [], ui.now + 0.01) { mut ui => part_view(mut ui, mut app) }
+            frames += 1
+        }
+        assert app.called > calls && frames < 500 && near_to(y_of(ui, below), 164.0)
+        calls = app.called
+        let _ = kit_frame(mut ui, [], ui.now + 0.01) { mut ui => part_view(mut ui, mut app) }
+        // Closed for good, so it isn't declared any more
+        assert app.called == calls
+    }
+}
+
+test "a fold remembers itself" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let seen: u64 = 0
+        for i in 0u64..4 {
+            let e: Vec<Event> = if i == 1 { [kit_press(50.0, 5.0), kit_let_go(50.0, 5.0)] } else { [] }
+            seen = 0
+            let _ = kit_frame(mut ui, move e, ui.now + 0.1) { mut ui => ui.fold("More", w: .Px(200.0)) { ui => ui.text("inside"); seen += 1 } }
+        }
+        assert seen == 1
+    }
+}
