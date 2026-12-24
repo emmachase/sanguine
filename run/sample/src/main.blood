@@ -12,14 +12,19 @@ pub fn main() needs { std.sys.Stdio } {
         let waker = win.waker()
         scope {
             let task = fork { waker.send(to, "from a task") }
-            let (start, count, told, dark) = (win.ui.now, 0u32, false, true)
+            let (start, count, told, dark, has_tray) = (win.ui.now, 0u32, false, true, false)
             while win.frame() {
                 for m in inbox.take() { std.sys.Stdio.eprintln("heard $m") }
                 for key in ["open", "menu", "tray", "sanguine-sample"] {
                     if win.ui.answer(key) is .Some(a) {
                         std.sys.Stdio.eprintln("$key ${said(a)}")
-                        if key == "tray" || key == "sanguine-sample" { win.show() }
+                        if key == "tray" && a is .Item(n) && n == 2 { win.close() } else if key == "tray" || key == "sanguine-sample" { win.show() }
                     }
+                }
+                // Closing it leaves the icon
+                if win.closing && has_tray {
+                    win.keep_open()
+                    win.hide()
                 }
                 if win.ui.dark != dark {
                     dark = win.ui.dark
@@ -32,7 +37,10 @@ pub fn main() needs { std.sys.Stdio } {
                     told = true
                 }
                 match view(mut win.ui, (secs / MOVING).min(1.0).to_f32()) {
-                    .Tray => win.tray("tray", "Sample", ["&Show", "", "Quit"]),
+                    .Tray => {
+                        win.tray("tray", "Sample", ["&Show", "", "Quit"])
+                        has_tray = true
+                    },
                     .Notify => win.notify("Sample", "Press this"),
                     .Nothing => {},
                 }

@@ -232,6 +232,7 @@ fn Window.end_frame(mut win: Window) -> bool needs { Native, std.Unsafe } {
 /// Puts the painted scene on the screen, and the window too when it's the first.
 fn Window.show_frame(mut win: Window) needs { Native, std.Unsafe } {
     if !win.host.is_open() || (!win.seen() && !win.showing) { return }
+    if std.os.target() is .Linux { if host_is_away(win.host) { win.ui.scene.same = false } }
     if !win.ui.scene.same {
         if !host_ready(win.host) {
             win.owed = true

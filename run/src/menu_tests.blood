@@ -1,0 +1,35 @@
+namespace sg
+
+/// Presses these keys while a menu is open, and returns what it answered and how many frames it was there.
+priv fn choose_with(keys: [Key]) -> (Option<Answer>, u64) needs { Native, std.Unsafe } {
+    let win = headless(w: 300.0, h: 200.0)
+    let items: Vec<str> = ["&Copy", "", "Cut && go"]
+    for i in 0u64..20 {
+        if i > 1 && i - 2 < keys.len { win.send(.KeyDown { key: keys[i - 2], mods: .{}, repeat: false }) }
+        assert win.frame()
+        if drawn_menu(mut win.ui, items.view_of(), vec2(20.0, 20.0)) is .Some(a) { return (.Some(a.clone()), i) }
+    }
+    (.None, 20)
+}
+
+test "a drawn menu answers with the place of its item, lines counted" {
+    provide { std.Unsafe } { provide { Native } {
+        let (first, _) = choose_with([.Down, .Enter])
+        assert first is .Some(.Item(n)) && n == 0
+        let (second, _) = choose_with([.Down, .Down, .Enter])
+        assert second is .Some(.Item(n)) && n == 2
+    } }
+}
+
+test "a drawn menu stays until it's closed" {
+    provide { std.Unsafe } { provide { Native } {
+        let (left, frames) = choose_with([.Down, .Down, .Escape])
+        assert left is .Some(.Cancelled) && frames >= 4
+        let (open, _) = choose_with([.Down])
+        assert open is .None
+    } }
+}
+
+test "the mark for a key isn't shown" {
+    assert item_label("&Copy") == "Copy" && item_label("Cut && go") == "Cut & go" && item_label("a") == "a"
+}

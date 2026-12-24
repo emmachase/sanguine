@@ -556,7 +556,7 @@ def play_desk(c, check, picture, pid, d, env):
     press(180, 95)
     call = d.next()
     check("has an icon", call[0] == "RegisterStatusNotifierItem")
-    host = d.links["org.kde.StatusNotifierWatcher"]
+    item, host = call, d.links["org.kde.StatusNotifierWatcher"]
     for member, args in (("ProvideXdgActivationToken", GLib.Variant("(s)", ("tok",))), ("Activate", GLib.Variant("(ii)", (0, 0)))):
         host.call(call[1], "/StatusNotifierItem", "org.kde.StatusNotifierItem", member, args, None, 0, 1000, None, None)
     c.pump_for(0.5)
@@ -581,7 +581,32 @@ def play_desk(c, check, picture, pid, d, env):
     used = ticks(pid)
     c.pump_for(2)
     check("rests with all that", ticks(pid) - used <= 1)
+
+    # Closing hides it, since there's the icon
+    frames = c.frames
     c.send("xdg_toplevel", 1)
+    c.pump_for(0.5)
+    check("goes off the screen", c.id("xdg_toplevel") == 0 and c.id("xdg_surface") == 0 and c.calls("attach")[-1] == [0, 0, 0])
+    used = ticks(pid)
+    c.pump_for(2)
+    check("rests there", ticks(pid) - used <= 1 and c.frames == frames)
+    d.setting("org.freedesktop.appearance", "color-scheme", GLib.Variant("u", 2))
+    c.pump_for(0.3)
+    ask = lambda path, interface, member, signature, *args: host.call(call[1], path, interface, member,
+        GLib.Variant(signature, args), None, 0, 1000, None, None)
+    call = item
+    ask("/StatusNotifierItem", "org.kde.StatusNotifierItem", "ProvideXdgActivationToken", "(s)", "back")
+    ask("/MenuBar", "com.canonical.dbusmenu", "Event", "(isvu)", 1, "clicked", GLib.Variant("i", 0), 0)
+    c.pump_for(0.5)
+    check("asks to be a window again", c.id("xdg_toplevel") != 0 and c.calls("set_title")[-1] == ["Sample"] and c.frames == frames)
+    c.configure(500, 300, [4])
+    c.pump_for(0.5)
+    check("and is shown with what changed", c.frames > frames and sum(background(c.shown)) > 600 and c.shown[:2] == (500, 300))
+    check("in front", c.calls("activate")[3:] == [["back", surface]])
+    used = ticks(pid)
+    c.pump_for(2)
+    check("rests again", ticks(pid) - used <= 1)
+    ask("/MenuBar", "com.canonical.dbusmenu", "Event", "(isvu)", 3, "clicked", GLib.Variant("i", 0), 0)
     try:
         c.pump_for(1)
     except (EOFError, ConnectionError):
@@ -668,7 +693,7 @@ def main():
     if desk:
         said_so = [l for l in output.splitlines() if l.split()[0] in ("open", "menu", "tray", "sanguine-sample")]
         check("was told everything", said_so == ["open /tmp/a.txt", "menu item 0", "menu cancelled", "tray item 0",
-                                                 f"sanguine-sample {os.getcwd()}|--file|b.txt"])
+                                                 f"sanguine-sample {os.getcwd()}|--file|b.txt", "tray item 0", "tray item 2"])
     if counter or bar or desk:
         check("ended by itself", client.returncode == 0)
         sys.exit(not all(said.values()))

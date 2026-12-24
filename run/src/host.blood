@@ -196,10 +196,12 @@ fn host_show(mut h: Host, quiet: bool, large: bool) needs { Native, std.Unsafe }
     if std.os.target() is .Linux { for w in mut h.way { w.come_forward(quiet) } }
 }
 
-/// On Wayland a window can only be out of the way.
-fn host_hide(h: Host) needs { Native, std.Unsafe } {
+/// It's hidden so that only a new frame brings it back, not the last one.
+fn host_is_away(h: Host) -> bool { !h.way.is_empty() && h.way[0].win.is_away() }
+
+fn host_hide(mut h: Host) needs { Native, std.Unsafe } {
     if std.os.target() is .Windows { h.win.hide() }
-    if std.os.target() is .Linux { if !h.way.is_empty() { h.way[0].win.minimize() } }
+    if std.os.target() is .Linux { for w in mut h.way { w.win.hide() } }
 }
 
 fn host_placement(h: Host) -> Placement needs { Native, std.Unsafe } {

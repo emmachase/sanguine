@@ -111,8 +111,10 @@ priv fn version_at(at: u64) -> Interface needs { std.Unsafe } {
     Interface { at, version: std.ffi.Ptr.from_raw<u32>(at + 8).read() }
 }
 
-/// Sends a request. Arguments are numbers, addresses of objects and texts (see [[Wire.say]]) or files.
+/// Sends a request. Arguments are numbers, addresses of objects and texts (see [[Wire.say]]) or files. Does nothing for
+/// the object 0, like the parts of a window that's hidden.
 pub fn Wire.send(w: Wire, to: u64, op: u32, args: [u64]) needs { Native, std.Unsafe } {
+    if to == 0 { return }
     let _ = Call.marshal(w.marshal, to, op, 0, 0, 0, args)
 }
 

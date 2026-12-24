@@ -78,8 +78,7 @@ pub struct Window {
     decoration: u64 = 0
     viewport: u64 = 0
     exact_scale: u64 = 0
-    /// See [[Window.name_for_others]]
-    exported: str = ""
+    exported: u64 = 0
     frame: u64 = 0
 
     // Sizes from the compositor, taken over with the `configure` that ends them
@@ -96,7 +95,7 @@ pub struct Window {
     stuck: bool = false
     /// The size isn't told to the compositor yet
     resized: bool = true
-    see_through: bool = false
+    options: Options = .{}
 
     /// For the next [[Window.wait]]
     events: Vec<sg.Event> = []
@@ -120,26 +119,35 @@ pub fn open(move options: Options) -> Window needs { Native, std.Unsafe } fails 
     // A clipboard whose reader is gone would end the program otherwise
     let _ = Sys.signal(13, 1)
     if std.os.target() is .Linux { w.wake_fd = Sys.eventfd(0, 0x80800) }
-    w.see_through = options.see_through
+    w.options = move options
     w.keys = Keyboard.load()?
     w.wire.roundtrip()?
     for e in w.wire.take()? { w.handle(e)? }
     if w.compositor == 0 || w.shell == 0 { fail Failed { why: "The compositor has no windows (xdg_wm_base)" } }
 
     w.surface = w.wire.make(w.compositor, 0, "wl_surface", w.wire.version_of(w.compositor), [0])?
-    w.shell_surface = w.wire.make(w.shell, 2, "xdg_surface", w.wire.version_of(w.shell), [0, w.surface])?
-    w.toplevel = w.wire.make(w.shell_surface, 1, "xdg_toplevel", w.wire.version_of(w.shell), [0])?
     if w.viewporter != 0 {
         w.viewport = w.wire.make(w.viewporter, 1, "wp_viewport", 1, [0, w.surface])?
         if w.scales != 0 {
             w.exact_scale = w.wire.make(w.scales, 1, "wp_fractional_scale_v1", 1, [0, w.surface])?
         }
     }
+    w.start_seat()?
+    w.start_typing()?
+    w.become_window()?
+    w
+}
+
+/// Makes a window of the surface, which shows up with the next frame.
+priv fn Window.become_window(mut w: Window) needs { Native, std.Unsafe } fails { Failed } {
+    let options = w.options.clone()
+    w.shell_surface = w.wire.make(w.shell, 2, "xdg_surface", w.wire.version_of(w.shell), [0, w.surface])?
+    w.toplevel = w.wire.make(w.shell_surface, 1, "xdg_toplevel", w.wire.version_of(w.shell), [0])?
     if w.decorations != 0 {
         w.decoration = w.wire.make(w.decorations, 1, "zxdg_toplevel_decoration_v1", 1, [0, w.toplevel])?
         w.wire.send(w.decoration, 1, [if options.own_title_bar { 1 } else { 2 }])
     }
-    w.set_title(options.title)
+    w.wire.say(w.toplevel, 2, [], options.title)
     w.wire.say(w.toplevel, 3, [], options.app_id)
     if options.min_w > 0.0 || options.min_h > 0.0 {
         w.wire.send(w.toplevel, 8, [options.min_w.to_u64(), options.min_h.to_u64()])
@@ -147,10 +155,10 @@ pub fn open(move options: Options) -> Window needs { Native, std.Unsafe } fails 
     if options.max_w > 0.0 || options.max_h > 0.0 {
         w.wire.send(w.toplevel, 7, [options.max_w.to_u64(), options.max_h.to_u64()])
     }
-    w.start_seat()?
-    w.start_typing()?
+    if w.maximized { w.wire.send(w.toplevel, 9, []) }
     // Without contents, which asks for the size
     w.wire.send(w.surface, 6, [])
+    w.configured = false
     loop {
         w.collect()?
         if w.configured { break }
@@ -159,8 +167,35 @@ pub fn open(move options: Options) -> Window needs { Native, std.Unsafe } fails 
         sleep_on(mut fds, FOREVER)
         w.after_sleep(fds.view_of())?
     }
+    w.resized = true
     w.measure()
-    w
+}
+
+/// Takes the window off the screen and out of the lists of windows. It's back with the next frame, see
+/// [[Window.begin_frame]].
+pub fn Window.hide(mut w: Window) needs { Native, std.Unsafe } {
+    if w.is_away() { return }
+    w.end_window()
+    // An empty surface can become a window again
+    w.wire.send(w.surface, 1, [0, 0, 0])
+    w.wire.send(w.surface, 6, [])
+    // Nobody will ask for the next frame
+    w.wire.forget(mut w.frame)
+    w.frame_due = true
+    w.serial = 0
+    w.set_hidden(true)
+    let _ = w.wire.flush()
+}
+
+/// Since [[Window.hide]]
+pub fn Window.is_away(w: Window) -> bool { w.toplevel == 0 }
+
+/// In the order the protocol wants.
+priv fn Window.end_window(mut w: Window) needs { Native, std.Unsafe } {
+    w.wire.end(mut w.exported, 0)
+    w.wire.end(mut w.decoration, 0)
+    w.wire.end(mut w.toplevel, 0)
+    w.wire.end(mut w.shell_surface, 0)
 }
 
 /// Closes the window. What draws into its surface has to be gone already.
@@ -172,9 +207,7 @@ pub fn Window.close(mut w: Window) needs { Native, std.Unsafe } {
     w.wire.forget(mut w.frame)
     w.wire.end(mut w.exact_scale, 0)
     w.wire.end(mut w.viewport, 0)
-    w.wire.end(mut w.decoration, 0)
-    w.wire.end(mut w.toplevel, 0)
-    w.wire.end(mut w.shell_surface, 0)
+    w.end_window()
     w.wire.end(mut w.surface, 0)
     let _ = w.wire.flush()
     w.wire.close()
@@ -282,6 +315,10 @@ pub fn Waker.wake(w: Waker) needs { Sys } {
 
 /// Says that what's committed next is a frame of the current size, and asks for [[Window.frame_due]].
 pub fn Window.begin_frame(mut w: Window) needs { Native, std.Unsafe } fails { Failed } {
+    if w.is_away() {
+        w.become_window()?
+        w.set_hidden(false)
+    }
     if w.serial != 0 {
         w.wire.send(w.shell_surface, 4, [w.serial.to_u64()])
         w.serial = 0
@@ -295,7 +332,7 @@ pub fn Window.begin_frame(mut w: Window) needs { Native, std.Unsafe } fails { Fa
         } else {
             w.wire.send(w.surface, 8, [w.scale.to_u64()])
         }
-        if !w.see_through {
+        if !w.options.see_through {
             let area = w.wire.make(w.compositor, 1, "wl_region", 1, [0])?
             w.wire.send(area, 1, [0, 0, width, height])
             w.wire.send(w.surface, 4, [area])
@@ -326,14 +363,16 @@ pub fn Window.apply(mut w: Window, move requests: Vec<sg.Request>) needs { Nativ
 /// The window for the desktop's programs, so that their dialogs are in front of it: `wayland:` and what the compositor
 /// calls it. Empty when it has no names for windows.
 pub fn Window.name_for_others(mut w: Window) -> str needs { Native, std.Unsafe } fails { Failed } {
-    if w.exporter == 0 || !w.exported.is_empty() { return w.exported.clone() }
-    // It stays until the window closes
-    let made = w.wire.make(w.exporter, 1, "zxdg_exported_v2", 1, [0, w.surface])?
+    let name = ""
+    if w.exporter == 0 || w.is_away() { return name }
+    // A name is only told once, and lasts as long as this object
+    w.wire.end(mut w.exported, 0)
+    w.exported = w.wire.make(w.exporter, 1, "zxdg_exported_v2", 1, [0, w.surface])?
     w.wire.roundtrip()?
     for e in w.wire.take()? {
-        if e.from == made { w.exported = "wayland:${e.text()}" } else { w.handle(e)? }
+        if e.from == w.exported { name = "wayland:${e.text()}" } else { w.handle(e)? }
     }
-    w.exported.clone()
+    name
 }
 
 /// Brings the window to the front. The compositor only does that for a `token` from what the user pressed, which comes
@@ -347,7 +386,10 @@ pub fn Window.activate(w: Window, token: str) needs { Native, std.Unsafe } {
     let _ = w.wire.flush()
 }
 
-pub fn Window.set_title(w: Window, title: str) needs { Native, std.Unsafe } { w.wire.say(w.toplevel, 2, [], title) }
+pub fn Window.set_title(mut w: Window, title: str) needs { Native, std.Unsafe } {
+    w.options.title = title.clone()
+    w.wire.say(w.toplevel, 2, [], title)
+}
 
 // For a title bar the app draws. The first three need a button that's held.
 
