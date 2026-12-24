@@ -17,9 +17,16 @@ pub enum Relaunch {
 ///
 /// When it's `.Started`, end this one soon. If the app calls [[Window.single]], the new one waits there until this one is
 /// gone, up to 10 seconds, instead of handing its arguments over and ending.
-pub fn relaunch(arguments: [str], elevated: bool = false) -> Relaunch needs { Native, std.Unsafe } {
-    host_relaunch(arguments, elevated)
+///
+/// A driven app starts nothing, so it's `.Refused` there.
+pub fn relaunch(arguments: [str], how: Relaunching = .{}) -> Relaunch needs { Native, std.Unsafe } {
+    if host_started_with("--drive") { return .Refused }
+    host_relaunch(arguments, how.elevated)
 }
+
+/// For [[relaunch]].
+@derive(Copy)
+pub struct Relaunching { elevated: bool = false }
 
 /// Whether the program has the rights of an administrator, or is root.
 pub fn is_elevated() -> bool needs { Native } { host_is_elevated() }

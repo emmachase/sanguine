@@ -79,8 +79,8 @@ fn call_tray(mem: u64, window: u64, n: u64) needs { Sys, std.Unsafe } {
     if f != 0 { Calls.call(f, mem, window, 0, 0, n) }
 }
 
-/// Marks a `WM_COPYDATA` as one of ours: "sg1!"
-const HANDED: u64 = 0x2131_6773
+/// Marks a `WM_COPYDATA` as one of ours: "sp1!"
+const HANDED: u64 = 0x2131_7073
 
 /// Another instance of the program gives its arguments, see [[Window.single]]. The text is already an answer.
 fn on_handed(mem: u64, from: u64, b: i64) -> i64 needs { Sys, std.Unsafe } {

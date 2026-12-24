@@ -75,8 +75,9 @@ pub fn Window.single(win: Window, name: str) -> bool needs { Native, std.Unsafe 
 }
 
 /// Starts this program with `arguments` when the user signs in, or no longer. The user sees `name` in the system's list.
-/// False when the system refused.
-pub fn start_at_login(name: str, on: bool, arguments: str = "") -> bool needs { Native } {
+/// False when the system refused, and always in a driven app.
+pub fn start_at_login(name: str, on: bool, arguments: str = "") -> bool needs { Native, std.Unsafe } {
+    if host_started_with("--drive") { return false }
     host_start_at_login(name, on, arguments)
 }
 

@@ -206,7 +206,8 @@ pub fn Ui.text_inside(ui: Ui, n: u64) -> str {
         let labelled = at != n && ui.nodes[at].style.role != .Text && !ui.nodes[at].style.label.is_empty()
         if !floats && !ui.is_gone(at) {
             let own: view str = if labelled { ui.nodes[at].style.label } else { ui.text_of(at) }
-            if !own.is_empty() {
+            // `label: " "` is for what only decorates
+            if !std.text.trim(own).is_empty() {
                 if !out.is_empty() { out.push(" ") }
                 out.push(own)
             }

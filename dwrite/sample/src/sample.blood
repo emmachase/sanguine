@@ -7,7 +7,7 @@ pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.I
     let path = std.sys.Env.arg(0)
     provide { std.Unsafe } { provide { sp.dwrite.Native } { provide { sp.dwrite.DWrite } {
         if path is .Some(p) { draw_samples(p)? } else { measure() }
- } } }
+    } } }
 }
 
 const FAMILY: str = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}"

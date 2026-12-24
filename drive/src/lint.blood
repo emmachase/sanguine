@@ -387,9 +387,11 @@ priv fn lint_target(ui: sp.Ui, i: u64, mut l: Lint, mut refs: Refs) {
         if k == i || !l.sems[k].active || laid_at(ui, l.sems[k]).is_empty() { continue }
         if is_inside(ui, l.sems[k].node, l.sems[i].node) || is_inside(ui, l.sems[i].node, l.sems[k].node) { continue }
         let o = laid_at(ui, l.sems[k])
+        // A sheet or menu is in front of the page, not next to it
+        if float_of(ui, l.sems[k].node) != float_of(ui, l.sems[i].node) { continue }
         let small = o.w < 24.0 || o.h < 24.0
         let gap = at.sub(sp.vec2(at.x.max(o.x).min(o.right()), at.y.max(o.y).min(o.bottom()))).length()
-        if gap >= 12.0 && !(small && at.sub(o.center()).length() < 24.0) { continue }
+        if gap >= 11.95 && !(small && at.sub(o.center()).length() < 23.95) { continue }
         let other = describe_sem(ui, l.sems[k], mut refs)
         add(
             mut l, ui, mut refs, "target-size", l.sems[i].node.to_u64(),
@@ -397,6 +399,13 @@ priv fn lint_target(ui: sp.Ui, i: u64, mut l: Lint, mut refs: Refs) {
         )
         return
     }
+}
+
+/// The floating node it's in, or [[sp.NIL]].
+priv fn float_of(ui: sp.Ui, n: u32) -> u32 {
+    let at = n
+    while at != sp.NIL && !ui.nodes[at].style.place.floats() { at = ui.nodes[at].parent }
+    at
 }
 
 priv fn lint_keys(ui: sp.Ui, mut l: Lint, mut refs: Refs) {

@@ -94,17 +94,26 @@ fn add_part(mut e: Engine, name: str) needs { Dw, Kernel, sp.com.Unknown, std.Un
     let set: u64 = 0
     sp.com.check(Dw.create_object(sp.com.slot(own, 7), own, mut set), "GetFontSet")?
     defer sp.com.release(mut set)
-    // The typographic name and the one for Windows
+    // By the typographic name and the one for Windows. The regular weight often has only the second, the others both.
+    let builder: u64 = 0
+    sp.com.check(Dw.create_object(sp.com.slot(e.factory, 43), e.factory, mut builder), "CreateFontSetBuilder")?
+    defer sp.com.release(mut builder)
+    let any = false
     for property in [2u32, 5] {
         let some = fonts_named(set, property, name)?
         defer sp.com.release(mut some)
         if Dw.number(sp.com.slot(some, 3), some) == 0 { continue }
-        let collection: u64 = 0
-        let code = Dw.create_from(sp.com.slot(e.factory, 37), e.factory, some, mut collection)
-        sp.com.check(code, "CreateFontCollectionFromFontSet")?
-        e.parts.push(Part { name: name.clone(), collection, family: first_family(collection)? })
-        return
+        sp.com.check(Dw.use_object(sp.com.slot(builder, 5), builder, some), "AddFontSet")?
+        any = true
     }
+    if !any { return }
+    let both: u64 = 0
+    sp.com.check(Dw.create_object(sp.com.slot(builder, 6), builder, mut both), "CreateFontSet")?
+    defer sp.com.release(mut both)
+    let collection: u64 = 0
+    let made = Dw.create_from(sp.com.slot(e.factory, 37), e.factory, both, mut collection)
+    sp.com.check(made, "CreateFontCollectionFromFontSet")?
+    e.parts.push(Part { name: name.clone(), collection, family: first_family(collection)? })
 }
 
 /// `DWRITE_FONT_PROPERTY`

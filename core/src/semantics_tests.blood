@@ -89,3 +89,14 @@ test "descriptions don't outlive their frame" {
 test "every role has a name of its own" {
     for i in 0..ROLES.len() { for k in 0..i { assert ROLES[i].name() != ROLES[k].name() } }
 }
+
+test "an icon that only decorates leaves no space in a button's name" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let _ = kit_frame(mut ui, [], 0.0) { mut ui => ui.row(key: "b", role: .Button, pressable: true) { ui =>
+            ui.icon("M4 12h16", label: " ")
+            ui.text("History")
+        } }
+        assert ui.text_inside(ui.find_node(top_id("b")).to_u64()) == "History"
+    }
+}

@@ -148,6 +148,17 @@ test "buttons from different places that cover each other are found, but not und
     }) == "nothing found\n"
 }
 
+test "small targets are not close to what's behind them, and 24 apart is enough" {
+    assert linted({ ui =>
+        press(mut ui, "a", 0.0, 0.0, 100.0, 20.0)
+        press(mut ui, "b", 0.0, 24.0, 100.0, 20.0)
+        ui.col(key: "sheet", place: .Window) { ui =>
+            put_open(mut ui, 0.0, 0.0, 100.0, 60.0)
+            press(mut ui, "c", 0.0, 12.0, 100.0, 20.0)
+        }
+    }) == "nothing found\n"
+}
+
 test "small targets are found when they're close to others" {
     // The middle is at 8,8: 10 away from 18, 12 away from 20
     assert linted({ ui =>

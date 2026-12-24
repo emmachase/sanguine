@@ -105,7 +105,7 @@ fn make(mem: u64) -> u64 needs { Sys, std.Unsafe } {
     if o.desktop != 0 && User.SetThreadDesktop(o.desktop) == 0 { return give_up(mem, 2) }
     let _ = User.SetThreadDpiAwarenessContext(-4)
     let name = mem + AT_SCRATCH
-    let class_name: [u16; 9] = ['S', 'a', 'n', 'g', 'u', 'i', 'n', 'e', 0]
+    let class_name: [u16; 9] = ['s', 'p', 'e', 'c', 't', 'r', 'i', 'n', 0]
     write_units(name, class_name)
     let module = Kernel.GetModuleHandleW(0)
     // The program's own icon has the number 1 when it comes from `sp pack`

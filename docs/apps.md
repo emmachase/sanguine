@@ -102,7 +102,7 @@ The loop sleeps while nothing happens. `ui.wake_in(60.0)` asks for a frame in a 
 
 ## Icons
 
-An icon is the text of an SVG path in a view of 24 x 24: `ui.icon("M4 12h16")`, `ui.button("Save", icon: SAVE)`. With `|`
+An icon is the text of an SVG path in a view of 24 x 24: `ui.icon("M4 12h16")`, `ui.icon_button("Save", SAVE)`. With `|`
 between them it has several parts, and what a part starts with says how it's drawn: `~2 ` for a line 2 wide, `! ` for holes
 where it overlaps itself, `#d11f3a ` for a color of its own. `sp svg heart.svg` prints that text for a file from any icon
 set, and `sp.svg(text)` makes it while the app runs.

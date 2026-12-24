@@ -179,21 +179,21 @@ test "ligatures and combined characters are one cluster, with Windows fonts" {
         // Devanagari's short i is drawn before the letter it follows.
         let hindi = shaped("\u{915}\u{93f}", .{})
         assert hindi.glyphs.len() == 2 && hindi.glyphs[0].cluster == 0 && hindi.glyphs[1].cluster == 0
- } } }
+    } } }
 }
 
 test "pairs are kerned with Windows fonts" {
     provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let apart = width(shaped("A", .{})) + width(shaped("V", .{}))
         assert width(shaped("AV", .{})) < apart - 0.2
- } } }
+    } } }
 }
 
 test "advances grow with the size, with Windows fonts" {
     provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let one = width(shaped("Hamburgefons", .{ font: "Segoe UI", size: 11.0 }))
         assert near(width(shaped("Hamburgefons", .{ font: "Segoe UI", size: 110.0 })), one * 10.0, 0.05)
- } } }
+    } } }
 }
 
 test "right to left text has odd levels and glyphs from the left, with Windows fonts" {
@@ -211,7 +211,7 @@ test "right to left text has odd levels and glyphs from the left, with Windows f
         assert other.runs[0].level == 0 && other.runs[other.runs.len() - 1].level == 1
         // Letters join, so in the middle they look different than alone.
         assert shaped("\u{628}", .{}).glyphs[0].id != shaped("\u{628}\u{628}", .{}).glyphs[0].id
- } } }
+    } } }
 }
 
 test "other fonts help out with Windows fonts" {
@@ -227,7 +227,7 @@ test "other fonts help out with Windows fonts" {
         // Nobody has this one.
         let nobody = shaped("\u{10fffd}", .{})
         assert nobody.runs.len() == 1 && nobody.runs[0].font == s.runs[0].font
- } } }
+    } } }
 }
 
 test "families, weights and slants are found among Windows fonts" {
@@ -241,7 +241,7 @@ test "families, weights and slants are found among Windows fonts" {
         let w450 = width(shaped("mmm", .{ weight: 450 }))
         assert width(shaped("mmm", .{ weight: 400 })) < w450 && w450 < width(shaped("mmm", .{ weight: 500 }))
         assert width(shaped("iii", .{ font: "Consolas" })) == width(shaped("mmm", .{ font: "Consolas" }))
- } } }
+    } } }
 }
 
 test "empty text still has a line's height with Windows fonts" {
@@ -250,14 +250,14 @@ test "empty text still has a line's height with Windows fonts" {
         assert s.runs.len() == 1 && s.glyphs.len() == 0
         // 2210 and 514 of 2048
         assert near(s.runs[0].ascent, 107.91, 0.01) && near(s.runs[0].descent, 25.10, 0.01)
- } } }
+    } } }
 }
 
 test "control characters are spaces with Windows fonts" {
     provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let s = shaped("a\tb", .{})
         assert s.glyphs.len() == 3 && s.glyphs[1].id == shaped(" ", .{}).glyphs[0].id
- } } }
+    } } }
 }
 
 test "long text is cut into runs with Windows fonts" {
@@ -270,7 +270,7 @@ test "long text is cut into runs with Windows fonts" {
         assert is_sound(shaped(text, .{}), text)
         let emoji = "\u{1f600}".repeat(9000)
         assert is_sound(shaped(emoji, .{}), emoji)
- } } }
+    } } }
 }
 
 priv fn image(text: str, px: f32, sub: u32, spec: sp.TextSpec) -> sp.GlyphImage needs { sp.Fonts } {
@@ -292,7 +292,7 @@ test "a letter is as tall as Windows fonts say" {
         assert space.w == 0 && space.h == 0 && space.pixels.len() == 0
         let huge = image("H", 1000.0, 0, .{ font: "Segoe UI" })
         assert huge.h >= 700 && huge.h <= 702 && huge.scale == 1.0
- } } }
+    } } }
 }
 
 test "quarters of a pixel move the coverage with Windows fonts" {
@@ -315,7 +315,7 @@ test "quarters of a pixel move the coverage with Windows fonts" {
             if sub == 3 { assert near(center - first, 0.75, 0.06) }
             before = center
         }
- } } }
+    } } }
 }
 
 test "emoji have premultiplied colors with Windows fonts" {
@@ -329,7 +329,7 @@ test "emoji have premultiplied colors with Windows fonts" {
             if a == 255 && r > 200 && g > 150 && b < 100 { yellow = true }
         }
         assert yellow
- } } }
+    } } }
 }
 
 test "an icon font from a file or bytes works next to Windows fonts" {
@@ -347,7 +347,7 @@ test "an icon font from a file or bytes works next to Windows fonts" {
         assert mixed.glyphs[mixed.glyphs.len() - 1].id != 0
         let failed = try { WindowsFonts.add_file("C:/no/such.ttf")? } catch { sp.com.Failed { code, what } => "$what: $code" }
         assert failed.starts_with("CreateFontFileReference: ")
- } } }
+    } } }
 }
 
 test "a family from one file for each weight, by both of its names, with Windows fonts" {
@@ -369,7 +369,37 @@ test "a family from one file for each weight, by both of its names, with Windows
         assert !shaped(text, .{ font: "Segoe UI Light" }).missing
         assert sp.Fonts.add([1, 2, 3]).len() == 0
         assert width(shaped(text, .{ font: "Segoe UI Semibold" })) == want[2]
- } } }
+    } } }
+}
+
+/// The font with every `Segoe UI` in its names replaced by `name`, which has as many letters.
+priv fn renamed(move file: Vec<u8>, name: str) -> Vec<u8> {
+    let old = "Segoe UI"
+    for i in 0..file.len() - old.len * 2 {
+        let same = true
+        for k in 0..old.len {
+            if file[i + k * 2] != 0 || file[i + k * 2 + 1] != old.byte(k) {
+                same = false
+                break
+            }
+        }
+        if same { for k in 0..old.len { file[i + k * 2 + 1] = name.byte(k) } }
+    }
+    file
+}
+
+test "a family has its regular weight too when only that font lacks the typographic name, with Windows fonts" {
+    provide { std.Unsafe } { provide { Native, std.sys.Host } { provide { DWrite } {
+        let text = "Hamburgefonts"
+        let want = [width(shaped(text, .{ font: "Segoe UI", weight: w })) for w in [400u32, 600]]
+        // `Narrow` is a width for DirectWrite, so the family is called something else there
+        for file in ["segoeui", "seguisb"] {
+            let bytes = renamed(std.sys.Fs.read("C:/Windows/Fonts/$file.ttf")?, "X Narrow")
+            assert sp.Fonts.add(bytes.view_of())[0] == "X Narrow"
+        }
+        assert !shaped(text, .{ font: "X Narrow" }).missing
+        assert [width(shaped(text, .{ font: "X Narrow", weight: w })) for w in [400u32, 600]] == want
+    } } }
 }
 
 test "names nobody has are told, with Windows fonts" {
@@ -379,14 +409,14 @@ test "names nobody has are told, with Windows fonts" {
         // Also when it's found in the list of those seen before
         assert shaped("H", .{ font: "Segoe UI Semibald" }).missing
         for font in ["", sp.MONO, sp.SERIF, "Segoe UI Variable", "Calibri"] { assert !shaped("H", .{ font: font.clone() }).missing }
- } } }
+    } } }
 }
 
 test "the user's gamma and contrast come from Windows" {
     provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let c = WindowsFonts.contrast()?
         assert c.gamma >= 1.0 && c.gamma <= 2.2 && c.grayscale >= 0.0 && c.cleartype >= 0.0
- } } }
+    } } }
 }
 
 test "glyphs too large for DirectWrite come smaller with a scale, with Windows fonts" {
@@ -407,7 +437,7 @@ test "glyphs too large for DirectWrite come smaller with a scale, with Windows f
         assert large.pixels[middle] == 255
         assert image(" ", 4000.0, 0, .{}).scale == 1.0
         assert WindowsFonts.failure() == ""
- } } }
+    } } }
 }
 
 test "features change glyphs of Windows fonts" {
@@ -421,7 +451,7 @@ test "features change glyphs of Windows fonts" {
         let one = shaped("0", .{ features: "tnum" }).glyphs[0].advance
         assert near(mixed.glyphs[0].advance, one, 0.001)
         assert near(mixed.glyphs[mixed.glyphs.len() - 1].advance, one, 0.001)
- } } }
+    } } }
 }
 
 test "axes in features set those of variable Windows fonts" {
@@ -434,7 +464,7 @@ test "axes in features set those of variable Windows fonts" {
         assert heavy.runs[0].font != shaped("Hamburg", .{}).runs[0].font
         // The font for large sizes is narrower.
         assert width(shaped("Hamburg", .{ features: "opsz 36" })) < width(shaped("Hamburg", .{ features: "opsz 5" }))
- } } }
+    } } }
 }
 
 test "generic families are Windows fonts" {
@@ -442,7 +472,7 @@ test "generic families are Windows fonts" {
         assert near(width(shaped("iii", .{ font: sp.MONO })), width(shaped("mmm", .{ font: sp.MONO })), 0.001)
         assert shaped("m", .{ font: sp.MONO }).runs[0].font == shaped("m", .{ font: "Cascadia Mono" }).runs[0].font
         assert shaped("m", .{ font: sp.SERIF }).runs[0].font == shaped("m", .{ font: "Georgia" }).runs[0].font
- } } }
+    } } }
 }
 
 test "the interface font has the optical size DirectWrite would choose, with Windows fonts" {
@@ -468,7 +498,7 @@ test "widths don't jump between sizes of the interface font among Windows fonts"
         }
         // Beyond the ends of the axis it is one face.
         assert shaped("a", .{ size: 60.0 }).runs[0].font == shaped("a", .{ size: 90.0 }).runs[0].font
- } } }
+    } } }
 }
 
 /// The font of every unit, as DirectWrite says for the whole text
