@@ -265,3 +265,37 @@ test "what starts with the search comes first" {
     assert b.item(0) == 1 && b.item(1) == 4 && b.row_of(4) == 1 && b.row_of(0) == 2
     assert fit_of("übung", "bung") == 2 && fit_of("New York", "york") == 1 && fit_of("New York", "xyz") == 3
 }
+
+priv fn real_field_view(mut app: ComboApp, mut ui: Ui) {
+    ui.col(pad: 20.0, w: .Fill, h: .Fill) { ui =>
+        let _ = ui.text_field("City", mut app.city)
+        if ui.suggest(ui.field_id("City"), mut app.city, CITIES) { app.changes += 1 }
+        let _ = ui.combo_search("Fruit", mut app.fruit, FRUITS, mut app.query) { ui, mut query =>
+            let _ = ui.search_field("Search", mut query)
+        }
+    }
+}
+
+test "suggestions and searching work with the library's own fields" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = ComboApp {}
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => real_field_view(mut app, mut ui) }
+        for e in [float_key(.Tab), .Text("ber"), float_key(.Down), float_key(.Down)] {
+            float_go(mut ui, [e.clone()], mut now) { ui => real_field_view(mut app, mut ui) }
+        }
+        assert float_there(ui, "list") && app.city == "ber" && float_focus(ui) == "City"
+        float_go(mut ui, [float_key(.Enter)], mut now) { ui => real_field_view(mut app, mut ui) }
+        assert app.city == "Bern" && app.changes == 1 && !float_there(ui, "list")
+        // The caret is behind what was taken
+        float_go(mut ui, [.Text("x")], mut now) { ui => real_field_view(mut app, mut ui) }
+        assert app.city == "Bernx"
+        for e in [float_key(.Tab), float_key(.F4), .Text("red")] {
+            float_go(mut ui, [e.clone()], mut now) { ui => real_field_view(mut app, mut ui) }
+        }
+        assert app.query == "red" && float_focus(ui) == "Search"
+        float_go(mut ui, [float_key(.Enter)], mut now) { ui => real_field_view(mut app, mut ui) }
+        assert app.fruit == 4 && float_focus(ui) == "Fruit"
+    }
+}
