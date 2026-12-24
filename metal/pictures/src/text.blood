@@ -1,0 +1,61 @@
+/// Text as the core will send it: one patch of the atlas and one quad for each glyph.
+namespace sg.metal.pictures
+
+/// Where the next glyph goes in each of the two atlases.
+@derive(Copy)
+struct Shelf { x: u32 = 0, y: u32 = 0, h: u32 = 0 }
+
+@derive(Copy)
+struct Shelves { gray: Shelf = .{}, color: Shelf = .{} }
+
+@derive(Copy)
+struct Ink { color: u32, scale: f32 = 1.0, xform: u32 = 0 }
+
+fn write_line(mut s: sg.Scene, mut on: Shelves, text: str, spec: sg.TextSpec, x: f32, y: f32, ink: Ink) needs { sg.Fonts } {
+    let shaped = sg.Shaped {}
+    sg.Fonts.shape(text, spec, mut shaped)
+    let pen = x
+    for r in shaped.runs {
+        for i in r.first..r.first + r.count {
+            let g = shaped.glyphs[i.to_u64()]
+            let quarters = ((pen + g.dx) * 4.0 + 0.5).floor().to_u32()
+            let image = sg.GlyphImage {}
+            sg.Fonts.raster(r.font, g.id, spec.size, quarters & 3, mut image)
+            pen += g.advance
+            if image.w == 0 || image.h == 0 { continue }
+            let at = if image.color { on.color } else { on.gray }
+            if at.x + image.w + 1 > 2048 { at = Shelf { y: at.y + at.h + 1 } }
+            let r = sg.rect((quarters >> 2).to_f32() + image.left.to_f32(), y + g.dy + image.top.to_f32(),
+                image.w.to_f32() * ink.scale, image.h.to_f32() * ink.scale)
+            let _ = draw(mut s, sg.Quad {
+                rect: r, color: ink.color, shape: if image.color { .ColorGlyph } else { .Glyph }, xform: ink.xform,
+                a: at.x | (at.y << 16), c: image.w | (image.h << 16),
+            })
+            let next = Shelf { x: at.x + image.w + 1, y: at.y, h: std.num.max(at.h, image.h) }
+            if image.color { on.color = next } else { on.gray = next }
+            s.atlas.push(sg.AtlasPatch {
+                color: image.color, page: 0, x: at.x, y: at.y, w: image.w, h: image.h, pixels: image.pixels.clone(),
+            })
+        }
+    }
+}
+
+fn text() -> sg.Scene needs { sg.Fonts } {
+    let s = blank(640, 300, 0xffffff)
+    let on = Shelves {}
+    let line = "The quick brown fox jumps over the lazy dog 0123456789"
+    let dark = Ink { color: hex(0x000000) }
+    let light = Ink { color: hex(0xffffff) }
+    let _ = draw(mut s, sg.Quad { rect: sg.rect(0.0, 150.0, 640.0, 150.0), color: hex(0x1e1e1e) })
+    let y: f32 = 20.0
+    for size in [11.0f32, 12.0, 14.0, 16.0, 20.0] {
+        write_line(mut s, mut on, line, .{ size }, 10.0, y, dark)
+        write_line(mut s, mut on, line, .{ size }, 10.0, y + 150.0, light)
+        y += size + 8.0
+    }
+    write_line(mut s, mut on, "Color \u{1f600}\u{1f44d}", .{ size: 28.0, weight: 600 }, 480.0, 35.0, Ink { color: hex(0x3366ff) })
+    write_line(mut s, mut on, "Half", .{ size: 28.0 }, 480.0, 185.0, Ink { color: hexa(0xffffff, 0.5) })
+    let x = around(mut s, 540.0, 85.0, 0.03, 1.0, 1.0)
+    write_line(mut s, mut on, "Turned text", .{ size: 16.0 }, 490.0, 90.0, Ink { color: hex(0x000000), xform: x })
+    s
+}

@@ -1,0 +1,183 @@
+/// Short ways to write the records of a scene by hand.
+namespace sg.metal.pictures
+
+fn blank(w: u32, h: u32, clear: u32) -> sg.Scene {
+    let s = sg.Scene { w, h, clear: sg.rgb(clear) }
+    s.data.push([0.0, 0.0, 0.0, 0.0])
+    s.clips.push(sg.Clip { rect: sg.rect(0.0, 0.0, 0.0, 0.0) })
+    s.xforms.push(.{})
+    s
+}
+
+/// Adds entries and returns the index of the first.
+fn put(mut s: sg.Scene, entries: [[f32; 4]]) -> u32 {
+    let first = s.data.len().to_u32()
+    for e in entries { s.data.push(e) }
+    first
+}
+
+/// Adds a quad as part of the last step if that's a range.
+fn draw(mut s: sg.Scene, q: sg.Quad) -> u32 {
+    let i = s.quads.len().to_u32()
+    s.quads.push(q)
+    let n = s.steps.len()
+    if n > 0 && s.steps[n - 1] is .Quads { first, count } && first + count == i {
+        s.steps[n - 1] = .Quads { first, count: count + 1 }
+    } else {
+        s.steps.push(.Quads { first: i, count: 1 })
+    }
+    i
+}
+
+/// Only the record, for steps that name a quad.
+fn aside(mut s: sg.Scene, q: sg.Quad) -> u32 {
+    s.quads.push(q)
+    s.quads.len().to_u32() - 1
+}
+
+fn hex(color: u32) -> u32 { sg.rgb(color).pack() }
+fn hexa(color: u32, a: f32) -> u32 { sg.rgb(color).alpha(a).pack() }
+
+fn entry_of(c: sg.Color) -> [f32; 4] { [c.r, c.g, c.b, c.a] }
+
+fn round_ext(mut s: sg.Scene, radii: [f32; 4], widths: [f32; 4], line: sg.Color, smooth: f32 = 0.0) -> u32 {
+    put(mut s, [radii, widths, entry_of(line), [smooth, 0.0, 0.0, 0.0]])
+}
+
+fn even(r: f32) -> [f32; 4] { [r, r, r, r] }
+
+/// A box with the same radius everywhere.
+fn rounded(mut s: sg.Scene, r: sg.Rect, radius: f32, color: u32) -> sg.Quad {
+    sg.Quad { rect: r, color, a: round_ext(mut s, even(radius), even(0.0), sg.CLEAR) }
+}
+
+fn grown(r: sg.Rect, by: f32) -> sg.Rect { sg.rect(r.x - by, r.y - by, r.w + by * 2.0, r.h + by * 2.0) }
+
+fn shadow_of(mut s: sg.Scene, box: sg.Rect, radii: [f32; 4], dy: f32, sigma: f32, color: u32) -> sg.Quad {
+    let ext = put(mut s, [
+        [box.x, box.y + dy, box.w, box.h], radii, [sigma, 0.0, 0.0, 0.0], [box.x, box.y, box.w, box.h], radii,
+    ])
+    sg.Quad { rect: grown(sg.rect(box.x, box.y + dy, box.w, box.h), sigma * 3.0 + 1.0), color, shape: .Shadow, a: ext }
+}
+
+@derive(Copy)
+struct Stop { color: sg.Color, at: f32 }
+
+fn gradient_of(mut s: sg.Scene, kind: f32, oklab: bool, place: [f32; 4], stops: [Stop]) -> u32 {
+    let first = put(mut s, [[kind, stops.len().to_f32(), if oklab { 1.0 } else { 0.0 }, 0.0], place])
+    for t in stops { s.data.push(entry_of(t.color)) }
+    let i: u64 = 0
+    while i < stops.len() {
+        let e: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+        for k in 0u64..4 { if i + k < stops.len() { e[k] = stops[i + k].at } }
+        s.data.push(e)
+        i += 4
+    }
+    first
+}
+
+/// Turned by `turns` clockwise and scaled around a point.
+fn around(mut s: sg.Scene, x: f32, y: f32, turns: f32, sx: f32, sy: f32) -> u32 {
+    let angle = turns * 6.2831853
+    let c = angle.cos()
+    let n = angle.sin()
+    let a = c * sx
+    let b = n * sx
+    let cc = 0.0 - n * sy
+    let d = c * sy
+    let det = a * d - b * cc
+    s.xforms.push(sg.Affine {
+        a, b, c: cc, d, tx: x - a * x - cc * y, ty: y - b * x - d * y,
+        ia: d / det, ib: 0.0 - b / det, ic: 0.0 - cc / det, id: a / det,
+    })
+    s.xforms.len().to_u32() - 1
+}
+
+/// How a stroke looks. `cap`: 0 butt, 1 round, 2 square.
+@derive(Copy)
+struct Pen { half: f32, cap: f32 = 0.0, dash: f32 = 0.0, color: u32, gradient: u32 = 0 }
+
+fn stroke(mut s: sg.Scene, points: [sg.Vec2], pen: Pen) {
+    let along: f32 = 0.0
+    for i in 0..points.len() - 1 {
+        let a = points[i]
+        let b = points[i + 1]
+        let before = if i > 0 { points[i - 1] } else { a }
+        let after = if i + 2 < points.len() { points[i + 2] } else { b }
+        let ext = put(mut s, [
+            [a.x, a.y, b.x, b.y], [before.x, before.y, after.x, after.y], [pen.half, pen.cap, pen.dash, along],
+        ])
+        let reach = pen.half * 1.5 + 1.0
+        let x0 = a.x.min(b.x) - reach
+        let y0 = a.y.min(b.y) - reach
+        let r = sg.rect(x0, y0, a.x.max(b.x) + reach - x0, a.y.max(b.y) + reach - y0)
+        let _ = draw(mut s, sg.Quad { rect: r, color: pen.color, shape: .Segment, a: ext, b: pen.gradient })
+        along += ((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)).sqrt()
+    }
+}
+
+/// A quadratic curve, monotone in y.
+@derive(Copy)
+struct Curve { a: sg.Vec2, b: sg.Vec2, c: sg.Vec2 }
+
+fn line_curve(a: sg.Vec2, b: sg.Vec2) -> Curve { Curve { a, b: sg.Vec2 { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 }, c: b } }
+
+fn filled(mut s: sg.Scene, curves: [Curve], bands: u32, even_odd: bool, color: u32, gradient: u32 = 0) -> sg.Quad {
+    let x0: f32 = 1e9
+    let y0: f32 = 1e9
+    let x1: f32 = -1e9
+    let y1: f32 = -1e9
+    for c in curves {
+        for p in [c.a, c.b, c.c] {
+            x0 = x0.min(p.x)
+            y0 = y0.min(p.y)
+            x1 = x1.max(p.x)
+            y1 = y1.max(p.y)
+        }
+    }
+    let r = grown(sg.rect(x0, y0, x1 - x0, y1 - y0), 1.0)
+    let height = r.h / bands.to_f32()
+    let first = put(mut s, [[r.y, height, bands.to_f32(), curves.len().to_f32()]])
+    let list: Vec<f32> = []
+    for i in 0..bands {
+        let top = r.y + i.to_f32() * height - 1.0
+        let bottom = top + height + 2.0
+        let start = list.len()
+        for k in 0..curves.len() {
+            let c = curves[k]
+            if c.a.y.min(c.c.y) <= bottom && c.a.y.max(c.c.y) >= top { list.push(k.to_f32()) }
+        }
+        s.data.push([start.to_f32(), (list.len() - start).to_f32(), 0.0, 0.0])
+    }
+    let i: u64 = 0
+    while i < list.len() {
+        let e: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+        for k in 0u64..4 { if i + k < list.len() { e[k] = list[i + k] } }
+        s.data.push(e)
+        i += 4
+    }
+    for c in curves {
+        s.data.push([c.a.x, c.a.y, c.b.x, c.b.y])
+        s.data.push([c.c.x, c.c.y, 0.0, 0.0])
+    }
+    sg.Quad { rect: r, color, shape: .Path, a: first, b: gradient, c: if even_odd { 1 } else { 0 } }
+}
+
+fn around_point(x: f32, y: f32, angle: f32, d: f32) -> sg.Vec2 {
+    sg.Vec2 { x: x + angle.cos() * d, y: y + angle.sin() * d }
+}
+
+/// A circle of 8 curves that are monotone in y.
+fn circle_curves(x: f32, y: f32, r: f32, turn_back: bool) -> Vec<Curve> {
+    let out: Vec<Curve> = []
+    let step: f32 = 6.2831853 / 8.0
+    let far = r / (step * 0.5).cos()
+    for i in 0u32..8 {
+        let a = i.to_f32() * step
+        let from = around_point(x, y, a, r)
+        let by = around_point(x, y, a + step * 0.5, far)
+        let to = around_point(x, y, a + step, r)
+        out.push(if turn_back { Curve { a: to, b: by, c: from } } else { Curve { a: from, b: by, c: to } })
+    }
+    out
+}

@@ -1,0 +1,207 @@
+/// Metal and the Objective-C runtime as they are called here. A method is called through `objc_msgSend`, always as a
+/// function with the method's own types and never as one with variable arguments, which arm64 passes differently.
+namespace sg.metal
+
+/// What went wrong. `code` is the number of an NSError, or 0.
+pub struct Failed { pub code: i64 = 0, pub what: str }
+
+/// Texture formats, MTLPixelFormat
+const FMT_R8: u32 = 10
+const FMT_RGBA8: u32 = 70
+const FMT_BGRA8: u32 = 80
+const FMT_RGBA16F: u32 = 115
+
+/// MTLStorageMode, and the same as options of a buffer
+const PRIVATE: u64 = 2
+const SHARED: u64 = 0
+
+const LOAD_WHATEVER: u64 = 0
+const LOAD_KEEP: u64 = 1
+const LOAD_CLEAR: u64 = 2
+const STORE: u64 = 1
+
+const TRIANGLES: u64 = 3
+const TRIANGLE_STRIP: u64 = 4
+
+/// MTLBlendFactor
+const FACTOR_ZERO: u64 = 0
+const FACTOR_ONE: u64 = 1
+const FACTOR_NOT_SOURCE_ALPHA: u64 = 5
+
+/// MTLCommandBufferStatus
+const STATUS_COMPLETED: u64 = 4
+const STATUS_ERROR: u64 = 5
+
+/// `struct Frame` in shaders/common.metal, 64 bytes.
+@derive(Copy)
+@repr(C)
+pub struct Constants {
+    pub origin_x: f32 = 0.0
+    pub origin_y: f32 = 0.0
+    pub scale_x: f32 = 0.0
+    pub scale_y: f32 = 0.0
+    pub first: u32 = 0
+    pub numbers: u32 = 0
+    pub px: f32 = 1.0
+    pub contrast: f32 = 0.0
+    pub gamma: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub pad: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+}
+
+/// MTLClearColor
+@derive(Copy)
+@repr(C)
+pub struct ClearColor { pub r: f64, pub g: f64, pub b: f64, pub a: f64 }
+
+@derive(Copy)
+@repr(C)
+pub struct Viewport { pub x: f64 = 0.0, pub y: f64 = 0.0, pub w: f64, pub h: f64, pub near: f64 = 0.0, pub far: f64 = 1.0 }
+
+/// MTLScissorRect
+@derive(Copy)
+@repr(C)
+pub struct Scissor { pub x: u64 = 0, pub y: u64 = 0, pub w: u64, pub h: u64 }
+
+/// MTLSize, and MTLOrigin where it's a place
+@derive(Copy)
+@repr(C)
+pub struct Extent { pub x: u64 = 0, pub y: u64 = 0, pub z: u64 = 0 }
+
+/// CGSize
+@derive(Copy)
+@repr(C)
+pub struct Size { pub w: f64, pub h: f64 }
+
+/// Addresses of the plain functions. They are looked up instead of linked, so this package needs no Mac to be built and
+/// metal/pictures can put its pretend Metal in their place.
+@derive(Copy)
+pub struct Ways {
+    pub msg: u64 = 0
+    pub class: u64 = 0
+    pub sel: u64 = 0
+    pub push: u64 = 0
+    pub pop: u64 = 0
+    pub device: u64 = 0
+    pub devices: u64 = 0
+    pub color_space: u64 = 0
+    /// Where the name of the sRGB color space is
+    pub srgb: u64 = 0
+}
+
+/// The linker's own functions, which every system has under one name.
+pub shareable extern service Memory {
+    fn copy_quads(to: u64, @ptr from: [sg.Quad], bytes: u64) -> u64 = "memmove"
+    fn copy_clips(to: u64, @ptr from: [sg.Clip], bytes: u64) -> u64 = "memmove"
+    fn copy_affines(to: u64, @ptr from: [sg.Affine], bytes: u64) -> u64 = "memmove"
+    fn copy_data(to: u64, @ptr from: [[f32; 4]], bytes: u64) -> u64 = "memmove"
+    fn copy_bytes(to: u64, @ptr from: [u8], bytes: u64) -> u64 = "memmove"
+    fn copy_out(@ptr mut to: [u8], from: u64, bytes: u64) -> u64 = "memmove"
+    fn length(at: u64) -> u64 = "strlen"
+}
+
+@target(os: "macos")
+pub shareable extern service Loader { fn dlsym(from: i64, name: std.ffi.CStr) -> u64 = "dlsym" }
+
+/// Functions and methods. For a method the first three arguments are always `ways.msg`, the object and the selector.
+pub shareable extern service Calls {
+    // Plain functions
+    @indirect fn named(f: u64, name: std.ffi.CStr) -> u64
+    @indirect fn get(f: u64) -> u64
+    @indirect fn give(f: u64, x: u64)
+    @indirect fn color_space(f: u64, name: u64) -> u64
+
+    // Methods with whole numbers and objects only
+    @indirect fn p0(f: u64, this: u64, sel: u64) -> u64
+    @indirect fn p1(f: u64, this: u64, sel: u64, a: u64) -> u64
+    @indirect fn p2(f: u64, this: u64, sel: u64, a: u64, b: u64) -> u64
+    @indirect fn do0(f: u64, this: u64, sel: u64)
+    @indirect fn do1(f: u64, this: u64, sel: u64, a: u64)
+    @indirect fn do2(f: u64, this: u64, sel: u64, a: u64, b: u64)
+    @indirect fn do3(f: u64, this: u64, sel: u64, a: u64, b: u64, c: u64)
+    @indirect fn do4(f: u64, this: u64, sel: u64, a: u64, b: u64, c: u64, d: u64)
+    @indirect fn flag(f: u64, this: u64, sel: u64) -> bool
+    @indirect fn set_flag(f: u64, this: u64, sel: u64, on: bool)
+    @indirect fn seconds(f: u64, this: u64, sel: u64) -> f64
+    @indirect fn number(f: u64, this: u64, sel: u64) -> i64
+
+    // With something in particular
+    @indirect fn from_text(f: u64, this: u64, sel: u64, @ptr text: [u8]) -> u64
+    @indirect fn from_c(f: u64, this: u64, sel: u64, text: std.ffi.CStr) -> u64
+    @indirect fn library(f: u64, this: u64, sel: u64, source: u64, options: u64, mut error: u64) -> u64
+    @indirect fn pipeline(f: u64, this: u64, sel: u64, desc: u64, mut error: u64) -> u64
+    @indirect fn set_bytes(f: u64, this: u64, sel: u64, values: Constants, length: u64, at: u64)
+    @indirect fn set_clear(f: u64, this: u64, sel: u64, move color: ClearColor)
+    @indirect fn set_viewport(f: u64, this: u64, sel: u64, move view: Viewport)
+    @indirect fn set_scissor(f: u64, this: u64, sel: u64, move area: Scissor)
+    @indirect fn set_size(f: u64, this: u64, sel: u64, move size: Size)
+    @indirect fn use_all(f: u64, this: u64, sel: u64, @ptr list: [u64], count: u64, usage: u64, stages: u64)
+    @indirect fn to_texture(f: u64, this: u64, sel: u64, buffer: u64, offset: u64, row: u64, image: u64,
+        move size: Extent, texture: u64, slice: u64, level: u64, move at: Extent)
+    @indirect fn to_buffer(f: u64, this: u64, sel: u64, texture: u64, slice: u64, level: u64, move at: Extent,
+        move size: Extent, buffer: u64, offset: u64, row: u64, image: u64)
+}
+
+/// Everything a program has to provide around its use of the renderer, inside of `std.Unsafe`.
+pub bundle Native = { Memory, Calls, Loader }
+
+/// The functions of the system, all 0 where there's no Metal.
+pub fn system_ways() -> Ways needs { Loader, std.Unsafe } {
+    if !std.os.macos() { return .{} }
+    // RTLD_DEFAULT
+    let all: i64 = -2
+    let name_at = Loader.dlsym(all, c"kCGColorSpaceSRGB")
+    Ways {
+        msg: Loader.dlsym(all, c"objc_msgSend"), class: Loader.dlsym(all, c"objc_getClass"),
+        sel: Loader.dlsym(all, c"sel_registerName"), push: Loader.dlsym(all, c"objc_autoreleasePoolPush"),
+        pop: Loader.dlsym(all, c"objc_autoreleasePoolPop"), device: Loader.dlsym(all, c"MTLCreateSystemDefaultDevice"),
+        devices: Loader.dlsym(all, c"MTLCopyAllDevices"), color_space: Loader.dlsym(all, c"CGColorSpaceCreateWithName"),
+        srgb: if name_at == 0 { 0 } else { std.ffi.Ptr.from_raw<u64>(name_at).read() },
+    }
+}
+
+// ---- Short ways to call ----
+
+fn Ways.sel(w: Ways, name: std.ffi.CStr) -> u64 needs { Native, std.Unsafe } { Calls.named(w.sel, name) }
+fn Ways.class(w: Ways, name: std.ffi.CStr) -> u64 needs { Native, std.Unsafe } { Calls.named(w.class, name) }
+
+fn Ways.get(w: Ways, this: u64, sel: std.ffi.CStr) -> u64 needs { Native, std.Unsafe } { Calls.p0(w.msg, this, w.sel(sel)) }
+fn Ways.ask(w: Ways, this: u64, sel: std.ffi.CStr, a: u64) -> u64 needs { Native, std.Unsafe } {
+    Calls.p1(w.msg, this, w.sel(sel), a)
+}
+fn Ways.tell(w: Ways, this: u64, sel: std.ffi.CStr) needs { Native, std.Unsafe } { Calls.do0(w.msg, this, w.sel(sel)) }
+fn Ways.set(w: Ways, this: u64, sel: std.ffi.CStr, a: u64) needs { Native, std.Unsafe } {
+    Calls.do1(w.msg, this, w.sel(sel), a)
+}
+
+/// A new object that has to be released.
+fn Ways.make(w: Ways, class: std.ffi.CStr) -> u64 needs { Native, std.Unsafe } { w.get(w.class(class), c"new") }
+
+fn Ways.release(w: Ways, mut object: u64) needs { Native, std.Unsafe } {
+    if object != 0 { w.tell(object, c"release") }
+    object = 0
+}
+
+/// An NSString that goes with the pool.
+fn Ways.text(w: Ways, text: str) -> u64 needs { Native, std.Unsafe } {
+    let bytes: Vec<u8> = []
+    bytes.push_str(text)
+    bytes.push(0)
+    Calls.from_text(w.msg, w.class(c"NSString"), w.sel(c"stringWithUTF8String:"), bytes)
+}
+
+/// What an NSString says, "" for none.
+fn Ways.read_text(w: Ways, string: u64) -> str needs { Native, std.Unsafe } {
+    if string == 0 { return "" }
+    let at = w.get(string, c"UTF8String")
+    if at == 0 { return "" }
+    let out: Vec<u8> = Vec.filled(Memory.length(at), 0)
+    let n = out.len()
+    let _ = Memory.copy_out(mut out.view_of_mut(), at, n)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn Ways.error(w: Ways, what: str, error: u64) -> Failed needs { Native, std.Unsafe } {
+    if error == 0 { return Failed { what: what.clone() } }
+    let why = w.read_text(w.get(error, c"localizedDescription"))
+    Failed { code: Calls.number(w.msg, error, w.sel(c"code")), what: "$what: $why" }
+}
