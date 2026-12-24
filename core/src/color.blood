@@ -58,6 +58,8 @@ pub struct Gradient {
     pub angle: f32 = 0.25
     /// Center of radial and conic gradients, as a part of the box.
     pub at: Vec2 = Vec2 { x: 0.5, y: 0.5 }
+    /// Radii of a radial gradient, as a part of the box. To the farthest corner when not set.
+    pub radius: Vec2 = Vec2 { x: UNSET, y: UNSET }
     pub c0: Color = NO_COLOR
     pub c1: Color = NO_COLOR
     pub c2: Color = NO_COLOR
@@ -72,3 +74,44 @@ pub struct Gradient {
 pub fn linear(from: Color, to: Color, angle: f32) -> Gradient { Gradient { kind: .Linear, angle, c0: from, c1: to } }
 pub fn radial(inner: Color, outer: Color) -> Gradient { Gradient { kind: .Radial, c0: inner, c1: outer } }
 pub fn conic(from: Color, to: Color) -> Gradient { Gradient { kind: .Conic, angle: 0.0, c0: from, c1: to } }
+
+/// Lightness 0 to 1, chroma 0 to about 0.35, hue in turns. Steps in lightness look even, so a palette can be made from one accent.
+@derive(Copy)
+pub struct Oklch { pub l: f32, pub c: f32, pub h: f32 }
+
+pub fn oklch(l: f32, c: f32, h: f32) -> Color {
+    let turn: f32 = 6.2831855
+    let a = c * (h * turn).cos()
+    let b = c * (h * turn).sin()
+    let x = l + 0.39633778 * a + 0.21580376 * b
+    let y = l - 0.10556135 * a - 0.06385417 * b
+    let z = l - 0.08948418 * a - 1.2914855 * b
+    let x3 = x * x * x
+    let y3 = y * y * y
+    let z3 = z * z * z
+    Color {
+        r: linear_to_srgb(4.0767417 * x3 - 3.3077116 * y3 + 0.23096994 * z3),
+        g: linear_to_srgb(-1.268438 * x3 + 2.6097574 * y3 - 0.34131938 * z3),
+        b: linear_to_srgb(-0.0041960863 * x3 - 0.7034186 * y3 + 1.7076147 * z3),
+        a: 1.0,
+    }
+}
+
+pub fn Color.to_oklch(k: Color) -> Oklch {
+    let r = srgb_to_linear(k.r)
+    let g = srgb_to_linear(k.g)
+    let b = srgb_to_linear(k.b)
+    let x = (0.41222147 * r + 0.53633254 * g + 0.051445995 * b).cbrt()
+    let y = (0.2119035 * r + 0.6806995 * g + 0.10739696 * b).cbrt()
+    let z = (0.08830246 * r + 0.28171884 * g + 0.6299787 * b).cbrt()
+    let l = 0.21045426 * x + 0.7936178 * y - 0.004072047 * z
+    let u = 1.9779985 * x - 2.4285922 * y + 0.4505937 * z
+    let v = 0.025904037 * x + 0.78277177 * y - 0.80867577 * z
+    Oklch { l, c: (u * u + v * v).sqrt(), h: (v.atan2(u) / 6.2831855 + 1.0).fract() }
+}
+
+/// Outside of sRGB it's cut off.
+pub fn linear_to_srgb(x: f32) -> f32 {
+    let y = x.clamp(0.0, 1.0)
+    if y <= 0.0031308 { y * 12.92 } else { 1.055 * y.pow(1.0 / 2.4) - 0.055 }
+}

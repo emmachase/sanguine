@@ -20,7 +20,7 @@ pub enum Shape {
     Shadow
     /// Shadow inside a box. The same ext, where [0] is the hole and [3] the box it's inside of.
     InnerShadow
-    /// `a`: ext or 0 as for Box, `b`: [[ImageId]], `c`: index of an entry with the part shown as x y w h from 0 to 1.
+    /// `a`: ext or 0 as for Box, `b`: [[ImageId]], `flags`: [[Beyond]] in bits 1 and 2, 8 uses only its alpha, `c`: index of an entry with the part shown as x y w h from 0 to 1.
     /// Tinted by `color`, white leaves it as it is.
     Image
     /// Coverage from the glyph atlas times `color`. `a`: x | y << 16 in texels, `b`: page. The quad is as big as the glyph,
@@ -81,6 +81,20 @@ pub fn Color.pack(c: Color) -> u32 {
     r | (g << 8) | (b << 16) | (a << 24)
 }
 
+/// How a [[Clip]] cuts. All of them are a factor from 0 to 1 for every pixel, so none needs a layer.
+@derive(Copy, Eq)
+@repr(u32)
+pub enum ClipKind {
+    /// `rect` with `radii`
+    Box
+    /// `radii` hold how far it fades from the left, top, right and bottom of `rect`
+    Fade
+    /// The alpha of the gradient at `data`
+    Mask
+    /// The operations at `data`, how many are in `radii.tl`
+    Sdf
+}
+
 /// 48 bytes. A rounded rectangle that what refers to it is cut to, inside its parent. The core cuts by plain rectangles itself
 /// where nothing is turned, so only rounded or turned ones end up here, at most 4 behind each other.
 @derive(Copy)
@@ -90,8 +104,9 @@ pub struct Clip {
     pub radii: Corners = .{}
     pub parent: u32 = 0
     pub xform: u32 = 0
-    pub pad0: u32 = 0
-    pub pad1: u32 = 0
+    pub kind: ClipKind = .Box
+    /// For the kinds that need it an index in [[Scene.data]]
+    pub data: u32 = 0
 }
 
 /// `x' = a x + c y + tx`, `y' = b x + d y + ty`, and the inverse of its first four numbers.
@@ -116,6 +131,7 @@ pub struct Affine {
 @derive(Copy, Eq)
 pub struct ShaderId { pub n: u32 }
 
+/// From [[Images.add]], 0 is none.
 @derive(Copy, Eq)
 pub struct ImageId { pub n: u32 }
 
@@ -127,7 +143,9 @@ pub enum Step {
     /// Quad `quad`, a Box, filled by an app's shader instead of `color`, with 4 entries of numbers at `data`
     Custom { quad: u32, shader: ShaderId, data: u32 }
     /// What follows goes into a layer of its own, painted at `End` with this opacity and blur
-    Begin { bounds: Rect, opacity: f32, blur: f32 }
+    /// `clip` cuts the result. When `keep` isn't 0 and the same as in the last scene, what's inside hasn't changed and the
+    /// renderer may use the layer it still has.
+    Begin { bounds: Rect, opacity: f32, blur: f32, clip: u32 = 0, keep: u64 = 0 }
     End
     /// Blurs what's painted so far inside quad `quad`
     Backdrop { quad: u32, blur: f32 }
@@ -147,6 +165,8 @@ pub struct Scene {
     pub steps: Vec<Step> = []
     /// New glyphs, uploaded once before drawing. A renderer that lost its textures says so with [[Ui.forget_atlas]].
     pub atlas: Vec<AtlasPatch> = []
+    /// Done before drawing, in order, and gone after
+    pub images: Vec<ImageChange> = []
 }
 
 /// New pixels for one of the two glyph atlases, to upload before drawing.
