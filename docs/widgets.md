@@ -46,6 +46,28 @@ ui.list("log", app.lines.len(), 20.0) { ui, i => .. }         // only declares r
 - Disabled things can't be pressed or focused and are drawn at 45% opacity.
 - Reduced motion comes for free if nothing is animated by hand.
 
+## Room
+
+What's in the block of a widget, its body, gets room in one of two ways:
+
+- `ui.scroll`, `ui.dialog` and `ui.sheet` scroll. Their body is as high as it wants to be, so `h: .Fill` in it is only as
+  high as its content. Put fields, text and buttons there.
+- `ui.dialog(.., scroll: false)` and `ui.sheet(.., scroll: false)` give the body the room there is: the rest of the window
+  for a sheet from the side, `h` from the style when it's set, otherwise as much as the content wants up to the height of the
+  window. `h: .Fill` works in it, so a list or columns scroll by themselves and a toolbar over them stays. What doesn't
+  fit and doesn't scroll is cut off.
+
+```blood
+app.log_open = ui.sheet("Log", app.log_open, scroll: false) { ui =>
+    let _ = ui.text_field("Find", mut app.find)
+    ui.list("log", app.lines.len(), 20.0, style: .{ h: .Fill }) { ui, i => ui.text(app.lines[i]) }
+}
+```
+
+A list, table or grid of tiles needs a height: `h: .Px(..)`, or `h: .Fill` in something that has one and doesn't scroll. Without, it's
+as high as its rows but never higher than the window, and scrolls by itself inside of what scrolls around it. `sg lint`
+finds that as `list-height`.
+
 ## Cost
 
 - A widget is a function or a few. It doesn't register, and the core doesn't know it, so an app without it doesn't have it.

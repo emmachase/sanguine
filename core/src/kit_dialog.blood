@@ -22,6 +22,9 @@ pub struct DialogOptions {
     pub escape: bool = true
     /// So does a press next to it
     pub outside: bool = false
+    /// What's in it scrolls when it's more than fits, and is as high as it wants to be. Without, it gets the room there is,
+    /// so `h: .Fill` works in it: a toolbar over a list that scrolls by itself, or columns that do.
+    pub scroll: bool = true
     /// Leaves out the heading, the title is only told to assistive technology then
     pub bare: bool = false
     /// Of the box, 440 wide unless `w` says something else, and never bigger than the window
@@ -48,6 +51,8 @@ pub struct SheetOptions {
     pub bare: bool = false
     /// It can be pushed back to where it came from with the pointer
     pub drag: bool = true
+    /// As in [[DialogOptions.scroll]]
+    pub scroll: bool = true
     /// `w` is for sheets from the sides, 360 by default, and `h` for the others, which are as high as what's in them
     pub style: Style = .{}
 }
@@ -60,10 +65,10 @@ const SHEET_PART: f32 = 0.35
 const SHEET_FAST: f32 = 700.0
 
 /// A box in the middle of the window, while `open`. Returns whether it stays open: Escape and [[Ui.close]] in it close
-/// it. What doesn't fit scrolls.
+/// it. What doesn't fit scrolls, unless `scroll` is false.
 pub fn Ui.dialog(mut ui: Ui, title: str, open: bool, move options: DialogOptions = .{}, body: (mut Ui) -> ()) -> bool {
     if !open { return false }
-    let DialogOptions { escape, outside, bare, style } = move options
+    let DialogOptions { escape, outside, scroll, bare, style } = move options
     ui.shade(title)
     let base = Style {
         key: "dialog $title", label: title.clone(), role: .Dialog, place: .Center, modal: true, w: .Px(DIALOG_WIDE),
@@ -71,27 +76,32 @@ pub fn Ui.dialog(mut ui: Ui, title: str, open: bool, move options: DialogOptions
         clip: true, ..ui.panel_style()
     }
     let _ = ui.start(ui.dress(move base, move style))
-    let stays = ui.dialog_inside(title, bare, escape, outside, body)
+    let stays = ui.dialog_inside(title, InDialog { bare, scroll, escape, outside }, body)
     ui.shut()
     stays
 }
 
+/// How the inside of a dialog or sheet works.
+@derive(Copy)
+priv struct InDialog { bare: bool, scroll: bool, escape: bool, outside: bool }
+
 /// What's in a dialog or sheet. Returns whether it stays open.
-priv fn Ui.dialog_inside(mut ui: Ui, title: str, bare: bool, escape: bool, outside: bool, body: (mut Ui) -> ()) -> bool {
+priv fn Ui.dialog_inside(mut ui: Ui, title: str, how: InDialog, body: (mut Ui) -> ()) -> bool {
     let t = ui.theme
     if ui.appears() { ui.set_focus(ui.id()) }
-    if !bare {
+    if !how.bare {
         ui.text(title, role: .Heading, size: t.size * 1.2, weight: .Semibold, pad_x: 20.0, pad_t: 18.0, pad_b: 4.0)
     }
     let _ = ui.start(Style {
-        key: "body", scroll_y: true, w: .Fill, pad_x: 20.0, pad_t: if bare { 20.0 } else { 6.0 }, pad_b: 20.0, gap: t.gap,
+        key: "body", scroll_y: how.scroll, w: .Fill, h: if how.scroll { .Fit } else { .Fill },
+        pad_x: 20.0, pad_t: if how.bare { 20.0 } else { 6.0 }, pad_b: 20.0, gap: t.gap,
     })
     let around = std.mem.replace(mut ui.floats.enter, false)
     body(mut ui)
     ui.shut()
     if std.mem.replace(mut ui.floats.enter, around) { ui.listen_for_enter() }
-    if escape { ui.wants_input(ASK_ESCAPE) }
-    if outside { ui.wants_input(ASK_OUTSIDE) }
+    if how.escape { ui.wants_input(ASK_ESCAPE) }
+    if how.outside { ui.wants_input(ASK_OUTSIDE) }
     let s = ui.signals()
     let _ = ui.used(s.outside || s.escaped)
     let stays = !(s.escaped || s.outside)
@@ -173,7 +183,7 @@ pub fn Ui.confirm(mut ui: Ui, title: str, text: str, mut open: bool, move option
 /// ```
 pub fn Ui.sheet(mut ui: Ui, title: str, open: bool, move options: SheetOptions = .{}, body: (mut Ui) -> ()) -> bool {
     if !open { return false }
-    let SheetOptions { from, modal, bare, drag, style } = move options
+    let SheetOptions { from, modal, bare, drag, scroll, style } = move options
     if modal { ui.shade(title) }
     let side = from == .Left || from == .Right
     let base = Style {
@@ -191,7 +201,7 @@ pub fn Ui.sheet(mut ui: Ui, title: str, open: bool, move options: SheetOptions =
     let out = match from { .Left => vec2(-r.w, 0.0), .Right => vec2(r.w, 0.0), .Top => vec2(0.0, -r.h), .Bottom => vec2(0.0, r.h) }
     ui.nodes[n].style.enter = Look { x: out.x, y: out.y }
     ui.nodes[n].style.exit = Look { x: out.x, y: out.y }
-    let stays = ui.dialog_inside(title, bare, modal, modal, body)
+    let stays = ui.dialog_inside(title, InDialog { bare, scroll, escape: modal, outside: modal }, body)
     if drag && ui.pushed_out(from, if side { r.w } else { r.h }) { stays = false }
     ui.shut()
     stays
