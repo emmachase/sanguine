@@ -10,10 +10,11 @@ struct Pooled {
     idle: u32 = 0
     /// Not 0 for the content of a layer that may be used again, see [[sg.Step.Begin]]
     keep: u64 = 0
-    /// What part of the layer that is, from its top left
+    /// How much it was blurred, and where on the screen it is
+    sigma: f32 = 0.0
     held: Blurred = Blurred { pool: 0, w: 0, h: 0, size: 1.0 }
-    dx: i32 = 0
-    dy: i32 = 0
+    x: i32 = 0
+    y: i32 = 0
 }
 
 /// Frames until a texture nobody uses is freed
@@ -104,38 +105,50 @@ needs { Native, std.Unsafe } fails { sg.com.Failed } {
         gpu.frame.layers.push(Layer { kind: .Unseen })
         return
     }
-    // One to keep is painted whole, unless it's huge, so it can be moved around
+    // One to keep is painted whole unless it's huge, so that its size doesn't depend on the blur
     if keep != 0 && bounds.w * bounds.h <= gpu.w.to_f32() * gpu.h.to_f32() * 2.0 && bounds.w.max(bounds.h) <= 8192.0 {
         x0 = bounds.x
         y0 = bounds.y
         x1 = bounds.right()
         y1 = bounds.bottom()
     }
-    // For one to keep the grid begins at its own corner
-    let gx = if keep != 0 { bounds.x.floor() } else { 0.0 }
-    let gy = if keep != 0 { bounds.y.floor() } else { 0.0 }
-    let (dx, dy, w, h) = on_grid(x0 - gx, y0 - gy, x1 - gx, y1 - gy, blur_plan(sigma).step())
-    let l = Layer { x: dx + gx.to_i32(), y: dy + gy.to_i32(), w, h, opacity, blur: sigma, clip, keep }
-    if keep != 0 {
-        for i in 0..gpu.pool.len() {
-            let p = gpu.pool[i]
-            if p.keep != keep || p.dx != dx || p.dy != dy { continue }
-            if (p.held.w.to_f32() / p.held.size).to_i32() != w || (p.held.h.to_f32() / p.held.size).to_i32() != h { continue }
-            gpu.pool[i].idle = 0
-            gpu.frame.drawn.reused += 1
-            gpu.frame.layers.push(Layer { kind: .Kept, pool: i.to_u32(), ..l })
-            return
-        }
+    let (x, y, w, h) = on_grid(x0, y0, x1, y1, 1.0)
+    let l = Layer { x, y, w, h, opacity, blur: sigma, clip, keep }
+    let kept = gpu.find_kept(l, x, y, 0.0)
+    if kept != NO_POOL {
+        gpu.frame.drawn.reused += 1
+        gpu.frame.layers.push(Layer { kind: .Kept, pool: kept, ..l })
+        return
     }
     let i = gpu.take_pooled(w.to_u32(), h.to_u32(), FMT_BGRA8)?
-    gpu.pool[i].dx = dx
-    gpu.pool[i].dy = dy
     gpu.pool_state(i, STATE_TARGET)
     let nothing = sg.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
     Calls.clear_target(sg.com.slot(gpu.list, 48), gpu.list, gpu.view_at(gpu.pool[i].texture.view), nothing, 1,
         IntRect { l: 0, t: 0, r: w, b: h })
     gpu.frame.layers.push(Layer { pool: i, ..l })
     gpu.bind_layer()
+}
+
+/// The layer as it was in the last frame, blurred by `sigma`, or NO_POOL.
+priv fn Gpu.find_kept(mut gpu: Gpu, l: Layer, x: i32, y: i32, sigma: f32) -> u32 {
+    if l.keep == 0 { return NO_POOL }
+    for i in 0..gpu.pool.len() {
+        let p = gpu.pool[i]
+        if p.keep != l.keep || p.sigma != sigma || p.x != x || p.y != y { continue }
+        // A sharp one has to show the same part
+        if sigma == 0.0 && (p.held.w != l.w || p.held.h != l.h) { continue }
+        gpu.pool[i].idle = 0
+        return i.to_u32()
+    }
+    NO_POOL
+}
+
+priv fn Gpu.hold(mut gpu: Gpu, b: Blurred, keep: u64, x: i32, y: i32, sigma: f32) {
+    gpu.pool[b.pool].held = b
+    gpu.pool[b.pool].keep = keep
+    gpu.pool[b.pool].x = x
+    gpu.pool[b.pool].y = y
+    gpu.pool[b.pool].sigma = sigma
 }
 
 fn Gpu.end_layer(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } {
@@ -145,25 +158,27 @@ fn Gpu.end_layer(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Faile
     gpu.frame.layers.truncate(gpu.frame.layers.len() - 1)
     if l.kind == .Unseen || l.kind == .Through { return }
     let shown = Blurred { pool: l.pool, w: l.w, h: l.h, size: 1.0 }
-    if l.kind == .Kept {
-        shown = gpu.pool[l.pool].held
-    } else {
+    let (x, y) = (l.x, l.y)
+    if l.kind == .Own {
         gpu.pool_state(l.pool, STATE_READ)
-        if l.blur > 0.0 {
-            let all = IntRect { l: 0, t: 0, r: l.w, b: l.h }
-            shown = gpu.blur(gpu.pool[l.pool].texture, 0, 0, all, l.w, l.h, l.blur)?
-            gpu.pool[l.pool].busy = false
-        }
-        if l.keep != 0 {
-            gpu.pool[shown.pool].held = shown
-            gpu.pool[shown.pool].dx = gpu.pool[l.pool].dx
-            gpu.pool[shown.pool].dy = gpu.pool[l.pool].dy
-            gpu.pool[shown.pool].keep = l.keep
+        if l.keep != 0 { gpu.hold(shown, l.keep, x, y, 0.0) }
+    }
+    if l.blur > 0.0 {
+        let (bx, by, w, h) = on_grid(l.x.to_f32(), l.y.to_f32(), (l.x + l.w).to_f32(), (l.y + l.h).to_f32(),
+            blur_plan(l.blur).step())
+        x = bx
+        y = by
+        let kept = gpu.find_kept(l, x, y, l.blur)
+        if kept != NO_POOL { shown = gpu.pool[kept].held } else {
+            let there = IntRect { l: l.x - x, t: l.y - y, r: l.x - x + l.w, b: l.y - y + l.h }
+            shown = gpu.blur(gpu.pool[l.pool].texture, x - l.x, y - l.y, there, w, h, l.blur)?
+            if l.keep != 0 { gpu.hold(shown, l.keep, x, y, l.blur) } else { gpu.pool[l.pool].busy = false }
         }
     }
-    let at = gpu.screen_mapping(shown, l.x, l.y)
+    let (w, h) = ((shown.w.to_f32() / shown.size).to_i32(), (shown.h.to_f32() / shown.size).to_i32())
+    let at = gpu.screen_mapping(shown, x, y)
     let q = gpu.add_quad(sg.Quad {
-        rect: sg.rect(l.x.to_f32(), l.y.to_f32(), l.w.to_f32(), l.h.to_f32()),
+        rect: sg.rect(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32()),
         color: sg.WHITE.alpha(l.opacity.min(1.0)).pack(), shape: .Image, clip: l.clip,
         b: gpu.pool[shown.pool].texture.slot, c: at, flags: ON_SCREEN | (if l.blur == 0.0 { 1u32 } else { 0u32 }),
     })

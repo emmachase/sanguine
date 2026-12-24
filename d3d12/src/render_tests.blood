@@ -1,0 +1,331 @@
+/// Draws on Windows' own renderer (WARP), which every machine has, and compares with numbers from the CPU.
+namespace sg.d3d12
+
+priv fn drawn_by(options: Options, scene: sg.Scene) -> Vec<u8>
+needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    let gpu = open_headless(scene.w, scene.h, options)?
+    gpu.use_blur()
+    let _ = gpu.render(scene)?
+    let pixels = gpu.read_back()?
+    assert gpu.messages().is_empty()
+    gpu.close()
+    pixels
+}
+
+/// What went wrong, for the message of a failed test
+priv fn why(r: Result<(), sg.com.Failed>) -> str { if r is .Err(e) { e.what.clone() } else { "" } }
+
+/// Fails with the numbers when `a` isn't within `by` of `b`.
+priv fn close_to(what: str, a: f32, b: f32, by: f32) fails { sg.com.Failed } {
+    if (a - b).abs() > by { fail sg.com.Failed { code: 0, what: "$what: $a, not $b" } }
+}
+
+const TESTING: Options = Options { card: .Warp, debug: true }
+
+priv fn page(w: u32, h: u32, clear: u32) -> sg.Scene {
+    let s = sg.Scene { w, h, clear: sg.rgb(clear) }
+    s.data.push([0.0, 0.0, 0.0, 0.0])
+    s.clips.push(sg.Clip { rect: sg.rect(0.0, 0.0, 0.0, 0.0) })
+    s.xforms.push(.{})
+    s
+}
+
+priv fn just(mut s: sg.Scene, q: sg.Quad) {
+    s.steps.push(.Quads { first: s.quads.len().to_u32(), count: 1 })
+    s.quads.push(q)
+}
+
+priv fn plain(x: f32, y: f32, w: f32, h: f32, color: u32) -> sg.Quad {
+    sg.Quad { rect: sg.rect(x, y, w, h), color: sg.rgb(color).pack() }
+}
+
+/// Red of one pixel
+priv fn red_at(pixels: Vec<u8>, w: u32, x: u32, y: u32) -> i32 { pixels[((y * w + x) * 4).to_u64()].to_i32() }
+
+/// How much of row `y` is inside a box with round corners: from, to
+priv fn row_of(box: sg.Rect, r: f32, y: f32) -> (f32, f32) {
+    if y < box.y || y > box.bottom() { return (0.0, 0.0) }
+    let into = (box.y + r - y).max(y - (box.bottom() - r)).max(0.0)
+    let cut = r - (r * r - into * into).max(0.0).sqrt()
+    (box.x + cut, box.right() - cut)
+}
+
+/// Coverage of a pixel by exact widths of 64 thin rows
+priv fn corner_reference(box: sg.Rect, r: f32, x: f32, y: f32) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0u32..64 {
+        let (a, b) = row_of(box, r, y + (i.to_f32() + 0.5) / 64.0)
+        sum += (b.min(x + 1.0) - a.max(x)).max(0.0) / 64.0
+    }
+    sum
+}
+
+/// Abramowitz and Stegun 7.1.26, wrong by less than 2e-7
+priv fn erf_of(x: f64) -> f64 {
+    let t = 1.0 / (1.0 + 0.3275911 * x.abs())
+    let y = 1.0 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * (0.0 - x * x).exp()
+    if x < 0.0 { 0.0 - y } else { y }
+}
+
+/// The share of a Gaussian between two distances from its middle
+priv fn share(a: f32, b: f32, sigma: f32) -> f64 {
+    let k = 0.7071067811865476 / sigma.to_f64()
+    0.5 * (erf_of(b.to_f64() * k) - erf_of(a.to_f64() * k))
+}
+
+/// The box blurred at a point: rows at most a twentieth of a sigma high, each exact in x
+priv fn shadow_reference(box: sg.Rect, r: f32, sigma: f32, x: f32, y: f32) -> f32 {
+    let rows = (box.h / (sigma * 0.05).min(0.2)).ceil().to_u32()
+    let high = box.h / rows.to_f32()
+    let sum: f64 = 0.0
+    for i in 0..rows {
+        let top = box.y + i.to_f32() * high
+        if top - y > 5.0 * sigma || y - top - high > 5.0 * sigma { continue }
+        let (a, b) = row_of(box, r, top + high * 0.5)
+        sum += share(top - y, top + high - y, sigma) * share(a - x, b - x, sigma)
+    }
+    sum.to_f32()
+}
+
+priv fn check_corners() needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    for r in [1.0f32, 3.0, 8.0, 20.0] {
+        let s = page(48, 48, 0x000000)
+        let box = sg.rect(4.0, 4.0, 40.0, 40.0)
+        s.data.push([r, r, r, r])
+        for _ in 0..3 { s.data.push([0.0, 0.0, 0.0, 0.0]) }
+        just(mut s, sg.Quad { rect: box, color: 0xffffffff, a: 1, flags: 1 })
+        let got = drawn_by(TESTING, s)?
+        let worst: f32 = 0.0
+        for y in 0u32..48 { for x in 0u32..48 {
+            let should = corner_reference(box, r, x.to_f32(), y.to_f32()) * 255.0
+            worst = worst.max((red_at(got, 48, x, y).to_f32() - should).abs())
+        } }
+        // A distance knows an edge only as straight and at a right angle
+        close_to("radius $r", worst, 0.0, 24.0)?
+    }
+}
+
+test "round corners cover what they should" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_corners()) == "" } }
+}
+
+priv fn check_shadow_match() needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    for (sigma, r) in [(1.0f32, 14.0f32), (4.0, 14.0), (12.0, 14.0), (6.0, 0.0), (1.0, 40.0), (10.0, 40.0)] {
+        let s = page(180, 160, 0x000000)
+        let box = sg.rect(40.0, 40.0, 100.0, 80.0)
+        s.data.push([box.x, box.y, box.w, box.h])
+        s.data.push([r, r, r, r])
+        s.data.push([sigma, 0.0, 0.0, 0.0])
+        // Nothing is left out
+        s.data.push([-900.0, -900.0, 1.0, 1.0])
+        s.data.push([0.0, 0.0, 0.0, 0.0])
+        just(mut s, sg.Quad { rect: sg.rect(0.0, 0.0, 180.0, 160.0), color: 0xffffffff, shape: .Shadow, a: 1, flags: 1 })
+        let got = drawn_by(TESTING, s)?
+        let worst: f32 = 0.0
+        for j in 0u32..32 { for i in 0u32..36 {
+            let (x, y) = (i * 5, j * 5)
+            let should = shadow_reference(box, r, sigma, x.to_f32() + 0.5, y.to_f32() + 0.5) * 255.0
+            worst = worst.max((red_at(got, 180, x, y).to_f32() - should).abs())
+        } }
+        close_to("sigma $sigma, radius $r", worst, 0.0, 2.5)?
+    }
+}
+
+test "shadows are the blurred box" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_shadow_match()) == "" } }
+}
+
+priv fn check_blur_sigma() needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    for sigma in [1.0f32, 3.0, 5.0, 9.0, 20.0] {
+        let s = page(512, 64, 0x000000)
+        s.steps.push(.Begin { bounds: sg.rect(0.0, -200.0, 512.0, 464.0), opacity: 1.0, blur: sigma })
+        just(mut s, plain(244.0, -200.0, 24.0, 464.0, 0xffffff))
+        s.steps.push(.End)
+        let got = drawn_by(TESTING, s)?
+        let (sum, square): (f32, f32) = (0.0, 0.0)
+        for y in 0u32..64 { for x in 0u32..512 {
+            let c = red_at(got, 512, x, y).to_f32()
+            let d = x.to_f32() + 0.5 - 256.0
+            sum += c
+            square += c * d * d
+        } }
+        let measured = (square / sum - 48.0).sqrt()
+        close_to("sigma", measured, sigma, sigma * 0.06)?
+        close_to("light", sum / (64.0 * 24.0 * 255.0), 1.0, 0.06)?
+    }
+}
+
+test "a blurred layer has the sigma asked for" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_blur_sigma()) == "" } }
+}
+
+test "blur plans reach the variance asked for" {
+    assert blur_plan(3.0).down == 0
+    for sigma in [3.6f32, 5.0, 8.0, 16.0, 40.0, 90.0] {
+        let p = blur_plan(sigma)
+        assert p.down >= 2
+        assert p.offset >= 1.0 && p.offset < 3.0
+        assert (blur_variance(p.down, p.offset).sqrt() / sigma - 1.0).abs() < 0.001
+    }
+    // Taps a texel apart, by hand: the sampler 0.75, halvings 0.75 and 4 * 0.75, a doubling 16 * 6.25 / 12
+    assert (blur_variance(1, 1.0) - 1.5).abs() < 0.001
+    assert (blur_variance(2, 1.0) - 12.8333).abs() < 0.001
+}
+
+priv fn check_opacity_once() needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    let s = page(32, 16, 0x000000)
+    s.steps.push(.Begin { bounds: sg.rect(0.0, 0.0, 32.0, 16.0), opacity: 0.5, blur: 0.0 })
+    just(mut s, plain(0.0, 0.0, 20.0, 16.0, 0xffffff))
+    just(mut s, plain(10.0, 0.0, 10.0, 16.0, 0xffffff))
+    s.steps.push(.End)
+    let got = drawn_by(TESTING, s)?
+    assert (red_at(got, 32, 5, 8) - 128).abs() <= 1
+    assert (red_at(got, 32, 15, 8) - 128).abs() <= 1
+    assert red_at(got, 32, 25, 8) == 0
+}
+
+test "a layer's opacity counts once where its content overlaps" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_opacity_once()) == "" } }
+}
+
+priv fn check_keeping() needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    let gpu = open_headless(64, 64, TESTING)?
+    gpu.use_blur()
+    let expected: [(f32, f32, u64, u32, i32)] = [
+        (0.5, 0.0, 7, 0, 128), (1.0, 0.0, 7, 1, 255), (1.0, 2.0, 7, 1, 255), (0.5, 2.0, 7, 1, 128), (1.0, 0.0, 8, 0, 255),
+        (1.0, 0.0, 7, 0, 255),
+    ]
+    for (opacity, blur, keep, reused, red) in expected {
+        let s = page(64, 64, 0x000000)
+        s.steps.push(.Begin { bounds: sg.rect(-8.0, -8.0, 80.0, 80.0), opacity, blur, keep })
+        just(mut s, plain(-8.0, -8.0, 80.0, 80.0, 0xffffff))
+        s.steps.push(.End)
+        let d = gpu.render(s)?
+        close_to("reused at blur $blur", d.reused.to_f32(), reused.to_f32(), 0.0)?
+        let got = gpu.read_back()?
+        close_to("layer $keep", red_at(got, 64, 32, 32).to_f32(), red.to_f32(), 1.0)?
+    }
+    assert gpu.messages().is_empty()
+    gpu.close()
+}
+
+test "a kept layer is used again, also with another opacity" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_keeping()) == "" } }
+}
+
+priv fn check_not_turned_on() needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    let gpu = open_headless(16, 16, TESTING)?
+    let s = page(16, 16, 0x000000)
+    s.steps.push(.Begin { bounds: sg.rect(0.0, 0.0, 16.0, 16.0), opacity: 1.0, blur: 4.0 })
+    just(mut s, plain(0.0, 0.0, 8.0, 16.0, 0xffffff))
+    s.steps.push(.End)
+    s.steps.push(.Backdrop { quad: 0, blur: 4.0 })
+    s.steps.push(.Custom { quad: 0, shader: sg.ShaderId { n: 1 }, data: 0 })
+    let d = gpu.render(s)?
+    assert d.needs_blur == 2
+    assert d.needs_shader == 1
+    let got = gpu.read_back()?
+    assert red_at(got, 16, 7, 8) == 255
+    assert red_at(got, 16, 8, 8) == 0
+    gpu.close()
+}
+
+test "what an app didn't turn on is reported and drawn without" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_not_turned_on()) == "" } }
+}
+
+priv fn check_picture_changes() needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    let gpu = open_headless(16, 16, TESTING)?
+    gpu.use_images()
+    let id = sg.ImageId { n: 3 }
+    // Color, or 256 to leave it alone and 257 to drop it, and what should be seen.
+    // One that was dropped goes with the frame.
+    for (value, w, expected) in [(200u32, 4u32, 200i32), (256, 4, 200), (100, 4, 100), (50, 8, 50), (257, 8, 50), (256, 8, 0), (70, 8, 70)] {
+        let s = page(16, 16, 0x000000)
+        if value == 257 { s.images.push(.Drop(id)) } else if value < 256 {
+            s.images.push(.Drop(id))
+            let pixels: Vec<u8> = Vec.filled((w * w * 4).to_u64(), value.to_u8())
+            for i in 0..(w * w).to_u64() { pixels[i * 4 + 3] = 255 }
+            s.images.push(.Add { id, w, h: w, rgba: move pixels })
+        }
+        just(mut s, sg.Quad { rect: sg.rect(0.0, 0.0, 16.0, 16.0), color: 0xffffffff, shape: .Image, b: 3, flags: 1 })
+        let _ = gpu.render(s)?
+        let got = gpu.read_back()?
+        close_to("picture of $value", red_at(got, 16, 8, 8).to_f32(), expected.to_f32(), 0.0)?
+    }
+    assert gpu.messages().is_empty()
+    gpu.close()
+}
+
+test "pictures come, change under the same id, and go" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_picture_changes()) == "" } }
+}
+
+priv fn check_loss() needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    let gpu = open_headless(16, 16, TESTING)?
+    let s = page(16, 16, 0x000000)
+    just(mut s, plain(0.0, 0.0, 16.0, 16.0, 0xffffff))
+    let first = gpu.render(s)?
+    assert !first.lost
+    // WARP's threads go on after it was removed, and crash when things are released under them. A card doesn't.
+    gpu.wait_idle()?
+    let device5 = sg.com.query(gpu.device, sg.com.Guid {
+        a: 0x8b4f173b, b: 0x2fea, c: 0x4b80, d: [0x8f, 0x58, 0x43, 0x07, 0x19, 0x1a, 0xb9, 0x5d],
+    }, "ID3D12Device5") ?? 0
+    assert device5 != 0
+    Calls.call_plain(sg.com.slot(device5, 58), device5)
+    sg.com.release(mut device5)
+    let second = gpu.render(s)?
+    assert second.lost
+    assert gpu.losses == 1
+    let third = gpu.render(s)?
+    assert !third.lost
+    let got = gpu.read_back()?
+    assert red_at(got, 16, 8, 8) == 255
+    gpu.close()
+}
+
+test "a lost device comes back and says so" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_loss()) == "" } }
+}
+
+priv fn check_sizes() needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    let gpu = open_headless(16, 16, TESTING)?
+    for (w, h) in [(40u32, 20u32), (8, 60), (300, 200)] {
+        let s = page(w, h, 0x000000)
+        just(mut s, plain(w.to_f32() - 2.0, h.to_f32() - 2.0, 2.0, 2.0, 0xffffff))
+        let _ = gpu.render(s)?
+        let got = gpu.read_back()?
+        assert got.len() == (w * h * 4).to_u64()
+        assert red_at(got, w, w - 1, h - 1) == 255
+        assert red_at(got, w, w - 3, h - 1) == 0
+    }
+    assert gpu.messages().is_empty()
+    gpu.close()
+}
+
+test "a scene of another size changes the renderer's" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_sizes()) == "" } }
+}
+
+test "pixels are premultiplied" {
+    let out: Vec<u8> = Vec.filled(8, 9)
+    premultiply([255, 100, 0, 128, 1, 2, 3, 255], mut out)
+    assert out == [128, 50, 0, 128, 1, 2, 3, 255]
+}
+
+test "gamma 1.8 gives the numbers DirectWrite's samples use" {
+    let g = gamma_numbers(1.8)
+    let should: [f32; 4] = [0.14805, -0.89459, 1.4759, -0.32467]
+    for i in 0u64..4 { assert (g[i] - should[i]).abs() < 0.0002 }
+    // Outside of the table the nearest row
+    assert gamma_numbers(0.5) == gamma_numbers(1.0)
+    assert gamma_numbers(3.0) == gamma_numbers(2.2)
+}
+
+test "records are as big as the shaders think" {
+    assert std.mem.size_of<sg.Quad>() == 48
+    assert std.mem.size_of<sg.Clip>() == 48
+    assert std.mem.size_of<sg.Affine>() == 48
+    assert std.mem.size_of<Constants>() == 64
+}

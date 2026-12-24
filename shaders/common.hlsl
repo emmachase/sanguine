@@ -283,7 +283,7 @@ float sd_op(uint shape, float2 p, float4 a, float4 b) {
         // Folded into half a point, then the distance to the edge from its tip to the notch beside it
         float2 d = p - a.xy;
         float half_point = 0.5 * TAU / max(b.x, 2);
-        float t = atan2(d.y, d.x) - b.y * TAU;
+        float t = atan2(d.x, -d.y) - b.y * TAU;
         t = abs(t - 2 * half_point * round(t / (2 * half_point)));
         float2 q = length(d) * float2(cos(t), sin(t));
         float2 tip = float2(a.z, 0), notch = a.w * float2(cos(half_point), sin(half_point)), e = notch - tip;
@@ -339,7 +339,7 @@ float clip_cov(uint n, float2 at) {
             c *= left.x * left.y * left.z * left.w * rect_cov(s, k.rect.xy, k.rect.xy + k.rect.zw);
         }
         else if (k.kind == CLIP_MASK) c *= gradient(k.data, s).a;
-        else c *= cov(s, sd_ops(k.data, (uint)k.radii.x, s.p));
+        else c *= cov(s, sd_ops(k.data, (uint)k.radii.x, s.p) + k.radii.y);
         n = k.parent;
     }
     return c;

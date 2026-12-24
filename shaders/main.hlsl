@@ -124,6 +124,28 @@ float path(Quad q, Space s) {
     return q.c == 1 ? 1 - abs(1 - 2 * frac(wind * 0.5)) : saturate(wind);
 }
 
+// ---- Boxes with a shape of their own ----
+
+// The operations of `q` with a border, or as a shadow outside or inside, see Shape.Sdf in core/src/scene.blood
+float4 outlined(Quad q, Space s, float4 fill) {
+    uint more = q.flags >> 8;
+    float4 how = 0, line_color = 0, by = 0;
+    if (more != 0) { how = data[more]; line_color = premul(data[more + 1]); by = data[more + 2]; }
+    uint what = (uint)how.w;
+    // The shape itself, then the moved one
+    float d[2] = { 0, 0 };
+    [loop] for (uint i = 0; i < (what != 0 ? 2 : 1); i++) d[i] = sd_ops(q.a, q.b, s.p - i * by.xy);
+    float c = cov(s, d[0]);
+    if (what == 0) {
+        if (how.x <= 0) return fill * c;
+        float4 edge = line_color * (1 - cov(s, d[0] + how.x));
+        return (edge + fill * (1 - edge.a)) * c;
+    }
+    float far = what == 1 ? d[1] - how.z : d[1] + how.z;
+    float dark = how.y * s.lo > 0.1 ? 0.5 - 0.5 * erf7(far / (how.y * 1.41421356)) : cov(s, far);
+    return fill * (what == 1 ? dark * (1 - c) : (1 - dark) * c);
+}
+
 // ---- All of it ----
 
 float4 ps(Varying v) : SV_Target {
@@ -152,7 +174,7 @@ float4 ps(Varying v) : SV_Target {
         else if (q.shape == SEGMENT) c = paint * segment(q, s);
         else if (q.shape == ARC) c = paint * arc(q, s);
         else if (q.shape == PATH) c = paint * path(q, s);
-        else c = paint * cov(s, sd_ops(q.a, q.b, s.p));
+        else c = outlined(q, s, paint);
     }
     if (q.clip != 0) c *= clip_cov(q.clip, at);
     if (noise && !(q.flags & NO_DITHER)) c = dithered(c, at);

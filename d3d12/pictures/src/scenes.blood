@@ -128,7 +128,7 @@ fn operations(mut s: sg.Scene, x: f32, ops: [[f32; 4]]) {
 }
 
 fn paths() -> sg.Scene {
-    let s = blank(640, 300, 0xffffff)
+    let s = blank(640, 380, 0xffffff)
     // A ring from two circles: the hole by direction, and by even-odd
     for i in 0u32..2 {
         let x = 70.0 + i.to_f32() * 120.0
@@ -178,6 +178,22 @@ fn paths() -> sg.Scene {
         [5.0, 0.0, 0.0, 4.0], [570.0, 225.0, 620.0, 225.0], [595.0, 175.0, 0.0, 0.0],
         [2.0, 1.0, 0.0, 0.0], [595.0, 190.0, 595.0, 212.0], [2.0, 0.0, 0.0, 0.0],
     ])
+    // As boxes with an outline: shadow, fill with a border, shadow inside
+    for i in 0u32..2 {
+        let x = 300.0 + i.to_f32() * 160.0
+        let ops = put(mut s, if i == 0 {
+            [[1.0, 0.0, 0.0, 0.0], [x, 300.0, 50.0, 25.0], [12.0, 0.0, 0.0, 0.0], [5.0, 0.0, 0.0, 0.0], [x - 10.0, 324.0, x + 10.0, 324.0], [x, 338.0, 0.0, 0.0]]
+        } else {
+            [[4.0, 0.0, 0.0, 4.0], [x, 305.0, 42.0, 20.0], [5.0, 0.0, 0.0, 0.0], [0.0, 0.0, 8.0, 0.0], [x, 305.0, 22.0, 0.0], even(0.0)]
+        })
+        let q = sg.Quad { rect: sg.rect(x - 80.0, 245.0, 160.0, 120.0), shape: .Sdf, a: ops, b: 2 }
+        let shade = put(mut s, [[0.0, 6.0, 1.0, 1.0], even(0.0), [0.0, 4.0, 0.0, 0.0]])
+        let line = put(mut s, [[1.5, 0.0, 0.0, 0.0], entry_of(sg.rgb(0x223344)), even(0.0)])
+        let inside = put(mut s, [[0.0, 3.0, 0.0, 2.0], even(0.0), [0.0, 3.0, 0.0, 0.0]])
+        let _ = draw(mut s, sg.Quad { color: hexa(0x000000, 0.5), flags: shade << 8, ..q })
+        let _ = draw(mut s, sg.Quad { color: hex(0xffffff), flags: line << 8, ..q })
+        let _ = draw(mut s, sg.Quad { color: hexa(0x0044aa, 0.5), flags: inside << 8, ..q })
+    }
     s
 }
 

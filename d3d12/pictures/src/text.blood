@@ -5,6 +5,7 @@ namespace sg.d3d12.pictures
 @derive(Copy)
 struct Shelf { x: u32 = 0, y: u32 = 0, h: u32 = 0 }
 
+@derive(Copy)
 struct Shelves { gray: Shelf = .{}, color: Shelf = .{} }
 
 @derive(Copy)

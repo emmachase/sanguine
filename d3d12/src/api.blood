@@ -38,8 +38,6 @@ const STATE_BUFFER: u32 = 0xc0
 const HEAP_DEFAULT: u32 = 1
 const HEAP_UPLOAD: u32 = 2
 const HEAP_READBACK: u32 = 3
-/// Memory of the graphics card that the CPU writes directly
-const HEAP_GPU_UPLOAD: u32 = 5
 
 const DXGI_REMOVED: u32 = 0x887a0005
 const DXGI_HUNG: u32 = 0x887a0006
@@ -225,16 +223,6 @@ pub struct IntRect { pub l: i32, pub t: i32, pub r: i32, pub b: i32 }
 @repr(C)
 pub struct QueryDesc { pub kind: u32, pub count: u32, pub node: u32 = 0 }
 
-/// D3D12_FEATURE_DATA_ARCHITECTURE
-@derive(Copy)
-@repr(C)
-pub struct ArchInfo { pub node: u32 = 0, pub tiles: u32 = 0, pub uma: u32 = 0, pub coherent: u32 = 0 }
-
-/// D3D12_FEATURE_DATA_D3D12_OPTIONS16
-@derive(Copy)
-@repr(C)
-pub struct Options16 { pub depth_bias: u32 = 0, pub gpu_upload: u32 = 0 }
-
 /// `struct Frame` in shaders/common.hlsl, 64 bytes.
 @derive(Copy)
 @repr(C)
@@ -296,8 +284,6 @@ pub shareable extern service Calls {
     @indirect fn create_allocator(f: u64, this: u64, kind: u32, iid: sg.com.Guid, mut out: u64) -> i32
     @indirect fn create_pipeline(f: u64, this: u64, desc: PipelineDesc, iid: sg.com.Guid, mut out: u64) -> i32
     @indirect fn create_list(f: u64, this: u64, node: u32, kind: u32, allocator: u64, pipeline: u64, iid: sg.com.Guid, mut out: u64) -> i32
-    @indirect fn check_arch(f: u64, this: u64, feature: u32, mut info: ArchInfo, size: u32) -> i32
-    @indirect fn check_options16(f: u64, this: u64, feature: u32, mut info: Options16, size: u32) -> i32
     @indirect fn create_heap(f: u64, this: u64, desc: HeapDesc, iid: sg.com.Guid, mut out: u64) -> i32
     @indirect fn increment(f: u64, this: u64, kind: u32) -> u32
     @indirect fn create_root(f: u64, this: u64, node: u32, @ptr code: [u8], len: u64, iid: sg.com.Guid, mut out: u64) -> i32
@@ -322,7 +308,6 @@ pub shareable extern service Calls {
     // Command list
     @indirect fn reset_list(f: u64, this: u64, allocator: u64, pipeline: u64) -> i32
     @indirect fn draw(f: u64, this: u64, vertices: u32, instances: u32, first_vertex: u32, first_instance: u32)
-    @indirect fn copy_buffer(f: u64, this: u64, to: u64, to_at: u64, from: u64, from_at: u64, bytes: u64)
     @indirect fn copy_texture(f: u64, this: u64, to: CopyPlace, x: u32, y: u32, z: u32, from: CopyPlace, part: Box3)
     @indirect fn set_u32(f: u64, this: u64, value: u32)
     @indirect fn set_viewport(f: u64, this: u64, n: u32, view: Viewport)

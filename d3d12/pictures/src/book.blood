@@ -60,6 +60,7 @@ fn shadow_of(mut s: sg.Scene, box: sg.Rect, radii: [f32; 4], dy: f32, sigma: f32
     sg.Quad { rect: grown(sg.rect(box.x, box.y + dy, box.w, box.h), sigma * 3.0 + 1.0), color, shape: .Shadow, a: ext }
 }
 
+@derive(Copy)
 struct Stop { color: sg.Color, at: f32 }
 
 fn gradient_of(mut s: sg.Scene, kind: f32, oklab: bool, place: [f32; 4], stops: [Stop]) -> u32 {

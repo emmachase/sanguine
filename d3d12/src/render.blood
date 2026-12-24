@@ -4,8 +4,9 @@ namespace sg.d3d12
 /// What came of a frame.
 @derive(Copy)
 pub struct Drawn {
-    /// The card was lost and is there again, but without its textures: call `Ui.resend` and render the next frame.
-    /// Nothing was shown. Otherwise what's in `scene.atlas` and `scene.images` is done, see `Ui.sent`.
+    /// The card was lost, and its textures with it. Nothing was shown. Call `Ui.resend` and render again, which makes the
+    /// device again. A program with several windows has to render all of them, because they share the lost device.
+    /// When it wasn't lost, what's in `scene.atlas` and `scene.images` is done, see `Ui.sent`.
     pub lost: bool = false
     /// Nobody sees the window, so there's no hurry to draw the next frame
     pub hidden: bool = false
@@ -74,32 +75,50 @@ const STEP_DATA: u64 = 6
 /// lost device nothing was drawn, and trying again with the same scene is fine.
 pub fn Gpu.render(mut gpu: Gpu, scene: sg.Scene) -> Drawn
 needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    if gpu.device == 0 && !gpu.come_back()? { return Drawn { lost: true } }
     let result = try gpu.draw_frame(scene)
     if result is .Ok(d) { return d }
     let .Err(e) = result else { return .{} }
-    if !gpu.is_lost(e.code) { fail sg.com.Failed { code: e.code, what: e.what.clone() } }
-    gpu.recover()?
+    // What was recorded still runs, so that every texture is in the state it's noted to be in
+    let sent = if gpu.recording { (try gpu.submit()).is_ok() } else { true }
+    if sent && !gpu.is_lost(e.code) { fail sg.com.Failed { code: e.code, what: e.what.clone() } }
+    gpu.lose()
     Drawn { lost: true }
 }
 
 priv fn Gpu.is_lost(gpu: Gpu, code: u32) -> bool needs { Native, std.Unsafe } {
-    code == DXGI_REMOVED || code == DXGI_RESET || code == DXGI_HUNG
-        || (gpu.device != 0 && Calls.call_code(sg.com.slot(gpu.device, 37), gpu.device) != 0)
+    code == DXGI_REMOVED || code == DXGI_RESET || code == DXGI_HUNG || gpu.is_gone()
 }
 
-/// Makes the device again. The second loss within ten seconds goes on without the card.
-priv fn Gpu.recover(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+/// The device says that it doesn't work anymore.
+priv fn Gpu.is_gone(gpu: Gpu) -> bool needs { Native, std.Unsafe } {
+    gpu.device != 0 && Calls.call_code(sg.com.slot(gpu.device, 37), gpu.device) != 0
+}
+
+/// Lets go of a lost device. The next frame makes a new one. The second loss within ten seconds goes on without the card.
+priv fn Gpu.lose(mut gpu: Gpu) needs { Native, std.Unsafe } {
     let now = std.perf.now_ns()
     if gpu.losses > 0 && now - gpu.lost_at < 10_000_000_000 { gpu.options.card = .Warp }
     gpu.losses += 1
     gpu.lost_at = now
     gpu.let_go()
+}
+
+/// Makes the device again after a loss. False when Windows still hands out the lost one, because a program only has one
+/// for each card, and another window hasn't let go of it yet.
+priv fn Gpu.come_back(mut gpu: Gpu) -> bool needs { Native, std.Unsafe } fails { sg.com.Failed } {
     let again = try gpu.build()
-    if again is .Err(_) {
+    if again is .Ok(_) { return true }
+    let gone = gpu.is_gone()
+    gpu.let_go()
+    if gone && std.perf.now_ns() - gpu.lost_at < 3_000_000_000 { return false }
+    gpu.options.card = .Warp
+    let without = try gpu.build()
+    if without is .Err(e) {
         gpu.let_go()
-        gpu.options.card = .Warp
-        gpu.build()?
+        fail e
     }
+    true
 }
 
 priv fn Gpu.draw_frame(mut gpu: Gpu, scene: sg.Scene) -> Drawn
@@ -153,6 +172,7 @@ fn Gpu.begin_commands(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.
     gpu.collect()
     sg.com.check(Calls.call_code(sg.com.slot(f.allocator, 8), f.allocator), "Reset")?
     sg.com.check(Calls.reset_list(sg.com.slot(gpu.list, 10), gpu.list, f.allocator, 0), "Reset")?
+    gpu.recording = true
     if gpu.queries != 0 { Calls.end_query(sg.com.slot(gpu.list, 53), gpu.list, gpu.queries, 2, gpu.flight.to_u32() * 2) }
     Calls.set_heaps(sg.com.slot(gpu.list, 28), gpu.list, 1, [gpu.table])
     Calls.set_object(sg.com.slot(gpu.list, 30), gpu.list, gpu.root)
@@ -162,6 +182,7 @@ fn Gpu.begin_commands(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.
 
 /// Sends what was recorded to the card.
 fn Gpu.submit(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    gpu.recording = false
     if gpu.queries != 0 {
         let first = gpu.flight.to_u32() * 2
         Calls.end_query(sg.com.slot(gpu.list, 53), gpu.list, gpu.queries, 2, first + 1)
@@ -216,8 +237,7 @@ priv fn Gpu.fill_buffer(mut gpu: Gpu, scene: sg.Scene) needs { Native, std.Unsaf
     if data > 0 { Sys.copy_data(base + data_at, scene.data, data) }
     gpu.put_glyphs(scene.atlas, f.buffer, base, glyphs_at)?
 
-    let from = if gpu.memory == .Copied { f.copy } else { f.buffer }
-    let card = Calls.get_u64(sg.com.slot(from, 11), from)
+    let card = Calls.get_u64(sg.com.slot(f.buffer, 11), f.buffer)
     gpu.frame.clips = card
     gpu.frame.xforms = card + xforms_at
     gpu.frame.quads = card + quads_at
@@ -226,12 +246,6 @@ priv fn Gpu.fill_buffer(mut gpu: Gpu, scene: sg.Scene) needs { Native, std.Unsaf
     gpu.frame.cpu_data = base + data_at
     gpu.frame.next_quad = scene.quads.len().to_u32()
     gpu.frame.next_data = scene.data.len().to_u32()
-    if gpu.memory == .Copied {
-        // Copying is recorded now but happens when the renderer's own records are written too
-        gpu.barrier(f.copy, 0, STATE_COPY_DEST)
-        Calls.copy_buffer(sg.com.slot(gpu.list, 15), gpu.list, f.copy, 0, f.buffer, 0, std.num.max(glyphs_at, 256))
-        gpu.barrier(f.copy, STATE_COPY_DEST, STATE_BUFFER)
-    }
 }
 
 /// Makes the frame's memory big enough.
@@ -241,19 +255,8 @@ priv fn Gpu.reserve(mut gpu: Gpu, size: u64) needs { Native, std.Unsafe } fails 
     let room = round_up(std.num.max(size * 3 / 2, 1u64 << 18), 1u64 << 16)
     // The card is done with this frame's old memory
     sg.com.release(mut gpu.flights[i].buffer)
-    sg.com.release(mut gpu.flights[i].copy)
     gpu.flights[i].size = 0
-    let direct = gpu.memory == .Direct
-    let heap = if direct { HEAP_GPU_UPLOAD } else { HEAP_UPLOAD }
-    let made = try gpu.make_buffer(room, heap, if direct { 0 } else { STATE_GENERIC_READ })
-    if made is .Err(e) {
-        if !direct { fail sg.com.Failed { code: e.code, what: "memory for a frame" } }
-        // Little of the card's memory is within reach of the CPU, so go the long way
-        gpu.memory = .Copied
-        return gpu.reserve(size)?
-    }
-    if made is .Ok(b) { gpu.flights[i].buffer = b }
-    if gpu.memory == .Copied { gpu.flights[i].copy = gpu.make_buffer(room, HEAP_DEFAULT, 0)? }
+    gpu.flights[i].buffer = gpu.make_buffer(room, HEAP_UPLOAD, STATE_GENERIC_READ)?
     gpu.flights[i].mapped = map_buffer(gpu.flights[i].buffer)?
     gpu.flights[i].size = room
 }
@@ -350,6 +353,9 @@ priv fn Gpu.draw_step(mut gpu: Gpu, scene: sg.Scene, step: sg.Step) needs { Nati
         .Backdrop { quad, blur } => gpu.blur_behind(scene, quad, blur)?,
     }
 }
+
+/// Waits until the card has drawn everything.
+pub fn Gpu.finish(gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } { gpu.wait_for(gpu.fence_value)? }
 
 // ---- Reading back ----
 

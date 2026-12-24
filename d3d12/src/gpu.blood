@@ -41,27 +41,14 @@ struct Texture {
 struct Flight {
     allocator: u64 = 0
     fence: u64 = 0
-    /// Written by the CPU
+    /// Written by the CPU, and read by the card over the bus. Copying it to the card first, or writing straight into the
+    /// card's memory, was no faster with 1,000 to 100,000 quads.
     buffer: u64 = 0
     mapped: u64 = 0
     size: u64 = 0
-    /// A copy on the card, for cards with memory of their own that the CPU can't write
-    copy: u64 = 0
-    copy_size: u64 = 0
     /// Two time stamps
     times: u64 = 0
     timed: bool = false
-}
-
-/// Where the records of a frame are read from.
-@derive(Copy, Eq)
-pub enum Memory {
-    /// The CPU's memory, which the card shares or reads over the bus
-    Shared
-    /// The card's memory, written by the CPU
-    Direct
-    /// The card's memory, copied there first
-    Copied
 }
 
 /// To release when the card is done with `fence`.
@@ -80,7 +67,6 @@ pub struct Gpu {
     pub gpu_ms: f32 = 0.0
     /// How often the device was lost
     pub losses: u32 = 0
-    pub memory: Memory = .Shared
     priv lost_at: u64 = 0
 
     priv factory: u64 = 0
@@ -94,6 +80,8 @@ pub struct Gpu {
     priv flights: Vec<Flight> = []
     priv flight: u64 = 0
     priv retired: Vec<Retired> = []
+    /// Commands are being recorded
+    priv recording: bool = false
 
     priv root: u64 = 0
     priv main: u64 = 0
@@ -172,7 +160,11 @@ needs { Native, std.Unsafe } fails { sg.com.Failed } {
 priv fn open_any(hwnd: u64, w: u32, h: u32, options: Options) -> Gpu
 needs { Native, std.Unsafe } fails { sg.com.Failed } {
     let gpu = Gpu { options, hwnd, w: std.num.max(w, 1), h: std.num.max(h, 1), gamma: gamma_numbers(1.8) }
-    gpu.build()?
+    let made = try gpu.build()
+    if made is .Err(e) {
+        gpu.close()
+        fail e
+    }
     gpu
 }
 
@@ -193,12 +185,6 @@ fn Gpu.build(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } 
     sg.com.check(Calls.create_fence(sg.com.slot(device, 36), device, 0, 0, IID_FENCE, mut gpu.fence), "CreateFence")?
     gpu.fence_value = 0
     if gpu.fence_event == 0 { gpu.fence_event = Sys.create_event(0, 0, 0, 0) }
-
-    let arch: ArchInfo = .{}
-    let _ = Calls.check_arch(sg.com.slot(device, 13), device, 1, mut arch, 16)
-    let more: Options16 = .{}
-    let _ = Calls.check_options16(sg.com.slot(device, 13), device, 45, mut more, 8)
-    gpu.memory = if arch.uma != 0 { .Shared } else if more.gpu_upload != 0 { .Direct } else { .Copied }
 
     sg.com.check(Calls.create_heap(sg.com.slot(device, 14), device, HeapDesc { kind: 0, count: TABLE_SIZE, flags: 1 },
         IID_HEAP, mut gpu.table), "CreateDescriptorHeap")?
@@ -325,7 +311,8 @@ priv fn Gpu.make_targets(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.c
 pub fn Gpu.resize(mut gpu: Gpu, w: u32, h: u32) needs { Native, std.Unsafe } fails { sg.com.Failed } {
     if w == 0 || h == 0 || (w == gpu.w && h == gpu.h) { return }
     gpu.wait_idle()?
-    while (try gpu.targets.pop()).ok() is .Some(t) { gpu.retire(t) }
+    // The swapchain only resizes when nobody holds its buffers, so they go now and not after the next frame
+    while (try gpu.targets.pop()).ok() is .Some(t) { gpu.retired.push(Retired { texture: t, fence: gpu.fence_value }) }
     gpu.w = w
     gpu.h = h
     gpu.collect()
@@ -479,12 +466,11 @@ fn Gpu.let_go(mut gpu: Gpu) needs { Native, std.Unsafe } {
     for p in gpu.pool { let o = p.texture.object; sg.com.release(mut o) }
     for r in gpu.retired { let o = r.texture.object; sg.com.release(mut o) }
     for t in gpu.images { let o = t.object; sg.com.release(mut o) }
-    for i in 0..gpu.shaders.len() { sg.com.release(mut gpu.shaders[i].pipeline) }
-    for i in 0..gpu.flights.len() {
-        sg.com.release(mut gpu.flights[i].buffer)
-        sg.com.release(mut gpu.flights[i].copy)
-        sg.com.release(mut gpu.flights[i].times)
-        sg.com.release(mut gpu.flights[i].allocator)
+    for s in mut gpu.shaders { sg.com.release(mut s.pipeline) }
+    for f in mut gpu.flights {
+        sg.com.release(mut f.buffer)
+        sg.com.release(mut f.times)
+        sg.com.release(mut f.allocator)
     }
     gpu.targets.clear()
     gpu.gray.clear()
@@ -500,6 +486,7 @@ fn Gpu.let_go(mut gpu: Gpu) needs { Native, std.Unsafe } {
     if gpu.waitable != 0 { let _ = Sys.close_handle(gpu.waitable) }
     gpu.waitable = 0
     gpu.presented = false
+    gpu.recording = false
     sg.com.release(mut gpu.swapchain)
     sg.com.release(mut gpu.queries)
     sg.com.release(mut gpu.blur_pipeline)
