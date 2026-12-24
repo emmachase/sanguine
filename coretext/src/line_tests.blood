@@ -1,0 +1,108 @@
+namespace sg.coretext
+
+const ARABIC: str = "\u{645}\u{631}\u{62d}\u{628}\u{627}"
+
+test "text becomes UTF-16 that knows its bytes and clusters" {
+    let u = Units {}
+    // A tab, e and an accent of two bytes, an emoji of four
+    load_text("a\te\u{301}\u{1f600}b", mut u)
+    assert u.text == [97, 32, 101, 0x301, 0xd83d, 0xde00, 98]
+    assert u.bytes == [0, 1, 2, 3, 5, 5, 9]
+    assert u.clusters == [0, 1, 2, 2, 5, 5, 9]
+    assert !u.rtl
+}
+
+test "the first letter gives a line its direction" {
+    let u = Units {}
+    for (text, rtl) in [("12 $ARABIC abc", true), ("(abc) $ARABIC", false), ("", false), ("\u{661} abc", false), ("\u{5d0}", true)] {
+        load_text(text, mut u)
+        assert u.rtl == rtl
+    }
+}
+
+test "levels follow from the order pieces are seen in" {
+    // One direction
+    assert levels_of([0], [false], false) == [0]
+    assert levels_of([0], [true], true) == [1]
+    // "abc ARABIC def": the letters stay where they are
+    assert levels_of([0, 1, 2], [false, true, false], false) == [0, 1, 0]
+    // "abc ARABIC 12 ARABIC def": seen as abc ARABIC2 12 ARABIC1 def
+    assert levels_of([0, 3, 2, 1, 4], [false, true, false, true, false], false) == [0, 1, 2, 1, 0]
+    // "abc ١٢ ARABIC": the number is seen to the right of the word after it
+    assert levels_of([0, 2, 1], [false, false, true], false) == [0, 2, 1]
+    // "ARABIC abc 12", from right to left: all else is a level up
+    assert levels_of([1, 0], [true, false], true) == [1, 2]
+    // Two fonts in the word are two pieces from right to left
+    assert levels_of([0, 2, 1, 3], [false, true, true, false], false) == [0, 1, 1, 0]
+}
+
+priv fn with(clusters: Vec<u32>) -> Vec<sg.Glyph> {
+    let out: Vec<sg.Glyph> = []
+    for c in clusters { out.push(.{ id: 1, advance: 1.0, cluster: c }) }
+    out
+}
+
+priv fn read(from: Vec<sg.Glyph>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for g in from { out.push(g.cluster) }
+    out
+}
+
+test "clusters of glyphs that changed places become one" {
+    let glyphs = with([9, 0, 3, 0, 6])
+    // The first belongs to another run.
+    order_clusters(mut glyphs, 1, false)
+    assert read(glyphs) == [9, 0, 0, 0, 6]
+    glyphs = with([6, 0, 3, 0])
+    order_clusters(mut glyphs, 0, true)
+    assert read(glyphs) == [6, 0, 0, 0]
+    order_clusters(mut glyphs, 4, true)
+}
+
+priv fn at(x: f64) -> Pair { .{ x } }
+
+test "pieces become runs in the order of the text" {
+    // "ab", three letters of Hebrew, "c". Seen from the left: a b, the Hebrew from its end, c.
+    let text = "ab\u{5d0}\u{5d1}\u{5d2}c"
+    let units = Units {}
+    load_text(text, mut units)
+    let line = Line {
+        pieces: [
+            Piece { font: 3, first: 0, count: 2, start: 0, rtl: false }, Piece { font: 5, first: 2, count: 3, start: 2, rtl: true },
+            Piece { font: 3, first: 5, count: 1, start: 5, rtl: false },
+        ],
+        ids: [10, 11, 22, 21, 20, 12],
+        // The middle letter of the Hebrew is moved 1 right and 2 up.
+        places: [at(0.0), at(5.0), at(11.0), .{ x: 19.0, y: 2.0 }, at(25.0), at(32.0)],
+        advances: [at(5.0), at(6.0), at(7.0), at(7.0), at(7.0), at(5.0)],
+        units: [0, 1, 4, 3, 2, 5],
+    }
+    let out = sg.Shaped {}
+    give_runs(line, units, text.len(), mut out)
+    assert out.runs.len() == 3 && out.glyphs.len() == 6
+    let r = out.runs[1]
+    assert r.font == 5 && r.first == 2 && r.count == 3 && r.start == 2 && r.end == 8 && r.level == 1
+    assert out.runs[0].level == 0 && out.runs[2].level == 0 && out.runs[2].start == 8 && out.runs[2].end == 9
+    let g = out.glyphs[3]
+    assert g.id == 21 && g.cluster == 4 && g.advance == 7.0 && g.dx == 1.0 && g.dy == -2.0
+    assert out.glyphs[2].cluster == 6 && out.glyphs[4].cluster == 2 && out.glyphs[4].dx == 0.0 && out.glyphs[5].dx == 0.0
+}
+
+test "right to left lines have their first run last" {
+    // Two letters of Hebrew, a space and "a", seen as "a", the space and the Hebrew
+    let text = "\u{5d0}\u{5d1} a"
+    let units = Units {}
+    load_text(text, mut units)
+    let line = Line {
+        pieces: [Piece { font: 1, first: 0, count: 1, start: 3, rtl: false }, Piece { font: 2, first: 1, count: 3, start: 0, rtl: true }],
+        ids: [7, 3, 21, 20], places: [at(0.0), at(6.0), at(9.0), at(17.0)], advances: [at(6.0), at(3.0), at(8.0), at(8.0)],
+        units: [3, 2, 1, 0],
+    }
+    let out = sg.Shaped {}
+    give_runs(line, units, text.len(), mut out)
+    assert out.runs.len() == 2
+    assert out.runs[0].level == 1 && out.runs[0].start == 0 && out.runs[0].end == 5 && out.runs[0].font == 2
+    assert out.runs[1].level == 2 && out.runs[1].start == 5 && out.runs[1].end == 6 && out.runs[1].first == 3
+    for g in out.glyphs { assert g.dx == 0.0 && g.dy == 0.0 }
+    assert out.glyphs[0].cluster == 4 && out.glyphs[2].cluster == 0
+}

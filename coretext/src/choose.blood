@@ -1,0 +1,235 @@
+/// Finding the font for a [[sg.TextSpec]]: families by name, weights, slants, features and axes.
+namespace sg.coretext
+
+// CTFontSymbolicTraits
+const ITALIC: u32 = 1
+const COLOR_GLYPHS: u32 = 0x2000
+
+/// CTFontUIFontType
+const SYSTEM_FONT: u32 = 2
+/// The slant of the system font's italics, as WebKit asks for it
+const SYSTEM_SLANT: f64 = 0.07
+/// How much a font without italics leans, about 14 degrees
+const LEAN: f64 = 0.25
+
+/// CTParagraphStyleSpecifier for the base writing direction, which is one byte
+const WRITING_DIRECTION: u32 = 13
+
+@derive(Copy)
+struct Axis { tag: u32, low: f64, high: f64 }
+
+/// The families to try before the system's font.
+fn families(font: str) -> Vec<str> {
+    if font == "" { [] }
+        else if font == sg.MONO { ["SF Mono", "Menlo", "Monaco", "Courier New"] }
+        else if font == sg.SERIF { ["Georgia", "Times New Roman"] }
+        else { [font.clone()] }
+}
+
+fn same_name(a: str, b: str) -> bool { std.text.lower(a) == std.text.lower(b) }
+
+/// The place in `choices` for everything in `spec`.
+fn choose(mut e: Engine, spec: sg.TextSpec) -> u64 needs { Native, std.Unsafe } fails { Failed } {
+    for i in 0..e.choices.len() {
+        let c: view Choice = e.choices[i]
+        if c.size == spec.size && c.weight == spec.weight && c.italic == spec.italic && c.family == spec.font
+            && c.features == spec.features { return i }
+    }
+    if e.choices.len() >= MOST_CHOICES { forget_choices(mut e) }
+    let font = make_font(e, spec)?
+    e.choices.push(Choice {
+        family: spec.font.clone(), weight: spec.weight, italic: spec.italic, features: spec.features.clone(), size: spec.size,
+        font, plain: line_attributes(e.names, font, false), rtl: line_attributes(e.names, font, true),
+    })
+    e.choices.len() - 1
+}
+
+fn line_attributes(n: Names, font: u64, rtl: bool) -> u64 needs { Native, std.Unsafe } {
+    // The first byte of these is what is read.
+    let at = (if rtl { c"\u{1}" } else { c"" }).as_ptr()
+    let style = Ct.CTParagraphStyleCreate([Setter { what: WRITING_DIRECTION, size: 1, value: at }], 1)
+    make_dictionary(n, [n.font, n.paragraph], [Cf.CFRetain(font), style])
+}
+
+/// Core Text takes a size of 0 for its usual one.
+fn real_size(size: f32) -> f64 { std.num.max(size.to_f64(), 0.01) }
+
+fn make_font(e: Engine, spec: sg.TextSpec) -> u64 needs { Native, std.Unsafe } fails { Failed } {
+    let settings = parse_settings(spec.features)
+    let weight = spec.weight.to_f32()
+    for s in settings { if s.tag == WEIGHT_AXIS && s.value >= 1.0 && s.value <= 1000.0 { weight = s.value } }
+    let size = real_size(spec.size)
+    let font: u64 = 0
+    for family in families(spec.font) {
+        font = font_of_family(e, family, size, weight, spec.italic)
+        if font != 0 { break }
+    }
+    let system = font == 0
+    if system { font = system_font(e.names, size, weight, spec.italic) }
+    if font == 0 { fail Failed { what: "no font" } }
+    adjust(e.names, mut font, size, settings, if system { .None } else { .Some(weight) })
+    if spec.italic && Ct.CTFontGetSymbolicTraits(font) & ITALIC == 0 {
+        let leaning = Ct.slanted_copy(font, size, [Matrix { c: LEAN }], 0)
+        if leaning != 0 { std.mem.swap(mut font, mut leaning) }
+        let_go(mut leaning)
+    }
+    font
+}
+
+fn system_font(n: Names, size: f64, weight: f32, italic: bool) -> u64 needs { Native, std.Unsafe } {
+    let usual = Ct.CTFontCreateUIFontForLanguage(SYSTEM_FONT, size, 0)
+    if usual == 0 || (weight == 400.0 && !italic) { return usual }
+    let traits = make_dictionary(n, [n.weight, n.slant],
+        [make_real(trait_of_weight(weight).to_f64()), make_real(if italic { SYSTEM_SLANT } else { 0.0 })])
+    let attributes = make_dictionary(n, [n.traits], [traits])
+    let old = Ct.CTFontCopyFontDescriptor(usual)
+    let new = Ct.CTFontDescriptorCreateCopyWithAttributes(old, attributes)
+    let font = if new == 0 { 0 } else { Ct.CTFontCreateWithFontDescriptor(new, size, 0) }
+    let_go(mut new)
+    let_go(mut old)
+    let_go(mut attributes)
+    if font == 0 { return usual }
+    let_go(mut usual)
+    font
+}
+
+/// 0 if there is no such family. The app's own come first, the newest before the others.
+fn font_of_family(e: Engine, family: str, size: f64, weight: f32, italic: bool) -> u64 needs { Native, std.Unsafe } {
+    let own: Vec<u64> = []
+    for i in 0..e.added.len() {
+        let a: view Added = e.added[e.added.len() - 1 - i]
+        if same_name(a.family, family) { own.push(a.desc) }
+    }
+    if own.len() > 0 { return best_font(e.names, own.view_of(), size, weight, italic) }
+    let n = e.names
+    let wanted = make_dictionary(n, [n.family], [make_string(family)])
+    let desc = Ct.CTFontDescriptorCreateWithAttributes(wanted)
+    let must = Cf.CFSetCreate(0, [n.family], 1, n.set_calls)
+    let found = Ct.CTFontDescriptorCreateMatchingFontDescriptors(desc, must)
+    let font: u64 = 0
+    if found != 0 {
+        for i in 0..Cf.CFArrayGetCount(found) { own.push(Cf.CFArrayGetValueAtIndex(found, i)) }
+        if own.len() > 0 { font = best_font(n, own.view_of(), size, weight, italic) }
+    }
+    let_go(mut found)
+    let_go(mut must)
+    let_go(mut desc)
+    let_go(mut wanted)
+    font
+}
+
+fn best_font(n: Names, all: [u64], size: f64, weight: f32, italic: bool) -> u64 needs { Native, std.Unsafe } {
+    let styles: Vec<Style> = []
+    for desc in all { styles.push(style_of(n, desc)) }
+    Ct.CTFontCreateWithFontDescriptor(all[nearest_style(styles.view_of(), weight, italic)], size, 0)
+}
+
+fn style_of(n: Names, desc: u64) -> Style needs { Native, std.Unsafe } {
+    let traits = Ct.CTFontDescriptorCopyAttribute(desc, n.traits)
+    if traits == 0 { return .{} }
+    let s = Style {
+        weight: weight_of_trait(read_real(Cf.CFDictionaryGetValue(traits, n.weight)).to_f32()),
+        italic: read_real(Cf.CFDictionaryGetValue(traits, n.symbolic)).to_i64() & ITALIC.to_i64() != 0,
+        width: read_real(Cf.CFDictionaryGetValue(traits, n.width)).to_f32(),
+    }
+    let_go(mut traits)
+    s
+}
+
+/// The axes of a font and how far they go, none if it isn't variable.
+fn axes_of(n: Names, font: u64) -> Vec<Axis> needs { Native, std.Unsafe } {
+    let out: Vec<Axis> = []
+    let axes = Ct.CTFontCopyVariationAxes(font)
+    if axes == 0 { return out }
+    for i in 0..Cf.CFArrayGetCount(axes) {
+        let axis = Cf.CFArrayGetValueAtIndex(axes, i)
+        out.push(Axis {
+            tag: read_real(Cf.CFDictionaryGetValue(axis, n.axis)).to_u32(),
+            low: read_real(Cf.CFDictionaryGetValue(axis, n.axis_low)), high: read_real(Cf.CFDictionaryGetValue(axis, n.axis_high)),
+        })
+    }
+    let_go(mut axes)
+    out
+}
+
+/// Sets axes and features. `weight` is for a family found by name. The system's font has its weight already, together with
+/// spacing that would be lost.
+fn adjust(n: Names, mut font: u64, size: f64, settings: Vec<Setting>, weight: Option<f32>) needs { Native, std.Unsafe } {
+    let axes = axes_of(n, font)
+    let changes: Vec<Setting> = []
+    let features: Vec<u64> = []
+    if weight is .Some(w) && axes.any({ a => a.tag == WEIGHT_AXIS }) { changes.push(.{ tag: WEIGHT_AXIS, value: w }) }
+    for s in settings {
+        if axes.any({ a => a.tag == s.tag }) {
+            changes.retain({ c => c.tag != s.tag })
+            changes.push(s)
+        } else {
+            features.push(make_dictionary(n, [n.feature_tag, n.feature_value],
+                [make_string(tag_text(s.tag)), make_whole(std.num.max(s.value, 0.0).to_i64())]))
+        }
+    }
+    let (keys, values): (Vec<u64>, Vec<u64>) = ([], [])
+    if changes.len() > 0 {
+        keys.push(n.variation)
+        values.push(varied(n, font, changes))
+    }
+    if features.len() > 0 {
+        keys.push(n.features)
+        values.push(Cf.CFArrayCreate(0, features.view_of(), features.len().to_i64(), n.array_calls))
+        for f in mut features { let_go(mut f) }
+    }
+    if keys.len() == 0 { return }
+    let attributes = make_dictionary(n, keys.view_of(), move values)
+    let desc = Ct.CTFontDescriptorCreateWithAttributes(attributes)
+    let new = Ct.CTFontCreateCopyWithAttributes(font, size, 0, desc)
+    if new != 0 { std.mem.swap(mut font, mut new) }
+    let_go(mut new)
+    let_go(mut desc)
+    let_go(mut attributes)
+}
+
+/// The font's axes with some of them changed
+fn varied(n: Names, font: u64, changes: Vec<Setting>) -> u64 needs { Native, std.Unsafe } {
+    let all: Vec<(i64, f64)> = []
+    let old = Ct.CTFontCopyVariation(font)
+    if old != 0 {
+        let count = Cf.CFDictionaryGetCount(old).to_u64()
+        let tags = Vec.filled<u64>(count, 0)
+        let values = Vec.filled<u64>(count, 0)
+        Cf.CFDictionaryGetKeysAndValues(old, mut tags.view_of_mut(), mut values.view_of_mut())
+        for i in 0..count { all.push((read_real(tags[i]).to_i64(), read_real(values[i]))) }
+    }
+    let_go(mut old)
+    for c in changes {
+        all.retain({ a => a.0 != c.tag.to_i64() })
+        all.push((c.tag.to_i64(), c.value.to_f64()))
+    }
+    let (keys, values): (Vec<u64>, Vec<u64>) = ([], [])
+    for a in all {
+        keys.push(make_whole(a.0))
+        values.push(make_real(a.1))
+    }
+    let made = make_dictionary(n, keys.view_of(), move values)
+    for k in mut keys { let_go(mut k) }
+    made
+}
+
+/// Makes the fonts in a file known. Nobody but this engine sees them.
+fn add_fonts(mut e: Engine, file: [u8]) -> bool needs { Native, std.Unsafe } {
+    let data = Cf.CFDataCreate(0, file, file.len.to_i64())
+    if data == 0 { return false }
+    let found = Ct.CTFontManagerCreateFontDescriptorsFromData(data)
+    let_go(mut data)
+    if found == 0 { return false }
+    let count = Cf.CFArrayGetCount(found)
+    for i in 0..count {
+        let desc = Cf.CFRetain(Cf.CFArrayGetValueAtIndex(found, i))
+        let name = Ct.CTFontDescriptorCopyAttribute(desc, e.names.family)
+        e.added.push(Added { family: read_string(name), desc })
+        let_go(mut name)
+    }
+    let_go(mut found)
+    // Families that were missing until now may be in it.
+    forget_choices(mut e)
+    count > 0
+}

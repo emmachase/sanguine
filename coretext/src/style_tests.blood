@@ -1,0 +1,43 @@
+namespace sg.coretext
+
+test "features and axes are read as in CSS" {
+    let s = parse_settings("tnum, ss01 2,liga 0 , wdth 87.5, \"calt\" off, 'zero' on")
+    assert s.len() == 6
+    // "tnum" with t in the highest byte
+    assert s[0].tag == 0x746e756d && s[0].value == 1.0 && tag_text(s[0].tag) == "tnum"
+    assert s[1].value == 2.0 && s[2].value == 0.0 && s[3].value == 87.5
+    assert tag_text(s[4].tag) == "calt" && s[4].value == 0.0 && s[5].value == 1.0
+    assert parse_settings("wght 5")[0].tag == WEIGHT_AXIS && parse_settings("opsz 5")[0].tag == OPTICAL_AXIS
+}
+
+test "what makes no sense in features is left out" {
+    assert parse_settings("").len() == 0
+    assert parse_settings("tnumx, a, liga x, liga 1 2, ,").len() == 0
+    let twice = parse_settings("liga 0, tnum, liga 1")
+    assert twice.len() == 2 && twice[1].value == 1.0
+}
+
+test "weights and Core Text's numbers for them lead to each other" {
+    assert trait_of_weight(400.0) == 0.0 && trait_of_weight(700.0) == 0.4 && trait_of_weight(900.0) == 0.62
+    // In the middle between 0 and 0.23
+    assert (trait_of_weight(450.0) - 0.115).abs() < 0.0001
+    assert trait_of_weight(0.0) == -0.8 && trait_of_weight(2000.0) == 0.62
+    for w in [100.0f32, 250.0, 400.0, 510.0, 700.0, 860.0, 900.0] { assert (weight_of_trait(trait_of_weight(w)) - w).abs() < 0.01 }
+    assert weight_of_trait(-1.0) == 100.0 && weight_of_trait(1.0) == 900.0
+}
+
+test "the nearest style is the one CSS would take" {
+    let family: Vec<Style> = [
+        .{ weight: 300.0 }, .{ weight: 400.0 }, .{ weight: 700.0 }, .{ weight: 400.0, italic: true }, .{ weight: 400.0, width: -0.2 },
+    ]
+    assert nearest_style(family.view_of(), 400.0, false) == 1 && nearest_style(family.view_of(), 500.0, false) == 1 && nearest_style(family.view_of(), 600.0, false) == 2 && nearest_style(family.view_of(), 900.0, false) == 2
+    // Light text goes lighter first
+    assert nearest_style(family.view_of(), 350.0, false) == 0 && nearest_style(family.view_of(), 100.0, false) == 0
+    // The only one that's slanted, whatever its weight
+    assert nearest_style(family.view_of(), 700.0, true) == 3
+    // Below 400 comes before above 500, but 500 before both
+    let few: Vec<Style> = [.{ weight: 600.0 }, .{ weight: 300.0 }]
+    assert nearest_style(few.view_of(), 400.0, false) == 1
+    few.push(.{ weight: 500.0 })
+    assert nearest_style(few.view_of(), 400.0, false) == 2
+}

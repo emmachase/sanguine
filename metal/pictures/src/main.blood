@@ -3,20 +3,20 @@ namespace sg.metal.pictures
 
 pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let folder = std.sys.Env.arg(0) ?? "."
-    provide { std.Unsafe } { provide { sg.metal.Native } {
+    provide { std.Unsafe } { provide { sg.metal.Native, sg.coretext.Native } { provide { sg.coretext.CoreText } {
         let done = try draw_all(folder)
         if done is .Err(e) { std.sys.Stdio.eprintln("${e.what}: ${e.code}") }
-    } }
+    } } }
 }
 
-fn draw_all(folder: str) needs { sg.metal.Native, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { sg.metal.Failed } {
+fn draw_all(folder: str) needs { sg.Fonts, sg.metal.Native, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { sg.metal.Failed } {
     let gpu = sg.metal.open_headless(64, 64, .{ debug: true, timing: true })?
     gpu.use_blur()
     gpu.use_images()
     let rings = gpu.add_shader(std.bytes.of_str(RINGS))
     let pages: [(str, sg.Scene)] = [
         ("boxes", boxes()), ("shadows", shadows()), ("strokes", strokes()), ("paths", paths()), ("gradients", gradients()),
-        ("clips", clips()), ("images", images()), ("layers", layers()), ("custom", customs(rings)),
+        ("clips", clips()), ("images", images()), ("layers", layers()), ("custom", customs(rings)), ("text", text()),
     ]
     for (name, scene) in pages { take_picture(mut gpu, scene, "$folder/$name.png")? }
     for m in gpu.messages() { std.sys.Stdio.eprintln(m) }

@@ -1,0 +1,224 @@
+/// These need Core Text and the fonts macOS comes with, so they only run there.
+namespace sg.coretext
+
+const PEOPLE: str = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}"
+
+priv fn shaped(text: str, spec: sg.TextSpec) -> sg.Shaped needs { sg.Fonts } {
+    let out = sg.Shaped {}
+    sg.Fonts.shape(text, spec, mut out)
+    out
+}
+
+priv fn width(s: sg.Shaped) -> f32 {
+    let sum: f32 = 0.0
+    for g in s.glyphs { sum += g.advance }
+    sum
+}
+
+priv fn near(a: f32, b: f32, by: f32) -> bool { (a - b).abs() <= by }
+
+/// Runs cover all bytes and glyphs in order, and clusters only go one way in each.
+priv fn is_sound(s: sg.Shaped, text: str) -> bool {
+    let (byte, glyph): (u32, u32) = (0, 0)
+    for r in s.runs {
+        if r.start != byte || r.first != glyph { return false }
+        for i in 0..r.count {
+            let c = s.glyphs[(r.first + i).to_u64()].cluster
+            if c < r.start || c >= r.end || !text.is_char_boundary(c.to_u64()) { return false }
+            if i == 0 { continue }
+            let before = s.glyphs[(r.first + i - 1).to_u64()].cluster
+            if (r.level % 2 == 0 && c < before) || (r.level % 2 == 1 && c > before) { return false }
+        }
+        byte = r.end
+        glyph += r.count
+    }
+    byte.to_u64() == text.len() && glyph.to_u64() == s.glyphs.len()
+}
+
+priv fn image(text: str, px: f32, sub: u32, spec: sg.TextSpec) -> sg.GlyphImage needs { sg.Fonts } {
+    let s = shaped(text, spec)
+    let out = sg.GlyphImage {}
+    sg.Fonts.raster(s.runs[0].font, s.glyphs[0].id, px, sub, mut out)
+    out
+}
+
+@target(os: "macos")
+test "every text is covered by runs, with the fonts of macOS" {
+    provide { std.Unsafe } { provide { Native } { provide { CoreText } {
+        let texts = [
+            "Hello, world", "AVATAR Type To. Wa 1234", "a\u{301}e\u{308}", PEOPLE, "ok \u{1f44d}\u{1f3fd} fine", ARABIC,
+            "\u{4f60}\u{597d}, world", "\u{5e9}\u{5dc}\u{5d5}\u{5dd} (abc) 12", "\u{915}\u{93f}\u{924}\u{93e}\u{92c}", "a\tb",
+            "$ARABIC ", "abc $ARABIC 12 $ARABIC def", "\u{10fffd}", "\u{200d}",
+        ]
+        for text in texts {
+            for size in [14.0f32, 33.5] {
+                let s = shaped(text, .{ size, weight: 600 })
+                assert MacFonts.failure() == ""
+                assert is_sound(s, text)
+                // Glyphs are near the pen, or the pens of give_runs start somewhere else than Core Text's.
+                for g in s.glyphs { assert g.dx.abs() < size && g.dy.abs() < size }
+            }
+        }
+    } } }
+}
+
+@target(os: "macos")
+test "ligatures and combined characters are one cluster, with the fonts of macOS" {
+    provide { std.Unsafe } { provide { Native } { provide { CoreText } {
+        let plain = shaped("abc", .{})
+        assert plain.glyphs.len() == 3 && plain.runs.len() == 1
+        let accent = shaped("e\u{301}x", .{})
+        assert accent.glyphs[accent.glyphs.len() - 1].cluster == 3
+        for i in 0..accent.glyphs.len() - 1 { assert accent.glyphs[i].cluster == 0 }
+        // Three people and two joiners, 18 bytes
+        let people = shaped("${PEOPLE}x", .{})
+        assert people.runs.len() == 2 && people.runs[1].start == 18
+        for i in 0..people.runs[0].count { assert people.glyphs[i.to_u64()].cluster == 0 }
+        let hindi = shaped("\u{915}\u{93f}", .{})
+        for g in hindi.glyphs { assert g.cluster == 0 }
+    } } }
+}
+
+@target(os: "macos")
+test "pairs are kerned and sizes scale, with the fonts of macOS" {
+    provide { std.Unsafe } { provide { Native } { provide { CoreText } {
+        let spec = sg.TextSpec { font: "Helvetica", size: 20.0 }
+        assert width(shaped("AV", spec)) < width(shaped("A", spec)) + width(shaped("V", spec)) - 0.2
+        let one = width(shaped("Hamburgefons", .{ font: "Helvetica", size: 11.0 }))
+        assert near(width(shaped("Hamburgefons", .{ font: "Helvetica", size: 110.0 })), one * 10.0, 0.05)
+    } } }
+}
+
+@target(os: "macos")
+test "right to left text has odd levels and glyphs from the left, with the fonts of macOS" {
+    provide { std.Unsafe } { provide { Native } { provide { CoreText } {
+        let s = shaped("$ARABIC abc", .{})
+        assert s.runs[0].level == 1 && s.runs[s.runs.len() - 1].level == 2
+        // The last letter is leftmost of the word.
+        assert s.glyphs[s.runs[0].count.to_u64() - 1].cluster == 0
+        let other = shaped("abc $ARABIC", .{})
+        assert other.runs[0].level == 0 && other.runs[other.runs.len() - 1].level == 1
+        assert shaped("\u{628}", .{}).glyphs[0].id != shaped("\u{628}\u{628}", .{}).glyphs[0].id
+    } } }
+}
+
+@target(os: "macos")
+test "other fonts help out and keep their numbers, with the fonts of macOS" {
+    provide { std.Unsafe } { provide { Native } { provide { CoreText } {
+        let s = shaped("a\u{4f60}\u{1f600}b", .{})
+        assert s.runs.len() == 4 && s.runs[0].font == s.runs[3].font
+        assert s.runs[1].font != s.runs[0].font && s.runs[2].font != s.runs[1].font
+        for g in s.glyphs { assert g.id != 0 }
+        // The same ones for other sizes, or the atlas would have every glyph for each
+        for size in [14.0f32, 15.0, 40.0] {
+            let again = shaped("a\u{4f60}\u{1f600}b", .{ size })
+            for i in 1u64..3 { assert again.runs[i].font == s.runs[i].font }
+        }
+        let arial = shaped("a", .{ font: "Arial", size: 10.0 }).runs[0].font
+        assert shaped("a", .{ font: "Arial", size: 50.0 }).runs[0].font == arial
+    } } }
+}
+
+@target(os: "macos")
+test "families, weights and slants are found among the fonts of macOS" {
+    provide { std.Unsafe } { provide { Native } { provide { CoreText } {
+        let usual = shaped("mmm", .{}).runs[0].font
+        assert shaped("mmm", .{ font: "No Such Family" }).runs[0].font == usual
+        assert shaped("mmm", .{ font: "Menlo" }).runs[0].font != usual
+        assert shaped("mmm", .{ font: "menlo" }).runs[0].font == shaped("mmm", .{ font: "Menlo" }).runs[0].font
+        assert shaped("mmm", .{ italic: true }).runs[0].font != usual
+        let w450 = width(shaped("mmm", .{ weight: 450 }))
+        assert width(shaped("mmm", .{ weight: 400 })) < w450 && w450 < width(shaped("mmm", .{ weight: 500 }))
+        assert near(width(shaped("iii", .{ font: sg.MONO })), width(shaped("mmm", .{ font: sg.MONO })), 0.001)
+        assert shaped("m", .{ font: sg.SERIF }).runs[0].font == shaped("m", .{ font: "Georgia" }).runs[0].font
+        // Bold is wider in Helvetica
+        assert width(shaped("Hamburg", .{ font: "Helvetica", weight: 700 })) > width(shaped("Hamburg", .{ font: "Helvetica" }))
+    } } }
+}
+
+@target(os: "macos")
+test "empty text still has a line's height with the fonts of macOS" {
+    provide { std.Unsafe } { provide { Native } { provide { CoreText } {
+        let s = shaped("", .{ font: "Helvetica", size: 100.0 })
+        assert s.runs.len() == 1 && s.glyphs.len() == 0
+        // Helvetica's hhea table has 1577 and 471 of 2048.
+        assert near(s.runs[0].ascent, 77.0, 0.1) && near(s.runs[0].descent, 23.0, 0.1)
+    } } }
+}
+
+@target(os: "macos")
+test "a letter is as tall as the fonts of macOS say" {
+    provide { std.Unsafe } { provide { Native } { provide { CoreText } {
+        let h = image("H", 200.0, 0, .{ font: "Arial" })
+        // Capitals are 1466 of 2048 high: 143.2 of 200
+        assert !h.color && h.pixels.len() == (h.w * h.h).to_u64() && h.h >= 143 && h.h <= 145
+        assert h.top + h.h.to_i32() >= 0 && h.top + h.h.to_i32() <= 1
+        assert h.pixels[(h.h / 2 * h.w + h.w / 2).to_u64()] == 255
+        let space = image(" ", 200.0, 0, .{})
+        assert space.w == 0 && space.h == 0 && space.pixels.len() == 0
+        let huge = image("H", 6000.0, 0, .{ font: "Arial" })
+        assert huge.scale > 1.0 && near(huge.h.to_f32() * huge.scale, 6000.0 * 1466.0 / 2048.0, huge.scale * 2.0)
+    } } }
+}
+
+@target(os: "macos")
+test "quarters of a pixel move the coverage with the fonts of macOS" {
+    provide { std.Unsafe } { provide { Native } { provide { CoreText } {
+        // Of a font drawn at its size and of one drawn larger than it is
+        for family in ["Arial", ""] {
+            let before: f32 = 0.0
+            for sub in 0u32..4 {
+                let i = image("l", 20.0, sub, .{ font: family.clone() })
+                let (sum, moment): (f32, f32) = (0.0, 0.0)
+                for y in 0..i.h {
+                    for x in 0..i.w {
+                        let c = i.pixels[(y * i.w + x).to_u64()].to_f32()
+                        sum += c
+                        moment += c * (i.left.to_f32() + x.to_f32())
+                    }
+                }
+                assert sum > 0.0
+                if sub > 0 { assert near(moment / sum - before, 0.25, 0.05) }
+                before = moment / sum
+            }
+        }
+    } } }
+}
+
+@target(os: "macos")
+test "emoji have premultiplied colors with the fonts of macOS" {
+    provide { std.Unsafe } { provide { Native } { provide { CoreText } {
+        let i = image("\u{1f600}", 40.0, 0, .{})
+        assert i.color && i.w > 30 && i.h > 30 && i.pixels.len() == (i.w * i.h * 4).to_u64()
+        let yellow = false
+        for p in 0..(i.w * i.h).to_u64() {
+            let (b, g, r, a) = (i.pixels[p * 4], i.pixels[p * 4 + 1], i.pixels[p * 4 + 2], i.pixels[p * 4 + 3])
+            assert b <= a && g <= a && r <= a
+            if a == 255 && r > 200 && g > 150 && b < 100 { yellow = true }
+        }
+        assert yellow
+    } } }
+}
+
+@target(os: "macos")
+test "features and axes change glyphs of the fonts of macOS" {
+    provide { std.Unsafe } { provide { Native } { provide { CoreText } {
+        assert width(shaped("111", .{})) < width(shaped("000", .{})) - 1.0
+        assert near(width(shaped("111", .{ features: "tnum" })), width(shaped("000", .{ features: "tnum" })), 0.001)
+        assert width(shaped("Hamburg", .{ features: "wdth 60" })) < width(shaped("Hamburg", .{})) * 0.95
+        assert shaped("H", .{ features: "wght 700" }).runs[0].font != shaped("H", .{}).runs[0].font
+    } } }
+}
+
+@target(os: "macos")
+test "a font from bytes works next to the fonts of macOS" {
+    provide { std.Unsafe } { provide { Native, std.sys.Host } { provide { CoreText } {
+        assert !sg.Fonts.add([1, 2, 3])
+        // Under its own name, which finds the app's before the system's
+        let before = shaped("m", .{ font: "Courier New" }).runs[0].font
+        let bytes = std.sys.Fs.read("/System/Library/Fonts/Supplemental/Courier New.ttf")?
+        assert sg.Fonts.add(bytes.view_of())
+        let s = shaped("m", .{ font: "courier new" })
+        assert s.glyphs[0].id != 0 && s.runs[0].font != before
+    } } }
+}

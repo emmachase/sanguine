@@ -1,0 +1,43 @@
+/// Which font of a family fits best.
+namespace sg.coretext
+
+/// A font of a family. `width` is 0 for the usual one, less for narrow and more for wide ones.
+@derive(Copy)
+struct Style { weight: f32 = 400.0, italic: bool = false, width: f32 = 0.0 }
+
+/// What AppKit has for `NSFont.Weight`, for 100, 200 and so on
+const TRAITS: [f32; 9] = [-0.8, -0.6, -0.4, 0.0, 0.23, 0.3, 0.4, 0.56, 0.62]
+
+/// Core Text's number for a weight, straight between the ones that have a name.
+fn trait_of_weight(weight: f32) -> f32 {
+    let w = std.num.min(std.num.max(weight, 100.0), 900.0) / 100.0 - 1.0
+    let i = std.num.min(w.to_u64(), 7)
+    TRAITS[i] + (TRAITS[i + 1] - TRAITS[i]) * (w - i.to_f32())
+}
+
+fn weight_of_trait(x: f32) -> f32 {
+    if x <= TRAITS[0] { return 100.0 }
+    for i in 0u64..8 {
+        if x <= TRAITS[i + 1] { return (i.to_f32() + 1.0 + (x - TRAITS[i]) / (TRAITS[i + 1] - TRAITS[i])) * 100.0 }
+    }
+    900.0
+}
+
+/// How far a style is from what's wanted, as CSS sees it: the width counts most, then the slant, then the weight. Bold
+/// text rather gets bolder, light text lighter, and 400 and 500 stand in for each other first.
+fn misfit(s: Style, weight: f32, italic: bool) -> f32 {
+    let off = (s.weight - weight).abs()
+    let wrong = if weight > 500.0 { s.weight < weight }
+        else if weight < 400.0 { s.weight > weight }
+        else { s.weight > 500.0 || s.weight < weight }
+    let far = if weight >= 400.0 && weight <= 500.0 && s.weight > 500.0 { 1000.0f32 } else { 0.0 }
+    s.width.abs() * 100000.0 + (if s.italic != italic { 10000.0 } else { 0.0 }) + (if wrong { 1000.0 } else { 0.0 }) + far + off
+}
+
+fn nearest_style(styles: [Style], weight: f32, italic: bool) -> u64 {
+    let best: u64 = 0
+    for i in 0..styles.len() {
+        if misfit(styles[i], weight, italic) < misfit(styles[best], weight, italic) { best = i }
+    }
+    best
+}
