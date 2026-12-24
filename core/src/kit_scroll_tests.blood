@@ -1,0 +1,102 @@
+namespace sg
+
+/// What a host does for one frame.
+priv fn kit_frame(mut ui: Ui, move events: Vec<Event>, now: f64, view: (mut Ui) -> ()) -> u32 needs { Fonts } {
+    ui.begin(move events, now)
+    let passes: u32 = 1
+    loop {
+        view(mut ui)
+        if ui.finish() == .Painted { return passes }
+        ui.begin([], now)
+        passes += 1
+        assert passes <= PASSES + MOST_PASSES
+    }
+}
+
+priv fn kit_ui(w: f32 = 400.0, h: f32 = 300.0) -> Ui {
+    let ui = Ui.new()
+    ui.size = vec2(w, h)
+    ui.reduced_motion = true
+    ui
+}
+
+priv fn kit_press(x: f32, y: f32, mods: Mods = .{}) -> Event { .Down { at: vec2(x, y), button: .Left, clicks: 1, mods } }
+priv fn kit_let_go(x: f32, y: f32, mods: Mods = .{}) -> Event { .Up { at: vec2(x, y), button: .Left, mods } }
+
+/// 1000 points in an area of 200 by 100 at the top left.
+priv fn kit_long(mut ui: Ui, h: f32 = 1000.0) {
+    ui.scroll(key: "long", w: .Px(200.0), h: .Px(100.0)) { ui => ui.block(h: .Px(h)) }
+}
+
+priv fn kit_scrolled(ui: Ui) -> Scrolled { ui.scroll_now(id_of(top_id("long"), AREA_KEY)) }
+
+test "a scroll area has a bar only when there's more than fits" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let _ = kit_frame(mut ui, [], 0.0) { mut ui => kit_long(mut ui) }
+        // Window, box, track, thumb, area, block
+        assert ui.nodes.len() == 6
+        // A tenth of 100, but not smaller than 24
+        assert ui.nodes[3].rect.h == 24.0 && ui.nodes[3].rect.y == 0.0
+        assert ui.nodes[4].rect.w == 200.0 && ui.nodes[4].rect.h == 100.0
+        let _ = kit_frame(mut ui, [], 0.1) { mut ui => kit_long(mut ui, 90.0) }
+        assert ui.nodes.len() == 4
+    }
+}
+
+test "dragging the thumb scrolls, and it follows the wheel" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let _ = kit_frame(mut ui, [], 0.0) { mut ui => kit_long(mut ui) }
+        let _ = kit_frame(mut ui, [kit_press(195.0, 10.0)], 0.1) { mut ui => kit_long(mut ui) }
+        // Half of the 76 points it can go
+        let _ = kit_frame(mut ui, [.Move(vec2(150.0, 48.0))], 0.2) { mut ui => kit_long(mut ui) }
+        assert (kit_scrolled(ui).at.y - 450.0).abs() < 0.01
+        assert (ui.nodes[3].rect.y - 38.0).abs() < 0.01
+        let _ = kit_frame(mut ui, [.Move(vec2(150.0, 500.0)), kit_let_go(150.0, 500.0)], 0.3) { mut ui => kit_long(mut ui) }
+        assert kit_scrolled(ui).at.y == 900.0
+        let _ = kit_frame(mut ui, [wheel_at(50.0, 50.0, -450.0, true)], 0.4) { mut ui => kit_long(mut ui) }
+        assert kit_scrolled(ui).at.y == 450.0 && (ui.nodes[3].rect.y - 38.0).abs() < 0.01
+    }
+}
+
+test "pressing the track goes on by pages until the pointer is reached" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let _ = kit_frame(mut ui, [], 0.0) { mut ui => kit_long(mut ui) }
+        let _ = kit_frame(mut ui, [kit_press(195.0, 60.0)], 1.0) { mut ui => kit_long(mut ui) }
+        assert kit_scrolled(ui).to.y == 90.0 && ui.wake_at < 1.5
+        let now: f64 = 1.0
+        for _ in 0u64..60 {
+            now += 0.1
+            let _ = kit_frame(mut ui, [], now) { mut ui => kit_long(mut ui) }
+        }
+        // The thumb is 24 long, so it holds 60 from 36 on, which is 426
+        assert kit_scrolled(ui).at.y == 450.0
+        let _ = kit_frame(mut ui, [kit_let_go(195.0, 60.0)], now) { mut ui => kit_long(mut ui) }
+        let _ = kit_frame(mut ui, [kit_press(195.0, 88.0, .{ shift: true })], now + 0.1) { mut ui => kit_long(mut ui) }
+        assert kit_scrolled(ui).at.y == 900.0
+    }
+}
+
+test "keys nobody takes scroll" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let _ = kit_frame(mut ui, [], 0.0) { mut ui => kit_long(mut ui) }
+        for step in [(Key.PageDown, 90.0f32), (Key.Down, 130.0f32), (Key.Up, 90.0f32), (Key.End, 900.0f32), (Key.PageUp, 810.0f32), (Key.Home, 0.0f32)] {
+            let _ = kit_frame(mut ui, [type_key(step.0)], ui.now + 0.1) { mut ui => kit_long(mut ui) }
+            let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => kit_long(mut ui) }
+            assert kit_scrolled(ui).at.y == step.1
+        }
+    }
+}
+
+test "the bar grows when the pointer is near" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let _ = kit_frame(mut ui, [], 0.0) { mut ui => kit_long(mut ui) }
+        assert ui.nodes[3].rect.w == 4.0
+        let _ = kit_frame(mut ui, [.Move(vec2(195.0, 80.0))], 0.1) { mut ui => kit_long(mut ui) }
+        assert ui.nodes[3].rect.w == 8.0
+    }
+}

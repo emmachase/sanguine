@@ -167,7 +167,11 @@ fn key_down(mut ui: Ui, key: Key, mods: Mods, repeat: bool) {
         focus_step(mut ui, mods.shift)
         return
     }
-    if focus == NIL { return }
+    if focus == NIL {
+        // Nobody reads it, but it may scroll
+        ui.input.keys.push(.KeyDown { key, mods, repeat })
+        return
+    }
     if mods.is_plain() && !mods.shift && focus_in_group(mut ui, key) { return }
     if !edits && (key == .Enter || key == .Space) && mods.is_plain() && wants(ui.nodes[focus], ASK_PRESS) {
         // Holding the key down isn't pressing it again

@@ -10,7 +10,7 @@ pub fn is_set(x: f32) -> bool { !x.is_nan() }
 @inline(always)
 pub fn or_else(x: f32, fallback: f32) -> f32 { if x.is_nan() { fallback } else { x } }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 @repr(C)
 pub struct Vec2 { pub x: f32 = 0.0, pub y: f32 = 0.0 }
 

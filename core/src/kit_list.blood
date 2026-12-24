@@ -1,0 +1,576 @@
+/// Lists of any length, which only declare the rows that can be seen:
+///
+/// ```
+/// ui.list("files", app.files.len(), 28.0, reorder: true) { ui, i =>
+///     if ui.pick(mut app.picked, i, many: true) { .. }
+///     ui.text(app.files[i].name)
+/// }
+/// if ui.reordered("files") is .Some(m) { m.apply(mut app.files) }
+/// if ui.activated("files") is .Some(i) { open(app.files[i]) }
+/// ```
+///
+/// What happened is asked for by key, or by the row, because a call can't change a part of the app and also have a body
+/// that uses the app.
+namespace sg
+
+/// How a list works, after its key, how many rows it has and how high they are.
+pub struct Rows {
+    /// The number of row 0. When rows are added before the others make it less by as many, when some are dropped from
+    /// the start make it more: then all others are known to be the same, and what's in view stays in view.
+    pub first: i64 = 0
+    /// Rows are as high as what's in them, and the height given is only about how much that is
+    pub vary: bool = false
+    /// Scrolled to the end, it stays there when rows are added
+    pub stick_end: bool = false
+    /// Rows can be dragged to another place, or moved with Alt and arrow keys, see [[Ui.reordered]]
+    pub reorder: bool = false
+    /// Every row. A column with what's in it in the middle, if this doesn't say something else.
+    pub row: Style = .{}
+    /// The whole list
+    pub style: Style = .{}
+}
+
+/// Something about a row until the one it's for takes it.
+@derive(Copy)
+struct RowNote { list: u64, kind: RowNoteKind, a: u64, b: u64 = 0, frame: u64 }
+
+@derive(Copy, Eq)
+enum RowNoteKind { Show, Moved, Activated, Closed, Enter }
+
+/// What the keyboard does to the selection
+@derive(Copy, Eq)
+enum RowKey { None, Go, Toggle, All }
+
+/// A list while its rows are declared, for [[Ui.pick]].
+@derive(Copy)
+struct OpenList {
+    node: u32
+    first: i64
+    count: u64
+    row: u32 = NIL
+    /// Index in [[Ui.said]]
+    said: u32 = 0
+    key: RowKey = .None
+    mods: Mods = .{}
+    cursor: i64
+    picks: bool
+    single: bool
+    /// The focus should be seen on the row of the cursor
+    lit: bool = false
+}
+
+/// What kind of list, for what's made of one.
+@derive(Copy)
+struct ListKind {
+    /// Whose notes these are, 0 for the list itself
+    told: u64 = 0
+    role: Role = .List
+    row_role: Role = .ListItem
+    /// Tiles beside each other in a row, 0 for rows, and how wide the smallest is
+    tile_w: f32 = 0.0
+}
+
+/// `count` rows that are `h` high, see [[Rows]] for more. In the body the row is the open node.
+pub fn Ui.list(mut ui: Ui, key: str, count: u64, h: f32, move how: Rows = .{}, body: (mut Ui, u64) -> ()) {
+    ui.rows_of(key, count, h, .{}, move how) { ui, i => body(mut ui, i) }
+}
+
+fn Ui.rows_of(mut ui: Ui, key: str, count: u64, h: f32, kind: ListKind, move how: Rows, body: (mut Ui, u64) -> ()) {
+    let style = std.mem.replace(mut how.style, Style {})
+    if style.key.is_empty() { style.key = key.clone() }
+    let stick = how.stick_end || style.stick_end
+    let pad = style.padding()
+    let gap = style.gap
+    style.scroll_y = true
+    let area = take_area_style(mut style)
+    let w = ui.start(ui.dress(Style { role: kind.role }, move style))
+    let told = if kind.told == 0 { ui.id() } else { kind.told }
+    let st = ListPlace {}
+    ui.state(ListPlace {}) { mut s => st = s }
+    let area_id = ui.area_id()
+    let l = ListShape {
+        area: area_id, inner: id_nth(area_id ^ ui.scope, Role.None.hash(), 0), first: how.first, count: count.to_i64(), h, gap,
+        above: pad.t, below: pad.b, vary: how.vary, stick, scope: ui.scope,
+    }
+    if ui.take_note(told, .Show) is .Some(note) { st.show = l.first + note.a.to_i64() }
+    let open = OpenList { node: w, first: l.first, count, cursor: st.cursor, picks: st.picks, single: st.single }
+    list_keys(mut ui, mut st, l, Items { first: l.first, count: l.count }, told, how.reorder, mut open)
+    settle_drag(mut ui, mut st, l, told)
+
+    let v = list_window(mut ui, mut st, l)
+    if list_bars(mut ui, mut st, l, v, area.scroll_x) { v = list_window(mut ui, mut st, l) }
+    let held = held_at(ui, st, l)
+    if st.drag != NO_ROW { st.to = row_under(ui, st, l, v, held.y) }
+
+    area.pad = 0.0
+    area.pad_x = UNSET
+    area.pad_y = UNSET
+    area.pad_l = UNSET
+    area.pad_t = UNSET
+    area.pad_r = UNSET
+    area.pad_b = UNSET
+    area.stick_end = stick
+    let _ = ui.start(move area)
+    let _ = ui.start(.{ h: .Px(v.all), gap, pad_t: v.y, pad_l: pad.l, pad_r: pad.r, layout_motion: .None })
+    let base = row_base_style(ui, kind.row_role, l, st, how.reorder).under(std.mem.replace(mut how.row, Style {}))
+    ui.rolls.lists.push(open)
+    let c = RowsNow { l, v, told, pad, held, reorder: how.reorder }
+    // The dragged one always, or it would be let go
+    if st.drag != NO_ROW && (st.drag < v.from || st.drag >= v.to) {
+        list_row(mut ui, mut st, c, base, st.drag) { ui, i => body(mut ui, i) }
+    }
+    let first_node = NIL
+    let last_node = NIL
+    let top_node = NIL
+    for n in v.from..v.to {
+        let node = list_row(mut ui, mut st, c, base, n) { ui, i => body(mut ui, i) }
+        if first_node == NIL { first_node = node }
+        last_node = node
+        if n == st.row { top_node = node }
+    }
+    if l.vary && top_node != NIL {
+        let ends = v.to > l.last()
+        ui.rolls.rows.push(RowsRead {
+            first: top_node, at: st.y, last: last_node, need: if ends { UNSET } else { v.at + v.room },
+            end: if ends { v.all - l.below } else { UNSET },
+        })
+    }
+    ui.shut()
+    ui.shut()
+    let done = ui.rolls.lists.try_pop() ?? open
+    st.picks = done.picks
+    st.single = done.single
+    st.cursor = done.cursor
+    if st.picks || how.reorder {
+        ui.nodes[w].style.focusable = true
+        let on = if st.cursor == NO_ROW { 0 } else { row_id_of(l.inner, l.scope, st.cursor) }
+        ui.describe(active: on, count: short_count(count))
+    }
+    if ui.nodes[w].style.focusable && st.cursor == NO_ROW { ui.nodes[w].style.focus = ui.theme.ring_look().under(ui.nodes[w].style.focus) }
+    let _ = ui.scroll_of(l.area)
+    ui.state(ListPlace {}) { mut s => s = st }
+    ui.shut()
+}
+
+/// The same for all rows of a list in this frame.
+@derive(Copy)
+struct RowsNow { l: ListShape, v: ListView, told: u64, pad: Edges, held: Vec2, reorder: bool }
+
+priv fn row_base_style(ui: Ui, role: Role, l: ListShape, st: ListPlace, reorder: bool) -> Style {
+    let t = ui.theme
+    let s = Style {
+        key: "row", role, h: if l.vary { .Fit } else { .Px(l.h) }, justify: if l.vary { .Start } else { .Center },
+        layout_motion: t.layout_motion,
+    }
+    if st.picks { s.hover = .{ bg: t.text.alpha(0.06) } }
+    s
+}
+
+fn short_count(n: u64) -> u32 { std.num.min(n, 0xffff_ffff).to_u32() }
+
+/// The background of something selected. Text can be read on it in every color the theme has for text.
+pub fn Theme.picked(t: Theme) -> Color { t.accent.alpha(if t.bg.luminance() < 0.5 { 0.24 } else { 0.09 }) }
+
+/// Declares row `n` and returns its node, or that of the gap it left when it's dragged.
+priv fn list_row(mut ui: Ui, mut st: ListPlace, c: RowsNow, base: Style, n: i64, body: (mut Ui, u64) -> ()) -> u32 {
+    let l = c.l
+    let i = (n - l.first).to_u64()
+    let style = base.clone()
+    let place = NIL
+    if n == st.drag {
+        if n >= c.v.from && n < c.v.to {
+            place = ui.start(.{ h: .Px(st.lift.y) })
+            ui.shut()
+        }
+        lift_up(ui, mut style)
+        style.left = c.pad.l
+        style.right = c.pad.r
+        style.top = c.held.y
+        style.h = .Px(st.lift.y)
+    } else if st.drag != NO_ROW {
+        // The others make room
+        let by = st.lift.y + l.gap
+        if n > st.drag && n <= st.to { style.y = -by } else if n < st.drag && n >= st.to { style.y = by }
+    }
+    let scope = ui.scope
+    ui.scope = id_nth(scope, 0x11, row_bits(n))
+    let node = ui.start(move style)
+    land(mut ui, st, n)
+    let said = ui.said.len()
+    ui.said.push(Said { node, meaning: Meaning { pos: short_count(i + 1), count: short_count(l.count.to_u64()) } })
+    let at = ui.rolls.lists.len() - 1
+    ui.rolls.lists[at].row = node
+    ui.rolls.lists[at].said = said.to_u32()
+    body(mut ui, i)
+    let s = ui.signals()
+    if s.double_clicked && ui.rolls.lists[at].picks {
+        ui.note(c.told, .Activated, i, 0)
+        ui.declare_again()
+    }
+    if ui.rolls.lists[at].lit && ui.rolls.lists[at].cursor == n {
+        ui.nodes[node].style.border = 2.0
+        ui.nodes[node].style.border_color = ui.theme.ring
+    }
+    if c.reorder && take_item(mut ui, mut st, n) { drop_row(mut ui, mut st, c) }
+    ui.shut()
+    ui.scope = scope
+    if place != NIL { place } else { node }
+}
+
+/// What's dragged is out of the flow, over the others.
+fn lift_up(ui: Ui, mut style: Style) {
+    let t = ui.theme
+    style.place = .Absolute
+    style.z = 1
+    style.layout_motion = .None
+    style.shadow = Shadow { color: BLACK.alpha(0.35), y: 4.0, blur: 16.0 }
+    if style.bg.a == 0.0 { style.bg = t.raised }
+    if style.radius == 0.0 { style.radius = t.radius * 0.5 }
+    style.hover = .{}
+    style.cursor = .Grabbing
+}
+
+// Bars
+
+/// The bars of a list. True when one was moved, so the rows have to be found again.
+priv fn list_bars(mut ui: Ui, mut st: ListPlace, l: ListShape, v: ListView, x: bool) -> bool {
+    let s = ui.scroll_now(l.area)
+    let moved = false
+    let both = x && s.max.x > 0.0
+    if s.max.y > 0.0 && l.count > 0 {
+        // In rows rather than points, so it stands still while heights are learned
+        let all = l.count.to_f64() * l.step(st).to_f64()
+        let hidden = (all - v.room.to_f64()).max(0.001)
+        let part = if v.at >= s.max.y { 1.0 } else if v.at <= 0.0 { 0.0 } else { v.passed / (l.count.to_f64() - v.shown).max(0.001) }
+        let b = BarView { at: part * hidden, room: v.room.to_f64(), all: hidden + v.room.to_f64() }
+        match scroll_bar(mut ui, false, b, s.size.y, both, l.area) {
+            .To(at) => {
+                list_jump(mut ui, mut st, l, v, at / hidden)
+                moved = true
+            }
+            .By(by) => ui.set_scroll(l.area, vec2(s.to.x, (s.to.y + by).clamp(0.0, s.max.y)))
+            .Stay => {}
+        }
+    }
+    if both { bar_across(mut ui, l.area, s, s.max.y > 0.0) }
+    moved
+}
+
+// Notes, between a list and what asks about it
+
+/// Leaves a note for whoever asks, now or in the next pass.
+fn Ui.note(mut ui: Ui, list: u64, kind: RowNoteKind, a: u64, b: u64) {
+    let frame = ui.frame
+    ui.rolls.notes.retain({ n => frame - n.frame <= 2 && !(n.list == list && n.kind == kind) })
+    ui.rolls.notes.push(RowNote { list, kind, a, b, frame })
+}
+
+fn Ui.take_note(mut ui: Ui, list: u64, kind: RowNoteKind) -> Option<RowNote> {
+    if ui.rolls.notes.is_empty() { return .None }
+    let frame = ui.frame
+    let at = ui.rolls.notes.find_index { n => n.list == list && n.kind == kind && frame - n.frame <= 2 }
+    let i = at ?? return .None
+    ui.rolls.notes.try_remove(i)
+}
+
+/// The id of a widget in the open node by its key.
+fn Ui.id_here(ui: Ui, key: str) -> u64 { id_of(ui.id() ^ ui.scope, key) }
+
+/// Brings a row of a list, table or grid of tiles into view, by its index. Call it beside the list, in the same node.
+pub fn Ui.show_row(mut ui: Ui, key: str, i: u64) {
+    ui.note(ui.id_here(key), .Show, i, 0)
+    ui.declare_again()
+}
+
+/// A row, tile or tab was dragged somewhere else. The app moves it, see [[Moved.apply]].
+pub fn Ui.reordered(mut ui: Ui, key: str) -> Option<Moved> {
+    let n = ui.take_note(ui.id_here(key), .Moved) ?? return .None
+    ui.declare_again()
+    .Some(Moved { from: n.a, to: n.b })
+}
+
+/// A row was pressed twice, or Enter was pressed on it. Its rows have to use [[Ui.pick]].
+pub fn Ui.activated(mut ui: Ui, key: str) -> Option<u64> {
+    let n = ui.take_note(ui.id_here(key), .Activated) ?? return .None
+    ui.declare_again()
+    .Some(n.a)
+}
+
+// Selecting
+
+/// How rows are selected.
+@derive(Copy)
+pub struct Pick {
+    /// More than one, with Ctrl and Shift
+    pub many: bool = false
+}
+
+/// What the user wants selected.
+@derive(Copy, Eq)
+enum PickAct { None, Only(u64), Toggle(u64), Extend(u64, bool), All }
+
+/// Lets row `i` be selected, in the body of a list or table. True when the user changed the selection.
+pub fn Ui.pick(mut ui: Ui, mut picked: Picked, i: u64, how: Pick = .{}) -> bool {
+    let before = picked.has(i)
+    let act = pick_act(mut ui, i, before, how.many)
+    match act {
+        .Only(n) => picked.only(n)
+        .Toggle(n) => if how.many { picked.toggle(n) } else { picked.only(n) }
+        .Extend(n, keep) => picked.extend(n, keep)
+        .All => if ui.rolls.lists.len() > 0 { picked.all(ui.rolls.lists[ui.rolls.lists.len() - 1].count) }
+        .None => {}
+    }
+    mark_picked(mut ui, picked.has(i))
+    ui.used(act != .None)
+}
+
+/// The same for one row that's always selected: `ui.pick_one(mut app.current, i)`.
+pub fn Ui.pick_one(mut ui: Ui, mut current: u64, i: u64) -> bool {
+    let act = pick_act(mut ui, i, current == i, false)
+    let was = current
+    match act {
+        .Only(n) | .Toggle(n) => current = n
+        _ => {}
+    }
+    mark_picked(mut ui, current == i)
+    ui.used(current != was)
+}
+
+/// What pressing row `i`, or a key, does.
+priv fn pick_act(mut ui: Ui, i: u64, has: bool, many: bool) -> PickAct {
+    if ui.rolls.lists.is_empty() { return .None }
+    let at = ui.rolls.lists.len() - 1
+    let o = ui.rolls.lists[at]
+    ui.rolls.lists[at].picks = true
+    ui.nodes[o.row].asks |= ASK_PRESS
+    let id = ui.nodes[o.row].id
+    let s = ui.input.signals.lookup(id) ?? Signals {}
+    let mods = ui.input.mods
+    if s.press_started || (s.right_clicked && !has) {
+        ui.rolls.lists[at].cursor = o.first + i.to_i64()
+        ui.rolls.lists[at].single = has && !mods.shift && !mods.ctrl && s.press_started
+        if many && mods.shift { return .Extend(i, mods.ctrl) }
+        if many && mods.ctrl { return .Toggle(i) }
+        // One of several stays selected with them until the button is up: they may be dragged together
+        return if has { .None } else { .Only(i) }
+    }
+    if s.clicked && has && many && o.single { return .Only(i) }
+    if o.key == .None { return .None }
+    // The row the key is about may not be declared, so the first one asked does it
+    ui.rolls.lists[at].key = .None
+    let to = (o.cursor - o.first).to_u64()
+    match o.key {
+        .All => if many { .All } else { .None }
+        .Toggle => if many && o.mods.ctrl { .Toggle(to) } else { .Only(to) }
+        .Go => if many && o.mods.shift { .Extend(to, o.mods.ctrl) } else if many && o.mods.ctrl { .None } else { .Only(to) }
+        .None => .None
+    }
+}
+
+priv fn mark_picked(mut ui: Ui, on: bool) {
+    if !on || ui.rolls.lists.is_empty() { return }
+    let o = ui.rolls.lists[ui.rolls.lists.len() - 1]
+    let bg = ui.theme.picked()
+    ui.nodes[o.row].style.bg = bg
+    ui.nodes[o.row].style.hover.bg = bg
+    ui.said[o.said].meaning.selected = true
+}
+
+// Keys
+
+/// Takes the first key that `wants` something from it, when the open node has the focus.
+fn Ui.take_key(mut ui: Ui, wants: (Key, Mods) -> bool) -> Option<(Key, Mods)> {
+    if ui.focus != ui.id() { return .None }
+    for i in 0..ui.input.keys.len() {
+        if ui.input.keys[i] is .KeyDown { key, mods, .. } {
+            let k = key
+            let m = mods
+            if !wants(k, m) { continue }
+            let _ = ui.input.keys.try_remove(i)
+            let _ = ui.used(true)
+            return .Some((k, m))
+        }
+    }
+    .None
+}
+
+priv fn is_list_key(key: Key, mods: Mods, picks: bool, reorder: bool) -> bool {
+    if mods.super_key { return false }
+    if mods.alt { return reorder && key is .Up | .Down }
+    if key == .Escape { return reorder }
+    if !picks && !reorder { return false }
+    if key == .A { return picks && mods.ctrl }
+    key is .Up | .Down | .Home | .End | .PageUp | .PageDown || (picks && key is .Enter | .Space)
+}
+
+/// What the cursor moves through: rows, or tiles with several in a row.
+@derive(Copy)
+struct Items { first: i64, count: i64, cols: i64 = 1 }
+
+/// Moves the cursor, and tells [[Ui.pick]] what to do about it.
+priv fn list_keys(mut ui: Ui, mut st: ListPlace, l: ListShape, a: Items, told: u64, reorder: bool, mut open: OpenList) {
+    if ui.rolls.lists.len() > 1000 { ui.rolls.lists.clear() }
+    let last = a.first + a.count - 1
+    if st.cursor != NO_ROW { st.cursor = if a.count > 0 { clamp_row(st.cursor, a.first, last) } else { NO_ROW } }
+    open.cursor = st.cursor
+    let dragging = st.drag != NO_ROW
+    let picks = st.picks
+    let got = ui.take_key({ key, mods => is_list_key(key, mods, picks, reorder) && (key != .Escape || dragging) })
+    if picks || reorder {
+        ui.input.read_focus = true
+        open.lit = ui.focus == ui.id() && ui.focus_shown
+    }
+    let .Some(k) = got else { return }
+    if k.0 == .Escape {
+        // It goes back by itself
+        st.drag = NO_ROW
+        return
+    }
+    if a.count == 0 { return }
+    let here = if st.cursor == NO_ROW { clamp_row(a.first + (st.row - l.first) * a.cols, a.first, last) } else { st.cursor }
+    open.mods = k.1
+    if k.0 == .Enter {
+        ui.note(told, .Activated, (here - a.first).to_u64(), 0)
+        return
+    }
+    if k.0 == .A {
+        open.key = .All
+        return
+    }
+    let page = std.num.max((ui.scroll_now(l.area).size.y / l.step(st).max(1.0)).to_i64() - 1, 1) * a.cols
+    // The first key only shows where the cursor is
+    let one: i64 = if st.cursor == NO_ROW { 0 } else { 1 }
+    let to = match k.0 {
+        .Up => here - one * a.cols
+        .Down => here + one * a.cols
+        .Left => here - one
+        .Right => here + one
+        .PageUp => here - page
+        .PageDown => here + page
+        .Home => a.first
+        .End => last
+        _ => here
+    }
+    // Up and down don't leave the column
+    if a.cols > 1 && (k.0 is .Up | .Down) && (to < a.first || to > last) { to = here }
+    to = clamp_row(to, a.first, last)
+    if k.1.alt && to != here {
+        ui.note(told, .Moved, (here - a.first).to_u64(), (to - a.first).to_u64())
+        st.landing = to
+        st.passing = here
+        st.landing_from = .{}
+        if a.cols == 1 { st.landing_from.y = if to > here { -l.step(st) } else { l.step(st) } }
+        st.passing_from = st.landing_from.scale(-1.0)
+        st.landed = 0
+    } else {
+        open.key = if k.0 == .Space { .Toggle } else { .Go }
+    }
+    st.cursor = to
+    st.show = l.first + (to - a.first) / a.cols
+    open.cursor = to
+}
+
+// Dragging rows
+
+/// How near to an edge the pointer scrolls while dragging, and points per second for each point nearer
+const EDGE: f32 = 32.0
+const EDGE_SPEED: f32 = 20.0
+
+/// Before the rows are found: scrolls while something is dragged to an edge, and ends what moving it left behind.
+fn settle_drag(mut ui: Ui, mut st: ListPlace, l: ListShape, told: u64) {
+    if st.landing != NO_ROW {
+        let tick = ui.motions.tick
+        if st.landed == 0 {
+            st.landed = tick
+            // The app didn't take the note, so nothing has moved
+            let frame = ui.frame
+            if ui.rolls.notes.find_index({ n => n.list == told && n.kind == .Moved && frame - n.frame <= 2 }) is .Some(_) { st.landing = NO_ROW }
+        } else if st.landed != tick {
+            st.landing = NO_ROW
+        }
+        if st.landing == NO_ROW { st.passing = NO_ROW }
+    }
+    if st.drag == NO_ROW { return }
+    // Not [[SCROLL_END]], the pointer is somewhere in view
+    let k = ui.index.lookup(l.area) ?? return ()
+    let r = ui.kept[k].shown
+    let y = ui.input.pointer.y
+    let edge = EDGE.min(r.h * 0.25)
+    let by = if y < r.y + edge { y - r.y - edge } else if y > r.bottom() - edge { y - r.bottom() + edge } else { 0.0 }
+    let max = ui.kept[k].scroll_max.y
+    let to = (ui.kept[k].scroll.y + by.clamp(-EDGE, EDGE) * EDGE_SPEED * ui.dt).clamp(0.0, max)
+    if by == 0.0 || (by < 0.0 && ui.kept[k].scroll.y <= 0.0) || (by > 0.0 && ui.kept[k].scroll.y >= max) { return }
+    ui.awake = true
+    ui.kept[k].scroll.y = to
+    ui.kept[k].scroll_to.y = to
+}
+
+/// Where the top left of what's dragged is in the content.
+fn held_at(ui: Ui, st: ListPlace, l: ListShape) -> Vec2 {
+    if st.drag == NO_ROW { return Vec2 {} }
+    let k = ui.index.lookup(l.area) ?? return Vec2 {}
+    let r = ui.kept[k].shown
+    ui.input.pointer.sub(vec2(r.x, r.y)).add(ui.kept[k].scroll).sub(st.grab)
+}
+
+/// The place for a row that's dragged with its top at `y`.
+priv fn row_under(ui: Ui, st: ListPlace, l: ListShape, v: ListView, y: f32) -> i64 {
+    let to = clamp_row(st.drag, v.from, v.to - 1)
+    let at = v.y
+    for n in v.from..v.to {
+        let s = row_step(ui, l, st, n)
+        // Its edge has to pass the other's middle
+        let half = at + (s - l.gap) * 0.5
+        if n < st.drag && y < half && n < to { to = n }
+        if n > st.drag && y + st.lift.y > half && n > to { to = n }
+        at += s
+    }
+    to
+}
+
+/// Lets the open row or tile `n` be dragged. True when it was let go after that.
+fn take_item(mut ui: Ui, mut st: ListPlace, n: i64) -> bool {
+    let starts = ui.drag_started()
+    let _ = ui.drag()
+    let ends = ui.drag_ended()
+    if starts {
+        let k = ui.nodes[ui.here()].kept
+        let r = ui.kept[k].shown
+        st.drag = n
+        st.to = n
+        st.lift = vec2(ui.kept[k].laid.w, ui.kept[k].laid.h)
+        st.grab = ui.input.press_at.sub(vec2(r.x, r.y))
+        ui.rolls.lists[ui.rolls.lists.len() - 1].cursor = n
+    }
+    ends && st.drag == n
+}
+
+/// Tells the app where a row went, and has it come from where it was let go.
+priv fn drop_row(mut ui: Ui, mut st: ListPlace, c: RowsNow) {
+    let from = st.drag
+    st.drag = NO_ROW
+    // Back in the flow it goes home by itself
+    if st.to == from { return }
+    let slot = walk_to_row(ui, c.l, st, RowAt { n: st.row, y: st.y }, st.to).y
+    if st.to > from { slot += row_step(ui, c.l, st, st.to) - st.lift.y - c.l.gap }
+    let_land(mut ui, mut st, c.told, c.l.first, from, vec2(0.0, c.held.y - slot))
+}
+
+fn let_land(mut ui: Ui, mut st: ListPlace, told: u64, first: i64, from: i64, off: Vec2) {
+    st.landing = st.to
+    st.landing_from = off
+    st.passing = NO_ROW
+    st.landed = 0
+    ui.note(told, .Moved, (from - first).to_u64(), (st.to - first).to_u64())
+    ui.rolls.lists[ui.rolls.lists.len() - 1].cursor = st.to
+}
+
+/// In the frame after something moved: rows have other content now, so they are where they belong at once, and only the
+/// one that moved comes from where it was let go.
+fn land(mut ui: Ui, st: ListPlace, n: i64) {
+    if st.landing == NO_ROW { return }
+    ui.snap()
+    let off = if n == st.landing { st.landing_from } else if n == st.passing { st.passing_from } else { return }
+    ui.drive_node_with(.MoveX, off.x, 0.0)
+    ui.drive_node_with(.MoveY, off.y, 0.0)
+}

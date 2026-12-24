@@ -41,10 +41,12 @@ pub fn Ui.begin(mut ui: Ui, move events: Vec<Event>, now: f64) {
 
 pub fn Ui.finish(mut ui: Ui) -> Outcome needs { Fonts } {
     ui.open.clear()
+    scroll_by_keys(mut ui)
     if ui.again { return .Again }
     // Brings back nodes that play their exit, forgets the ones that are gone
     retire(mut ui)
     layout(mut ui)
+    check_reads(mut ui)
     if ui.again { return .Again }
     arrange(mut ui)
     move_on(mut ui)

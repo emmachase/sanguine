@@ -1,0 +1,200 @@
+/// Scroll areas with bars: `ui.scroll(h: .Fill) { ui => .. }`.
+///
+/// A node with `scroll_y` scrolls by itself, with the wheel, fingers, keys and [[Ui.scroll_to]]. The bars are asked for
+/// with `ui.scroll`, for three reasons: they're nodes that have to stand still beside what scrolls, so there has to be a
+/// box around both. Lists only know themselves where they are among millions of rows. And an app without bars doesn't
+/// contain them.
+namespace sg
+
+/// A scroll area with bars where there's more than fits. Scrolls up and down when the style doesn't say how. Size,
+/// place and looks of the style are for the box around it, and how things flow for what's inside.
+pub fn Ui.scroll(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) {
+    if !style.scroll_x && !style.scroll_y { style.scroll_y = true }
+    let area = take_area_style(mut style)
+    if style.focusable { style.focus = ui.theme.ring_look().under(style.focus) }
+    let _ = ui.start(move style)
+    let id = ui.area_id()
+    scroll_bars(mut ui, id, area.scroll_x, area.scroll_y)
+    let _ = ui.start(move area)
+    body(mut ui)
+    ui.shut()
+    ui.shut()
+}
+
+/// The key of the node that scrolls inside of a widget
+const AREA_KEY: str = "area"
+
+/// The id the area in the open node has or will have.
+fn Ui.area_id(ui: Ui) -> u64 { id_of(ui.id() ^ ui.scope, AREA_KEY) }
+
+/// Takes what's about the inside out of a style.
+fn take_area_style(mut s: Style) -> Style {
+    let area = Style {
+        key: AREA_KEY, role: .ScrollArea, w: .Fill, h: .Fill, flow: s.flow, gap: s.gap, gap_cross: s.gap_cross,
+        pad: s.pad, pad_x: s.pad_x, pad_y: s.pad_y, pad_l: s.pad_l, pad_t: s.pad_t, pad_r: s.pad_r, pad_b: s.pad_b,
+        align: s.align, justify: s.justify, wrap: s.wrap, cols: s.cols, col_min: s.col_min,
+        scroll_x: s.scroll_x, scroll_y: s.scroll_y, stick_end: s.stick_end, fade: s.fade,
+    }
+    s.flow = .Column
+    s.gap = 0.0
+    s.gap_cross = UNSET
+    s.pad = 0.0
+    s.pad_x = UNSET
+    s.pad_y = UNSET
+    s.pad_l = UNSET
+    s.pad_t = UNSET
+    s.pad_r = UNSET
+    s.pad_b = UNSET
+    s.align = .Stretch
+    s.justify = .Start
+    s.wrap = false
+    s.cols = 0
+    s.col_min = UNSET
+    s.scroll_x = false
+    s.scroll_y = false
+    s.stick_end = false
+    s.fade = .{}
+    area
+}
+
+/// Bars for the area `id`, which is declared after them in the same box. They come first so that rows are declared for
+/// where the bar was dragged to, and are above it by `z`.
+fn scroll_bars(mut ui: Ui, id: u64, x: bool, y: bool) {
+    let s = ui.scroll_of(id)
+    if y && s.max.y > 0.0 {
+        let v = BarView { at: s.at.y.to_f64(), room: s.size.y.to_f64(), all: (s.size.y + s.max.y).to_f64() }
+        match scroll_bar(mut ui, false, v, s.size.y, x && s.max.x > 0.0, id) {
+            .To(at) => ui.jump_scroll(id, vec2(s.to.x, at.to_f32()))
+            .By(by) => ui.set_scroll(id, within_scroll(s.to.add(vec2(0.0, by)), s.max))
+            .Stay => {}
+        }
+    }
+    if x && s.max.x > 0.0 { bar_across(mut ui, id, s, y && s.max.y > 0.0) }
+}
+
+/// The bar at the bottom.
+fn bar_across(mut ui: Ui, id: u64, s: Scrolled, both: bool) {
+    let v = BarView { at: s.at.x.to_f64(), room: s.size.x.to_f64(), all: (s.size.x + s.max.x).to_f64() }
+    match scroll_bar(mut ui, true, v, s.size.x, both, id) {
+        .To(at) => ui.jump_scroll(id, vec2(at.to_f32(), ui.scroll_now(id).to.y))
+        .By(by) => ui.set_scroll(id, within_scroll(ui.scroll_now(id).to.add(vec2(by, 0.0)), s.max))
+        .Stay => {}
+    }
+}
+
+/// What a bar shows, all in the same unit: where the start of what's seen is, how much is seen, and how much there is.
+@derive(Copy)
+struct BarView { at: f64, room: f64, all: f64 }
+
+/// What the user did with a bar. `To` is in the unit of its [[BarView]] and `By` in points.
+@derive(Copy)
+enum BarMove { Stay, To(f64), By(f32) }
+
+@derive(Copy, bind.Pack)
+struct BarHold { from: f64 = 0.0, next: f64 = 0.0, down: bool = false }
+
+/// Seconds until a press on the track pages again, first and then
+const PAGE_WAIT: f64 = 0.35
+const PAGE_AGAIN: f64 = 0.07
+
+/// One bar at the edge of the open node, `length` long. `both` leaves the corner free for the other one.
+fn scroll_bar(mut ui: Ui, sideways: bool, v: BarView, length: f32, both: bool, area: u64) -> BarMove {
+    let t = ui.theme
+    let thin = t.gap * 0.5
+    let edge = (t.gap * 0.25).round()
+    let zone = t.gap + edge * 2.0
+    let track = length - (if both { zone } else { 0.0 })
+    let thumb = ((v.room / v.all).to_f32() * track).max(t.control * 0.75).min(track)
+    let hidden = (v.all - v.room).max(0.0001)
+    let way = track - thumb
+    let start = (v.at / hidden).clamp(0.0, 1.0).to_f32() * way
+    let zone_style = Style { place: .Absolute, right: 0.0, bottom: 0.0, z: 1, keep_focus: true, layout_motion: .None }
+    if sideways {
+        zone_style.left = 0.0
+        zone_style.w = .Px(track)
+        zone_style.h = .Px(zone)
+    } else {
+        zone_style.top = 0.0
+        zone_style.w = .Px(zone)
+        zone_style.h = .Px(track)
+    }
+    let _ = ui.start(move zone_style)
+    let moved = page_by_press(mut ui, sideways, ThumbAt { start, thumb, way, length, hidden })
+    pass_wheel(mut ui, area)
+
+    let near = ui.signals().hovered || ui.signals().pressed
+    let style = Style {
+        place: .Absolute, layout_motion: .None, radius: t.gap, bg: t.text.alpha(0.28),
+        hover: .{ bg: t.text.alpha(0.45) }, press: .{ bg: t.text.alpha(0.6) },
+    }
+    let thick = ui.animate("thick", if near { t.gap } else { thin })
+    if sideways {
+        style.left = start
+        style.bottom = edge
+        style.w = .Px(thumb)
+        style.h = .Px(thick)
+    } else {
+        style.top = start
+        style.right = edge
+        style.w = .Px(thick)
+        style.h = .Px(thumb)
+    }
+    let _ = ui.start(move style)
+    let begins = ui.drag_started()
+    let total = ui.drag_total()
+    let step = ui.signals().drag
+    // Also when it was let go in the same moment
+    if begins || step != vec2(0.0, 0.0) {
+        ui.state(BarHold {}) { mut h =>
+            if begins { h.from = v.at }
+            let by = if sideways { total.x } else { total.y }
+            if way > 0.0 {
+                moved = .To((h.from + (by / way).to_f64() * hidden).clamp(0.0, hidden))
+            }
+        }
+    }
+    ui.shut()
+    ui.shut()
+    moved
+}
+
+/// Where the thumb is on its track and how far it can go, the length of what's seen, and how much isn't.
+@derive(Copy)
+priv struct ThumbAt { start: f32, thumb: f32, way: f32, length: f32, hidden: f64 }
+
+/// A press beside the thumb goes on by a page, again and again until the thumb is under the pointer. With Shift it
+/// goes right there.
+priv fn page_by_press(mut ui: Ui, sideways: bool, b: ThumbAt) -> BarMove {
+    let begins = ui.press_started()
+    if !begins && !ui.pressed() { return .Stay }
+    let p = ui.at()
+    let at = if sideways { p.x } else { p.y }
+    let now = ui.now
+    let shift = ui.mods().shift
+    let out = BarMove.Stay
+    let wait: f64 = 0.0
+    ui.state(BarHold {}) { mut h =>
+        let down = at > b.start + b.thumb
+        if begins { h.down = down }
+        let there = if h.down { at <= b.start + b.thumb } else { at >= b.start }
+        if begins && shift {
+            h.next = NEVER
+            out = .To(((at - b.thumb * 0.5) / b.way.max(0.0001)).clamp(0.0, 1.0).to_f64() * b.hidden)
+        } else if (begins || now >= h.next) && !there {
+            h.next = now + (if begins { PAGE_WAIT } else { PAGE_AGAIN })
+            out = .By(b.length * (if h.down { 0.9 } else { -0.9 }))
+        }
+        wait = h.next - now
+    }
+    if wait < NEVER * 0.5 { ui.wake_in(wait) }
+    out
+}
+
+/// Turning the wheel over a bar scrolls its area.
+priv fn pass_wheel(mut ui: Ui, area: u64) {
+    let w = ui.wheel()
+    if w.delta == vec2(0.0, 0.0) { return }
+    let s = ui.scroll_now(area)
+    let to = within_scroll(s.to.add(w.delta), s.max)
+    if w.phase == .Notch { ui.set_scroll(area, to) } else { ui.jump_scroll(area, to) }
+}
