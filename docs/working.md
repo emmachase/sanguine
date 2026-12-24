@@ -15,7 +15,7 @@ formulas and API details.
 - Keep commands short: run only the tests you need while working, and start slow ones side by side.
 - The user is working on this PC. A window that isn't `SW_SHOWNOACTIVATE` takes their keystrokes, and every window under
   WSLg does. So never open one through WSLg (`tools/linux/fake_compositor.py` is for that), and on Windows only without
-  focus, small, short, and as few as possible.
+  focus, small, short, and as few as possible: `quiet: true` in `sg.open`, never the examples as they are.
 - Stop only processes you started, by their id. Don't install anything. Don't move the user's mouse, type into their
   windows or bring windows to the front.
 - Never open Blood's own `ui` package or anything built on it. The user wants none of it here.

@@ -49,4 +49,5 @@ blood build sg.tool.main -o sg.exe           # the tool, `sg new my-app` makes a
 | [docs/agents.md](docs/agents.md) | driving an app from a shell |
 | [examples](examples) | a counter and the gallery |
 
-Windows works from end to end. Linux (Vulkan, Wayland) and macOS (Metal) are being built.
+Windows works from end to end. On Linux (Vulkan, Wayland) windows, drawing, text and input work, tested without a real
+desktop so far; file dialogs, notifications and the tray are being built. So is macOS (Metal).
