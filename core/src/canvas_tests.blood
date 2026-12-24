@@ -187,6 +187,23 @@ test "a shape that melts stays inside of its quad" {
     }
 }
 
+test "a gradient goes over the shapes, however much room melting needs" {
+    provide { Fonts.Mono } {
+        let last: [f32; 4] = [0.0f32; 4]
+        for soft in [0.0f32, 40.0] {
+            let ui = Ui.new()
+            paint_canvas(mut ui) { p => p.sdf(gradient: linear(RED, BLUE)) { s =>
+                s.circle(vec2(40.0, 40.0), 20.0)
+                s.join_circle(vec2(45.0, 40.0), 10.0, smooth: soft)
+            } }
+            let place = entry(ui, ui.scene.quads[0].c + 1)
+            assert soft == 0.0 || same_entry(place, last)
+            last = place
+        }
+        assert last[1] != last[3]
+    }
+}
+
 test "a shader gets its box, its numbers and its values in a step of its own" {
     provide { Fonts.Mono } {
         let ui = Ui.new()

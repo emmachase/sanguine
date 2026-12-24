@@ -104,7 +104,8 @@ pub enum Mark {
     Arc { center: Vec2, radius: f32, width: f32, start: f32, sweep: f32, round: bool, fill: Fill }
     Path { from: u32, to: u32, stroke: Stroke, even_odd: bool, fill: Fill }
     Icon { icon: u32, area: Rect, view: Rect, color: Color }
-    Sdf { from: u32, to: u32, area: Rect, fill: Fill }
+    /// `area` has room for the melting, `swell` on every side
+    Sdf { from: u32, to: u32, area: Rect, swell: f32, fill: Fill }
     Text { from: u32, to: u32, at: Vec2, ink: TextInk }
     Image { image: ImageId, area: Rect, ink: ImageInk }
     /// `rows` entries of numbers, and right after them `count` values
@@ -262,10 +263,10 @@ priv fn copied_mark(m: Mark, old: MarkPool, mut new: MarkPool) -> Mark {
             for i in from..to { new.ops.push(old.ops[i]) }
             .Path { from: at, to: at + to - from, stroke, even_odd, fill: copied_fill(fill, old, mut new) }
         }
-        .Sdf { from, to, area, fill } => {
+        .Sdf { from, to, area, swell, fill } => {
             let at = new.sdf.len().to_u32()
             for i in from..to { new.sdf.push(old.sdf[i]) }
-            .Sdf { from: at, to: at + to - from, area, fill: copied_fill(fill, old, mut new) }
+            .Sdf { from: at, to: at + to - from, area, swell, fill: copied_fill(fill, old, mut new) }
         }
         .Text { from, to, at, ink } => {
             let start = new.text.len().to_u32()
@@ -459,7 +460,7 @@ pub fn Painter.sdf(mut p: Painter, ink: Ink = .{}, body: (mut Sdf) -> ()) {
     }
     if area.is_empty() { return }
     let fill = p.fill(ink)
-    p.marks.push(.Sdf { from, to: p.pool.sdf.len().to_u32(), area, fill })
+    p.marks.push(.Sdf { from, to: p.pool.sdf.len().to_u32(), area, swell, fill })
 }
 
 /// Fills a rectangle with an app's own shader. `numbers` are those of its `struct Params`, the missing ones are 0. It reads

@@ -109,6 +109,38 @@ test "round corners cover what they should" {
     provide { std.Unsafe } { provide { Native } { assert why(try check_corners()) == "" } }
 }
 
+/// Whether a point is in two circles that melt together, one `apart` from the other
+priv fn in_drops(x: f32, y: f32, apart: f32) -> bool {
+    let a = ((x - 26.0) * (x - 26.0) + (y - 26.0) * (y - 26.0)).sqrt() - 20.0
+    let b = ((x - 26.0 - apart) * (x - 26.0 - apart) + (y - 26.0) * (y - 26.0)).sqrt() - 14.0
+    let h = (24.0 - (a - b).abs()).max(0.0) / 24.0
+    a.min(b) - h * h * 6.0 <= 0.0
+}
+
+/// The neck between them gets thinner and tears where they're 46 apart.
+priv fn check_neck() needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    for apart in [30.0f32, 42.0, 45.0, 46.0, 47.0] {
+        let s = page(96, 52, 0x000000)
+        for e in [[0.0f32, 0.0, 0.0, 0.0], [26.0, 26.0, 20.0, 0.0], [0.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 24.0, 0.0], [26.0 + apart, 26.0, 14.0, 0.0], [0.0, 0.0, 0.0, 0.0]] { s.data.push(e) }
+        just(mut s, sp.Quad { rect: sp.rect(0.0, 0.0, 96.0, 52.0), color: 0xffffffff, shape: .Sdf, a: 1, b: 2 })
+        let got = drawn_by(TESTING, s)?
+        let worst: f32 = 0.0
+        for y in 0u32..52 { for x in 0u32..96 {
+            let inside: u32 = 0
+            for i in 0u32..64 {
+                if in_drops(x.to_f32() + ((i % 8).to_f32() + 0.5) / 8.0, y.to_f32() + ((i / 8).to_f32() + 0.5) / 8.0, apart) { inside += 1 }
+            }
+            worst = worst.max((red_at(got, 96, x, y).to_f32() - inside.to_f32() * 255.0 / 64.0).abs())
+        } }
+        close_to("$apart apart", worst, 0.0, 26.0)?
+    }
+}
+
+test "shapes that melt have clean edges, also where they tear" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_neck()) == "" } }
+}
+
 priv fn check_shadow_match() needs { Native, std.Unsafe } fails { sp.com.Failed } {
     for (sigma, r) in [(1.0f32, 14.0f32), (4.0, 14.0), (12.0, 14.0), (6.0, 0.0), (1.0, 40.0), (10.0, 40.0)] {
         let s = page(180, 160, 0x000000)

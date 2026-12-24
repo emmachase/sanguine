@@ -128,17 +128,18 @@ float4 outlined(Quad q, Space s, float4 fill) {
     float4 how = float4(0.0), line_color = float4(0.0), by = float4(0.0);
     if (more != 0) { how = data[more]; line_color = premul(data[more + 1]); by = data[more + 2]; }
     uint what = uint(how.w);
+    float off = what == 0 ? how.x : what == 1 ? -how.z : how.z;
     // The shape itself, then the moved one
-    float d[2] = { 0.0, 0.0 };
-    for (uint i = 0; i < (what != 0 ? 2u : 1u); i++) d[i] = sd_ops(q.a, q.b, s.p - float(i) * by.xy);
-    float c = cov(s, d[0]);
+    float2 d[2] = { float2(0.0), float2(0.0) };
+    for (uint i = 0; i < (what != 0 ? 2u : 1u); i++) d[i] = ops_at(s, q.a, q.b, s.p - float(i) * by.xy, off);
+    float c = ops_cov(d[0], 0.0);
     if (what == 0) {
         if (how.x <= 0) return fill * c;
-        float4 edge = line_color * (1.0 - cov(s, d[0] + how.x));
+        float4 edge = line_color * (1.0 - ops_cov(d[0], how.x));
         return (edge + fill * (1.0 - edge.a)) * c;
     }
-    float far = what == 1 ? d[1] - how.z : d[1] + how.z;
-    float dark = how.y * s.lo > 0.1 ? 0.5 - 0.5 * erf7(far / (how.y * 1.41421356)) : cov(s, far);
+    float far = d[1].x + off;
+    float dark = how.y * s.lo > 0.1 ? 0.5 - 0.5 * erf7(far / (how.y * 1.41421356)) : ops_cov(d[1], off);
     return fill * (what == 1 ? dark * (1.0 - c) : (1.0 - dark) * c);
 }
 

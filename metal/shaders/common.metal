@@ -334,6 +334,38 @@ float sd_ops(uint first, uint count, float2 p) {
     return d;
 }
 
+// Whether any of them melts or cuts softly
+bool melts(uint first, uint count) {
+    for (uint i = 1; i < min(count, 64u); i++) if (data[first + 3 * i].z > 0.0) return true;
+    return false;
+}
+
+// What the operations are at `p`, and how much that changes over one pixel, for the edges where they're 0 and -`off`.
+// Where shapes melt they change less than the way to the edge does, so the edge would be soft. There it's measured across
+// the pixel. In the middle of a neck that's the difference between its sides and its ends.
+float2 ops_at(Space s, uint first, uint count, float2 p, float off) {
+    float h = 0.5 * s.hi, d = 0.0, low = 1e6, high = -1e6, change = 1.0;
+    float2 slope = float2(0.0);
+    // One loop, so that the shapes are in the compiled shader only once
+    for (uint i = 0; i < 5u; i++) {
+        float2 to = i == 0u ? float2(0.0, 0.0) : i < 3u ? float2(h, 0.0) : float2(0.0, h);
+        float way = (i & 1u) != 0u ? 1.0 : -1.0;
+        float e = sd_ops(first, count, p + to * way);
+        if (i == 0u) {
+            d = e;
+            if (min(abs(d), abs(d + off)) >= h || !melts(first, count)) break;
+            continue;
+        }
+        if (i < 3u) slope.x += e * way; else slope.y += e * way;
+        low = min(low, e);
+        high = max(high, e);
+        if (i == 4u) change = clamp(max(length(slope), high - low) / s.hi, 0.001, 1.0);
+    }
+    return float2(d, per_pixel(s, d) * change);
+}
+
+float ops_cov(float2 at, float off) { return saturate(0.5 - (at.x + off) / at.y); }
+
 // ---- Clips ----
 
 // How much of a pixel is left, from 0 to 1, after up to 4 clips behind each other
@@ -349,7 +381,7 @@ float clip_cov(uint n, float2 at) {
             c *= left.x * left.y * left.z * left.w * rect_cov(s, k.rect.xy, k.rect.xy + k.rect.zw);
         }
         else if (k.kind == CLIP_MASK) c *= gradient(k.data, s).a;
-        else c *= cov(s, sd_ops(k.data, uint(k.radii.x), s.p) + k.radii.y);
+        else c *= ops_cov(ops_at(s, k.data, uint(k.radii.x), s.p, k.radii.y), k.radii.y);
         n = k.parent;
     }
     return c;

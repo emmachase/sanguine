@@ -69,10 +69,11 @@ fn paint_marks(ui: Ui, mut b: Brush, first: u32, end: u32, base: Spot, inside: R
                     } else { b.outline(pool, s, part.ops, map, part.even_odd, ink) }
                 }
             }
-            .Sdf { from, to, area, fill } => {
+            .Sdf { from, to, area, swell, fill } => {
                 let covers = s.px_rect(area)
                 if !touches(covers.inset(-1.0), s.cut) { continue }
-                let (color, gradient) = b.ink(pool, s, fill, covers, 1.0)
+                // A gradient goes over the shapes themselves
+                let (color, gradient) = b.ink(pool, s, fill, s.px_rect(area.inset(swell)), 1.0)
                 if color == 0 { continue }
                 let a = b.data
                 for j in from..to { b.put_sdf_op(pool.sdf[j], s) }
