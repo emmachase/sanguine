@@ -109,3 +109,16 @@ test "a color field opens a picker that Escape closes" {
         assert named(ui, "Hue").id == 0
     }
 }
+
+test "no color and one that's too bright stay until another is chosen" {
+    for c in [NO_COLOR, Color { r: 2.0, g: 0.5, b: 0.0, a: 1.0 }] {
+        let ui = Ui.new()
+        let ink = c
+        let changes: u64 = 0
+        kit_run(mut ui, []) { mut ui => if ui.color_picker("Ink", mut ink) { changes += 1 } }
+        assert changes == 0
+        let at = kit_sem(ui, .Slider, "Saturation and brightness").bounds.center()
+        kit_run(mut ui, [press_at(at.x, at.y)]) { mut ui => if ui.color_picker("Ink", mut ink) { changes += 1 } }
+        assert changes == 1 && ink.a == 1.0 && ink.r <= 1.0
+    }
+}

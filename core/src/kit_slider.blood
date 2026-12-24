@@ -116,12 +116,13 @@ pub fn Ui.range_slider(mut ui: Ui, label: str, mut low: f32, mut high: f32, r: R
 
     let hovered = ui.hovered()
     let a = r.part(low)
-    let b = r.part(high)
+    // The app may have them the wrong way around, and that stays until the user moves one
+    let b = r.part(high).max(a)
     ui.track_piece(look, a, false, true, false)
     let _ = ui.start(key: "low", label: label.clone(), role: .Slider, focusable: true)
     let _ = ui.slide_by_keys(mut low, r)
     if ui.focused() { low = r.moved(low, turns) }
-    low = r.before(low, high)
+    if low != was.0 { low = r.before(low, high) }
     ui.tell_value(low, r, 1, 2)
     ui.thumb(look, ThumbState { hovered, pressed: held == 1, focused: ui.shows_focus() })
     ui.shut()
@@ -129,7 +130,7 @@ pub fn Ui.range_slider(mut ui: Ui, label: str, mut low: f32, mut high: f32, r: R
     let _ = ui.start(key: "high", label: label.clone(), role: .Slider, focusable: true)
     let _ = ui.slide_by_keys(mut high, r)
     if ui.focused() { high = r.moved(high, turns) }
-    high = r.after(high, low)
+    if high != was.1 { high = r.after(high, low) }
     ui.tell_value(high, r, 2, 2)
     ui.thumb(look, ThumbState { hovered, pressed: held == 2, focused: ui.shows_focus() })
     ui.shut()
@@ -343,9 +344,12 @@ priv fn Ui.thumb(mut ui: Ui, look: TrackLook, s: ThumbState) {
     )
 }
 
+/// NaN is the same as NaN here, or it would change all the time.
+fn same_value(a: f32, b: f32) -> bool { a == b || (a.is_nan() && b.is_nan()) }
+
 /// Has the app declare again when the user moved the value.
 priv fn Ui.changed_from(mut ui: Ui, was: f32, value: f32) -> bool {
-    if value == was || (value.is_nan() && was.is_nan()) { return false }
+    if same_value(value, was) { return false }
     ui.declare_again()
     true
 }

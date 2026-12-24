@@ -49,7 +49,7 @@ pub fn Ui.number_field(mut ui: Ui, name: str, mut value: f32, r: Range, move opt
     if o.autofocus { ui.focus_new() }
     let f = ui.take_field(id)
     // The app set another one meanwhile
-    if f.draft is .Some(_) && f.draft_of != value { f.draft = .None }
+    if f.draft is .Some(_) && !same_value(f.draft_of, value) { f.draft = .None }
     let works = !o.read_only && !is_disabled(ui, box)
     if works {
         let steps = ui.number_keys() + f.number_wheel(mut ui)
@@ -96,7 +96,7 @@ pub fn Ui.number_field(mut ui: Ui, name: str, mut value: f32, r: Range, move opt
         invalid: bad || !o.error.is_empty(), described_by: below,
     } })
     ui.shut()
-    value != was
+    !same_value(value, was)
 }
 
 /// The number that was typed, if it's one of the range. A comma is a point too.
@@ -115,7 +115,7 @@ priv fn parse_number(text: str) -> Option<f32> {
 priv fn Ui.draft_is_bad(ui: Ui, id: u64, value: f32, r: Range) -> bool {
     if ui.focus != id { return false }
     let i = ui.input.fields.find_index({ f => f.id == id }) ?? return false
-    if ui.input.fields[i].draft is .Some(t) { ui.input.fields[i].draft_of == value && number_typed(t, r) is .None } else { false }
+    if ui.input.fields[i].draft is .Some(t) { same_value(ui.input.fields[i].draft_of, value) && number_typed(t, r) is .None } else { false }
 }
 
 /// Ends typing: the nearest value of the range, or the one from before when it isn't a number.

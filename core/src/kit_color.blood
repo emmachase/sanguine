@@ -62,7 +62,7 @@ pub fn Ui.color_picker(mut ui: Ui, label: str, mut color: Color, move how: Color
     let pure = Hsv { h: c.h, s: 1.0, v: 1.0 }.color()
     if (color_strip(mut ui, how.words.hue, mut deg, range(0.0, 360.0, step: 1.0), pure) { ui => hue_colors(mut ui) }) { c.h = deg / 360.0 }
     if c != (Hsv { h: p.h, s: p.s, v: p.v }) {
-        color = Color { a: color.a, ..c.color() }
+        color = Color { a: if color.is_set() { color.a } else { 1.0 }, ..c.color() }
         p.h = c.h
         p.s = c.s
         p.v = c.v
@@ -97,7 +97,8 @@ pub fn Ui.color_picker(mut ui: Ui, label: str, mut color: Color, move how: Color
     p.b = color.b
     ui.state(ColorPlace {}) { mut s => s = std.mem.replace(mut p, ColorPlace {}) }
     ui.shut()
-    if same_paint(was, color) { return false }
+    // It's still no color when nothing was chosen
+    if same_paint(was, color) || !color.is_set() { return false }
     ui.declare_again()
     true
 }
@@ -134,8 +135,9 @@ pub fn Ui.color_field(mut ui: Ui, label: str, mut color: Color, move how: Colori
 priv fn ColorPlace.learn(mut p: ColorPlace, color: Color) {
     let c = color.to_hsv()
     if c.s > 0.0 && c.v > 0.0 { p.h = c.h }
-    if c.v > 0.0 { p.s = c.s }
-    p.v = c.v
+    // Colors may be brighter than what can be chosen here, and stay so until another one is
+    if c.v > 0.0 { p.s = c.s.min(1.0) }
+    p.v = c.v.max(0.0).min(1.0)
 }
 
 /// The hue is 0 for greys.
@@ -258,7 +260,7 @@ priv fn color_strip(mut ui: Ui, label: str, mut value: f32, r: Range, color: Col
     ui.shut()
     if size.w > 0.0 { color_thumb(mut ui, vec2(r.part(value) * size.w, COLOR_STRIP_H * 0.5), color) }
     ui.shut()
-    value != was
+    !same_value(value, was)
 }
 
 /// All hues, in two halves because a gradient has four colors at most.

@@ -192,3 +192,15 @@ test "a dragged thumb is under the pointer in the same frame, whatever the steps
         }
     }
 }
+
+test "a range the wrong way around stays until it's moved" {
+    let ui = Ui.new()
+    let a: f32 = 80.0
+    let b: f32 = 20.0
+    let changes: u64 = 0
+    kit_run(mut ui, []) { mut ui => if ui.range_slider("Price", mut a, mut b, range(0.0, 100.0)) { changes += 1 } }
+    assert changes == 0 && a == 80.0 && b == 20.0
+    kit_key(mut ui, .Tab) { mut ui => if ui.range_slider("Price", mut a, mut b, range(0.0, 100.0)) { changes += 1 } }
+    kit_key(mut ui, .Left) { mut ui => if ui.range_slider("Price", mut a, mut b, range(0.0, 100.0)) { changes += 1 } }
+    assert changes == 1 && a == 20.0 && b == 20.0
+}

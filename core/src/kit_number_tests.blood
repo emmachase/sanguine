@@ -146,3 +146,17 @@ test "a number that's disabled or read only stays, small and with a long name to
         assert value == 5.0
     }
 }
+
+test "a number that isn't one yet doesn't change by itself" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = NumberTest { value: std.f32.NAN }
+        let r = range(-10.0, 10.0, step: 1.0)
+        let batches: Vec<Vec<Event>> = [[], [type_key(.Tab)], [.Text("-")]]
+        for events in batches {
+            let _ = live_frame(mut ui, events.clone(), ui.now + 1.0) { mut ui => assert !ui.number_field("Width", mut app.value, r) }
+        }
+        play_number(mut ui, mut app, r, [[.Text("5")]])
+        assert app.value == -5.0 && app.log == "-5 "
+    }
+}
