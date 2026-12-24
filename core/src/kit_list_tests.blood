@@ -263,6 +263,8 @@ test "a dragged row takes the others' place, and they make room" {
         assert picks_of(app) == "a"
         // Nobody sees a jump: a is where it was let go, the others where they had gone
         assert near_to(row_seen(ui, p, 2).y, 35.0) && near_to(row_seen(ui, p, 0).y, 0.0) && near_to(row_seen(ui, p, 1).y, 20.0)
+        // And a still looks lifted, not what's in its old place
+        assert ghost_shade(ui, p, 2) > 0.3 && ghost_shade(ui, p, 0) == 0.0
         for _ in 0u64..100 { let _ = kit_frame(mut ui, [], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) } }
         assert near_to(row_seen(ui, p, 2).y, 40.0) && !ui.awake
     }
@@ -322,4 +324,11 @@ test "ranges of selected rows" {
     p.all(1000000)
     p.toggle(500)
     assert p.count() == 999999 && p.ranges.len() == 2
+}
+
+/// How dark the shadow of a row is as it's shown.
+priv fn ghost_shade(ui: Ui, list: u64, n: i64) -> f32 {
+    let at = ui.find_node(row_id_of(id_nth(id_of(list, AREA_KEY), Role.None.hash(), 0), 0, n))
+    if at == NIL { return -1.0 }
+    ui.kept[ui.nodes[at].kept].channels.now[27]
 }

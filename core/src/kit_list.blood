@@ -249,11 +249,15 @@ fn lift_up(ui: Ui, mut style: Style) {
     style.place = .Absolute
     style.z = 1
     style.layout_motion = .None
+    lifted_look(t, mut style)
+    style.hover = .{}
+    style.cursor = .Grabbing
+}
+
+priv fn lifted_look(t: Theme, mut style: Style) {
     style.shadow = Shadow { color: BLACK.alpha(0.35), y: 4.0, blur: 16.0 }
     if style.bg.a == 0.0 { style.bg = t.raised }
     if style.radius == 0.0 { style.radius = t.radius * 0.5 }
-    style.hover = .{}
-    style.cursor = .Grabbing
 }
 
 // Bars
@@ -599,6 +603,13 @@ fn let_land(mut ui: Ui, mut st: ListPlace, told: u64, first: i64, from: i64, off
 fn land(mut ui: Ui, st: ListPlace, n: i64) {
     if st.landing == NO_ROW { return }
     ui.snap()
+    // The looks are those of other content too. What was dragged starts out lifted.
+    let node = ui.here()
+    ui.nodes[node].style.motion = .None
+    if n == st.landing {
+        let t = ui.theme
+        lifted_look(t, mut ui.nodes[node].style)
+    }
     let off = if n == st.landing { st.landing_from } else if n == st.passing { st.passing_from } else { return }
     ui.drive_node_with(.MoveX, off.x, 0.0)
     ui.drive_node_with(.MoveY, off.y, 0.0)
