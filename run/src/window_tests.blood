@@ -323,3 +323,12 @@ test "a covered window looks again by itself, a lost frame is drawn again" {
         let _ = RunTestSys.CloseDesktop(desktop)
     } }
 }
+
+test "a window doesn't open at a place without a size, as a driven one has" {
+    provide { std.Unsafe } { provide { Native } {
+        assert usable(.Some(headless().placement())) == .None
+        assert usable(.Some(.{ x: 5, y: 5, w: 300, h: -1 })) == .None && usable(.None) == .None
+        let there = Placement { x: -20, y: 5, w: 300, h: 200, maximized: true }
+        assert usable(.Some(there)) == .Some(there)
+    } }
+}

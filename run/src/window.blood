@@ -103,6 +103,7 @@ pub fn try_open(move options: WindowOptions = .{}) -> Window needs { Native, std
         Driving.start(mut win.driver)
         return win
     }
+    options.placement = usable(options.placement)
     let host = host_open(options)?
     let screen = try { screen_open(host)? } catch { CantOpen { why } => {
         host_close(mut host)

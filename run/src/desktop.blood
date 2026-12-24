@@ -12,6 +12,12 @@ pub struct Placement {
     pub maximized: bool = false
 }
 
+/// What a window opens at. One that was driven has no place and says 0 x 0, and what an app kept may be broken.
+fn usable(p: Option<Placement>) -> Option<Placement> {
+    if p is .Some(at) && at.w > 0 && at.h > 0 { p } else { .None }
+}
+
+/// All 0 without a window, as when it's driven, which [[open]] takes for none.
 pub fn Window.placement(win: Window) -> Placement needs { Native, std.Unsafe } {
     host_placement(win.host)
 }
