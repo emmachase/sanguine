@@ -429,7 +429,7 @@ fn Editor.move_in_line<L: EditLines>(mut e: Editor, text: str, lines: L, line: u
 }
 
 /// Up from the first line goes to the start, down from the last to the end.
-fn Editor.go_lines<L: EditLines>(mut e: Editor, text: str, lines: L, by: u64, up: bool, select: bool) {
+priv fn Editor.go_lines<L: EditLines>(mut e: Editor, text: str, lines: L, by: u64, up: bool, select: bool) {
     let line = e.line(text, lines)
     let last = lines.total() - 1
     let x = if is_set(e.goal) { e.goal } else { lines.x_at(line, e.to_view(text, e.caret)) }
@@ -449,16 +449,16 @@ fn Editor.go_lines<L: EditLines>(mut e: Editor, text: str, lines: L, by: u64, up
 pub fn Editor.press<L: EditLines>(mut e: Editor, text: str, lines: L, line: u64, x: f32, clicks: u32, extend: bool) {
     let _ = e.sync(text)
     e.end_compose()
-    let line = std.num.min(line, lines.total() - 1)
+    let row = std.num.min(line, lines.total() - 1)
     e.grain = if extend || clicks <= 1 { .Char } else if clicks == 2 { .Word } else { .Line }
     if extend {
         e.pivot = EditRange { from: e.anchor, to: e.anchor }
-        e.drag(text, lines, line, x)
+        e.drag(text, lines, row, x)
         return
     }
-    e.pivot = e.unit_at(text, lines, line, x)
+    e.pivot = e.unit_at(text, lines, row, x)
     if e.grain == .Char {
-        e.move_in_line(text, lines, line, lines.at_x(line, x), false)
+        e.move_in_line(text, lines, row, lines.at_x(row, x), false)
     } else {
         e.move_to(text, e.pivot.from)
         e.move_to(text, e.pivot.to, true)
@@ -468,8 +468,8 @@ pub fn Editor.press<L: EditLines>(mut e: Editor, text: str, lines: L, line: u64,
 /// The pointer moved while down.
 pub fn Editor.drag<L: EditLines>(mut e: Editor, text: str, lines: L, line: u64, x: f32) {
     let _ = e.sync(text)
-    let line = std.num.min(line, lines.total() - 1)
-    let unit = e.unit_at(text, lines, line, x)
+    let row = std.num.min(line, lines.total() - 1)
+    let unit = e.unit_at(text, lines, row, x)
     let p = EditRange { from: caret_near(text, e.pivot.from), to: caret_near(text, e.pivot.to) }
     if unit.from < p.from {
         e.move_to(text, p.to)
@@ -477,7 +477,7 @@ pub fn Editor.drag<L: EditLines>(mut e: Editor, text: str, lines: L, line: u64, 
     } else {
         e.move_to(text, p.from)
         if e.grain == .Char {
-            e.move_in_line(text, lines, line, lines.at_x(line, x), true)
+            e.move_in_line(text, lines, row, lines.at_x(row, x), true)
         } else {
             e.move_to(text, std.num.max(unit.to, p.to), true)
         }
@@ -532,9 +532,9 @@ priv fn shown_len(text: str, secret: bool) -> u64 {
 
 /// From a byte of the text to one of [[EditView.text]].
 pub fn Editor.to_view(e: Editor, text: str, at: u64) -> u64 {
-    let at = std.text.floor_char_boundary(text, at)
-    let shown = shown_len(text[..at], e.secret)
-    if at > e.caret { shown + shown_len(e.composing, e.secret) } else { shown }
+    let byte = std.text.floor_char_boundary(text, at)
+    let shown = shown_len(text[..byte], e.secret)
+    if byte > e.caret { shown + shown_len(e.composing, e.secret) } else { shown }
 }
 
 /// From a byte of [[EditView.text]] to one of the text. All of what's being composed is at the caret.
