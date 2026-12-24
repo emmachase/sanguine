@@ -95,12 +95,64 @@ fn customs(id: sp.ShaderId) -> sp.Scene {
     let s = blank(400, 200, 0x202020)
     for i in 0u32..2 {
         let u = Rings { inner: [1.0, 0.8, 0.2, 1.0], outer: [0.4, 0.1, 0.6, 1.0], middle: v(75.0, 75.0), width: 20.0, time: 0.0 }
-        let n = u.numbers()
-        let numbers = put(mut s, [[n[0], n[1], n[2], n[3]], [n[4], n[5], n[6], n[7]], [n[8], n[9], n[10], n[11]], [n[12], n[13], n[14], n[15]]])
+        let numbers = listed(mut s, u.numbers())
         let e = round_ext(mut s, even(30.0), even(2.0), sp.WHITE)
         let x = if i == 0 { 0 } else { around(mut s, 295.0, 95.0, 0.05, 1.0, 1.0) }
         let q = sp.Quad { rect: sp.rect(20.0 + i.to_f32() * 200.0, 20.0, 150.0, 150.0), color: hexa(0xffffff, if i == 0 { 1.0 } else { 0.5 }), a: e, xform: x }
-        s.steps.push(.Custom { quad: aside(mut s, q), shader: id, data: numbers })
+        s.steps.push(.Custom { quad: aside(mut s, q), shader: id, data: numbers, rows: 3 })
+    }
+    s
+}
+
+/// Entries of 4 from a list
+fn listed(mut s: sp.Scene, all: [f32]) -> u32 {
+    let at = s.data.len().to_u32()
+    for i in 0..(all.len() + 3) / 4 {
+        let v = [0.0f32; 4]
+        for j in 0..4u64 { if i * 4 + j < all.len() { v[j] = all[i * 4 + j] } }
+        s.data.push(v)
+    }
+    at
+}
+
+fn pane(mut s: sp.Scene, id: sp.ShaderId, u: Pane, values: [f32], move q: sp.Quad) {
+    let data = listed(mut s, u.numbers())
+    let _ = listed(mut s, values)
+    s.steps.push(.Custom {
+        quad: aside(mut s, q), shader: id, data, rows: 6, count: values.len().to_u32(), behind: true, reach: u.push.abs(),
+    })
+}
+
+/// Panes that read a list and what's behind them: plain, turned, over the edge of the picture and in a layer.
+fn panes(id: sp.ShaderId) -> sp.Scene {
+    let s = blank(640, 420, 0x203040)
+    confetti(mut s, sp.rect(0.0, 0.0, 640.0, 420.0))
+    let u = Pane {
+        a: [0.9, 0.2, 0.3, 1.0], b: [0.9, 0.6, 0.2, 0.8], c: [0.3, 0.8, 0.4, 0.6], d: [0.2, 0.5, 0.9, 0.8],
+        last: sp.rgb(0xffffff), mirror: 1.0, push: 0.0, bars: 0.75,
+    }
+    let values: Vec<f32> = [(i * 7 % 13).to_f32() / 16.0 for i in 0..23u32]
+    let e = round_ext(mut s, even(24.0), even(2.0), sp.WHITE)
+    pane(mut s, id, u, values, sp.Quad { rect: sp.rect(30.0, 30.0, 180.0, 150.0), color: hex(0xffffff), a: e })
+    // Below it, from further down, and at part of its opacity
+    pane(mut s, id, Pane { mirror: 0.0, push: 30.0, ..u }, values[0..5], sp.Quad { rect: sp.rect(30.0, 220.0, 180.0, 150.0), color: hexa(0xffffff, 0.7), a: e })
+    let x = around(mut s, 330.0, 110.0, 0.06, 1.2, 0.9)
+    pane(mut s, id, Pane { mirror: 0.0, bars: 0.0, push: -20.0, ..u }, [], sp.Quad { rect: sp.rect(260.0, 40.0, 140.0, 140.0), color: hex(0xffffff), xform: x })
+    pane(mut s, id, u, values, sp.Quad { rect: sp.rect(560.0, -40.0, 160.0, 140.0), color: hex(0xffffff) })
+    s.steps.push(.Begin { bounds: sp.rect(300.0, 220.0, 300.0, 180.0), opacity: 0.8, blur: 0.0 })
+    confetti(mut s, sp.rect(320.0, 240.0, 200.0, 140.0))
+    pane(mut s, id, u, values, sp.Quad { rect: sp.rect(340.0, 250.0, 160.0, 120.0), color: hex(0xffffff), a: e })
+    s.steps.push(.End)
+    s
+}
+
+/// Confetti, and when there's a shader a pane over it that shows exactly what's behind it, turned by `turns`.
+pub fn clear_pane(id: Option<sp.ShaderId>, turns: f32, push: f32) -> sp.Scene {
+    let s = blank(300, 200, 0x203040)
+    confetti(mut s, sp.rect(0.0, 0.0, 300.0, 200.0))
+    if id is .Some(shader) {
+        let x = if turns == 0.0 { 0 } else { around(mut s, 150.0, 100.0, turns, 1.0, 1.0) }
+        pane(mut s, shader, Pane { push }, [], sp.Quad { rect: sp.rect(100.0, 50.0, 100.0, 100.0), color: hex(0xffffff), xform: x, flags: 1 })
     }
     s
 }

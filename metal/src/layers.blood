@@ -200,17 +200,10 @@ needs { Native, std.Unsafe } fails { Failed } {
     }
     let q = scene.quads[quad]
     let l = gpu.top_layer()
-    let whole = if q.xform == 0 { q.rect } else { transformed_bounds(scene.xforms[q.xform], q.rect) }
-    let seen = whole.intersect(sp.rect(l.x.to_f32(), l.y.to_f32(), l.w.to_f32(), l.h.to_f32()))
-    if seen.is_empty() { return }
-    // Everything within reach that exists
-    let reach = sigma * 3.0
-    let x0 = (seen.x - reach).max(l.x.to_f32())
-    let y0 = (seen.y - reach).max(l.y.to_f32())
-    let x1 = (seen.right() + reach).min((l.x + l.w).to_f32())
-    let y1 = (seen.bottom() + reach).min((l.y + l.h).to_f32())
+    let near = gpu.within_reach(scene, q, sigma * 3.0)
+    if near.is_empty() { return }
     let copies = copies_for(sigma)
-    let (x, y, w, h) = on_grid(x0, y0, x1, y1, if by != 0 { copies_step(copies) } else { blur_plan(sigma).step() })
+    let (x, y, w, h) = on_grid(near.x, near.y, near.right(), near.bottom(), if by != 0 { copies_step(copies) } else { blur_plan(sigma).step() })
     let from = gpu.layer_texture()
     let there = Sides { l: l.x - x, t: l.y - y, r: l.x - x + l.w, b: l.y - y + l.h }
     // What's painted into can't be read too, so the sharp picture is copied for a blur that grows
@@ -240,6 +233,16 @@ needs { Native, std.Unsafe } fails { Failed } {
     gpu.use_textures([gpu.pool[shown.pool].texture.object])
     gpu.draw_quads(i, 1)
     gpu.pool[shown.pool].busy = false
+}
+
+/// Where a quad is seen in the innermost layer and what's up to `reach` pixels around that, as far as it exists.
+fn Gpu.within_reach(gpu: Gpu, scene: sp.Scene, q: sp.Quad, reach: f32) -> sp.Rect {
+    let l = gpu.top_layer()
+    let all = sp.rect(l.x.to_f32(), l.y.to_f32(), l.w.to_f32(), l.h.to_f32())
+    let whole = if q.xform == 0 { q.rect } else { transformed_bounds(scene.xforms[q.xform], q.rect) }
+    let seen = whole.intersect(all)
+    if seen.is_empty() { return sp.Rect {} }
+    sp.rect(seen.x - reach, seen.y - reach, seen.w + 2.0 * reach, seen.h + 2.0 * reach).intersect(all)
 }
 
 /// The rectangle around a transformed one.

@@ -42,8 +42,9 @@ fn drawn_by_direct3d() -> Vec<Vec<u8>> needs { sp.d3d12.Native, std.Unsafe, sp.F
     gpu.use_blur()
     gpu.use_images()
     let rings = gpu.add_shader(sp.pictures.rings_shader())
+    let pane = gpu.add_shader(sp.pictures.pane_shader())
     let out: Vec<Vec<u8>> = []
-    for p in sp.pictures.pages(rings) {
+    for p in sp.pictures.pages(rings, pane) {
         let _ = gpu.render(p.scene)?
         out.push(gpu.read_back()?)
     }
@@ -58,8 +59,9 @@ needs { sp.d3d12.Native, sp.vulkan.Native, std.Unsafe, sp.Fonts, std.sys.Fs, std
     let pictures = theirs.ok() ?? []
     let gpu = opened(.Display)?
     let rings = gpu.add_shader(sp.pictures.rings_spirv())
+    let pane = gpu.add_shader(sp.pictures.pane_spirv())
     let i: u64 = 0
-    for p in sp.pictures.pages(rings) {
+    for p in sp.pictures.pages(rings, pane) {
         let _ = gpu.render(p.scene)?
         let shown: Vec<u8> = []
         let d = difference(gpu.read_back()?, pictures[i], gpu.w, mut shown)

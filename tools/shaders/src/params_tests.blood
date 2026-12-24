@@ -11,14 +11,21 @@ test "fields get places that don't cross four floats" {
 
 test "a shader without numbers has none" { assert params_of("float4 shade(Pixel p, Params u) { return 1; }")?.len() == 0 }
 
-test "too many numbers and unknown types are refused" {
-    assert (try params_of("struct Params { float4 a, b, c, d; float e; };")).is_err()
+test "there can be any number of them" {
+    let p = params_of("struct Params { float4 a, b, c, d; float e; Color f; };")?
+    assert p[4].at == 16 && p[5].at == 20
+    let code = blood_params("Many", "many.hlsl", p)
+    assert code.contains("-> [f32; 24]") && code.contains("n[16] = p.e\n") && code.contains("n[23] = p.f.a\n")
+}
+
+test "lists and unknown types are refused" {
+    assert (try params_of("struct Params { float a[8]; };")).is_err()
     assert (try params_of("struct Params { int a; };")).is_err()
 }
 
 test "numbers are read back from where they are put" {
     let p = params_of("struct Params { float x; float3 y; Color z; };")?
-    assert read_params(p) == "    u.x = d[0].x;\n    u.y = d[0].yzw;\n    u.z = d[1].xyzw;\n"
+    assert read_params(p) == "    u.x = numbers(0).x;\n    u.y = numbers(0).yzw;\n    u.z = numbers(1).xyzw;\n"
     let code = blood_params("Glow", "glow.hlsl", p)
     assert code.contains("n[0] = p.x\n") && code.contains("n[3] = p.y[2]\n") && code.contains("n[7] = p.z.a\n")
 }

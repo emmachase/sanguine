@@ -145,6 +145,16 @@ namespace rings_shader {
 }
 #undef lerp
 #undef frac
+#undef ddx
+#undef ddy
+namespace pane_shader {
+#include "../shaders/common.metal"
+#include "../shaders/custom_head.metal"
+#include "../../pictures/src/pane.hlsl"
+#include "custom_tail_pane.inc"
+}
+#undef lerp
+#undef frac
 #undef constant
 #undef device
 #undef thread
@@ -172,8 +182,14 @@ static const char HEAD[] = {
 static const char RINGS[] = {
 #embed "../../pictures/src/rings.hlsl"
     , 0 };
-static const char TAIL[] = {
+static const char RINGS_TAIL[] = {
 #embed "custom_tail_rings.inc"
+    , 0 };
+static const char PANE[] = {
+#embed "../../pictures/src/pane.hlsl"
+    , 0 };
+static const char PANE_TAIL[] = {
+#embed "custom_tail_pane.inc"
     , 0 };
 
 struct Bound { const u8* buffers[8]; pretend::Pixels* texture; };
@@ -218,9 +234,12 @@ static std::map<std::string, Entry> functions_of(const std::string& source) {
     } else if (source == common + MIPS) {
         out["pass_vs"].vertex = [](const Bound& b, u32 v, u32, float* xy, u32* n) { run_pass_vertex(mips_shader::pass_vs, v, xy, n); };
         out["mips_ps"].fragment = [](const Bound& b, At at, float* o) { run_pass(mips_shader::mips_ps, b, at, o); };
-    } else if (source == common + HEAD + RINGS + TAIL) {
+    } else if (source == common + HEAD + RINGS + RINGS_TAIL) {
         out["main_vs"].vertex = [](const Bound& b, u32 v, u32 i, float* xy, u32* n) { run_vertex(rings_shader::main_vs, b, v, i, xy, n); };
         out["custom_ps"].fragment = [](const Bound& b, At at, float* o) { run_fragment(rings_shader::custom_ps, b, at, o); };
+    } else if (source == common + HEAD + PANE + PANE_TAIL) {
+        out["main_vs"].vertex = [](const Bound& b, u32 v, u32 i, float* xy, u32* n) { run_vertex(pane_shader::main_vs, b, v, i, xy, n); };
+        out["custom_ps"].fragment = [](const Bound& b, At at, float* o) { run_fragment(pane_shader::custom_ps, b, at, o); };
     }
     return out;
 }

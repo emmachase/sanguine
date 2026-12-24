@@ -71,6 +71,16 @@ pub struct IconInk {
 /// What most sets of icons use
 pub const ICON_VIEW: Rect = Rect { w: 24.0, h: 24.0 }
 
+/// What an app's shader may read of what's painted already.
+@derive(Copy)
+pub struct ShaderInk {
+    /// Its `behind(p, at)` works. That part is copied first, so it costs a little for every such box. In a layer, for
+    /// example a node that is blurred, only what's in the layer counts.
+    pub behind: bool = false
+    /// How far outside of the area it reads, in points. Beyond that it gets the color at the edge.
+    pub reach: f32 = 0.0
+}
+
 @derive(Copy)
 pub struct Rounding { pub radius: f32 = 0.0, pub corners: Option<Corners> = .None }
 
@@ -97,7 +107,8 @@ pub enum Mark {
     Sdf { from: u32, to: u32, area: Rect, fill: Fill }
     Text { from: u32, to: u32, at: Vec2, ink: TextInk }
     Image { image: ImageId, area: Rect, ink: ImageInk }
-    Shader { shader: ShaderId, area: Rect, numbers: u32 }
+    /// `rows` entries of numbers, and right after them `count` values
+    Shader { shader: ShaderId, area: Rect, numbers: u32, rows: u32, count: u32, ink: ShaderInk }
     // What follows is drawn moved, larger, turned or cut, until Pop
     Translate { by: Vec2 }
     Scale { by: f32, middle: Vec2 }
@@ -261,10 +272,10 @@ priv fn copied_mark(m: Mark, old: MarkPool, mut new: MarkPool) -> Mark {
             new.text.push(old.text[from..to])
             .Text { from: start, to: new.text.len().to_u32(), at, ink }
         }
-        .Shader { shader, area, numbers } => {
+        .Shader { shader, area, numbers, rows, count, ink } => {
             let at = new.numbers.len().to_u32()
-            for i in numbers..numbers + 4 { new.numbers.push(old.numbers[i]) }
-            .Shader { shader, area, numbers: at }
+            for i in numbers..numbers + rows + entries(count) { new.numbers.push(old.numbers[i]) }
+            .Shader { shader, area, numbers: at, rows, count, ink }
         }
         _ => m
     }
@@ -450,15 +461,31 @@ pub fn Painter.sdf(mut p: Painter, ink: Ink = .{}, body: (mut Sdf) -> ()) {
     p.marks.push(.Sdf { from, to: p.pool.sdf.len().to_u32(), area, fill })
 }
 
-/// Fills a rectangle with an app's own shader. It gets the first 16 `numbers`, the missing ones are 0.
-pub fn Painter.shader(mut p: Painter, shader: ShaderId, area: Rect, numbers: [f32]) {
+/// Fills a rectangle with an app's own shader. `numbers` are those of its `struct Params`, the missing ones are 0. It reads
+/// `values`, a list of any length, with `value(i)`, and with `behind: true` what's painted under it with `behind(p, at)`.
+pub fn Painter.shader(
+    mut p: Painter, shader: ShaderId, area: Rect, numbers: [f32], values: [f32] = NO_VALUES, ink: ShaderInk = .{},
+) {
     let at = p.pool.numbers.len().to_u32()
-    for i in 0..4u64 {
+    let rows = p.pool.put_numbers(numbers)
+    let _ = p.pool.put_numbers(values)
+    p.marks.push(.Shader { shader, area, numbers: at, rows, count: values.len().to_u32(), ink })
+}
+
+const NO_VALUES: [f32; 0] = []
+
+/// How many entries of 4 it takes for as many numbers
+fn entries(count: u32) -> u32 { (count + 3) / 4 }
+
+/// Returns how many entries it took.
+priv fn MarkPool.put_numbers(mut p: MarkPool, from: [f32]) -> u32 {
+    let rows = entries(from.len().to_u32()).to_u64()
+    for i in 0..rows {
         let v = [0.0f32; 4]
-        for j in 0..4u64 { if i * 4 + j < numbers.len() { v[j] = numbers[i * 4 + j] } }
-        p.pool.numbers.push(v)
+        for j in 0..4u64 { if i * 4 + j < from.len() { v[j] = from[i * 4 + j] } }
+        p.numbers.push(v)
     }
-    p.marks.push(.Shader { shader, area, numbers: at })
+    rows.to_u32()
 }
 
 /// What the body draws is moved.

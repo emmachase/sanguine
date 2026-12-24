@@ -13,7 +13,9 @@ fn draw_all(folder: str) needs { sp.Fonts, sp.metal.Native, std.Unsafe, std.sys.
     let gpu = sp.metal.open_headless(64, 64, .{ debug: true, timing: true })?
     gpu.use_blur()
     gpu.use_images()
-    for page in sp.pictures.pages(gpu.add_shader(sp.pictures.rings_hlsl())) {
+    let rings = gpu.add_shader(sp.pictures.rings_hlsl())
+    let pane = gpu.add_shader(sp.pictures.pane_hlsl())
+    for page in sp.pictures.pages(rings, pane) {
         take_picture(mut gpu, page.scene, "$folder/${page.name}.png")?
     }
     for m in gpu.messages() { std.sys.Stdio.eprintln(m) }

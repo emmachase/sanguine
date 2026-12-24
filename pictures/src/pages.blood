@@ -3,15 +3,16 @@ namespace sp.pictures
 
 pub struct Page { pub name: str, pub scene: sp.Scene }
 
-/// `rings` is the renderer's id for [[rings_shader]] or [[rings_spirv]]. The pages belong to one renderer, in this order:
+/// `rings` and `pane` are the renderer's ids for [[rings_shader]] and [[pane_shader]], or `_spirv` and `_hlsl`. The pages belong to one renderer, in this order:
 /// what's in an atlas or a picture is only sent once.
-pub fn pages(rings: sp.ShaderId) -> Vec<Page> needs { sp.Fonts } {
+pub fn pages(rings: sp.ShaderId, pane: sp.ShaderId) -> Vec<Page> needs { sp.Fonts } {
     [
         Page { name: "boxes", scene: boxes() }, Page { name: "shadows", scene: shadows() },
         Page { name: "strokes", scene: strokes() }, Page { name: "paths", scene: paths() },
         Page { name: "gradients", scene: gradients() }, Page { name: "clips", scene: clips() },
         Page { name: "images", scene: images() }, Page { name: "text", scene: text() },
         Page { name: "layers", scene: layers() }, Page { name: "growing", scene: growing() }, Page { name: "custom", scene: customs(rings) },
+        Page { name: "panes", scene: panes(pane) },
     ]
 }
 
@@ -55,6 +56,14 @@ pub fn busy_growing(w: u32, h: u32, count: u32, blur: f32, layer: bool) -> sp.Sc
         let q = aside(mut s, sp.Quad { rect: whole, color: hex(0xffffff) })
         s.steps.push(.Backdrop { quad: q, blur, by })
     }
+    s
+}
+
+/// The same page under one pane of a shader that reads what's behind it and `count` values.
+pub fn busy_under_pane(w: u32, h: u32, count: u32, id: sp.ShaderId, values: u32) -> sp.Scene needs { sp.Fonts } {
+    let s = busy(w, h, count)
+    let list: Vec<f32> = [(i % 100).to_f32() * 0.01 for i in 0..values]
+    pane(mut s, id, Pane { mirror: 1.0, bars: 0.5 }, list, sp.Quad { rect: sp.rect(0.0, 0.0, w.to_f32(), h.to_f32()), color: hex(0xffffff) })
     s
 }
 

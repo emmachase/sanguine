@@ -113,9 +113,16 @@ ui.block(image: photo, blur: 32.0, blur_by: .{ from: near, reach: 500.0 })
 itself when there's no `from`.
 
 An app's own shader fills a rectangle of a canvas: `p.shader(app.heat, area, map.numbers())`. It's an HLSL file with
-`struct Params` and `float4 shade(Pixel p, Params u)`, gets up to 16 numbers and can read pictures with `image(id, uv, lod)`,
-so larger data comes in as a picture. `shaders custom file.hlsl` makes the Blood file with its bytes. The gallery's page
-Shaders has a gauge, a foil, a print and a heat map.
+`struct Params` and `float4 shade(Pixel p, Params u)`, and `shaders custom file.hlsl` makes the Blood file with its bytes
+and a struct for the numbers, of which there can be any number. Besides those a shader can read
+
+- a list of any length: `p.shader(id, area, numbers, app.values)`, then `value(i)` and `value_count()`, 0 past the end,
+- pictures: `image(id, uv, lod)`, with the `n` of an [[ImageId]] as one of the numbers,
+- what's painted under it: `p.shader(id, area, numbers, [], behind: true)`, then `behind(p, at)`, where `at` counts like
+  `p.at`, also when the canvas is turned. It gets the color at the edge when it reads further out than the area plus `reach`.
+  This part is copied first, so ask only where it's used. In a layer, as a blurred node has one, only the layer counts.
+
+The gallery's page Shaders has a gauge, a foil, a print, a heat map from a list and a lens that bends what's under it.
 
 Pictures: `ui.images.add(w, h, move rgba)` once, `image: id` with `fit` in a style. The core keeps the pixels in case the
 graphics device is lost. The host calls `ui.sent()` after each render and `ui.resend()` after a loss.

@@ -15,3 +15,24 @@ cd "$(dirname "$0")"
         echo '"'
     done
 } > src/shaders.blood
+
+# What custom_tail.metal becomes for the shaders in pictures/src, which metal/pretend compiles as C++
+for n in rings pane; do
+    awk '
+        FNR == 1 { file++ }
+        file == 1 && /struct Params/ { inside = 1; next }
+        file == 1 && /^}/ { inside = 0 }
+        file == 1 && inside {
+            sub(/\/\/.*/, ""); sub(/;.*/, ""); kind = $1; sub(/^ *[A-Za-z0-9]+ /, "")
+            floats = kind == "Color" ? 4 : kind == "float" ? 1 : substr(kind, 6) + 0
+            many = split($0, names, /, */)
+            for (i = 1; i <= many; i++) {
+                if (at % 4 + floats > 4) at = (int(at / 4) + 1) * 4
+                lines = lines "    u." names[i] " = numbers(" int(at / 4) ")." substr("xyzw", at % 4 + 1, floats) ";\n"
+                at += floats
+            }
+        }
+        file == 2 && /\/\/@/ { printf "%s", lines; next }
+        file == 2
+    ' ../pictures/src/$n.hlsl shaders/custom_tail.metal > pretend/custom_tail_$n.inc
+done

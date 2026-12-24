@@ -44,7 +44,8 @@ fn draw_all(folder: str, card: sp.vulkan.Card)
 needs { sp.vulkan.Native, std.Unsafe, sp.Fonts, std.sys.Fs, std.sys.Stdio } fails { sp.vulkan.Failed } {
     let gpu = opened(card)?
     let rings = gpu.add_shader(sp.pictures.rings_spirv())
-    for p in sp.pictures.pages(rings) {
+    let pane = gpu.add_shader(sp.pictures.pane_spirv())
+    for p in sp.pictures.pages(rings, pane) {
         let d = gpu.render(p.scene)?
         write_picture("$folder/${p.name}.png", gpu.w, gpu.h, gpu.read_back()?)?
         std.sys.Stdio.eprintln("${p.name}: ${d.draws} draws, lost ${d.lost}, without blur ${d.needs_blur}")

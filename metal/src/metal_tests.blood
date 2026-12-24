@@ -27,8 +27,9 @@ test "records are as big as the shaders think" {
 test "the numbers of an app's shader are read where tools/shaders puts them" {
     // By hand: b would cross 4, so it begins the second entry. c fills up the rest of it.
     let read = reading_params("struct Params { float3 a; float2 b; float c, d; Color e; }; // } \n") ?? "failed"
-    assert read == "    u.a = d[0].xyz;\n    u.b = d[1].xy;\n    u.c = d[1].z;\n    u.d = d[1].w;\n    u.e = d[2].xyzw;\n"
+    assert read == "    u.a = numbers(0).xyz;\n    u.b = numbers(1).xy;\n    u.c = numbers(1).z;\n    u.d = numbers(1).w;\n    u.e = numbers(2).xyzw;\n"
     assert (reading_params("float4 shade(Pixel p, Params u) { return 1; }") ?? "failed") == ""
     assert (try reading_params("struct Params { float4x4 m; };")).is_err()
-    assert (try reading_params("struct Params { float4 a, b, c, d; float e; };")).is_err()
+    assert (try reading_params("struct Params { float a[8]; };")).is_err()
+    assert (reading_params("struct Params { float4 a, b, c, d; float e; };") ?? "failed").ends_with("u.e = numbers(4).x;\n")
 }

@@ -1,16 +1,25 @@
-// A picture that holds numbers, `cells` of them, shown as heat with `lines` lines of the same height.
-struct Params { float2 cells; float numbers; float lines; float soft; };
+// The values given with the box, `cells` of them across and down, shown as heat with `lines` lines of the same height.
+struct Params { float2 cells; float lines; float soft; };
 
-float number(uint of, float2 at, float2 cells) { return image(of, at / cells, 0.0).r; }
+// Those outside are like the nearest at the edge
+float number(float2 cell, float2 cells) {
+    float2 c = clamp(cell, 0.0, cells - 1.0);
+    return value(uint(c.y * cells.x + c.x + 0.5));
+}
 
-// A smooth surface through many numbers, a cubic B-spline from 4 reads
-float smooth_number(uint of, float2 at, float2 cells) {
+// A smooth surface through many numbers: a cubic B-spline
+float smooth_number(float2 at, float2 cells) {
     float2 b = floor(at - 0.5), t = at - 0.5 - b, u = 1.0 - t;
-    float2 w0 = u * u * u / 6.0, w1 = (4.0 + t * t * (3.0 * t - 6.0)) / 6.0, w3 = t * t * t / 6.0, w2 = 1.0 - w0 - w1 - w3;
-    float2 g = w0 + w1, lo = b - 0.5 + w1 / g, hi = b + 1.5 + w3 / (w2 + w3);
-    return lerp(
-        lerp(number(of, hi, cells), number(of, float2(lo.x, hi.y), cells), g.x),
-        lerp(number(of, float2(hi.x, lo.y), cells), number(of, lo, cells), g.x), g.y);
+    float2 w[4];
+    w[0] = u * u * u / 6.0;
+    w[1] = (4.0 + t * t * (3.0 * t - 6.0)) / 6.0;
+    w[3] = t * t * t / 6.0;
+    w[2] = 1.0 - w[0] - w[1] - w[3];
+    float sum = 0.0;
+    for (int y = 0; y < 4; y++) {
+        for (int x = 0; x < 4; x++) sum += number(b + float2(float(x) - 1.0, float(y) - 1.0), cells) * w[x].x * w[y].y;
+    }
+    return sum;
 }
 
 float3 heat(float v) {
@@ -21,9 +30,8 @@ float3 heat(float v) {
 }
 
 float4 shade(Pixel p, Params u) {
-    uint of = uint(u.numbers);
     float2 at = p.uv * u.cells;
-    float v = u.soft > 0.5 ? smooth_number(of, at, u.cells) : number(of, floor(at) + 0.5, u.cells);
+    float v = u.soft > 0.5 ? smooth_number(at, u.cells) : number(floor(at), u.cells);
     float3 c = heat(v);
     if (u.lines > 0.5 && u.soft > 0.5) {
         float h = v * u.lines;

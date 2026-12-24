@@ -161,9 +161,13 @@ pub struct ImageId { pub n: u32 = 0 }
 pub enum Step {
     /// A range of [[Scene.quads]]
     Quads { first: u32, count: u32 }
-    /// Quad `quad`, a Box, filled by an app's shader instead of `color`, with 4 entries of numbers at `data`.
-    /// Like that of `Backdrop`, it isn't in the range of any `Quads`. The alpha of its color is the opacity.
-    Custom { quad: u32, shader: ShaderId, data: u32 }
+    /// Quad `quad`, a Box, filled by an app's shader instead of `color`. Like that of `Backdrop`, it isn't in the
+    /// range of any `Quads`. The alpha of its color is the opacity. At `data` are `rows` entries of numbers for
+    /// `struct Params` and right after them `count` values, 4 to an entry. With `behind` the shader can read what's painted
+    /// so far into the innermost layer, up to `reach` pixels around the quad.
+    Custom {
+        quad: u32, shader: ShaderId, data: u32, rows: u32 = 0, count: u32 = 0, behind: bool = false, reach: f32 = 0.0,
+    }
     /// What follows goes into a layer of its own, painted at `End` with this opacity and blur. `bounds` are whole
     /// pixels of the window, with room for the blur. `clip` cuts the result, and what's inside doesn't refer to it.
     /// When `keep` isn't 0 and the same as in the last scene, what's inside hasn't changed and the renderer may use

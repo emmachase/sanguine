@@ -1,12 +1,11 @@
 
-Params params_at(uint at) {
-    float4 d[4] = { data[at], data[at + 1], data[at + 2], data[at + 3] };
+Params params() {
     Params u;
-    u.inner = d[0].xyzw;
-    u.outer = d[1].xyzw;
-    u.middle = d[2].xy;
-    u.width = d[2].z;
-    u.time = d[2].w;
+    u.inner = numbers(0).xyzw;
+    u.outer = numbers(1).xyzw;
+    u.middle = numbers(2).xy;
+    u.width = numbers(2).z;
+    u.time = numbers(2).w;
     return u;
 }
 
@@ -20,7 +19,10 @@ float4 ps(Varying v) {
     p.uv = p.at / max(p.size, 1e-4);
     p.screen = at;
     p.scale = f->px;
-    float4 c = box(q, s, shade(p, params_at(f->numbers)) * unpack(q.color).a);
+    p.right = float2(1.0, 0.0);
+    p.down = float2(0.0, 1.0);
+    if (q.xform != 0) { p.right = xforms[q.xform].m.xy; p.down = xforms[q.xform].m.zw; }
+    float4 c = box(q, s, shade(p, params()) * unpack(q.color).a);
     if (q.clip != 0) c *= clip_cov(q.clip, at);
     return (q.flags & NO_DITHER) != 0 ? c : dithered(c, at);
 }

@@ -109,6 +109,12 @@ priv fn on_its_way(k: Kept) -> bool {
 /// A canvas that keeps its drawing and has this many marks gets a layer, so the GPU can keep it too
 const KEPT_MARKS: u32 = 256
 
+/// A shader of the canvas wants what's painted under it, which isn't in a layer of the canvas' own.
+priv fn reads_behind(ui: Ui, node: Node) -> bool {
+    for i in node.marks_from..node.marks_to { if ui.marks[i] is .Shader { ink, .. } { if ink.behind { return true } } }
+    false
+}
+
 priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
     let node = ui.nodes[n]
     let style = node.style
@@ -170,7 +176,7 @@ priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
         silhouette: style.silhouette, tint: if style.silhouette { color_now(now, NOW_FG).or_else(s.fg) } else { WHITE },
     }
     let blur = or_else(now[NOW_BLUR], 0.0).max(0.0) * s.k
-    let kept_drawing = style.keep != 0 && node.marks_to - node.marks_from > KEPT_MARKS && !s.moving
+    let kept_drawing = style.keep != 0 && node.marks_to - node.marks_from > KEPT_MARKS && !s.moving && !reads_behind(ui, node)
     let layered = blur > 0.05 || kept_drawing || (opacity < 1.0 && paints_twice(ui, mut b, n))
     // A blurred picture keeps a sharp edge: it goes on outside, and the layer is cut
     let spill: f32 = 0.0

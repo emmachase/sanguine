@@ -249,6 +249,10 @@ priv fn Gpu.fill_buffer(mut gpu: Gpu, scene: sp.Scene) needs { Native, std.Unsaf
         let by = match step {
             .Begin { by: b, .. } => b
             .Backdrop { by: b, .. } => b
+            .Custom { behind, .. } => {
+                if !behind { continue }
+                0u32
+            }
             _ => continue
         }
         added += 1
@@ -382,7 +386,11 @@ fn Gpu.draw_quads(mut gpu: Gpu, first: u32, count: u32) needs { Native, std.Unsa
 priv fn Gpu.draw_step(mut gpu: Gpu, scene: sp.Scene, step: sp.Step) needs { Native, std.Unsafe } fails { sp.com.Failed } {
     match step {
         .Quads { first, count } => gpu.draw_quads(first, count),
-        .Custom { quad, shader, data } => gpu.draw_custom(quad, shader, data)?,
+        .Custom { quad, shader, data, rows, count, behind, reach } => {
+            // `pad` as shaders/custom.hlsl reads it
+            let more: [f32; 4] = [(data + rows).to_f32(), count.to_f32(), 0.0, rows.to_f32()]
+            gpu.draw_custom(scene, shader, Constants { pad: more, ..gpu.constants(quad, data) }, if behind { reach } else { -1.0 })?
+        },
         .Begin { bounds, opacity, blur, clip, keep, by } => {
             gpu.begin_layer(bounds, Layer { opacity, blur, clip, keep, by })?
         },

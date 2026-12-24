@@ -110,9 +110,12 @@ priv fn side(mut app: App, mut ui: sp.Ui) {
 }
 
 /// A titled box that every page is made of.
-fn panel(mut ui: sp.Ui, title: str, body: (mut sp.Ui) -> ()) {
+fn panel(mut ui: sp.Ui, title: str, body: (mut sp.Ui) -> ()) { wide_panel(mut ui, title, 1) { ui => body(mut ui) } }
+
+/// Over `span` columns of the page.
+fn wide_panel(mut ui: sp.Ui, title: str, span: u32, body: (mut sp.Ui) -> ()) {
     let t = ui.theme
-    ui.col(key: title.clone(), role: .Group, label: title.clone(), w: .Fill, gap: 14.0, pad: 20.0, radius: 14.0, bg: t.panel, border: 1.0, border_color: t.line) { ui =>
+    ui.col(key: title.clone(), role: .Group, label: title.clone(), w: .Fill, span: span, gap: 14.0, pad: 20.0, radius: 14.0, bg: t.panel, border: 1.0, border_color: t.line) { ui =>
         ui.text(title, weight: .Semibold, size: 13.0, fg: t.muted)
         body(mut ui)
     }
@@ -130,6 +133,7 @@ pub fn run() needs { sp.Native, std.Unsafe } {
     app.shading.press = win.add_shader(press_shader())
     app.shading.heat = win.add_shader(heat_shader())
     app.shading.photo = app.drawing.photo
-    app.shading.pulse = win.ui.images.add(PULSE_W, PULSE_H, pulse())
+    app.shading.lens = win.add_shader(lens_shader())
+    app.shading.pulse = pulse()
     while win.frame() { view(mut app, mut win.ui) }
 }

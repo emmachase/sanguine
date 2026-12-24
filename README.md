@@ -40,6 +40,10 @@ fn run() needs { sp.Native, std.Unsafe } {
 | ![Buttons, switches, sliders and progress](docs/pictures/controls.png) | ![A dialog above the page, in the light theme](docs/pictures/overlays.png) |
 | ![Text in many scripts, weights and sizes](docs/pictures/text.png) | ![A table with a hundred thousand rows, a tree and tabs, in the light theme](docs/pictures/collections.png) |
 
+An app can bring its own shaders, which can read numbers, pictures and what's painted under them:
+
+![A bag that fills, a card of foil, a picture in print, a heat map, and a lens that enlarges the text under it](docs/pictures/shaders.png)
+
 A card is added in the middle, and the others make room. The app only says which cards there are:
 
 ![Five moments of the cards gliding aside while a new one grows between them](docs/pictures/motion.png)

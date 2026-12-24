@@ -69,6 +69,23 @@ needs { Native, std.Unsafe } fails { sp.com.Failed } {
     gpu.blur_pass(gpu.source_constants(from, x, y, there, w, h), ONLY_COPY, w, h)?
 }
 
+/// Copies what's painted so far where `q` is and up to `reach` pixels around it, since what's painted into can't be read
+/// too. The size is 0 when nothing of it is seen.
+fn Gpu.copy_behind(mut gpu: Gpu, scene: sp.Scene, q: sp.Quad, reach: f32) -> Placed
+needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    // One more for the pixels between
+    let near = gpu.within_reach(scene, q, reach + 1.0)
+    if near.is_empty() { return Placed { shown: Blurred { pool: NO_POOL, w: 0, h: 0, size: 1.0 }, x: 0, y: 0 } }
+    let l = gpu.top_layer()
+    let (x, y, w, h) = on_grid(near.x, near.y, near.right(), near.bottom(), 1.0)
+    let there = IntRect { l: l.x - x, t: l.y - y, r: l.x - x + l.w, b: l.y - y + l.h }
+    let from = gpu.layer_texture()
+    gpu.barrier(from.object, STATE_TARGET, STATE_READ)
+    let shown = gpu.only_copy(from, x - l.x, y - l.y, there, w, h)?
+    gpu.barrier(from.object, STATE_READ, STATE_TARGET)
+    Placed { shown, x, y }
+}
+
 priv fn Gpu.source_constants(gpu: Gpu, from: Texture, x: i32, y: i32, there: IntRect, w: i32, h: i32) -> Constants {
     Constants {
         origin_x: x.to_f32(), origin_y: y.to_f32(), scale_x: 1.0 / from.w.to_f32(), scale_y: 1.0 / from.h.to_f32(),
@@ -136,7 +153,7 @@ fn Gpu.draw_growing(
     for c in copies { gpu.pool[c.pool].busy = false }
 }
 
-priv fn Gpu.add_source(mut gpu: Gpu, b: Blurred, x: i32, y: i32) needs { std.Unsafe } {
+fn Gpu.add_source(mut gpu: Gpu, b: Blurred, x: i32, y: i32) needs { std.Unsafe } {
     let t = gpu.pool[b.pool].texture
     let _ = gpu.add_data([t.slot.to_f32(), t.w.to_f32(), t.h.to_f32(), 0.0])
     let _ = gpu.screen_mapping(b, x, y)

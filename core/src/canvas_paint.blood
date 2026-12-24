@@ -88,15 +88,15 @@ fn paint_marks(ui: Ui, mut b: Brush, first: u32, end: u32, base: Spot, inside: R
                     whole: if ink.whole.is_empty() { Rect {} } else { s.px_rect(ink.whole) },
                 }, 0.0)
             }
-            .Shader { shader, area, numbers } => {
+            .Shader { shader, area, numbers, rows, count, ink } => {
                 let q = b.boxed(s, if s.moving { s.px_rect(area) } else { snap_rect(s.px_rect(area)) }, .{})
                 if q.rect.is_empty() { continue }
-                let data = b.put(pool.numbers[numbers])
-                for j in 1..4u32 { let _ = b.put(pool.numbers[numbers + j]) }
+                let data = b.data
+                for j in numbers..numbers + rows + entries(count) { let _ = b.put(pool.numbers[j]) }
                 q.color = WHITE.alpha(s.opacity).pack()
                 b.flush()
                 let quad = b.put_quad(q)
-                b.aside(.Custom { quad, shader, data })
+                b.aside(.Custom { quad, shader, data, rows, count, behind: ink.behind, reach: ink.reach.max(0.0) * s.k })
             }
             .Translate { by } => {
                 b.spots.push(s)

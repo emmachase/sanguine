@@ -16,7 +16,8 @@ pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
 fn draw_all(folder: str, warp: bool) needs { sp.d3d12.Native, std.Unsafe, sp.Fonts, std.sys.Fs, std.sys.Stdio } fails { sp.com.Failed } {
     let gpu = opened(warp)?
     let rings = gpu.add_shader(sp.pictures.rings_shader())
-    for p in sp.pictures.pages(rings) { take_picture(mut gpu, p.scene, "$folder/${p.name}.png")? }
+    let pane = gpu.add_shader(sp.pictures.pane_shader())
+    for p in sp.pictures.pages(rings, pane) { take_picture(mut gpu, p.scene, "$folder/${p.name}.png")? }
     for m in gpu.messages() { std.sys.Stdio.eprintln(m) }
     gpu.close()
 }

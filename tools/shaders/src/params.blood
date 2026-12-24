@@ -4,7 +4,7 @@ namespace sp.shaders
 @derive(Copy, Eq)
 pub enum Kind { Float, Float2, Float3, Float4, Color }
 
-/// Where a number is: `at` counts floats, of which there are 16. No field crosses a multiple of 4.
+/// Where a number is: `at` counts floats. No field crosses a multiple of 4.
 pub struct Param { pub name: str, pub kind: Kind, pub at: u32 }
 
 pub struct BadParams { pub why: str }
@@ -39,7 +39,7 @@ pub fn params_of(hlsl: str) -> Vec<Param> fails { BadParams } {
         for name in names.split(",") {
             let n = kind.floats()
             if at % 4 + n > 4 { at = (at / 4 + 1) * 4 }
-            if at + n > 16 { fail BadParams { why: "struct Params is over 16 floats, counting the gaps" } }
+            if name.contains("[") { fail BadParams { why: "$name in struct Params: a list goes into the `values` of p.shader, read with value(i)" } }
             out.push(Param { name: name.trim().clone(), kind, at })
             at += n
         }
@@ -59,13 +59,13 @@ priv fn without_comments(hlsl: str) -> str {
 
 const PLACES: str = "xyzw"
 
-/// Reads them from the array `d` in shaders/custom.hlsl.
+/// Reads them with `numbers` in shaders/custom.hlsl.
 pub fn read_params(params: Vec<Param>) -> str {
     let out = ""
     for p in params {
         let c = (p.at % 4).to_u64()
         let end = c + p.kind.floats().to_u64()
-        out.push("    u.${p.name} = d[${p.at / 4}].${PLACES[c..end]};\n")
+        out.push("    u.${p.name} = numbers(${p.at / 4}).${PLACES[c..end]};\n")
     }
     out
 }
@@ -93,6 +93,8 @@ pub fn blood_params(name: str, file: str, params: Vec<Param>) -> str {
         for i in 0..parts.len() { puts.push("    n[${p.at.to_u64() + i}] = p.${p.name}${parts[i]}\n") }
     }
     let head = "/// The numbers of `struct Params` in $file.\n@derive(Copy)\npub struct $name {\n$fields}\n\n"
-    let zeros = "0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0"
-    "${head}pub fn $name.numbers(p: $name) -> [f32; 16] {\n    let n: [f32; 16] = [$zeros]\n$puts    n\n}\n"
+    let end: u32 = 0
+    for p in params { end = p.at + p.kind.floats() }
+    let size = (end + 3) / 4 * 4
+    "${head}pub fn $name.numbers(p: $name) -> [f32; $size] {\n    let n = [0.0f32; $size]\n$puts    n\n}\n"
 }

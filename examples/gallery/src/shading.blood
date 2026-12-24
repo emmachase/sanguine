@@ -7,21 +7,24 @@ struct Shading {
     foil: sp.ShaderId = sp.ShaderId { n: 0 }
     press: sp.ShaderId = sp.ShaderId { n: 0 }
     heat: sp.ShaderId = sp.ShaderId { n: 0 }
+    lens: sp.ShaderId = sp.ShaderId { n: 0 }
     photo: sp.ImageId = sp.ImageId { n: 0 }
-    pulse: sp.ImageId = sp.ImageId { n: 0 }
+    /// Row by row from the top, see [[pulse]]
+    pulse: Vec<f32> = []
     filled: f32 = 0.6
     split: f32 = 0.45
     how: u64 = 0
     lines: f32 = 8.0
     soft: bool = true
+    zoom: f32 = 1.8
 }
 
 const PULSE_W: u32 = 48
 const PULSE_H: u32 = 16
 
-/// Numbers for the heat map, one in each pixel: beats that fade towards the higher tones.
-fn pulse() -> Vec<u8> {
-    let out: Vec<u8> = []
+/// Numbers for the heat map: beats that fade towards the higher tones.
+fn pulse() -> Vec<f32> {
+    let out: Vec<f32> = []
     for y in 0..PULSE_H { for x in 0..PULSE_W {
         let tone = (PULSE_H - 1 - y).to_f32() / PULSE_H.to_f32()
         let v: f32 = 0.06
@@ -30,8 +33,7 @@ fn pulse() -> Vec<u8> {
             v += high * (0.0 - away * away - tone * tone * 5.0).exp()
         }
         v += 0.015 * (x.to_f32() * 1.7 + y.to_f32() * 2.3).sin()
-        let b = (v.clamp(0.0, 1.0) * 255.0).to_u8()
-        for part in [b, b, b, 255u8] { out.push(part) }
+        out.push(v.clamp(0.0, 1.0))
     } }
     out
 }
@@ -76,14 +78,14 @@ fn shading_page(mut s: Shading, mut ui: sp.Ui) {
         panel(mut ui, "A heat map") { ui =>
             ui.canvas(w: .Fill, h: .Px(200.0), radius: 12.0, clip: true, role: .Image, label: "A pulse over time, higher tones above") { mut p =>
                 let map = Heat {
-                    cells: sp.vec2(PULSE_W.to_f32(), PULSE_H.to_f32()), numbers: s.pulse.n.to_f32(), lines: s.lines,
-                    soft: if s.soft { 1.0 } else { 0.0 },
+                    cells: sp.vec2(PULSE_W.to_f32(), PULSE_H.to_f32()), lines: s.lines, soft: if s.soft { 1.0 } else { 0.0 },
                 }
-                p.shader(s.heat, sp.rect(0.0, 0.0, p.size.x, p.size.y), map.numbers())
+                p.shader(s.heat, sp.rect(0.0, 0.0, p.size.x, p.size.y), map.numbers(), s.pulse)
             }
             let _ = ui.slider("Lines", mut s.lines, sp.range(0.0, 16.0, step: 1.0), disabled: !s.soft)
             let _ = ui.switch("Smooth", mut s.soft)
         }
+        wide_panel(mut ui, "A lens over anything", 2) { ui => lens_over(mut s, mut ui) }
     }
 }
 
@@ -110,4 +112,26 @@ priv fn foil_card(s: Shading, mut ui: sp.Ui) {
             }
         }
     }
+}
+
+/// The canvas lies over everything else in the box, and its shader reads what's painted there.
+priv fn lens_over(mut s: Shading, mut ui: sp.Ui) {
+    let t = ui.theme
+    ui.stack(key: "lens", role: .Group, label: "Under the lens", w: .Fill, h: .Px(200.0), radius: 12.0, clip: true, bg: t.panel) { ui =>
+        let on = ui.hovered()
+        let at = ui.at()
+        let x = ui.animate("x", if on { at.x } else { 96.0 }, sp.SNAPPY)
+        let y = ui.animate("y", if on { at.y } else { 92.0 }, sp.SNAPPY)
+        ui.block(image: s.photo, w: .Fill, h: .Fill, label: " ")
+        ui.col(w: .Fill, h: .Fill, pad: 16.0, gap: 6.0, justify: .Center) { ui =>
+            ui.text("Under the lens", fg: sp.WHITE, size: 18.0, weight: .Bold)
+            ui.text("Text and pictures, whatever is painted before it", fg: sp.WHITE, size: 12.0)
+        }
+        let (lens, zoom) = (s.lens, s.zoom)
+        ui.canvas(w: .Fill, h: .Fill, ghost: true, role: .Image, label: "A lens") { mut p =>
+            let glass = Lens { middle: sp.vec2(x, y), radius: 62.0, zoom }
+            p.shader(lens, sp.rect(0.0, 0.0, p.size.x, p.size.y), glass.numbers(), [], behind: true)
+        }
+    }
+    let _ = ui.slider("Zoom", mut s.zoom, sp.range(1.0, 3.0))
 }

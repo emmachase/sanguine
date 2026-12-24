@@ -47,5 +47,11 @@ fn measure(warp: bool) needs { sp.d3d12.Native, std.Unsafe, sp.Fonts, std.sys.St
         let what = if layer { "in a kept layer" } else { "behind everything" }
         std.sys.Stdio.eprintln("blur growing to $sigma $what: CPU ${t.cpu} ms, card ${t.card} ms")
     }
+    let id = gpu.add_shader(sp.pictures.pane_shader())
+    for values in [16u32, 100000] {
+        let s = sp.pictures.busy_under_pane(3840, 2160, 1000, id, values)
+        let t = frames(mut gpu, mut s, if warp { 5 } else { 100 })?
+        std.sys.Stdio.eprintln("a shader over everything that reads what's behind it and $values values: CPU ${t.cpu} ms, card ${t.card} ms")
+    }
     gpu.close()
 }
