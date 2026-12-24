@@ -66,7 +66,7 @@ test "a field can be named by a text elsewhere" {
 test "everything in something disabled is disabled" {
     let ui = Ui.new()
     declare(mut ui) { ui =>
-        ui.col(role: .Group, disabled: true) { ui => ui.row(role: .Button, pressable: true, label: "Go") { ui => } }
+        ui.col(role: .Group, disabled: true) { ui => ui.row(role: .Button, pressable: true, label: "Go") { _ => } }
     }
     assert told(ui) == "0 window\n1 group off\n2 button 'Go' off\n"
 }
@@ -74,7 +74,7 @@ test "everything in something disabled is disabled" {
 test "descriptions don't outlive their frame" {
     let ui = Ui.new()
     declare(mut ui) { ui => ui.row(role: .Checkbox, label: "A") { ui => ui.describe(checked: .On) } }
-    declare(mut ui) { ui => ui.row(role: .Checkbox, label: "A") { ui => } }
+    declare(mut ui) { ui => ui.row(role: .Checkbox, label: "A") { _ => } }
     assert ui.said.len() == 0 && ui.semantics()[1].said == NIL
 }
 

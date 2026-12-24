@@ -26,7 +26,8 @@ pub fn Refs.name(mut refs: Refs, id: u64) -> str {
     let rest = stir(id)
     let name = "e"
     loop {
-        name.push_byte(REF_LETTERS.byte(rest % 30))
+        let at = rest % 30
+        name.push(REF_LETTERS[at..at + 1])
         rest = rest / 30
         if name.len() > 3 && !refs.ids.contains_str(name) { break }
         if name.len() > 12 { break }

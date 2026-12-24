@@ -17,7 +17,7 @@ priv fn some_rows() -> sg.Ui {
             for i in 0u64..2 {
                 ui.row(key: "t$i", role: .ListItem, label: "Task $i") { ui =>
                     ui.text("$i left")
-                    ui.row(role: .Button, pressable: true, label: "Delete") { ui => }
+                    ui.row(role: .Button, pressable: true, label: "Delete") { _ => }
                 }
             }
         }

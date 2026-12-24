@@ -80,13 +80,13 @@ priv fn lint_overflow(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
         } else {
             "w: .Fill or max_w on it, or scroll_x: true on what's around"
         }
-        add(mut l, ui, mut refs, "overflow", n, "sticks out ${num(by)} to the side of $around, ${num(r.w)} wide in ${num(size.w)}", fix)
+        add(mut l, ui, mut refs, "overflow", n, "sticks out ${num(by)} to the side of $around, ${num(r.w)} wide from ${num(r.x)} in ${num(size.w)}", fix)
     }
     if across && (down > 0.5 || r.y < -0.5) {
         let by = down.max(-r.y)
         add(
             mut l, ui, mut refs, "overflow", n,
-            "sticks out ${num(by)} below $around, ${num(r.h)} high in ${num(size.h)}",
+            "sticks out ${num(by)} below $around, ${num(r.h)} high from ${num(r.y)} in ${num(size.h)}",
             "scroll_y: true on what's around, or h: .Fit there",
         )
     }

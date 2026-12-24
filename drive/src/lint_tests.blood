@@ -1,0 +1,265 @@
+namespace sg.drive
+
+/// What the lint finds in a hand-made tree, without refs.
+priv fn linted(body: (mut sg.Ui) -> ()) -> str {
+    let ui = small_window()
+    let refs = Refs.new()
+    hand_made(mut ui, body)
+    let text = findings_text(lint(ui, mut refs), "")
+    for id in refs.known() { text = text.replace("${refs.name(id)} ", "") }
+    text
+}
+
+priv fn press(mut ui: sg.Ui, key: str, x: f32, y: f32, w: f32, h: f32) {
+    ui.row(key: key.clone(), label: "Go", role: .Button, pressable: true) { ui => put_open(mut ui, x, y, w, h) }
+}
+
+priv fn hint(mut ui: sg.Ui, move bg: sg.Color, move fg: sg.Color, size: f32, opacity: f32) {
+    ui.col(key: "card", bg: bg, size: size) { ui =>
+        put_open(mut ui, 0.0, 0.0, 200.0, 40.0)
+        ui.text("Hint", key: "hint", fg: fg, opacity: opacity)
+        put(mut ui, 0.0, 0.0, 50.0, 18.0)
+    }
+}
+
+test "a child that sticks out is found" {
+    let text = linted { ui => ui.row(key: "bar") { ui =>
+        put_open(mut ui, 0.0, 0.0, 320.0, 40.0)
+        ui.block(key: "wide")
+        put(mut ui, 10.0, 0.0, 346.0, 40.0)
+    } }
+    assert text == """
+        overflow: box #wide
+          sticks out 36 to the side of box #bar, 346 wide from 10 in 320
+          fix: w: .Fill and min_w: 0.0 on what may shrink, or wrap: true on the row
+        1 finding
+
+        """
+}
+
+test "what's cut off, scrolls or is off by half a pixel doesn't stick out" {
+    assert linted({ ui => ui.row(key: "bar", clip: true) { ui =>
+        put_open(mut ui, 0.0, 0.0, 320.0, 40.0)
+        ui.block(key: "wide")
+        put(mut ui, 10.0, 0.0, 346.0, 40.0)
+    } }) == "nothing found\n"
+    assert linted({ ui => ui.col(key: "bar", scroll_y: true) { ui =>
+        put_open(mut ui, 0.0, 0.0, 320.0, 40.0)
+        ui.block(key: "high")
+        put(mut ui, 0.0, 0.0, 320.0, 400.0)
+    } }) == "nothing found\n"
+    assert linted({ ui => ui.row(key: "bar") { ui =>
+        put_open(mut ui, 0.0, 0.0, 320.0, 40.0)
+        ui.block(key: "wide")
+        put(mut ui, 0.0, 0.0, 320.4, 40.4)
+    } }) == "nothing found\n"
+}
+
+priv fn cut_text(mut ui: sg.Ui, lines: u32) {
+    ui.text("Longer than this", key: "t", lines: lines)
+    put(mut ui, 0.0, 0.0, 50.0, 18.0)
+    let n = ui.nodes.len() - 1
+    let k = ui.nodes[n].kept
+    ui.kept[k].cut = true
+    ui.nodes[n].para = 0
+    ui.texts.paras = [sg.Para { shaped: .{}, w: 120.0, h: 18.0 }]
+}
+
+test "text without enough room is found, unless an ellipsis was asked for" {
+    assert linted({ ui => cut_text(mut ui, 0) }) == """
+        text-clipped: text "Longer than this" #t
+          the text needs 120x18 and has 50x18
+          fix: a bigger box, h: .Fit, or lines: 1 for an ellipsis
+        1 finding
+
+        """
+    assert linted({ ui => cut_text(mut ui, 1) }) == "nothing found\n"
+}
+
+test "faint text is found with a color that would do" {
+    // 0x777777 on white has 4.478, one step of 20 to black is 0x717171 with 4.876
+    assert linted({ ui => hint(mut ui, sg.WHITE, sg.rgb(0x777777), 14.0, 1.0) }) == """
+        contrast: text "Hint" #hint
+          4.48 of 4.5: rgb(0x777777) on rgb(0xffffff)
+          fix: fg: rgb(0x717171) has 4.88
+        1 finding
+
+        """
+    // Large text needs only 3
+    assert linted({ ui => hint(mut ui, sg.WHITE, sg.rgb(0x777777), 24.0, 1.0) }) == "nothing found\n"
+}
+
+test "opacity counts for contrast" {
+    // White on black at 0.5 is 0x808080 with 5.28, at 0.4 it's 0x666666 with 3.66
+    assert linted({ ui => hint(mut ui, sg.BLACK, sg.WHITE, 14.0, 0.5) }) == "nothing found\n"
+    assert linted({ ui => hint(mut ui, sg.BLACK, sg.WHITE, 14.0, 0.4) })
+        .contains("3.66 of 4.5: rgb(0xffffff) at opacity 0.4 on rgb(0x000000)")
+}
+
+test "one faint part of a rich text is enough" {
+    let text = linted { ui => ui.col(key: "card", bg: sg.WHITE) { ui =>
+        put_open(mut ui, 0.0, 0.0, 200.0, 40.0)
+        ui.rich(key: "r", fg: sg.BLACK) { mut p =>
+            p.text("12:40 ", fg: sg.rgb(0x777777))
+            p.text("hello")
+        }
+        put(mut ui, 0.0, 0.0, 100.0, 18.0)
+    } }
+    assert text.starts_with("contrast: text \"12:40 hello\" #r\n  4.48 of 4.5: rgb(0x777777) on rgb(0xffffff)\n")
+}
+
+test "neighbors that overlap are found, in a stack they may" {
+    assert linted({ ui => ui.row(key: "bar") { ui =>
+        put_open(mut ui, 0.0, 0.0, 300.0, 40.0)
+        press(mut ui, "a", 0.0, 0.0, 100.0, 40.0)
+        press(mut ui, "b", 90.0, 0.0, 100.0, 40.0)
+    } }) == """
+        overlap: button "Go" #a
+          shares 10x40 with its neighbor button "Go" #b
+          fix: less fixed sizes, or ui.stack when it's meant
+        1 finding
+
+        """
+    assert linted({ ui => ui.stack(key: "bar") { ui =>
+        put_open(mut ui, 0.0, 0.0, 300.0, 40.0)
+        press(mut ui, "a", 0.0, 0.0, 100.0, 40.0)
+        press(mut ui, "b", 90.0, 0.0, 100.0, 40.0)
+    } }) == "nothing found\n"
+}
+
+test "buttons from different places that cover each other are found, but not under a dialog" {
+    // 80 to 100 across and 10 to 40 down
+    assert linted({ ui =>
+        ui.row(key: "x") { ui =>
+            put_open(mut ui, 0.0, 0.0, 100.0, 40.0)
+            press(mut ui, "a", 0.0, 0.0, 100.0, 40.0)
+        }
+        ui.row(key: "y") { ui =>
+            put_open(mut ui, 100.0, 0.0, 100.0, 60.0)
+            press(mut ui, "b", 80.0, 10.0, 100.0, 40.0)
+        }
+    }).contains("overlap: button \"Go\" #a\n  button \"Go\" #b covers 20x30 of it, so presses there miss\n")
+    assert linted({ ui =>
+        press(mut ui, "a", 0.0, 0.0, 100.0, 40.0)
+        ui.col(key: "dlg", role: .Dialog, label: "D", place: .Center) { ui =>
+            put_open(mut ui, 0.0, 0.0, 200.0, 200.0)
+            press(mut ui, "b", 10.0, 10.0, 100.0, 40.0)
+        }
+    }) == "nothing found\n"
+}
+
+test "small targets are found when they're close to others" {
+    // The middle is at 8,8: 10 away from 18, 12 away from 20
+    assert linted({ ui =>
+        press(mut ui, "a", 0.0, 0.0, 16.0, 16.0)
+        press(mut ui, "b", 18.0, 0.0, 40.0, 30.0)
+    }) == """
+        target-size: button "Go" #a
+          is 16x16 and close to button "Go" #b
+          fix: min_w: 24.0, min_h: 24.0 on it, or more gap
+        1 finding
+
+        """
+    assert linted({ ui =>
+        press(mut ui, "a", 0.0, 0.0, 16.0, 16.0)
+        press(mut ui, "b", 20.0, 0.0, 40.0, 30.0)
+    }) == "nothing found\n"
+}
+
+test "names and roles are asked for" {
+    assert linted({ ui => ui.row(key: "x", pressable: true) { ui => put_open(mut ui, 0.0, 0.0, 40.0, 40.0) } }) == """
+        no-name: box #x
+          nothing says what it is
+          fix: label: ".." on it
+        no-role: box #x
+          can be pressed but has no role
+          fix: role: .Button, or what it is
+        2 findings
+
+        """
+}
+
+test "pictures need a description" {
+    let text = linted { ui =>
+        ui.block(key: "logo", image: sg.ImageId { n: 1 })
+        put(mut ui, 0.0, 0.0, 40.0, 40.0)
+        ui.block(key: "face", image: sg.ImageId { n: 1 }, label: "Ann")
+        put(mut ui, 50.0, 0.0, 40.0, 40.0)
+    }
+    assert text.starts_with("no-alt: image #logo\n") && text.ends_with("1 finding\n")
+}
+
+test "the same key twice is found, but not in ui.each" {
+    assert linted({ ui => for x in [0.0f32, 100.0, 200.0] { press(mut ui, "a", x, 0.0, 40.0, 40.0) } })
+        .starts_with("duplicate-key: button \"Go\" #a and 1 more\n  the key 'a' is there twice in the same parent")
+    assert linted({ ui => for x in [0.0f32, 100.0] {
+        ui.row(label: "Go", role: .Button, pressable: true) { ui => put_open(mut ui, x, 0.0, 40.0, 40.0) }
+    } }).contains("the label 'Go', which is its key, is there twice")
+    assert linted({ ui => for i in 0u64..3 { ui.each(i) { ui => press(mut ui, "a", i.to_f32() * 100.0, 0.0, 40.0, 40.0) } } })
+        == "nothing found\n"
+}
+
+test "what nobody can get to is found" {
+    let text = linted { ui => ui.stack(key: "all") { ui =>
+        put_open(mut ui, 0.0, 0.0, 400.0, 300.0)
+        press(mut ui, "flat", 0.0, 0.0, 40.0, 0.0)
+        press(mut ui, "out", 500.0, 0.0, 40.0, 40.0)
+        let k = ui.nodes[ui.nodes.len() - 1].kept
+        ui.kept[k].visible = .{}
+    } }
+    assert text.contains("unreachable: button \"Go\" #flat\n  is 40x0, so nobody can press it\n")
+    assert text.contains("unreachable: button \"Go\" #out\n  is at 500,0, outside of what can be seen\n")
+}
+
+/// How many items of an unkeyed list moved to a neighbor's place.
+priv fn moved_items(move old: Vec<str>, move new: Vec<str>, keyed: bool) -> u64 {
+    let ui = small_window()
+    let was = Lists.new()
+    for texts in [old, new] {
+        was = lists_of(ui)
+        hand_made(mut ui) { ui => for t in texts {
+            if keyed { ui.each(t.len()) { ui => ui.row { ui => ui.text(t) } } } else { ui.row { ui => ui.text(t) } }
+        } }
+    }
+    let sum: u64 = 0
+    for m in was.moved(lists_of(ui)) { sum += m.1 }
+    sum
+}
+
+test "a list that shifts without keys is found, one that grows or changes isn't" {
+    assert moved_items(["a", "b", "c"], ["new", "a", "b", "c"], false) == 2
+    assert moved_items(["a", "b", "c"], ["a", "c"], false) == 1
+    assert moved_items(["a", "b"], ["a", "b", "c"], false) == 0
+    assert moved_items(["1 left"], ["2 left"], false) == 0
+    assert moved_items(["a", "bb", "ccc"], ["a", "ccc"], true) == 0
+}
+
+test "a view that changes by itself is found, and one rule can be asked for" {
+    let app = Pretend { dirty: true }
+    let ui = small_window()
+    let d = Drive.new()
+    assert app.says(mut d, mut ui, "lint").contains("impure-view: the view\n  is different when it's declared twice without input: ~ e9wj text \"")
+    assert app.says(mut d, mut ui, "lint --rule contrast") == "nothing found\n"
+    assert app.says(mut d, mut ui, "lint --rule nope").starts_with("refused: there's no rule nope. They are overflow, text-clipped,")
+}
+
+test "a matrix says where something is wrong and puts the window back" {
+    let app = Pretend {}
+    let ui = small_window()
+    let d = Drive.new()
+    let _ = app.says(mut d, mut ui, "resize 200 300")
+    let text = app.says(mut d, mut ui, "lint --matrix --rule overflow")
+    assert ui.size == sg.vec2(200.0, 300.0) && ui.scale == 1.0 && ui.dark
+    // The bar goes from 20 to 320, the name and the list from 20 to 220
+    assert text == """
+        overflow: e7rm box #bar
+          sticks out 120 to the side of es2m window #window, 300 wide from 20 in 200 (only 200 wide)
+          fix: w: .Fill or max_w on it, or scroll_x: true on what's around
+        overflow: e0q8 textfield "Name" #name and 1 more
+          sticks out 20 to the side of es2m window #window, 200 wide from 20 in 200 (only 200 wide)
+          fix: w: .Fill or max_w on it, or scroll_x: true on what's around
+        3 findings
+        in 12 windows: 3 widths, 2 scales, dark and light
+
+        """
+}

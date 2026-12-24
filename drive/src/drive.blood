@@ -758,7 +758,7 @@ priv fn Drive.tell_about(mut d: Drive, ui: sg.Ui) fails { Refused } {
         }
         "shot" => d.tell_shot(ui)?,
         "strip" => d.tell_strip(ui)?,
-        "lint" => d.tell_lint(ui)?,
+        "lint" => d.tell_lint(ui),
         "perf" => {
             let text = d.perf_text(ui)
             d.finish(true, move text, [])
@@ -832,7 +832,7 @@ priv fn Drive.tell_strip(mut d: Drive, ui: sg.Ui) fails { Refused } {
     d.finish(true, move text, png)
 }
 
-priv fn Drive.tell_lint(mut d: Drive, ui: sg.Ui) fails { Refused } {
+priv fn Drive.tell_lint(mut d: Drive, ui: sg.Ui) {
     let wanted = d.command.value("rule") ?? ""
     let found: Vec<Finding> = []
     for s in d.seen {

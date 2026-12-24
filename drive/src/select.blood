@@ -1,6 +1,7 @@
 /// Finding nodes: `#save`, `ek3f`, `button "Save"`, `text /\d+ left/`, `#account button`, `button nth=2`.
 namespace sg.drive
 
+@derive(Copy, Eq)
 priv enum How { Any, Exact, Pattern, PatternAnyCase }
 
 /// One part of a selector. Every part after the first has to be inside a match of the one before.
@@ -96,7 +97,7 @@ pub fn Selector.parse(s: str, refs: Refs) -> Selector fails { Refused } {
             }
             role_open = false
         } else if word.starts_with("nth=") {
-            out.nth = std.text.parse_u64(word[4..]) catch { _ => 0 }
+            out.nth = std.text.parse_u64(word[4..]) catch { std.Malformed {..} => 0, std.Overflow {..} => 0 }
             if out.nth == 0 { fail Refused { why: "selector $s: nth counts from 1, like nth=2" } }
         } else if refs.id(word) is .Some(_) {
             out.parts.push(Part { ref: move word })

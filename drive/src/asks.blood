@@ -57,7 +57,7 @@ pub fn Open.answer(o: Open, words: Vec<str>) -> sg.Answer fails { Refused } {
         .Menu { items } => {
             let want = std.text.join(words, " ")
             for i in 0..items.len() { if !items[i].is_empty() && items[i] == want { return .Item(i.to_u32()) } }
-            let n = std.text.parse_u64(want) catch { _ => items.len() }
+            let n = std.text.parse_u64(want) catch { std.Malformed {..} => items.len(), std.Overflow {..} => items.len() }
             if n < items.len() && !items[n].is_empty() { return .Item(n.to_u32()) }
             fail Refused { why: "there's no item $want in this ${o.text()}" }
         }

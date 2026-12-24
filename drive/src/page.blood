@@ -32,6 +32,7 @@ pub struct Page {
 }
 
 /// How much of a page to write.
+@derive(Copy)
 pub struct Show {
     /// Only this node and what's in it, 0 for all
     pub root: u64 = 0
@@ -177,7 +178,6 @@ pub fn Page.text(page: Page, mut refs: Refs, show: Show) -> str {
     let inside = show.root == 0
     // While in something too deep or left out: its depth
     let skip: u32 = 0xffff
-    let skipped: u64 = 0
     let runs = run_places(page)
     for i in 0..page.entries.len() {
         let depth = page.entries[i].depth
