@@ -15,7 +15,12 @@ priv struct Part {
     name: str = ""
 }
 
-pub struct Selector { priv parts: Vec<Part> = [], priv nth: u64 = 0 }
+pub struct Selector {
+    priv parts: Vec<Part> = []
+    priv nth: u64 = 0
+    /// As it was written. When the parts fit nothing it's tried as a name, which is what `click 'Buy bread'` means.
+    priv whole: str = ""
+}
 
 /// Why something can't be done, as it's told to who asked.
 pub struct Refused { pub why: str }
@@ -42,7 +47,7 @@ priv fn quoted_end(s: str, from: u64, end: u8) -> u64 fails { Refused } {
 }
 
 pub fn Selector.parse(s: str, refs: Refs) -> Selector fails { Refused } {
-    let out = Selector {}
+    let out = Selector { whole: s.trim().clone() }
     let at: u64 = 0
     // A name right after a role belongs to it
     let role_open = false
@@ -143,6 +148,7 @@ pub fn Selector.all(sel: Selector, ui: sg.Ui, sems: Vec<sg.Sem>, refs: Refs) -> 
         }
         if left == 0 { found.push(i) }
     }
+    if found.len() == 0 { for i in 0..sems.len() { if sems[i].name == sel.whole { found.push(i) } } }
     // The text in a button isn't meant when the button fits as well
     let whole = found.filter { i => !sems[i].folded }
     let best = if whole.len() > 0 { move whole } else { move found }

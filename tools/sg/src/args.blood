@@ -1,0 +1,80 @@
+/// What's on the command line, before anything is done with it.
+namespace sg.tool
+
+/// Something to tell the user, who can do something about it.
+@derive(Eq)
+pub struct Trouble { pub why: str }
+
+pub struct Args {
+    /// From `-s name`, empty when it wasn't given
+    pub session: str = ""
+    /// Answers as they come from the app
+    pub json: bool = false
+    pub words: Vec<str> = []
+}
+
+/// Options of `sg` itself stand before the command, everything behind it belongs to the command.
+pub fn Args.parse(all: Vec<str>) -> Args fails { Trouble } {
+    let out = Args {}
+    let i: u64 = 0
+    while i < all.len() {
+        if all[i] == "--json" { out.json = true } else if all[i] == "-s" {
+            i += 1
+            if i >= all.len() { fail Trouble { why: "-s needs the name of a session, sg list shows them" } }
+            if !is_name(all[i]) { fail Trouble { why: "a session's name has only letters, digits, - and _" } }
+            out.session = all[i].clone()
+        } else { break }
+        i += 1
+    }
+    for n in i..all.len() { out.words.push(all[n].clone()) }
+    out
+}
+
+/// Fit to be a file's name on every system.
+pub fn is_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 60 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') { return false }
+    }
+    true
+}
+
+/// `C:\apps\My App.exe` is the session `My-App`.
+pub fn name_of(program: str) -> str {
+    let from: u64 = 0
+    for i in 0..program.len() { if program.byte(i) == '/' || program.byte(i) == '\\' { from = i + 1 } }
+    let stem: str = program[from..].clone()
+    if stem.ends_with(".exe") { stem = stem[0..stem.len() - 4].clone() }
+    let out: str = ""
+    for i in 0..std.num.min(stem.len(), 60) {
+        let c: str = stem[i..i + 1].clone()
+        out.push(if is_name(c) { c } else { "-" })
+    }
+    if out.is_empty() { "app" } else { out }
+}
+
+/// The file a command reads or writes, which the app never hears of.
+pub enum Files {
+    None
+    Read(str)
+    Write(str)
+}
+
+/// Takes the file out of `words`. The app may run in another folder, and maybe can't write at all.
+pub fn take_file(mut words: Vec<str>) -> Files fails { Trouble } {
+    if words.len() == 0 { return .None }
+    let verb = words[0].clone()
+    if verb == "record" || verb == "replay" {
+        if words.len() != 2 { fail Trouble { why: "$verb needs one file: sg $verb steps.jsonl" } }
+        let path = words[1].clone()
+        words.truncate(1)
+        return if verb == "record" { .Write(move path) } else { .Read(move path) }
+    }
+    if verb != "shot" && verb != "strip" { return .None }
+    for i in 1..words.len() {
+        if !words[i].ends_with(".png") || words[i].starts_with("--") { continue }
+        return .Write(words.try_remove(i) ?? "")
+    }
+    fail Trouble { why: "$verb needs a file that ends in .png: sg $verb out.png" }
+}
