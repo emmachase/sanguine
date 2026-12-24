@@ -1,0 +1,239 @@
+/// Layers with an opacity, a clip or a blur of their own, and blurring what's behind.
+namespace sg.d3d12
+
+/// A texture for layers and blurs, kept for the next frames.
+@derive(Copy)
+struct Pooled {
+    texture: Texture
+    busy: bool = false
+    /// Frames since it was used
+    idle: u32 = 0
+    /// Not 0 for the content of a layer that may be used again, see [[sg.Step.Begin]]
+    keep: u64 = 0
+    /// What part of the layer that is, from its top left
+    held: Blurred = Blurred { pool: 0, w: 0, h: 0, size: 1.0 }
+    dx: i32 = 0
+    dy: i32 = 0
+}
+
+/// Frames until a texture nobody uses is freed
+const POOL_PATIENCE: u32 = 60
+
+/// A texture of at least this size, whose content is whatever was in it.
+fn Gpu.take_pooled(mut gpu: Gpu, w: u32, h: u32, format: u32) -> u32
+needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    let best = NO_POOL
+    let least: u64 = 0xffff_ffff_ffff
+    let wanted = w.to_u64() * h.to_u64()
+    for i in 0..gpu.pool.len() {
+        let p = gpu.pool[i]
+        let area = p.texture.w.to_u64() * p.texture.h.to_u64()
+        if p.busy || p.texture.object == 0 || p.texture.format != format || p.texture.w < w || p.texture.h < h { continue }
+        // Holding on to a much bigger one is worse than making a fitting one once
+        if area < least && area <= wanted * 4 + 65536 {
+            best = i.to_u32()
+            least = area
+        }
+    }
+    if best == NO_POOL {
+        let t = gpu.make_texture((w + 63) / 64 * 64, (h + 63) / 64 * 64, 1, format, true)?
+        for i in 0..gpu.pool.len() { if gpu.pool[i].texture.object == 0 { best = i.to_u32() } }
+        if best == NO_POOL {
+            best = gpu.pool.len().to_u32()
+            gpu.pool.push(Pooled { texture: t })
+        }
+        gpu.pool[best] = Pooled { texture: t }
+    }
+    gpu.pool[best].busy = true
+    gpu.pool[best].idle = 0
+    gpu.pool[best].keep = 0
+    best
+}
+
+fn Gpu.pool_state(mut gpu: Gpu, i: u32, state: u32) needs { Native, std.Unsafe } {
+    let t = gpu.pool[i].texture
+    gpu.barrier(t.object, t.state, state)
+    gpu.pool[i].texture.state = state
+}
+
+/// Before a frame: everything is free except what the last one kept.
+fn Gpu.trim_pool(mut gpu: Gpu) {
+    for i in 0..gpu.pool.len() {
+        let kept = gpu.pool[i].keep != 0 && gpu.pool[i].idle == 0
+        if !kept { gpu.pool[i].keep = 0 }
+        gpu.pool[i].busy = kept
+        gpu.pool[i].idle += 1
+        if gpu.pool[i].idle > POOL_PATIENCE && gpu.pool[i].texture.object != 0 {
+            gpu.retire(gpu.pool[i].texture)
+            gpu.pool[i] = Pooled { texture: .{} }
+        }
+    }
+}
+
+/// Rounds a rectangle out to multiples of `to` pixels: left, top, width, height.
+fn on_grid(x0: f32, y0: f32, x1: f32, y1: f32, to: f32) -> (i32, i32, i32, i32) {
+    let x = (x0 / to).floor() * to
+    let y = (y0 / to).floor() * to
+    (x.to_i32(), y.to_i32(), ((x1 / to).ceil() * to - x).to_i32(), ((y1 / to).ceil() * to - y).to_i32())
+}
+
+fn Gpu.begin_layer(mut gpu: Gpu, bounds: sg.Rect, opacity: f32, blur: f32, clip: u32, keep: u64)
+needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    let up = gpu.top_layer()
+    let sigma = if blur < LEAST_BLUR { 0.0 } else { blur }
+    if sigma > 0.0 && gpu.blur_ps.is_empty() {
+        gpu.frame.drawn.needs_blur += 1
+        sigma = 0.0
+    }
+    if gpu.is_unseen() || opacity <= 0.0 || bounds.is_empty() {
+        gpu.frame.layers.push(Layer { kind: .Unseen })
+        return
+    }
+    if opacity >= 1.0 && sigma == 0.0 && clip == 0 && keep == 0 {
+        // Painting it straight gives the same picture
+        gpu.frame.layers.push(Layer { kind: .Through, clip: 0, keep: 0, opacity: 1.0, blur: 0.0, ..up })
+        return
+    }
+    // `bounds` has room for the blur. What's outside of the layer below still blurs into it.
+    let reach = (sigma * 3.0).ceil()
+    let x0 = bounds.x.max(up.x.to_f32() - reach)
+    let y0 = bounds.y.max(up.y.to_f32() - reach)
+    let x1 = bounds.right().min((up.x + up.w).to_f32() + reach)
+    let y1 = bounds.bottom().min((up.y + up.h).to_f32() + reach)
+    if x1 <= x0 || y1 <= y0 {
+        gpu.frame.layers.push(Layer { kind: .Unseen })
+        return
+    }
+    // One to keep is painted whole, unless it's huge, so it can be moved around
+    if keep != 0 && bounds.w * bounds.h <= gpu.w.to_f32() * gpu.h.to_f32() * 2.0 && bounds.w.max(bounds.h) <= 8192.0 {
+        x0 = bounds.x
+        y0 = bounds.y
+        x1 = bounds.right()
+        y1 = bounds.bottom()
+    }
+    // For one to keep the grid begins at its own corner
+    let gx = if keep != 0 { bounds.x.floor() } else { 0.0 }
+    let gy = if keep != 0 { bounds.y.floor() } else { 0.0 }
+    let (dx, dy, w, h) = on_grid(x0 - gx, y0 - gy, x1 - gx, y1 - gy, blur_plan(sigma).step())
+    let l = Layer { x: dx + gx.to_i32(), y: dy + gy.to_i32(), w, h, opacity, blur: sigma, clip, keep }
+    if keep != 0 {
+        for i in 0..gpu.pool.len() {
+            let p = gpu.pool[i]
+            if p.keep != keep || p.dx != dx || p.dy != dy { continue }
+            if (p.held.w.to_f32() / p.held.size).to_i32() != w || (p.held.h.to_f32() / p.held.size).to_i32() != h { continue }
+            gpu.pool[i].idle = 0
+            gpu.frame.drawn.reused += 1
+            gpu.frame.layers.push(Layer { kind: .Kept, pool: i.to_u32(), ..l })
+            return
+        }
+    }
+    let i = gpu.take_pooled(w.to_u32(), h.to_u32(), FMT_BGRA8)?
+    gpu.pool[i].dx = dx
+    gpu.pool[i].dy = dy
+    gpu.pool_state(i, STATE_TARGET)
+    let nothing = sg.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+    Calls.clear_target(sg.com.slot(gpu.list, 48), gpu.list, gpu.view_at(gpu.pool[i].texture.view), nothing, 1,
+        IntRect { l: 0, t: 0, r: w, b: h })
+    gpu.frame.layers.push(Layer { pool: i, ..l })
+    gpu.bind_layer()
+}
+
+fn Gpu.end_layer(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    // An End too many
+    if gpu.frame.layers.len() < 2 { return }
+    let l = gpu.top_layer()
+    gpu.frame.layers.truncate(gpu.frame.layers.len() - 1)
+    if l.kind == .Unseen || l.kind == .Through { return }
+    let shown = Blurred { pool: l.pool, w: l.w, h: l.h, size: 1.0 }
+    if l.kind == .Kept {
+        shown = gpu.pool[l.pool].held
+    } else {
+        gpu.pool_state(l.pool, STATE_READ)
+        if l.blur > 0.0 {
+            let all = IntRect { l: 0, t: 0, r: l.w, b: l.h }
+            shown = gpu.blur(gpu.pool[l.pool].texture, 0, 0, all, l.w, l.h, l.blur)?
+            gpu.pool[l.pool].busy = false
+        }
+        if l.keep != 0 {
+            gpu.pool[shown.pool].held = shown
+            gpu.pool[shown.pool].dx = gpu.pool[l.pool].dx
+            gpu.pool[shown.pool].dy = gpu.pool[l.pool].dy
+            gpu.pool[shown.pool].keep = l.keep
+        }
+    }
+    let at = gpu.screen_mapping(shown, l.x, l.y)
+    let q = gpu.add_quad(sg.Quad {
+        rect: sg.rect(l.x.to_f32(), l.y.to_f32(), l.w.to_f32(), l.h.to_f32()),
+        color: sg.WHITE.alpha(l.opacity.min(1.0)).pack(), shape: .Image, clip: l.clip,
+        b: gpu.pool[shown.pool].texture.slot, c: at, flags: ON_SCREEN | (if l.blur == 0.0 { 1u32 } else { 0u32 }),
+    })
+    gpu.bind_layer()
+    gpu.draw_quads(q, 1)
+    if l.keep == 0 { gpu.pool[shown.pool].busy = false }
+}
+
+/// `SCREEN` in shaders/common.hlsl
+const ON_SCREEN: u32 = 0x80000000
+
+/// Adds the two entries that place a texture on the screen.
+priv fn Gpu.screen_mapping(mut gpu: Gpu, b: Blurred, x: i32, y: i32) -> u32 needs { std.Unsafe } {
+    let t = gpu.pool[b.pool].texture
+    let tw = 1.0 / t.w.to_f32()
+    let th = 1.0 / t.h.to_f32()
+    let first = gpu.add_data([b.size * tw, b.size * th, 0.0 - x.to_f32() * b.size * tw, 0.0 - y.to_f32() * b.size * th])
+    let _ = gpu.add_data([0.5 * tw, 0.5 * th, (b.w.to_f32() - 0.5) * tw, (b.h.to_f32() - 0.5) * th])
+    first
+}
+
+fn Gpu.blur_behind(mut gpu: Gpu, scene: sg.Scene, quad: u32, sigma: f32)
+needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    if gpu.is_unseen() || sigma < LEAST_BLUR { return }
+    if gpu.blur_ps.is_empty() {
+        gpu.frame.drawn.needs_blur += 1
+        return
+    }
+    let q = scene.quads[quad]
+    let l = gpu.top_layer()
+    let whole = if q.xform == 0 { q.rect } else { transformed_bounds(scene.xforms[q.xform], q.rect) }
+    let seen = whole.intersect(sg.rect(l.x.to_f32(), l.y.to_f32(), l.w.to_f32(), l.h.to_f32()))
+    if seen.is_empty() { return }
+    // Everything within reach that exists
+    let reach = sigma * 3.0
+    let x0 = (seen.x - reach).max(l.x.to_f32())
+    let y0 = (seen.y - reach).max(l.y.to_f32())
+    let x1 = (seen.right() + reach).min((l.x + l.w).to_f32())
+    let y1 = (seen.bottom() + reach).min((l.y + l.h).to_f32())
+    let (x, y, w, h) = on_grid(x0, y0, x1, y1, blur_plan(sigma).step())
+    let from = gpu.layer_texture()
+    gpu.barrier(from.object, STATE_TARGET, STATE_READ)
+    let there = IntRect { l: l.x - x, t: l.y - y, r: l.x - x + l.w, b: l.y - y + l.h }
+    let shown = gpu.blur(from, x - l.x, y - l.y, there, w, h, sigma)?
+    gpu.barrier(from.object, STATE_READ, STATE_TARGET)
+
+    let round: u32 = 0
+    if q.a != 0 {
+        // The same corners without a border
+        round = gpu.add_data(scene.data[q.a])
+        let _ = gpu.add_data([0.0, 0.0, 0.0, 0.0])
+        let _ = gpu.add_data([0.0, 0.0, 0.0, 0.0])
+        let _ = gpu.add_data(scene.data[q.a + 3])
+    }
+    let at = gpu.screen_mapping(shown, x, y)
+    let i = gpu.add_quad(sg.Quad {
+        color: 0xffffffff, shape: .Image, a: round, b: gpu.pool[shown.pool].texture.slot, c: at, flags: ON_SCREEN, ..q
+    })
+    gpu.bind_layer()
+    gpu.draw_quads(i, 1)
+    gpu.pool[shown.pool].busy = false
+}
+
+/// The rectangle around a transformed one.
+fn transformed_bounds(m: sg.Affine, r: sg.Rect) -> sg.Rect {
+    let x: [f32; 4] = [m.a * r.x, m.a * r.right(), m.c * r.y, m.c * r.bottom()]
+    let y: [f32; 4] = [m.b * r.x, m.b * r.right(), m.d * r.y, m.d * r.bottom()]
+    let x0 = x[0].min(x[1]) + x[2].min(x[3])
+    let y0 = y[0].min(y[1]) + y[2].min(y[3])
+    let w = x[0].max(x[1]) + x[2].max(x[3]) - x0
+    let h = y[0].max(y[1]) + y[2].max(y[3]) - y0
+    sg.rect(x0 + m.tx, y0 + m.ty, w, h)
+}

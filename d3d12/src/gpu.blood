@@ -66,7 +66,7 @@ pub enum Memory {
 
 /// To release when the card is done with `fence`.
 @derive(Copy)
-struct Retired { object: u64 = 0, slot: u32 = 0, view: u32 = NO_VIEW, fence: u64 }
+struct Retired { texture: Texture, fence: u64 }
 
 struct Shader { code: Vec<u8>, pipeline: u64 = 0 }
 
@@ -110,7 +110,7 @@ pub struct Gpu {
     priv table_gpu: u64 = 0
     priv table_step: u64 = 0
     priv free_slots: Vec<u32> = []
-    priv next_slot: u32 = FIRST_IMAGE
+    priv next_slot: u32 = OWN_SLOTS
     priv views: u64 = 0
     priv views_cpu: u64 = 0
     priv views_step: u64 = 0
@@ -129,8 +129,8 @@ pub struct Gpu {
 
     priv gray: Vec<Texture> = []
     priv color: Vec<Texture> = []
-    priv images: Vec<Image> = []
-    priv uploads: Vec<Upload> = []
+    /// By [[sg.ImageId]]
+    priv images: Vec<Texture> = []
     priv pool: Vec<Pooled> = []
 
     priv queries: u64 = 0
@@ -142,13 +142,16 @@ pub struct Gpu {
     priv frame: Recording = .{}
 }
 
+const NOTHING: SrvDesc = SrvDesc { format: FMT_RGBA8, mips: 1 }
 const NO_VIEW: u32 = 0xffffffff
 /// The table of textures, see shaders/common.hlsl
-const TABLE_SIZE: u32 = 4096
+const TABLE_SIZE: u32 = 16384
 const GRAY_PAGES: u32 = 1
 const COLOR_PAGES: u32 = 65
 const MAX_PAGES: u32 = 64
-const FIRST_IMAGE: u32 = 129
+/// The renderer's layers, then the pictures by their id
+const OWN_SLOTS: u32 = 129
+const FIRST_IMAGE: u32 = 1024
 const VIEWS: u32 = 512
 const IN_FLIGHT: u64 = 2
 const BACK_BUFFERS: u32 = 3
@@ -168,7 +171,7 @@ needs { Native, std.Unsafe } fails { sg.com.Failed } {
 
 priv fn open_any(hwnd: u64, w: u32, h: u32, options: Options) -> Gpu
 needs { Native, std.Unsafe } fails { sg.com.Failed } {
-    let gpu = Gpu { options, hwnd, w: w.max(1), h: h.max(1), gamma: gamma_numbers(1.8) }
+    let gpu = Gpu { options, hwnd, w: std.num.max(w, 1), h: std.num.max(h, 1), gamma: gamma_numbers(1.8) }
     gpu.build()?
     gpu
 }
@@ -207,7 +210,7 @@ fn Gpu.build(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } 
     let _ = Calls.heap_start(sg.com.slot(gpu.views, 9), gpu.views, mut gpu.views_cpu)
     gpu.views_step = Calls.increment(sg.com.slot(device, 15), device, 2).to_u64()
     // Reading a slot without a texture gives transparent black
-    for i in 0..FIRST_IMAGE { gpu.describe(0, i, SrvDesc { format: FMT_RGBA8, mips: 1 }) }
+    for i in 0..TABLE_SIZE { gpu.describe(0, i, NOTHING) }
 
     // The root signature is part of the main vertex shader
     sg.com.check(Calls.create_root(sg.com.slot(device, 16), device, 0, MAIN_VS, MAIN_VS.len(), IID_ROOT, mut gpu.root),
@@ -237,7 +240,6 @@ fn Gpu.build(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } 
     }
     if gpu.hwnd != 0 { gpu.make_swapchain()? }
     gpu.make_targets()?
-    for i in 0..gpu.images.len() { gpu.make_image_texture(i)? }
 }
 
 priv fn Gpu.make_device(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } {
@@ -323,7 +325,7 @@ priv fn Gpu.make_targets(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.c
 pub fn Gpu.resize(mut gpu: Gpu, w: u32, h: u32) needs { Native, std.Unsafe } fails { sg.com.Failed } {
     if w == 0 || h == 0 || (w == gpu.w && h == gpu.h) { return }
     gpu.wait_idle()?
-    while (try gpu.targets.pop()).ok() is .Some(t) { gpu.drop_texture(t) }
+    while (try gpu.targets.pop()).ok() is .Some(t) { gpu.retire(t) }
     gpu.w = w
     gpu.h = h
     gpu.collect()
@@ -376,17 +378,17 @@ fn Gpu.collect(mut gpu: Gpu) needs { Native, std.Unsafe } {
     while i < gpu.retired.len() {
         let r = gpu.retired[i]
         if r.fence > done { i += 1; continue }
-        sg.com.release(mut r.object)
-        if r.slot != 0 { gpu.free_slots.push(r.slot) }
-        if r.view != NO_VIEW { gpu.free_views.push(r.view) }
+        let t = r.texture
+        sg.com.release(mut t.object)
+        if t.slot != 0 { gpu.describe(0, t.slot, NOTHING) }
+        if t.slot != 0 && t.slot < FIRST_IMAGE { gpu.free_slots.push(t.slot) }
+        if t.view != NO_VIEW { gpu.free_views.push(t.view) }
         let _ = try gpu.retired.swap_remove(i)
     }
 }
 
-/// Releases an object once the frame being made, and all before it, are done.
-fn Gpu.retire(mut gpu: Gpu, object: u64, slot: u32 = 0, view: u32 = NO_VIEW) {
-    gpu.retired.push(Retired { object, slot, view, fence: gpu.fence_value + 1 })
-}
+/// Releases an object and its places in the tables once the frame being made, and all before it, are done.
+fn Gpu.retire(mut gpu: Gpu, t: Texture) { gpu.retired.push(Retired { texture: t, fence: gpu.fence_value + 1 }) }
 
 // ---- Buffers, textures and their places in the tables ----
 
@@ -435,11 +437,9 @@ fn Gpu.view_texture(mut gpu: Gpu, mut t: Texture, target: bool) needs { Native, 
     }
 }
 
-fn Gpu.drop_texture(mut gpu: Gpu, t: Texture) { gpu.retire(t.object, slot: t.slot, view: t.view) }
-
 fn Gpu.take_slot(mut gpu: Gpu) -> u32 fails { sg.com.Failed } {
     if (try gpu.free_slots.pop()).ok() is .Some(i) { return i }
-    if gpu.next_slot >= TABLE_SIZE { fail sg.com.Failed { code: 0x8007000e, what: "more than 3900 textures" } }
+    if gpu.next_slot >= FIRST_IMAGE { fail sg.com.Failed { code: 0x8007000e, what: "more than 890 layers" } }
     gpu.next_slot += 1
     gpu.next_slot - 1
 }
@@ -477,9 +477,8 @@ fn Gpu.let_go(mut gpu: Gpu) needs { Native, std.Unsafe } {
     for t in gpu.gray { let o = t.object; sg.com.release(mut o) }
     for t in gpu.color { let o = t.object; sg.com.release(mut o) }
     for p in gpu.pool { let o = p.texture.object; sg.com.release(mut o) }
-    for r in gpu.retired { let o = r.object; sg.com.release(mut o) }
-    for u in gpu.uploads { let o = u.buffer; sg.com.release(mut o) }
-    for i in 0..gpu.images.len() { sg.com.release(mut gpu.images[i].texture.object) }
+    for r in gpu.retired { let o = r.texture.object; sg.com.release(mut o) }
+    for t in gpu.images { let o = t.object; sg.com.release(mut o) }
     for i in 0..gpu.shaders.len() { sg.com.release(mut gpu.shaders[i].pipeline) }
     for i in 0..gpu.flights.len() {
         sg.com.release(mut gpu.flights[i].buffer)
@@ -492,17 +491,12 @@ fn Gpu.let_go(mut gpu: Gpu) needs { Native, std.Unsafe } {
     gpu.color.clear()
     gpu.pool.clear()
     gpu.retired.clear()
-    gpu.uploads.clear()
+    gpu.images.clear()
     gpu.flights.clear()
     gpu.free_slots.clear()
     gpu.free_views.clear()
     gpu.next_view = 0
-    // Images keep their slots, because those are their ids
-    gpu.next_slot = FIRST_IMAGE
-    for i in 0..gpu.images.len() { gpu.next_slot = gpu.next_slot.max(gpu.images[i].texture.slot + 1) }
-    for i in FIRST_IMAGE..gpu.next_slot {
-        if !gpu.has_image_slot(i) { gpu.free_slots.push(i) }
-    }
+    gpu.next_slot = OWN_SLOTS
     if gpu.waitable != 0 { let _ = Sys.close_handle(gpu.waitable) }
     gpu.waitable = 0
     gpu.presented = false
@@ -532,7 +526,7 @@ pub fn Gpu.messages(mut gpu: Gpu) -> Vec<str> needs { Native, std.Unsafe } {
         let _ = Calls.message_size(sg.com.slot(info, 5), info, i, 0, mut size)
         if size < 32 { continue }
         let raw: Vec<u8> = Vec.filled(size, 0)
-        let _ = Calls.get_message(sg.com.slot(info, 5), info, i, raw.view_of_mut(), mut size)
+        let _ = Calls.get_message(sg.com.slot(info, 5), info, i, mut raw.view_of_mut(), mut size)
         let id = read_u32(raw, 8)
         // 820: cleared to another color than announced, which windows do. 1424 and above are about shader caches.
         if id == 820 { continue }

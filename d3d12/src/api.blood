@@ -331,6 +331,7 @@ pub shareable extern service Calls {
     @indirect fn barriers(f: u64, this: u64, n: u32, @ptr list: [Barrier])
     @indirect fn set_heaps(f: u64, this: u64, n: u32, @ptr heaps: [u64])
     @indirect fn set_root_u64(f: u64, this: u64, slot: u32, value: u64)
+    @indirect fn set_u32_at(f: u64, this: u64, slot: u32, value: u32, at: u32)
     @indirect fn set_constants(f: u64, this: u64, slot: u32, n: u32, values: Constants, at: u32)
     @indirect fn set_targets(f: u64, this: u64, n: u32, @ptr views: [u64], single: i32, depth: u64)
     @indirect fn clear_target(f: u64, this: u64, view: u64, color: sg.Color, n: u32, area: IntRect)

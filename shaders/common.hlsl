@@ -10,13 +10,15 @@
 // | Scene.data                   | root parameter 2, SRV t1          | set 0, binding 1, storage buffer              |
 // | Scene.clips                  | root parameter 3, SRV t2          | set 0, binding 2, storage buffer              |
 // | Scene.xforms                 | root parameter 4, SRV t3          | set 0, binding 3, storage buffer              |
-// | Sampler: linear, clamp, mips | static sampler s0                 | set 0, binding 4, sampler                     |
+// | Samplers, linear with mips:  | static samplers s0, s1, s2        | set 0, bindings 4, 5, 6, samplers             |
+// | clamp, repeat, mirror        |                                   |                                               |
 // | All textures                 | root parameter 5, table, t0 space1| set 1, binding 0, unbounded sampled images    |
 //
 // - The buffers have the layout of the records (std430), the texture table needs `runtimeDescriptorArray`,
 //   `shaderSampledImageArrayNonUniformIndexing` and `descriptorBindingPartiallyBound`.
 // - Slots of the table: 0 nothing (transparent), GRAY_PAGES + page the glyph atlas, COLOR_PAGES + page the one with
-//   colors, from IMAGES on everything else. An ImageId is a slot.
+//   colors, OWN to IMAGES the renderer's layers, IMAGES + ImageId the pictures. All of them have to be described, at
+//   least as nothing.
 // - `SV_InstanceID` includes the first instance in Vulkan and not in D3D12. So always draw with first instance 0 and
 //   put the first quad into `f.first`.
 // - Vertex shaders are compiled with -fvk-invert-y, so both use the same constants and an ordinary viewport.
@@ -34,18 +36,24 @@
 #define ROOT "RootConstants(num32BitConstants=16, b0), SRV(t0), SRV(t1), SRV(t2), SRV(t3), " \
     "DescriptorTable(SRV(t0, space=1, numDescriptors=unbounded, flags=DESCRIPTORS_VOLATILE)), " \
     "StaticSampler(s0, filter=FILTER_MIN_MAG_MIP_LINEAR, addressU=TEXTURE_ADDRESS_CLAMP, " \
-    "addressV=TEXTURE_ADDRESS_CLAMP, addressW=TEXTURE_ADDRESS_CLAMP)"
+    "addressV=TEXTURE_ADDRESS_CLAMP, addressW=TEXTURE_ADDRESS_CLAMP), " \
+    "StaticSampler(s1, filter=FILTER_MIN_MAG_MIP_LINEAR), " \
+    "StaticSampler(s2, filter=FILTER_MIN_MAG_MIP_LINEAR, addressU=TEXTURE_ADDRESS_MIRROR, " \
+    "addressV=TEXTURE_ADDRESS_MIRROR, addressW=TEXTURE_ADDRESS_MIRROR)"
 
-static const uint GRAY_PAGES = 1, COLOR_PAGES = 65, IMAGES = 129;
+static const uint GRAY_PAGES = 1, COLOR_PAGES = 65, OWN = 129, IMAGES = 1024;
 static const float ATLAS = 2048;
 
 static const uint BOX = 0, SHADOW = 1, INNER_SHADOW = 2, IMAGE = 3, GLYPH = 4, COLOR_GLYPH = 5, SEGMENT = 6, ARC = 7,
     PATH = 8, SDF = 9;
 // Quad.flags. SCREEN is for the renderer: an Image whose texture lies on the screen, see screen_fill.
-static const uint NO_DITHER = 1, SCREEN = 0x80000000;
+static const uint NO_DITHER = 1, ONLY_ALPHA = 8, SCREEN = 0x80000000;
+// Clip.kind, and what's shown beyond the edge of an image, bits 1 and 2 of Quad.flags
+static const uint CLIP_BOX = 0, CLIP_FADE = 1, CLIP_MASK = 2, CLIP_SDF = 3;
+static const uint CLEAR = 0, CLAMP = 1, REPEAT = 2, MIRROR = 3;
 
 struct Quad { float4 rect; uint color, shape, clip, xform, a, b, c, flags; };
-struct Clip { float4 rect, radii; uint parent, xform, pad0, pad1; };
+struct Clip { float4 rect, radii; uint parent, xform, kind, data; };
 struct Affine { float4 m; float2 t, pad; float4 inv; };
 
 struct Frame {
@@ -65,6 +73,8 @@ BIND(1, 0) StructuredBuffer<float4> data : register(t1);
 BIND(2, 0) StructuredBuffer<Clip> clips : register(t2);
 BIND(3, 0) StructuredBuffer<Affine> xforms : register(t3);
 BIND(4, 0) SamplerState smooth_clamp : register(s0);
+BIND(5, 0) SamplerState smooth_repeat : register(s1);
+BIND(6, 0) SamplerState smooth_mirror : register(s2);
 BIND(0, 1) Texture2D<float4> textures[] : register(t0, space1);
 
 struct Varying {
@@ -183,16 +193,6 @@ float round_cov(Space s, float4 box, float4 radii) {
     return k.r > 0 && all(q > 0) ? min(c, round) : c;
 }
 
-float clip_cov(uint n, float2 at) {
-    float c = 1;
-    [loop] for (uint i = 0; i < 4 && n != 0 && c > 0; i++) {
-        Clip k = clips[n];
-        c *= round_cov(space_of(k.xform, at), k.rect, k.radii);
-        n = k.parent;
-    }
-    return c;
-}
-
 // ---- Colors ----
 
 float3 to_linear(float3 c) { return select(c <= 0.04045, c / 12.92, pow(max((c + 0.055) / 1.055, 0), 2.4)); }
@@ -208,7 +208,7 @@ float3 to_oklab(float3 c) {
     l = pow(max(l, 0), 1.0 / 3);
     return float3(dot(l, float3(0.2104542553, 0.7936177850, -0.0040720468)),
         dot(l, float3(1.9779984951, -2.4285922050, 0.4505937099)),
-        dot(l, float3(0.0259040371, 0.4072426305, -0.4328646750)));
+        dot(l, float3(0.0259040371, 0.7827717662, -0.8086757660)));
 }
 
 float3 from_oklab(float3 c) {
@@ -266,30 +266,122 @@ float4 dithered(float4 c, float2 at) {
     return c;
 }
 
+// ---- Shapes from operations ----
+
+float sd_op(uint shape, float2 p, float4 a, float4 b) {
+    if (shape == 0) return length(p - a.xy) - a.z;
+    if (shape == 1) {
+        float2 q = abs(p - a.xy) - a.zw + b.x;
+        return min(max(q.x, q.y), 0) + length(max(q, 0)) - b.x;
+    }
+    if (shape == 2) {
+        float2 pa = p - a.xy, ba = a.zw - a.xy;
+        return length(pa - ba * saturate(dot(pa, ba) / max(dot(ba, ba), 1e-6))) - b.x;
+    }
+    if (shape == 3) return sd_ellipse(p - a.xy, a.zw);
+    if (shape == 4) {
+        // Folded into half a point, then the distance to the edge from its tip to the notch beside it
+        float2 d = p - a.xy;
+        float half_point = 0.5 * TAU / max(b.x, 2);
+        float t = atan2(d.y, d.x) - b.y * TAU;
+        t = abs(t - 2 * half_point * round(t / (2 * half_point)));
+        float2 q = length(d) * float2(cos(t), sin(t));
+        float2 tip = float2(a.z, 0), notch = a.w * float2(cos(half_point), sin(half_point)), e = notch - tip;
+        float2 w = q - tip;
+        float2 off = w - e * saturate(dot(w, e) / max(dot(e, e), 1e-6));
+        return length(off) * (e.x * w.y - e.y * w.x > 0 ? -1 : 1);
+    }
+    float2 p0 = a.xy, p1 = a.zw, p2 = b.xy;
+    float2 e0 = p1 - p0, e1 = p2 - p1, e2 = p0 - p2, v0 = p - p0, v1 = p - p1, v2 = p - p2;
+    float2 q0 = v0 - e0 * saturate(dot(v0, e0) / max(dot(e0, e0), 1e-6));
+    float2 q1 = v1 - e1 * saturate(dot(v1, e1) / max(dot(e1, e1), 1e-6));
+    float2 q2 = v2 - e2 * saturate(dot(v2, e2) / max(dot(e2, e2), 1e-6));
+    float turn = sign(e0.x * e2.y - e0.y * e2.x);
+    float2 d = min(min(float2(dot(q0, q0), turn * (v0.x * e0.y - v0.y * e0.x)),
+        float2(dot(q1, q1), turn * (v1.x * e1.y - v1.y * e1.x))),
+        float2(dot(q2, q2), turn * (v2.x * e2.y - v2.y * e2.x)));
+    return -sqrt(d.x) * sign(d.y);
+}
+
+float smooth_min(float a, float b, float k) {
+    if (k <= 0) return min(a, b);
+    float h = max(k - abs(a - b), 0) / k;
+    return min(a, b) - h * h * k * 0.25;
+}
+
+// All of them, one after the other
+float sd_ops(uint first, uint count, float2 p) {
+    float d = 1e6;
+    [loop] for (uint i = 0; i < min(count, 64); i++) {
+        float4 head = data[first + 3 * i];
+        float e = sd_op((uint)head.x, p, data[first + 3 * i + 1], data[first + 3 * i + 2]) - head.w;
+        uint how = (uint)head.y;
+        if (how == 0) d = smooth_min(d, e, head.z);
+        else if (how == 1) d = -smooth_min(-d, e, head.z);
+        else if (how == 2) d = -smooth_min(-d, -e, head.z);
+        else d = max(min(d, e), -max(d, e));
+    }
+    return d;
+}
+
+// ---- Clips ----
+
+// How much of a pixel is left, from 0 to 1, after up to 4 clips behind each other
+float clip_cov(uint n, float2 at) {
+    float c = 1;
+    [loop] for (uint i = 0; i < 4 && n != 0 && c > 0; i++) {
+        Clip k = clips[n];
+        Space s = space_of(k.xform, at);
+        if (k.kind == CLIP_BOX) c *= round_cov(s, k.rect, k.radii);
+        else if (k.kind == CLIP_FADE) {
+            float4 in_by = float4(s.p - k.rect.xy, k.rect.xy + k.rect.zw - s.p);
+            float4 left = select(k.radii > 0, saturate(in_by / max(k.radii, 1e-4)), 1);
+            c *= left.x * left.y * left.z * left.w * rect_cov(s, k.rect.xy, k.rect.xy + k.rect.zw);
+        }
+        else if (k.kind == CLIP_MASK) c *= gradient(k.data, s).a;
+        else c *= cov(s, sd_ops(k.data, (uint)k.radii.x, s.p));
+        n = k.parent;
+    }
+    return c;
+}
+
 // ---- Images ----
 
-// An image, premultiplied. `lod` 0 is its full size. Sharper by half a level than the strict one, like browsers.
-float4 image(uint slot, float2 uv, float lod) {
-    return textures[NonUniformResourceIndex(slot)].SampleLevel(smooth_clamp, uv, max(lod - 0.5, 0));
+// Picture `id`, premultiplied. `lod` 0 is its full size. Sharper by half a level than the strict one, like browsers.
+float4 image(uint id, float2 uv, float lod) {
+    return textures[NonUniformResourceIndex(IMAGES + id)].SampleLevel(smooth_clamp, uv, max(lod - 0.5, 0));
 }
 
 float4 image_fill(Quad q, Space s) {
     float4 part = q.c != 0 ? data[q.c] : float4(0, 0, 1, 1);
+    uint beyond = (q.flags >> 1) & 3, slot = NonUniformResourceIndex(IMAGES + q.b);
     float2 size;
-    textures[NonUniformResourceIndex(q.b)].GetDimensions(size.x, size.y);
-    float2 per = part.zw * size / max(q.rect.zw, 1e-4);
-    float2 uv = part.xy + (s.p - q.rect.xy) / max(q.rect.zw, 1e-4) * part.zw;
-    // Neighbors of the part shown stay out
-    float2 half_texel = min(0.5 / size, abs(part.zw) * 0.5);
-    uv = clamp(uv, min(part.xy, part.xy + part.zw) + half_texel, max(part.xy, part.xy + part.zw) - half_texel);
-    float2 texels = abs(per) * s.unit;
-    return image(q.b, uv, log2(max(max(texels.x, texels.y), 1e-4)));
+    textures[slot].GetDimensions(size.x, size.y);
+    float2 per = part.zw / max(q.rect.zw, 1e-4), uv = part.xy + (s.p - q.rect.xy) * per;
+    // How much of the image one pixel is
+    float2 step = abs(per) * s.unit, texels = step * size;
+    float lod = max(log2(max(max(texels.x, texels.y), 1e-4)) - 0.5, 0);
+    float4 c;
+    if (beyond == REPEAT) c = textures[slot].SampleLevel(smooth_repeat, uv, lod);
+    else if (beyond == MIRROR) c = textures[slot].SampleLevel(smooth_mirror, uv, lod);
+    else {
+        // Of a part inside the image the neighbors stay out
+        float2 a = min(part.xy, part.xy + part.zw), b = max(part.xy, part.xy + part.zw), h = 0.5 / size;
+        float2 lo = select(a > 0, min(a + h, 0.5 * (a + b)), 0), hi = select(b < 1, max(b - h, 0.5 * (a + b)), 1);
+        c = textures[slot].SampleLevel(smooth_clamp, clamp(uv, lo, hi), lod);
+        if (beyond == CLEAR && (any(a < 0) || any(b > 1))) {
+            float2 inside = saturate(min(uv, 1 - uv) / max(step, 1e-6) + 0.5);
+            c *= inside.x * inside.y;
+        }
+    }
+    return q.flags & ONLY_ALPHA ? c.a : c;
 }
 
-// A layer or a blurred backdrop. data[c]: scale and offset from pixels of the scene to 0..1, [c+1] the least and most of it
+// A layer or a blurred backdrop, where b is a slot. data[c]: scale and offset from pixels of the scene to 0..1, [c+1] the least and most of it
 float4 screen_fill(Quad q, float2 at) {
     float4 to = data[q.c], within = data[q.c + 1];
-    return image(q.b, clamp(at * to.xy + to.zw, within.xy, within.zw), 0);
+    at = clamp(at * to.xy + to.zw, within.xy, within.zw);
+    return textures[NonUniformResourceIndex(q.b)].SampleLevel(smooth_clamp, at, 0);
 }
 
 // ---- Boxes ----
@@ -408,7 +500,7 @@ Varying corner(uint v, uint n) {
     if (q.xform == 0) {
         if (q.clip != 0) {
             Clip c = clips[q.clip];
-            if (c.xform == 0) { lo = max(lo, c.rect.xy); hi = min(hi, c.rect.xy + c.rect.zw); }
+            if (c.xform == 0 && c.kind <= CLIP_FADE) { lo = max(lo, c.rect.xy); hi = min(hi, c.rect.xy + c.rect.zw); }
         }
         // Every pixel it touches
         lo = floor(lo); hi = max(ceil(hi), lo);

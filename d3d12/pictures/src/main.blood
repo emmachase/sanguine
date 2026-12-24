@@ -1,0 +1,65 @@
+/// `pictures.exe folder [warp]` draws the pictures, `pictures.exe measure [warp]` measures.
+namespace sg.d3d12.pictures
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let what = std.sys.Env.arg(0) ?? "."
+    let warp = (std.sys.Env.arg(1) ?? "") == "warp"
+    provide { std.Unsafe } { provide { sg.dwrite.Native } { provide { sg.d3d12.Native } {
+        let done = try draw_all(what, warp)
+        if done is .Err(e) { std.sys.Stdio.eprintln("${e.what} failed: ${e.code}") }
+    } } }
+}
+
+fn draw_all(folder: str, warp: bool) needs { sg.d3d12.Native, std.Unsafe, sg.Fonts, std.sys.Fs, std.sys.Stdio } fails { sg.com.Failed } {
+    let gpu = opened(warp)?
+    let pages: [(str, sg.Scene)] = [
+        ("boxes", boxes()), ("shadows", shadows()), ("strokes", strokes()), ("paths", paths()), ("gradients", gradients()),
+        ("clips", clips()), ("images", images()), ("text", text()), ("layers", layers()), ("custom", customs(gpu.add_shader(rings_shader()))),
+    ]
+    for (name, scene) in pages { take_picture(mut gpu, scene, "$folder/$name.png")? }
+    for m in gpu.messages() { std.sys.Stdio.eprintln(m) }
+    gpu.close()
+}
+
+fn opened(warp: bool) -> sg.d3d12.Gpu needs { sg.d3d12.Native, std.Unsafe } fails { sg.com.Failed } {
+    let card: sg.d3d12.Card = if warp { .Warp } else { .Display }
+    let gpu = sg.d3d12.open_headless(64, 64, .{ card, debug: true, timing: true })?
+    gpu.use_blur()
+    gpu.use_images()
+    gpu
+}
+
+fn take_picture(mut gpu: sg.d3d12.Gpu, scene: sg.Scene, path: str)
+needs { sg.d3d12.Native, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { sg.com.Failed } {
+    let drawn = gpu.render(scene)?
+    let pixels = gpu.read_back()?
+    let bytes = png(gpu.w.to_u64(), gpu.h.to_u64(), pixels)
+    if (try std.sys.Fs.write_atomic(path, bytes.view_of())).is_err() { fail sg.com.Failed { code: 0, what: "writing $path" } }
+    std.sys.Stdio.eprintln("$path: ${drawn.draws} draws, lost ${drawn.lost}, without blur ${drawn.needs_blur}")
+}
+
+fn png(w: u64, h: u64, rgba: Vec<u8>) -> Vec<u8> {
+    let rows: Vec<u8> = []
+    for y in 0..h {
+        rows.push(0)
+        rows.push_bytes(rgba.view_range(y * w * 4, (y + 1) * w * 4))
+    }
+    let out: Vec<u8> = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+    let head: Vec<u8> = []
+    head.push_u32_be(w.to_u32())
+    head.push_u32_be(h.to_u32())
+    head.push_bytes([8, 6, 0, 0, 0])
+    png_part(mut out, "IHDR", head)
+    png_part(mut out, "IDAT", std.compress.deflate.deflate_zlib(rows.view_of()))
+    png_part(mut out, "IEND", [])
+    out
+}
+
+fn png_part(mut out: Vec<u8>, name: str, data: Vec<u8>) {
+    out.push_u32_be(data.len().to_u32())
+    let start = out.len()
+    out.push_str(name)
+    out.push_bytes(data.view_of())
+    let sum = std.hash.crc32(out.view_range(start, out.len()))
+    out.push_u32_be(sum)
+}

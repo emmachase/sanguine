@@ -1,0 +1,117 @@
+/// Blurring. An app that wants it calls [[Gpu.use_blur]] once. Only that names the shader, so others don't contain it.
+namespace sg.d3d12
+
+/// Turns on layers with a blur and backdrops.
+pub fn Gpu.use_blur(mut gpu: Gpu) {
+    if gpu.blur_ps.is_empty() { gpu.blur_ps.push_bytes(BLUR_PS) }
+    if gpu.pass_vs.is_empty() { gpu.pass_vs.push_bytes(BLUR_VS) }
+}
+
+/// Less can't be seen
+const LEAST_BLUR: f32 = 0.1
+
+/// The result of a blur: the top left `w` by `h` texels of a pooled texture, `size` texels to a pixel.
+@derive(Copy)
+struct Blurred { pool: u32, w: i32, h: i32, size: f32 }
+
+/// How to get a blur of a certain sigma: `down` times to half the size with taps at `offset`, or 0 for a Gaussian.
+@derive(Copy)
+struct BlurPlan { down: u32, offset: f32 }
+
+/// The grid the area has to lie on, so that moving content doesn't shimmer
+fn BlurPlan.step(p: BlurPlan) -> f32 { (1u32 << p.down).to_f32() }
+
+/// What bilinear filtering adds to the variance, `x` from the middle of a texel
+priv fn between(x: f32) -> f32 {
+    let f = x - x.floor()
+    f * (1.0 - f)
+}
+
+/// The variance in pixels of `down` halvings, `down - 1` doublings and the sampler's last one.
+fn blur_variance(down: u32, o: f32) -> f32 {
+    let halving = 0.125 + 0.5 * (o * o + between(0.5 + o))
+    let doubling = (2.0 * o * o + between(0.25 + o) + between(0.25 - o) + 2.0 * between(0.25)
+        + 4.0 * (0.5 * o * o + between(0.25 + 0.5 * o) + between(0.25 - 0.5 * o))) / 12.0
+    let sum = 4.0 * between(0.25)
+    let size: f32 = 1.0
+    for i in 0..down {
+        sum += size * halving
+        size *= 4.0
+        if i + 1 < down { sum += size * 4.0 * doubling }
+    }
+    sum
+}
+
+/// As many halvings as possible with taps at least a texel apart, then the distance that gives exactly this sigma.
+fn blur_plan(sigma: f32) -> BlurPlan {
+    let wanted = sigma * sigma
+    let down: u32 = 1
+    while down < 8 && blur_variance(down + 1, 1.0) <= wanted { down += 1 }
+    if down < 2 { return BlurPlan { down: 0, offset: sigma } }
+    let lo: f32 = 1.0
+    let hi: f32 = 3.0
+    for _ in 0..16 {
+        let o = (lo + hi) * 0.5
+        if blur_variance(down, o) < wanted { lo = o } else { hi = o }
+    }
+    BlurPlan { down, offset: lo }
+}
+
+/// Blurs `w` by `h` pixels of `from`, whose top left is at `x`, `y` in it. Only what's inside of `there`, relative to
+/// that, exists. `from` can be read, and afterwards targets, pipeline and constants have to be set again.
+fn Gpu.blur(mut gpu: Gpu, from: Texture, x: i32, y: i32, there: IntRect, w: i32, h: i32, sigma: f32) -> Blurred
+needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    if gpu.blur_pipeline == 0 {
+        gpu.blur_pipeline = gpu.make_pipeline(gpu.pass_vs, gpu.blur_ps, FMT_RGBA16F, REPLACE)?
+    }
+    gpu.set_pipeline(gpu.blur_pipeline)
+    Calls.set_u32(sg.com.slot(gpu.list, 20), gpu.list, 4)
+    let plan = blur_plan(sigma)
+    let c = Constants {
+        origin_x: x.to_f32(), origin_y: y.to_f32(), scale_x: 1.0 / from.w.to_f32(), scale_y: 1.0 / from.h.to_f32(),
+        first: from.slot, px: plan.offset, gamma: [there.l.to_f32().max(0.0), there.t.to_f32().max(0.0), 1.0, 0.0],
+        pad: [std.num.min(there.r, w).to_f32(), std.num.min(there.b, h).to_f32(), 0.0, 0.0],
+    }
+    if plan.down == 0 {
+        let a = gpu.blur_pass(c, 0, w, h)?
+        let down_too = gpu.blurred_constants(a, plan.offset)
+        down_too.gamma = [0.0, 0.0, 0.0, 1.0]
+        let b = gpu.blur_pass(down_too, 0, w, h)?
+        gpu.pool[a.pool].busy = false
+        return b
+    }
+    let last = gpu.blur_pass(c, 1, w / 2, h / 2)?
+    for _ in 1..plan.down {
+        let next = gpu.blur_pass(gpu.blurred_constants(last, plan.offset), 1, last.w / 2, last.h / 2)?
+        gpu.pool[last.pool].busy = false
+        last = next
+    }
+    for _ in 1..plan.down {
+        let next = gpu.blur_pass(gpu.blurred_constants(last, plan.offset), 2, last.w * 2, last.h * 2)?
+        gpu.pool[last.pool].busy = false
+        last = next
+    }
+    Blurred { size: 0.5, ..last }
+}
+
+/// Reads all of the last pass.
+priv fn Gpu.blurred_constants(gpu: Gpu, b: Blurred, offset: f32) -> Constants {
+    let t = gpu.pool[b.pool].texture
+    Constants {
+        scale_x: 1.0 / t.w.to_f32(), scale_y: 1.0 / t.h.to_f32(), first: t.slot, px: offset,
+        pad: [b.w.to_f32(), b.h.to_f32(), 0.0, 0.0],
+    }
+}
+
+/// One pass into a texture of `w` by `h`, which can be read afterwards.
+priv fn Gpu.blur_pass(mut gpu: Gpu, c: Constants, mode: u32, w: i32, h: i32) -> Blurred
+needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    let i = gpu.take_pooled(w.to_u32(), h.to_u32(), FMT_RGBA16F)?
+    gpu.pool_state(i, STATE_TARGET)
+    gpu.set_target(gpu.pool[i].texture.view, w.to_u32(), h.to_u32())
+    gpu.set_constants(Constants { numbers: mode, ..c })
+    Calls.draw(sg.com.slot(gpu.list, 12), gpu.list, 3, 1, 0, 0)
+    gpu.frame.drawn.draws += 1
+    gpu.pool_state(i, STATE_READ)
+    Blurred { pool: i, w, h, size: 1.0 }
+}

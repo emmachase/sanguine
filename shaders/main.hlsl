@@ -124,63 +124,6 @@ float path(Quad q, Space s) {
     return q.c == 1 ? 1 - abs(1 - 2 * frac(wind * 0.5)) : saturate(wind);
 }
 
-// ---- Shapes from operations ----
-
-float sd_op(uint shape, float2 p, float4 a, float4 b) {
-    if (shape == 0) return length(p - a.xy) - a.z;
-    if (shape == 1) {
-        float2 q = abs(p - a.xy) - a.zw + b.x;
-        return min(max(q.x, q.y), 0) + length(max(q, 0)) - b.x;
-    }
-    if (shape == 2) {
-        float2 pa = p - a.xy, ba = a.zw - a.xy;
-        return length(pa - ba * saturate(dot(pa, ba) / max(dot(ba, ba), 1e-6))) - b.x;
-    }
-    if (shape == 3) return sd_ellipse(p - a.xy, a.zw);
-    if (shape == 4) {
-        // Folded into half a point, then the distance to the edge from its tip to the notch beside it
-        float2 d = p - a.xy;
-        float half_point = 0.5 * TAU / max(b.x, 2);
-        float t = atan2(d.y, d.x) - b.y * TAU;
-        t = abs(t - 2 * half_point * round(t / (2 * half_point)));
-        float2 q = length(d) * float2(cos(t), sin(t));
-        float2 tip = float2(a.z, 0), notch = a.w * float2(cos(half_point), sin(half_point)), e = notch - tip;
-        float2 w = q - tip;
-        float2 off = w - e * saturate(dot(w, e) / max(dot(e, e), 1e-6));
-        return length(off) * (e.x * w.y - e.y * w.x > 0 ? -1 : 1);
-    }
-    float2 p0 = a.xy, p1 = a.zw, p2 = b.xy;
-    float2 e0 = p1 - p0, e1 = p2 - p1, e2 = p0 - p2, v0 = p - p0, v1 = p - p1, v2 = p - p2;
-    float2 q0 = v0 - e0 * saturate(dot(v0, e0) / max(dot(e0, e0), 1e-6));
-    float2 q1 = v1 - e1 * saturate(dot(v1, e1) / max(dot(e1, e1), 1e-6));
-    float2 q2 = v2 - e2 * saturate(dot(v2, e2) / max(dot(e2, e2), 1e-6));
-    float turn = sign(e0.x * e2.y - e0.y * e2.x);
-    float2 d = min(min(float2(dot(q0, q0), turn * (v0.x * e0.y - v0.y * e0.x)),
-        float2(dot(q1, q1), turn * (v1.x * e1.y - v1.y * e1.x))),
-        float2(dot(q2, q2), turn * (v2.x * e2.y - v2.y * e2.x)));
-    return -sqrt(d.x) * sign(d.y);
-}
-
-float smooth_min(float a, float b, float k) {
-    if (k <= 0) return min(a, b);
-    float h = max(k - abs(a - b), 0) / k;
-    return min(a, b) - h * h * k * 0.25;
-}
-
-float sdf(Quad q, Space s) {
-    float d = 1e6;
-    for (uint i = 0; i < min(q.b, 64); i++) {
-        float4 head = data[q.a + 3 * i];
-        float e = sd_op((uint)head.x, s.p, data[q.a + 3 * i + 1], data[q.a + 3 * i + 2]) - head.w;
-        uint how = (uint)head.y;
-        if (how == 0) d = smooth_min(d, e, head.z);
-        else if (how == 1) d = -smooth_min(-d, e, head.z);
-        else if (how == 2) d = -smooth_min(-d, -e, head.z);
-        else d = max(min(d, e), -max(d, e));
-    }
-    return cov(s, d);
-}
-
 // ---- All of it ----
 
 float4 ps(Varying v) : SV_Target {
@@ -209,7 +152,7 @@ float4 ps(Varying v) : SV_Target {
         else if (q.shape == SEGMENT) c = paint * segment(q, s);
         else if (q.shape == ARC) c = paint * arc(q, s);
         else if (q.shape == PATH) c = paint * path(q, s);
-        else c = paint * sdf(q, s);
+        else c = paint * cov(s, sd_ops(q.a, q.b, s.p));
     }
     if (q.clip != 0) c *= clip_cov(q.clip, at);
     if (noise && !(q.flags & NO_DITHER)) c = dithered(c, at);

@@ -1,4 +1,4 @@
 /// Sanguine, a native GUI library.
 Workspace {
-    members: ["core", "com", "d3d12", "dwrite", "dwrite/sample", "tools/shaders"]
+    members: ["core", "com", "d3d12", "d3d12/pictures", "dwrite", "dwrite/sample", "tools/shaders"]
 }
