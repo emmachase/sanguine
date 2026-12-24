@@ -31,7 +31,6 @@ impl EditLines for NodeLines {
     }
 }
 
-fn Ui.text_of(ui: Ui, n: u32) -> str { ui.text_pool[ui.nodes[n].text_from.to_u64()..ui.nodes[n].text_to.to_u64()].clone() }
 
 /// `None` when the node has no text or no layout yet.
 fn node_lines(ui: Ui, n: u32) -> Option<NodeLines> {
@@ -39,7 +38,7 @@ fn node_lines(ui: Ui, n: u32) -> Option<NodeLines> {
     if node.text_to <= node.text_from || node.para >= ui.texts.paras.len() { return .None }
     let para = ui.texts.paras[node.para]
     if para.lines.len() == 0 { return .None }
-    .Some(NodeLines { text: ui.text_of(n), glyphs: para.shaped.glyphs.clone(), lines: para.lines.clone() })
+    .Some(NodeLines { text: ui.text_of(n.to_u64()).to_owned(), glyphs: para.shaped.glyphs.clone(), lines: para.lines.clone() })
 }
 
 /// From a point in the window to one in the text.
@@ -98,7 +97,7 @@ pub fn Ui.selected_in(ui: Ui, n: u32) -> EditRange {
 pub fn Ui.selected_text(ui: Ui) -> str {
     let n = ui.find_node(ui.input.selecting)
     if n == NIL { return "" }
-    ui.input.selection.selected(ui.text_of(n))
+    ui.input.selection.selected(ui.text_of(n.to_u64()).to_owned())
 }
 
 /// The left button went down. `true` when a link took the press, so nothing around it gets it.
@@ -169,7 +168,7 @@ fn release_text(mut ui: Ui, hit: u32, at: Vec2) -> bool {
 fn copies_selection(mut ui: Ui, key: Key, mods: Mods) -> bool {
     let n = ui.find_node(ui.input.selecting)
     if n == NIL || !mods.fit(WITH_COMMAND) { return false }
-    let text = ui.text_of(n)
+    let text = ui.text_of(n.to_u64()).to_owned()
     if key == .A {
         ui.input.selection.select_all(text)
         return true
@@ -186,7 +185,10 @@ const WITH_COMMAND: Mods = Mods { ctrl: true }
 fn settle_selection(mut ui: Ui) {
     if ui.input.selecting == 0 { return }
     let n = ui.find_node(ui.input.selecting)
-    if n != NIL && !ui.input.selection.sync(ui.text_of(n)) { return }
+    if n != NIL {
+        let text = ui.text_of(n.to_u64()).to_owned()
+        if !ui.input.selection.sync(text) { return }
+    }
     ui.input.selecting = 0
     ui.input.select_held = false
 }

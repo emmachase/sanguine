@@ -268,6 +268,8 @@ pub struct Style {
     pub motion: Motion = .Default
     /// Overrides `motion` for position and size only
     pub layout_motion: Motion = .Default
+    /// Seconds before `enter` starts, see [[stagger]]
+    pub delay: f32 = 0.0
     /// Override `motion` while entering and leaving
     pub enter_motion: Motion = .Default
     pub exit_motion: Motion = .Default

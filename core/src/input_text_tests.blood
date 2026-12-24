@@ -3,7 +3,7 @@ namespace sg
 /// Makes up a layout for a text: characters 10 wide, lines 20 high with 5 characters each.
 priv fn lay_text(mut ui: Ui, key: str) {
     let n = ui.find_node(top_id(key))
-    let text = ui.text_of(n)
+    let text = ui.text_of(n.to_u64()).to_owned()
     let para = Para { shaped: Shaped {} }
     let at: u64 = 0
     let line = ParaLine { start: 0, end: 0, y: 0.0, base: 16.0, h: 20.0, x: 0.0, w: 0.0 }

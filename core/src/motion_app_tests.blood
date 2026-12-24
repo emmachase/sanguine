@@ -1,0 +1,219 @@
+namespace sg
+
+/// Runs `body` as a frame `dt` after the last one, inside a box "a".
+fn app_frame(mut ui: Ui, dt: f32, body: (mut Ui) -> ()) {
+    after(mut ui, dt)
+    ui.col(key: "a") { ui => body(mut ui) }
+    run_motion(mut ui)
+}
+
+test "a number starts at its target, moves to a new one and rests" {
+    let ui = Ui.new()
+    let x: f32 = 0.0
+    app_frame(mut ui, 0.0) { ui => x = ui.animate("x", 5.0) }
+    assert x == 5.0 && !ui.awake
+    let slow: Motion = .Spring { response: std.f32.TAU, bounce: 0.0 }
+    app_frame(mut ui, 1.0) { ui => x = ui.animate("x", 105.0, slow) }
+    // 2/e of the way is left
+    assert near(x, 31.4241, 0.001) && ui.unsettled
+    for _ in 0u64..100 { app_frame(mut ui, 0.1) { ui => x = ui.animate("x", 105.0) } }
+    assert x == 105.0 && !ui.awake
+}
+
+test "a number is moved once per frame however many passes there are" {
+    let ui = Ui.new()
+    let x: f32 = 0.0
+    app_frame(mut ui, 0.0) { ui => x = ui.animate("x", 0.0) }
+    app_frame(mut ui, 0.05) { ui => x = ui.animate("x", 1.0) }
+    let first = x
+    ui.again = true
+    app_frame(mut ui, 0.05) { ui => x = ui.animate("x", 1.0) }
+    assert x == first && first > 0.0 && first < 1.0
+}
+
+test "a number keeps its speed when it turns, on springs and curves" {
+    for motion in [BOUNCY, EASY] {
+        let ui = Ui.new()
+        let x: f32 = 0.0
+        app_frame(mut ui, 0.0) { ui => x = ui.animate("x", 0.0, motion) }
+        app_frame(mut ui, 0.099) { ui => x = ui.animate("x", 100.0, motion) }
+        let a = x
+        app_frame(mut ui, 0.001) { ui => x = ui.animate("x", 100.0, motion) }
+        let b = x
+        app_frame(mut ui, 0.001) { ui => x = ui.animate("x", -50.0, motion) }
+        assert b - a > 0.1 && near(x - b, b - a, 0.05)
+    }
+}
+
+test "a number can start somewhere else and goes when nobody asks for it" {
+    let ui = Ui.new()
+    let x: f32 = 0.0
+    app_frame(mut ui, 0.0) { ui => x = ui.animate_from("x", 0.0, 1.0) }
+    assert x == 0.0 && ui.unsettled
+    app_frame(mut ui, 0.05) { ui => x = ui.animate_from("x", 0.0, 1.0) }
+    assert x > 0.0 && x < 1.0
+    app_frame(mut ui, 0.05) { _ => }
+    assert ui.motions.numbers.len() == 0 && ui.motions.by_key.len() == 0 && !ui.awake
+    app_frame(mut ui, 0.05) { ui => x = ui.animate_from("x", 0.0, 1.0) }
+    assert x == 0.0
+}
+
+test "one key with two targets makes two numbers" {
+    let ui = Ui.new()
+    for _ in 0u64..3 {
+        let a: f32 = 0.0
+        let b: f32 = 0.0
+        app_frame(mut ui, 0.016) { ui =>
+            a = ui.animate("x", 1.0)
+            b = ui.animate("x", 9.0)
+        }
+        assert a == 1.0 && b == 9.0 && !ui.awake
+    }
+    assert ui.motions.numbers.len() == 2
+}
+
+test "a color goes through colors in between and ends exactly" {
+    let ui = Ui.new()
+    let c = WHITE
+    app_frame(mut ui, 0.0) { ui => c = ui.animate_color("c", BLACK) }
+    assert c.r == 0.0
+    app_frame(mut ui, 0.05) { ui => c = ui.animate_color("c", rgb(0xd11f3a)) }
+    assert c.r > 0.05 && c.r < 0.8 && c.a == 1.0
+    for _ in 0u64..100 { app_frame(mut ui, 0.05) { ui => c = ui.animate_color("c", rgb(0xd11f3a)) } }
+    assert c.r == rgb(0xd11f3a).r && !ui.awake
+}
+
+test "numbers jump with reduced motion and colors don't" {
+    let ui = Ui.new()
+    ui.reduced_motion = true
+    let x: f32 = 0.0
+    let c = BLACK
+    for to in [0.0f32, 1.0f32] {
+        app_frame(mut ui, 0.016) { ui =>
+            x = ui.animate("x", to)
+            c = ui.animate_color("c", BLACK.mix(WHITE, to))
+        }
+    }
+    assert x == 1.0 && c.r < 0.9
+}
+
+test "a number a gesture lets go of flies on at the gesture's speed" {
+    let ui = Ui.new()
+    let x: f32 = 0.0
+    // 1000 points per second to the right, for long enough that the measured speed is that
+    for i in 0u64..31 {
+        app_frame(mut ui, 0.01) { ui =>
+            ui.drive("x", i.to_f32() * 10.0)
+            x = ui.animate("x", 0.0, SMOOTH)
+        }
+        assert x == i.to_f32() * 10.0
+    }
+    assert near(ui.motions.numbers[0].speed[0], 1000.0, 1.0)
+    app_frame(mut ui, 0.001) { ui => x = ui.animate("x", 0.0, SMOOTH) }
+    // It pulls back at 300 * (2*pi/0.45)^2 and brakes at 2 * 1000 * 2*pi/0.45, which takes 0.04 off in a millisecond
+    assert near(x, 300.957, 0.01)
+    for _ in 0u64..100 { app_frame(mut ui, 0.05) { ui => x = ui.animate("x", 0.0, SMOOTH) } }
+    assert x == 0.0 && !ui.awake
+}
+
+test "a gesture that rests before it lets go doesn't throw" {
+    let ui = Ui.new()
+    for i in 0u64..60 {
+        app_frame(mut ui, 0.01) { ui => ui.drive("x", if i < 20 { i.to_f32() * 10.0 } else { 200.0 }) }
+        // Frames keep coming until the speed is gone, then the window can sleep under a resting finger
+        if i < 40 { assert ui.awake || i == 0 }
+    }
+    assert ui.motions.numbers[0].speed[0].abs() < 0.05 && !ui.awake
+}
+
+/// A frame with a box that a gesture has at `at`, or not.
+fn driven_box(mut ui: Ui, dt: f32, at: Option<f32>) -> Kept {
+    after(mut ui, dt)
+    let n = ui.start(.{ key: "a", motion: SMOOTH })
+    ui.nodes[n].rect = rect(0.0, 0.0, 50.0, 50.0)
+    if at is .Some(x) { ui.drive_node(.MoveX, x) }
+    ui.shut()
+    run_motion(mut ui)
+    kept_of(ui, n)
+}
+
+test "a node follows a gesture and springs back with its speed" {
+    let ui = Ui.new()
+    for i in 0u64..31 {
+        let k = driven_box(mut ui, 0.01, .Some(i.to_f32() * 10.0))
+        assert k.shown.x == i.to_f32() * 10.0
+    }
+    let k = driven_box(mut ui, 0.001, .None)
+    assert near(k.shown.x, 300.957, 0.01) && k.moving && k.motion.held == 0
+    for _ in 0u64..100 { k = driven_box(mut ui, 0.05, .None) }
+    assert k.shown.x == 0.0 && !ui.awake && ui.motions.drives.len() == 0 && ui.motions.runs.free.len() == 1
+}
+
+test "a node driven in its first frame goes to where it belongs when let go" {
+    let ui = Ui.new()
+    after(mut ui, 0.0)
+    let n = ui.start(.{ key: "a", opacity: 0.5 })
+    ui.drive_node(.Opacity, 0.1)
+    ui.shut()
+    run_motion(mut ui)
+    assert kept_of(ui, n).channels.now[8] == 0.1
+    for _ in 0u64..60 {
+        after(mut ui, 0.016)
+        let _ = box_at(mut ui, .{}, .{ key: "a", opacity: 0.5 })
+        run_motion(mut ui)
+    }
+    assert kept_of(ui, 1).channels.now[8] == 0.5
+}
+
+const SHAKE: [Keyframe; 3] = [
+    Keyframe { to: 8.0, secs: 0.1, curve: .Linear }, Keyframe { to: -8.0, secs: 0.2, curve: .Linear },
+    Keyframe { to: 0.0, secs: 0.1, curve: .Hold },
+]
+
+test "a sequence goes through its steps by time alone" {
+    assert steps_at(0.0, SHAKE, 0.0) == 0.0 && near(steps_at(0.0, SHAKE, 0.05), 4.0, 0.0001)
+    assert near(steps_at(0.0, SHAKE, 0.2), 0.0, 0.0001) && near(steps_at(0.0, SHAKE, 0.35), -8.0, 0.0001)
+    assert steps_at(0.0, SHAKE, 9.0) == 0.0
+    assert near(steps_at(0.0, [Keyframe { to: 1.0, secs: 1.0 }], 0.5), 0.5, 0.0001)
+}
+
+test "a sequence plays once when it appears, or each time its run changes" {
+    let ui = Ui.new()
+    let once: f32 = 0.0
+    let shake: f32 = 0.0
+    let show = [Keyframe { to: 1.0, secs: 0.2, curve: .Linear }]
+    for i in 0u64..12 {
+        let errors: u64 = if i < 6 { 3 } else { 4 }
+        app_frame(mut ui, 0.05) { ui =>
+            once = ui.play("in", 0.0, show)
+            shake = ui.play_on("shake", errors, 0.0, SHAKE)
+        }
+        if i == 0 { assert once == 0.0 && shake == 0.0 && ui.unsettled }
+        if i == 1 { assert near(once, 0.25, 0.0001) && shake == 0.0 }
+        if i == 5 { assert once == 1.0 && !ui.awake }
+        if i == 7 { assert near(shake, 4.0, 0.0001) && ui.unsettled }
+    }
+}
+
+test "endless motion asks for frames at its own rate and counts as settled" {
+    let ui = Ui.new()
+    let turn: f32 = 0.0
+    let secs: f64 = 0.0
+    for i in 0u64..10 {
+        ui.begin([], 100.0 + i.to_f64() * 0.05)
+        ui.nodes[0].rect = rect(0.0, 0.0, ui.size.x, ui.size.y)
+        ui.col(key: "a") { ui =>
+            turn = ui.cycle(0.2)
+            secs = ui.elapsed()
+            ui.block(rotate: turn)
+        }
+        run_motion(mut ui)
+        assert ui.wake_at == ui.now + 1.0 / 30.0f32.to_f64()
+        // The spinner's own channel is followed, not sprung
+        if i > 1 { assert !ui.unsettled && !ui.awake && near(kept_of(ui, 2).channels.now[7], turn, 0.0001) }
+    }
+    ui.hidden = true
+    app_frame(mut ui, 0.016) { ui => let _ = ui.pulse(1.0) }
+    assert ui.wake_at == NEVER
+    assert near(secs.to_f32(), 0.45, 0.0001) && near(turn, 0.25, 0.001)
+}

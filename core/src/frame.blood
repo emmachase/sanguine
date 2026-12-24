@@ -13,12 +13,20 @@ pub fn Ui.begin(mut ui: Ui, move events: Vec<Event>, now: f64) {
         ui.now = now
         // Declaring again must not lose what was asked for in the pass that saw the click
         ui.requests.clear()
+        ui.motions.tick += 1
     }
     route(mut ui, move events)
     ui.again = false
     ui.frame += 1
-    std.mem.swap(mut ui.nodes, mut ui.old_nodes)
-    std.mem.swap(mut ui.text_pool, mut ui.old_pool)
+    ui.unsettled = false
+    // A pass that was thrown away isn't what was on screen, exits still need the one before
+    if std.mem.replace(mut ui.motions.whole, false) {
+        std.mem.swap(mut ui.nodes, mut ui.old_nodes)
+        std.mem.swap(mut ui.text_pool, mut ui.old_pool)
+        std.mem.swap(mut ui.marks, mut ui.old_marks)
+        std.mem.swap(mut ui.spans, mut ui.old_spans)
+        std.mem.swap(mut ui.outlines, mut ui.old_outlines)
+    }
     ui.nodes.clear()
     ui.text_pool = ""
     ui.marks.clear()

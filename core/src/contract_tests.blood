@@ -129,3 +129,21 @@ test "text can be read in both themes" {
         assert contrast(t.danger, t.bg) >= 4.5 && contrast(t.good, t.bg) >= 4.5
     }
 }
+
+test "a text that leaves keeps its lines" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        for i in 0u64..4 {
+            ui.begin([], i.to_f64() * 0.016)
+            if i < 2 { ui.text("going away", key: "t", exit: .{ opacity: 0.0 }) }
+            ui.text("stays")
+            let _ = ui.finish()
+        }
+        let ghost: u64 = 0
+        for n in 1..ui.nodes.len() {
+            if ui.text_of(n) == "going away" { ghost = n }
+        }
+        assert ghost != 0
+        assert ui.texts.paras[ui.nodes[ghost].para].lines.len() == 1
+    }
+}

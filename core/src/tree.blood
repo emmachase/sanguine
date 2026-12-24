@@ -83,6 +83,14 @@ pub struct Kept {
     pub scroll_max: Vec2 = .{}
     /// For a group, which node in it had the focus last
     pub last_focus: u64 = 0
+    /// Set it, or call [[Ui.snap]], and for one frame position and size jump, here and in everything inside.
+    /// For what follows the pointer or typing.
+    pub snap: bool = false
+    /// Plays its `exit`: the node isn't declared any more, and what's in `Ui.nodes` is a copy from the last time
+    pub leaving: bool = false
+    /// When it was first declared, as in [[Ui.now]]
+    pub since: f64 = 0.0
+    pub motion: Moving = .{}
     /// Whatever [[Ui.state]] keeps here, packed
     pub state: Vec<u8> = []
 }
