@@ -275,8 +275,8 @@ fn ParaFit.same(a: ParaFit, b: ParaFit) -> bool {
 
 /// The same for every width when the text needs no wrapping, so texts that stay on their line are never wrapped again.
 fn Para.simpler(p: Para, fit: ParaFit) -> ParaFit {
-    let lines = if p.hard_lines <= fit.lines && (fit.nowrap || p.natural_w <= fit.w + WRAP_SLACK) { 0 } else { fit.lines }
-    if p.natural_w > fit.w + WRAP_SLACK { return ParaFit { lines, ..fit } }
+    if p.natural_w > fit.w + WRAP_SLACK { return fit }
+    let lines = if p.hard_lines <= fit.lines { 0 } else { fit.lines }
     let left = (fit.align == .Start || fit.align == .Stretch) && !p.bidi
     ParaFit { w: if left { std.f32.INFINITY } else { fit.w }, lines, nowrap: false, align: if left { .Start } else { fit.align } }
 }

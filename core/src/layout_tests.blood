@@ -420,3 +420,48 @@ test "laying out again allocates nothing, and texts that aren't used go away" {
         assert used == 22
     }
 }
+
+test "a node that plays its exit keeps its place and takes no room" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        ui.begin([], 0.0)
+        ui.col(key: "gone", h: .Px(50.0)) { ui => ui.block(key: "in", h: .Px(10.0)) }
+        ui.block(key: "next", h: .Px(10.0))
+        for key in ["gone", "in"] {
+            let n = test_node(ui, key)
+            ui.nodes[n].rect = rect(1.0, 2.0, 3.0, 4.0)
+            if key == "gone" { ui.kept[ui.nodes[n].kept].node = NIL }
+        }
+        layout(mut ui)
+        assert test_rect(ui, "gone") == rect(1.0, 2.0, 3.0, 4.0) && test_rect(ui, "in") == rect(1.0, 2.0, 3.0, 4.0)
+        assert test_rect(ui, "next").y == 0.0
+    }
+}
+
+test "columns only shrink what scrolls" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        test_layout(mut ui) { ui => ui.col(h: .Px(100.0)) { ui =>
+            ui.col(key: "a", pad: 5.0) { ui => ui.block(h: .Px(60.0)) }
+            ui.col(key: "outer") { ui =>
+                ui.text("title")
+                ui.col(key: "list", scroll_y: true) { ui => ui.block(h: .Px(500.0)) }
+            }
+        } }
+        assert test_rect(ui, "a").h == 70.0
+        assert is_near(test_rect(ui, "outer"), 0.0, 70.0, 400.0, 30.0)
+        assert is_near(test_rect(ui, "list"), 0.0, 12.0, 400.0, 18.0)
+    }
+}
+
+test "equal shares in a row that fits are all as wide as the widest needs" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        test_layout(mut ui) { ui => ui.row(key: "r", self_align: .Some(.Start), gap: 2.0) { ui =>
+            ui.text("a", key: "a", w: .Fill)
+            ui.text("bb bb", key: "b", w: .Fill)
+        } }
+        assert is_near(test_rect(ui, "r"), 0.0, 0.0, 62.0, 12.0)
+        assert is_near(test_rect(ui, "b"), 32.0, 0.0, 30.0, 12.0)
+    }
+}

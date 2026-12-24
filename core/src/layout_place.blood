@@ -28,7 +28,7 @@ fn place_absolute(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: 
     for a in 0u64..2 {
         boxes[parent].content[a] = boxes[parent].content[a].max(boxes[r].at[a] + boxes[r].size[a])
     }
-    keep_scroll(mut ui, boxes[parent], parent)
+    keep_scroll(mut ui, boxes[parent])
 }
 
 priv fn absolute_size(b: LBox, a: u64, from: f32, to: f32, outer: f32) -> f32 {
@@ -55,7 +55,7 @@ fn window_pos(ui: Ui, boxes: Vec<LBox>, n: u32) -> Vec2 {
 }
 
 priv fn scroll_of(ui: Ui, boxes: Vec<LBox>, n: u32) -> Vec2 {
-    if boxes[n].scrolls[0] || boxes[n].scrolls[1] { ui.kept[ui.nodes[n].kept].scroll } else { Vec2 {} }
+    if boxes[n].scrolls[0] || boxes[n].scrolls[1] { ui.kept[boxes[n].kept].scroll } else { Vec2 {} }
 }
 
 /// The node of this frame with this id, or [[NIL]].

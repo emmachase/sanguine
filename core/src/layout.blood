@@ -19,6 +19,10 @@ struct LBox {
     /// The root of the tree it's laid out with: a node that isn't in a flow, or [[NIL]] for one that plays its `exit`
     layer: u32
     para: u32 = NIL
+    kept: u32
+    lines: u32
+    nowrap: bool
+    text_align: Align
 
     flow: Flow
     align: Align
@@ -100,8 +104,8 @@ priv fn gather(mut ui: Ui, mut boxes: Vec<LBox>, mut roots: Vec<u32>) needs { Fo
         }
         ui.texts.look_of.push(look)
         let above = if parent == NIL { Align.Start } else { boxes[parent].align }
-        let b = to_box(ui.nodes[i].style, parent, n, above)
-        if ui.kept[ui.nodes[i].kept].node != n || (parent != NIL && boxes[parent].layer == NIL) {
+        let b = to_box(ui.nodes[i].style, parent, n, ui.nodes[i].kept, above)
+        if ui.kept[b.kept].node != n || (parent != NIL && boxes[parent].layer == NIL) {
             b.layer = NIL
             boxes.push(move b)
             continue
@@ -120,12 +124,12 @@ priv fn gather(mut ui: Ui, mut boxes: Vec<LBox>, mut roots: Vec<u32>) needs { Fo
             let from = ui.nodes[i].text_from.to_u64()
             let to = ui.nodes[i].text_to.to_u64()
             let l = ui.texts.looks[look]
-            b.para = text_para(mut ui.texts, ui.text_pool[from..to], l, look_font(ui.nodes, l), ui.nodes[i].kept)
+            b.para = text_para(mut ui.texts, ui.text_pool[from..to], l, look_font(ui.nodes, l), b.kept)
             b.fit[0] = ui.texts.paras[b.para].natural_w
             // A line that ends with dots can get very short
-            let dots = ui.nodes[i].style.lines == 1 || (ui.nodes[i].style.lines > 0 && ui.nodes[i].style.nowrap)
+            let dots = b.lines == 1 || (b.lines > 0 && b.nowrap)
             b.low[0] = if dots { b.fit[0].min(l.size) }
-                else if ui.nodes[i].style.nowrap { b.fit[0] }
+                else if b.nowrap { b.fit[0] }
                 else { ui.texts.paras[b.para].word_w }
         }
         boxes.push(move b)
@@ -143,10 +147,10 @@ priv fn look_font(nodes: Vec<Node>, look: TextLook) -> view str {
     if look.font_node == NIL { "" } else { nodes[look.font_node].style.font }
 }
 
-priv fn to_box(s: Style, parent: u32, n: u32, above: Align) -> LBox {
+priv fn to_box(s: Style, parent: u32, n: u32, kept: u32, above: Align) -> LBox {
     let pad = s.padding()
     LBox {
-        parent, end: n + 1, layer: n,
+        parent, end: n + 1, layer: n, kept, lines: s.lines, nowrap: s.nowrap, text_align: s.text_align,
         flow: s.flow, align: s.align, justify: s.justify, own: s.self_align ?? above,
         wrap: s.wrap && s.flow == .Row && !s.scroll_x,
         scrolls: [s.scroll_x, s.scroll_y],
@@ -189,7 +193,7 @@ fn layer_heights(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: u
     }
     for i in 0..ui.texts.scrollers.len() {
         let n = ui.texts.scrollers[i]
-        if boxes[n].layer == r { keep_scroll(mut ui, boxes[n], n) }
+        if boxes[n].layer == r { keep_scroll(mut ui, boxes[n]) }
     }
 }
 
@@ -197,10 +201,8 @@ fn layer_heights(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: u
 priv fn wrap_node(mut ui: Ui, mut b: LBox, n: u32) needs { Fonts } {
     let look = ui.texts.looks[ui.texts.look_of[n]]
     let room = (b.size[0] - b.before[0] - b.after[0]).max(0.0)
-    let fit = ParaFit {
-        w: room, lines: ui.nodes[n].style.lines, nowrap: ui.nodes[n].style.nowrap, align: ui.nodes[n].style.text_align,
-    }
-    b.para = fit_para(mut ui.texts, b.para, fit, look, look_font(ui.nodes, look), ui.nodes[n].kept)
+    let fit = ParaFit { w: room, lines: b.lines, nowrap: b.nowrap, align: b.text_align }
+    b.para = fit_para(mut ui.texts, b.para, fit, look, look_font(ui.nodes, look), b.kept)
     b.content = [
         ui.texts.paras[b.para].w + b.before[0] + b.after[0],
         ui.texts.paras[b.para].h + b.before[1] + b.after[1],
@@ -209,9 +211,9 @@ priv fn wrap_node(mut ui: Ui, mut b: LBox, n: u32) needs { Fonts } {
     b.fit[1] = ui.texts.paras[b.para].h
 }
 
-/// Notes how far node `n` can scroll, and keeps it inside.
-fn keep_scroll(mut ui: Ui, b: LBox, n: u32) {
-    let k = ui.nodes[n].kept
+/// Notes how far a node can scroll, and keeps it inside.
+fn keep_scroll(mut ui: Ui, b: LBox) {
+    let k = b.kept
     let max = Vec2 { x: scroll_room(b, 0), y: scroll_room(b, 1) }
     ui.kept[k].scroll_max = max
     ui.kept[k].scroll = clamp_to(ui.kept[k].scroll, max)

@@ -1,0 +1,251 @@
+/// With `Fonts.Mono` at size 10, so every character is 6 wide and a line is 12 high.
+namespace sg
+
+/// Hebrew letters run from right to left, the rest like [[Fonts.Mono]].
+layer Fonts.TestBidi: Fonts {
+    fn shape(text: str, spec: TextSpec, mut out: Shaped) {
+        let at: u64 = 0
+        while at < text.len() {
+            let start = at
+            let first = out.glyphs.len().to_u32()
+            let rtl = is_hebrew(std.text.scalar_at(text, at))
+            while at < text.len() && is_hebrew(std.text.scalar_at(text, at)) == rtl {
+                out.glyphs.push(Glyph { id: std.text.scalar_at(text, at), advance: spec.size * 0.6, cluster: at.to_u32() })
+                at += std.text.decode_char(text, at).len
+            }
+            let count = out.glyphs.len().to_u32() - first
+            if rtl {
+                for i in 0..count / 2 { out.glyphs.swap((first + i).to_u64(), (first + count - 1 - i).to_u64()) }
+            }
+            out.runs.push(TextRun {
+                font: 0, first, count, start: start.to_u32(), end: at.to_u32(), ascent: 8.0, descent: 2.0, line_gap: 2.0,
+                level: if rtl { 1 } else { 0 },
+            })
+        }
+    }
+    fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: GlyphImage) {}
+}
+
+fn is_hebrew(c: u32) -> bool { c >= 0x5d0 && c <= 0x5ea }
+
+/// `text` in a box `w` wide.
+fn test_para(text: str, w: f32, move style: Style = .{}) -> Para needs { Fonts } {
+    let ui = Ui.new()
+    style.key = "t"
+    style.w = .Px(w)
+    test_layout(mut ui) { ui => ui.text(text, style.clone()) }
+    ui.texts.paras[ui.nodes[test_node(ui, "t")].para].clone()
+}
+
+/// The lines with `|` between, and `…` where one was cut.
+fn test_lines(p: Para) -> str {
+    let all: str = ""
+    for i in 0..p.lines.len() {
+        if i > 0 { all.push("|") }
+        all.push(p.text[p.lines[i].start.to_u64()..p.lines[i].end.to_u64()])
+        if p.lines[i].dots { all.push("…") }
+    }
+    all
+}
+
+test "lines break at spaces, after hyphens, between CJK characters and at newlines" {
+    provide { Fonts.Mono } {
+        // 10 characters
+        assert test_lines(test_para("aaa bbb ccc", 60.0)) == "aaa bbb|ccc"
+        assert test_lines(test_para("aaaa bbbbb cc", 60.0)) == "aaaa bbbbb|cc"
+        assert test_lines(test_para("aaaa   bbbbbbbb", 60.0)) == "aaaa|bbbbbbbb"
+        assert test_lines(test_para("well-known-thing", 60.0)) == "well-|known-|thing"
+        assert test_lines(test_para("on 2026-12-23 at", 60.0)) == "on|2026-12-23|at"
+        assert test_lines(test_para("use --version", 60.0)) == "use|--version"
+        assert test_lines(test_para("日本語。文字", 18.0)) == "日本|語。文|字"
+        assert test_lines(test_para("ab「日本」", 24.0)) == "ab「日|本」"
+        assert test_lines(test_para("ab「日本」", 18.0)) == "ab|「日|本」"
+        assert test_lines(test_para("a\n\nb\r\nc\n", 60.0)) == "a||b|c|"
+        assert test_lines(test_para("aa\u{2028}b", 60.0)) == "aa|b"
+    }
+}
+
+test "words are only broken inside when they don't fit alone" {
+    provide { Fonts.Mono } {
+        assert test_lines(test_para("aa bbbbbbbbbbbbb c", 60.0)) == "aa|bbbbbbbbbb|bbb c"
+        // A family of three people is one character
+        assert test_lines(test_para("ab👨‍👩‍👧cd", 12.0)) == "ab|👨‍👩‍👧|cd"
+        assert test_lines(test_para("ab", 0.0)) == "a|b"
+        assert test_lines(test_para("aaaa bbbb cccc", 30.0, nowrap: true)) == "aaaa bbbb cccc"
+    }
+}
+
+test "too many lines end with an ellipsis" {
+    provide { Fonts.Mono } {
+        assert test_lines(test_para("aaa bbb ccc ddd", 60.0, lines: 1)) == "aaa bbb c…"
+        assert test_lines(test_para("aaa bbb ccc ddd", 54.0, lines: 1)) == "aaa bbb…"
+        assert test_lines(test_para("aaa bbb ccc ddd", 42.0, lines: 2)) == "aaa bbb|ccc ddd"
+        assert test_lines(test_para("aaa bbb ccc ddd", 36.0, lines: 2)) == "aaa|bbb c…"
+        assert test_lines(test_para("aaa bbb ccc", 30.0, lines: 1, nowrap: true)) == "aaa…"
+        assert test_lines(test_para("aaaaaaaa", 30.0, lines: 2)) == "aaaaa|aaa"
+        assert test_lines(test_para("aaaaaaaaaaaa", 30.0, lines: 2)) == "aaaaa|aaaa…"
+        assert test_lines(test_para("a\nb", 60.0, lines: 1)) == "a…"
+        assert test_lines(test_para("a\nb", 60.0, lines: 2)) == "a|b"
+        let p = test_para("aaa bbb ccc ddd", 60.0, lines: 1)
+        assert p.w == 60.0 && p.h == 12.0
+        let glyphs: Vec<PlacedGlyph> = []
+        p.glyphs(0, mut glyphs)
+        assert glyphs.len() == 10 && glyphs[9].id == 0x2026 && (glyphs[9].x - 54.0).abs() < 0.01
+    }
+}
+
+test "a text with one line gets as narrow as its row wants" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        test_layout(mut ui) { ui => ui.row(w: .Px(70.0)) { ui =>
+            ui.text("aaaaaaaaaa", key: "a", lines: 1)
+            ui.block(w: .Px(40.0))
+        } }
+        assert is_near(test_rect(ui, "a"), 0.0, 0.0, 30.0, 12.0)
+        assert test_lines(ui.texts.paras[ui.nodes[test_node(ui, "a")].para]) == "aaaa…"
+    }
+}
+
+test "lines go where text_align says" {
+    provide { Fonts.Mono } {
+        let p = test_para("aaaa bb", 30.0, text_align: .End)
+        assert p.lines[0].x == 6.0 && p.lines[1].x == 18.0
+        let q = test_para("aaaa bb", 30.0, text_align: .Center, line_height: 2.0)
+        assert q.lines[0].x == 3.0 && q.lines[1].x == 9.0 && q.lines[1].y == 20.0 && q.h == 40.0
+        // The font's 10 are in the middle of the 20
+        assert q.lines[0].base == 13.0 && p.lines[0].base == 9.0
+    }
+}
+
+test "spacing goes after every character, and a tab is four spaces" {
+    provide { Fonts.Mono } {
+        let p = test_para("ab", 90.0, spacing: 2.0)
+        let glyphs: Vec<PlacedGlyph> = []
+        p.glyphs(0, mut glyphs)
+        assert p.w == 16.0 && glyphs[1].x == 8.0 && glyphs[1].y == 9.0
+        assert test_para("a\tb", 90.0).w == 36.0
+    }
+}
+
+test "an empty text is one line high" {
+    provide { Fonts.Mono } {
+        let p = test_para("", 90.0)
+        assert p.h == 12.0 && p.lines.len() == 1 && p.w == 0.0
+        let c = p.caret(TextSpot { at: 0 })
+        assert c.x == 0.0 && c.h == 12.0 && p.hit(vec2(50.0, 50.0)).at == 0
+    }
+}
+
+fn caret_x(p: Para, at: u32) -> f32 { p.caret(TextSpot { at }).x }
+
+test "carets only stop between whole characters" {
+    provide { Fonts.Mono } {
+        // A thumb and its skin color are 4 bytes and 6 wide each, the character is both
+        let p = test_para("a👍🏽日b", 90.0)
+        assert caret_x(p, 1) == 6.0 && caret_x(p, 5) == 6.0 && caret_x(p, 9) == 18.0
+        assert caret_x(p, 12) == 24.0 && caret_x(p, 13) == 30.0
+        assert p.hit(vec2(11.0, 5.0)).at == 1 && p.hit(vec2(13.0, 5.0)).at == 9
+        assert p.hit(vec2(20.0, 5.0)).at == 9 && p.hit(vec2(22.0, 5.0)).at == 12
+        assert p.hit(vec2(-5.0, 5.0)).at == 0 && p.hit(vec2(500.0, 5.0)).at == 13
+    }
+}
+
+test "where a line breaks, a caret can be at its end or at the start of the next" {
+    provide { Fonts.Mono } {
+        let p = test_para("aaaaaaaaaaaa", 60.0)
+        let next = p.caret(TextSpot { at: 10 })
+        let end = p.caret(TextSpot { at: 10, upstream: true })
+        assert next.x == 0.0 && next.line == 1 && next.y == 12.0
+        assert (end.x - 60.0).abs() < 0.01 && end.line == 0
+        assert p.hit(vec2(59.0, 5.0)) == TextSpot { at: 10, upstream: true }
+        assert p.hit(vec2(1.0, 13.0)) == TextSpot { at: 10 }
+        // With a space, the caret can be on both sides of it
+        let q = test_para("aaa bbb ccc", 60.0)
+        assert caret_x(q, 7) == 42.0 && q.caret(TextSpot { at: 7 }).line == 0
+        assert caret_x(q, 8) == 0.0 && q.caret(TextSpot { at: 8 }).line == 1
+        assert q.caret(TextSpot { at: 8, upstream: true }).x == 48.0
+        assert q.caret(TextSpot { at: 11 }).x == 18.0
+        // An empty line has one too
+        let r = test_para("a\n\nb", 60.0)
+        assert r.caret(TextSpot { at: 1 }).line == 0 && r.caret(TextSpot { at: 2 }).line == 1
+        assert r.caret(TextSpot { at: 3 }).line == 2 && r.hit(vec2(9.0, 15.0)).at == 2
+    }
+}
+
+test "a selection is a rectangle per line" {
+    provide { Fonts.Mono } {
+        let out: Vec<Rect> = []
+        test_para("aaa bbb ccc", 60.0).rects(4, 10, mut out)
+        // With the space the line was broken at
+        assert out.len() == 2
+        assert is_near(out[0], 24.0, 0.0, 24.0, 12.0) && is_near(out[1], 0.0, 12.0, 12.0, 12.0)
+        out.clear()
+        test_para("aa\n\nb", 60.0).rects(1, 5, mut out)
+        // Newlines are 3 wide
+        assert out.len() == 3
+        assert is_near(out[0], 6.0, 0.0, 9.0, 12.0) && is_near(out[1], 0.0, 12.0, 3.0, 12.0)
+        assert is_near(out[2], 0.0, 24.0, 6.0, 12.0)
+    }
+}
+
+test "text from right to left is reordered" {
+    provide { Fonts.TestBidi } {
+        // Letters at bytes 3, 5 and 7 between "ab " and " cd"
+        let p = test_para("ab אבג cd", 90.0)
+        let glyphs: Vec<PlacedGlyph> = []
+        p.glyphs(0, mut glyphs)
+        let order: Vec<u32> = [g.cluster for g in glyphs]
+        assert order == [0, 1, 2, 7, 5, 3, 9, 10, 11]
+        assert caret_x(p, 2) == 12.0 && caret_x(p, 3) == 36.0 && caret_x(p, 5) == 30.0 && caret_x(p, 9) == 36.0
+        assert p.hit(vec2(33.5, 5.0)).at == 3 && p.hit(vec2(23.0, 5.0)).at == 7 && p.hit(vec2(10.0, 5.0)).at == 2
+        let out: Vec<Rect> = []
+        p.rects(1, 5, mut out)
+        assert out.len() == 2
+        assert is_near(out[0], 6.0, 0.0, 12.0, 12.0) && is_near(out[1], 30.0, 0.0, 6.0, 12.0)
+        // Starts at the right
+        let q = test_para("אב גד", 18.0)
+        assert test_lines(q) == "אב|גד" && q.lines[1].rtl && q.lines[1].x == 6.0
+        assert caret_x(q, 5) == 18.0 && caret_x(q, 9) == 6.0
+    }
+}
+
+test "the same text at two widths is kept twice, and once at the same" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        for _ in 0u64..3 {
+            test_layout(mut ui) { ui =>
+                ui.text("aaa bbb", key: "a", w: .Px(20.0))
+                ui.text("aaa bbb", key: "b", w: .Px(60.0))
+                ui.text("aaa bbb", key: "c", w: .Px(90.0))
+            }
+            assert ui.texts.paras.len() == 2
+            let b = ui.nodes[test_node(ui, "b")].para
+            assert ui.nodes[test_node(ui, "c")].para == b && ui.nodes[test_node(ui, "a")].para != b
+            assert test_rect(ui, "a").h == 24.0 && test_rect(ui, "b").h == 12.0
+        }
+    }
+}
+
+test "a held text stays as it was" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        test_layout(mut ui) { ui => ui.text("aaa bbb", key: "a", w: .Px(20.0)) }
+        let para = ui.nodes[test_node(ui, "a")].para
+        for i in 0..PARA_LIFE * 2 {
+            ui.texts.hold(para)
+            test_layout(mut ui) { ui => ui.text("aaa bbb", key: "b", w: .Px(60.0)) }
+        }
+        assert ui.texts.paras[para].lines.len() == 2
+    }
+}
+
+test "words are letters, and what's between them stops too" {
+    let s = "foo bar.baz, don't"
+    assert next_word(s, 0) == 4 && next_word(s, 4) == 11 && next_word(s, 11) == 13 && next_word(s, 13) == 18
+    assert next_word(s, 18) == 18 && next_word(s, 3) == 4
+    assert prev_word(s, 18) == 13 && prev_word(s, 13) == 11 && prev_word(s, 6) == 4 && prev_word(s, 0) == 0
+    assert word_at(s, 5) == (4, 11) && word_at(s, 11) == (11, 12) && word_at(s, 18) == (13, 18)
+    assert word_at("漢字かな", 3) == (0, 6) && word_at("漢字かな", 6) == (6, 12)
+    assert next_word("a\n\nb", 0) == 1 && next_word("a\n\nb", 1) == 2
+    assert next_grapheme("a👍🏽", 1) == 9 && prev_grapheme("a👍🏽", 9) == 1 && prev_grapheme("", 0) == 0
+}
