@@ -1,0 +1,8 @@
+/// The counter for agents and scripts, who drive it with `sg`: `blood build counter.dev.main`
+Package {
+    name: "counter.dev"
+    entry: "counter.dev.main"
+    src: "src"
+    deps: [Dep { name: "counter", allow_ffi: true }, Dep { name: "sanguine.run", allow_ffi: true }]
+    ffi: Ffi {}
+}

@@ -4,7 +4,11 @@ namespace sg
 
 /// What an app provides around its loop: `provide { std.Unsafe } { provide { sg.Native } { .. } }`.
 /// Apps that open the system's dialogs or menus put `provide { sg.Dialogs } { .. }` inside of that.
-pub bundle Native = { sg.win.Sys, sg.dwrite.Native, sg.d3d12.Parts, NoDialogs, Driven }
+pub bundle Native = { sg.win.Sys, sg.dwrite.Native, sg.d3d12.Parts, NoDialogs, NotDriven }
+
+/// The same for a build that agents and scripts can drive with `sg`, 700 KB bigger. Apps have a second entry point for it:
+/// `blood build app.dev`.
+pub bundle Dev = { sg.win.Sys, sg.dwrite.Native, sg.d3d12.Parts, NoDialogs, Driven }
 
 /// The platform itself
 pub bundle Basics = { sg.win.Sys, sg.dwrite.Native, sg.d3d12.Parts }
