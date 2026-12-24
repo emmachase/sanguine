@@ -69,7 +69,7 @@ priv fn under_state(over: Style, look: Look, shade: f32) -> Look {
 }
 
 priv fn under_size(base: Style, mut s: Style) {
-    if s.flow == .Column { s.flow = base.flow }
+    if s.flow == .Default { s.flow = base.flow }
     // A size of its own isn't held back by the widget's limits
     if s.w is .Px(_) {} else {
         s.min_w = or_else(s.min_w, base.min_w)

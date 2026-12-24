@@ -11,6 +11,7 @@ pub struct Shelf {
     tab: u64 = 0
     tabs: Vec<str> = ["Letters", "Diary", "Telegrams"]
     ids: Vec<u64> = [1, 2, 3]
+    view: u64 = 0
     tile: u64 = 2
     color: sp.Color = sp.rgb(0xd11f3a)
     day: sp.Day = sp.day(1893, 5, 3)
@@ -36,6 +37,7 @@ fn collections_page(mut s: Shelf, mut ui: sp.Ui) {
         }
     }
     panel(mut ui, "Tabs that close and move") { ui => papers(mut s, mut ui) }
+    panel(mut ui, "Tabs with pictures") { ui => views(mut s, mut ui) }
     panel(mut ui, "Tiles") { ui =>
         ui.tiles("tiles", 12, sp.vec2(96.0, 64.0), row: .{ pad: 5.0, radius: 11.0 }, style: .{ w: .Fill, gap: 4.0, label: "Shades" }) { ui, i =>
             let _ = ui.pick_one(mut s.tile, i)
@@ -80,6 +82,30 @@ priv fn places(mut s: Shelf, mut ui: sp.Ui) {
             for name in ["Plasma", "Whole blood"] { if ui.leaf(name, picked: s.place == name) { s.place = name.clone() } }
         }
         if ui.leaf("Garden", picked: s.place == "Garden") { s.place = "Garden" }
+    }
+}
+
+priv const VIEWS: [str; 4] = ["Dusk", "Night", "Dawn", "Day"]
+
+priv fn views(mut s: Shelf, mut ui: sp.Ui) {
+    let muted = ui.theme.muted
+    s.view = ui.tabs_of("views", s.view, VIEWS.len, tab: .{ flow: .Column, align: .Start, gap: 4.0 }) { ui, i, on =>
+        ui.block(w: .Px(96.0), h: .Px(54.0), radius: 6.0, gradient: sky(i), opacity: if on { 1.0 } else { 0.6 })
+        ui.text(VIEWS[i])
+        ui.text("${i * 6 + 18 - (if i > 0 { 24 } else { 0 })}:00", size: 12.0, weight: .Regular, fg: muted)
+    }
+    ui.pages("view", s.view, VIEWS.len) { ui, i =>
+        ui.block(w: .Fill, h: .Px(90.0), radius: 10.0, gradient: sky(i), label: "The sky at ${VIEWS[i]}", role: .Image)
+    }
+}
+
+/// The sky from its top to the horizon.
+priv fn sky(i: u64) -> sp.Gradient {
+    match i {
+        0 => sp.linear(sp.rgb(0x2b1a3d), sp.rgb(0xe0603f))
+        1 => sp.linear(sp.rgb(0x07060f), sp.rgb(0x2a1f4a))
+        2 => sp.linear(sp.rgb(0x3f4f86), sp.rgb(0xf2a58c))
+        _ => sp.linear(sp.rgb(0x3f86d6), sp.rgb(0xcfe6f7))
     }
 }
 

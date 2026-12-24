@@ -290,6 +290,27 @@ test "absolute nodes go to the sides that are set and leave the flow" {
     }
 }
 
+test "a picture between all four sides is as big as they say, and keeps its proportions where one is open" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let image = ui.images.add(80, 50, Vec.zeroed_u8(16000))
+        test_layout(mut ui) { ui => ui.col(key: "p", w: .Px(100.0), h: .Px(130.0)) { ui =>
+            ui.block(key: "all", place: .Absolute, image: image, left: 0.0, right: 0.0, top: 0.0, bottom: 0.0)
+            ui.block(key: "wide", place: .Absolute, image: image, left: 0.0, right: 20.0, top: 0.0)
+            ui.block(key: "tall", place: .Absolute, image: image, left: 5.0, top: 10.0, bottom: 95.0)
+            ui.block(key: "bar", place: .Absolute, image: image, left: 0.0, right: 0.0, h: .Px(10.0))
+            ui.block(key: "own", place: .Absolute, image: image, aspect: 2.0, left: 0.0, right: 0.0, top: 0.0, bottom: 0.0)
+            ui.block(key: "box", place: .Absolute, aspect: 2.0, left: 0.0, top: 0.0, bottom: 100.0)
+        } }
+        assert is_near(test_rect(ui, "all"), 0.0, 0.0, 100.0, 130.0)
+        assert is_near(test_rect(ui, "wide"), 0.0, 0.0, 80.0, 50.0)
+        assert is_near(test_rect(ui, "tall"), 5.0, 10.0, 40.0, 25.0)
+        assert is_near(test_rect(ui, "bar"), 0.0, 0.0, 100.0, 10.0)
+        assert is_near(test_rect(ui, "own"), 0.0, 0.0, 100.0, 50.0)
+        assert is_near(test_rect(ui, "box"), 0.0, 0.0, 60.0, 30.0)
+    }
+}
+
 /// An anchor 20 high at `y` with a menu below it, and where the menu is in the window.
 fn test_menu(mut ui: Ui, y: f32, h: f32, scroll: f32) -> Rect needs { Fonts } {
     test_layout(mut ui) { ui => ui.col(key: "s", h: .Fill, scroll_y: true) { ui =>

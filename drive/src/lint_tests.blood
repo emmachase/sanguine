@@ -113,6 +113,37 @@ test "a box under a text counts for contrast, also when the text isn't inside of
     assert linted({ ui => on_backdrop(mut ui, .{ bg: dark, image: sp.ImageId { n: 1 }, label: " " }, 200.0) }) == "nothing found\n"
 }
 
+test "what fades out behind a text counts for contrast as far as it's there" {
+    let dark = sp.rgb(0x101010)
+    // The text goes from 10 to 60. Gone at its end, half there, and all there again.
+    assert linted({ ui => on_backdrop(mut ui, .{ bg: sp.WHITE, fade: .{ r: 50.0 } }, 200.0) }) == "nothing found\n"
+    assert linted({ ui => on_backdrop(mut ui, .{ bg: dark, fade: .{ l: 2000.0 } }, 200.0) }) == "nothing found\n"
+    assert linted({ ui => on_backdrop(mut ui, .{ bg: dark, fade: .{ l: 80.0 } }, 200.0) }).contains("contrast: ")
+    assert linted({ ui => on_backdrop(mut ui, .{ bg: dark, fade: .{ r: 50.0 } }, 200.0) }).contains("on rgb(0x101010)")
+    // The same for a mask, which is the more of it the more opaque
+    let thin = sp.linear(sp.WHITE.alpha(0.02), sp.WHITE.alpha(0.0))
+    assert linted({ ui => on_backdrop(mut ui, .{ bg: dark, mask: thin }, 200.0) }) == "nothing found\n"
+}
+
+/// Black text from 0 to 50 on a white card over a black page.
+priv fn on_fading(mut ui: sp.Ui, l: f32, scrolls: bool) {
+    ui.col(key: "page", bg: sp.BLACK) { ui =>
+        put_open(mut ui, 0.0, 0.0, 200.0, 100.0)
+        ui.col(key: "card", bg: sp.WHITE, fade: .{ l }, scroll_x: scrolls) { ui =>
+            put_open(mut ui, 0.0, 0.0, 200.0, 40.0)
+            ui.text("Hint", key: "hint", fg: sp.BLACK, size: 14.0)
+            put(mut ui, 0.0, 0.0, 50.0, 18.0)
+        }
+    }
+}
+
+test "text that fades out with its box is judged where it's seen best" {
+    assert linted({ ui => on_fading(mut ui, 50.0, false) }) == "nothing found\n"
+    assert linted({ ui => on_fading(mut ui, 500.0, false) }).contains("at opacity 0.1 on rgb(")
+    // It can be scrolled out of there
+    assert linted({ ui => on_fading(mut ui, 500.0, true) }) == "nothing found\n"
+}
+
 test "opacity counts for contrast" {
     // White on black at 0.5 is 0x808080 with 5.28, at 0.4 it's 0x666666 with 3.66
     assert linted({ ui => hint(mut ui, sp.BLACK, sp.WHITE, 14.0, 0.5) }) == "nothing found\n"

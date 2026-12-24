@@ -36,7 +36,7 @@ fn take_area_style(mut s: Style) -> Style {
         columns: std.mem.take(mut s.columns),
         scroll_x: s.scroll_x, scroll_y: s.scroll_y, stick_end: s.stick_end, fade: s.fade,
     }
-    s.flow = .Column
+    s.flow = .Default
     s.gap = 0.0
     s.gap_cross = UNSET
     clear_padding(mut s)

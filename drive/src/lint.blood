@@ -196,16 +196,79 @@ priv fn behind(ui: sp.Ui, l: Lint, n: u64) -> (Vec<sp.Color>, f32) {
     chain.reverse()
     let colors: Vec<sp.Color> = [ui.theme.bg]
     let opacity: f32 = 1.0
+    let faded: f32 = 1.0
+    let text = ink_of(ui, n)
     for c in chain {
-        backdrops(ui, l, c, n, opacity, mut colors)
+        backdrops(ui, l, c, n, opacity * faded, mut colors)
         opacity = opacity * ui.nodes[c].style.opacity
-        paint_on(ui, c, opacity, mut colors)
+        // What floats isn't cut by what it's declared in. Text that fades out somewhere counts where it's seen best.
+        if ui.nodes[c].style.place.floats() { faded = 1.0 }
+        faded = faded * left_of(ui, c, text).most
+        paint_on(ui, c, Left { least: opacity * faded, most: opacity * faded }, mut colors)
     }
-    (move colors, opacity)
+    (move colors, opacity * faded)
 }
 
-/// The background of a node over what's there. An opaque one makes unknown colors known again.
-priv fn paint_on(ui: sp.Ui, n: u32, opacity: f32, mut colors: Vec<sp.Color>) {
+/// How much is left of something behind a text, where the least and where the most of it is.
+@derive(Copy)
+priv struct Left { least: f32 = 1.0, most: f32 = 1.0 }
+
+/// What `fade` and `mask` of a node leave of it at `text`.
+priv fn left_of(ui: sp.Ui, n: u32, text: sp.Rect) -> Left {
+    let s: view sp.Style = ui.nodes[n].style
+    let left = Left {}
+    // Something that scrolls can come out of what fades at its ends
+    if s.fade != (sp.Edges {}) && !s.scroll_x && !s.scroll_y {
+        let r = ui.kept[ui.nodes[n].kept].laid
+        for (by, near, far) in [
+            (s.fade.l, text.x - r.x, text.right() - r.x), (s.fade.r, r.right() - text.right(), r.right() - text.x),
+            (s.fade.t, text.y - r.y, text.bottom() - r.y), (s.fade.b, r.bottom() - text.bottom(), r.bottom() - text.y),
+        ] {
+            if by <= 0.0 { continue }
+            left.least = left.least * (near / by).clamp(0.0, 1.0)
+            left.most = left.most * (far / by).clamp(0.0, 1.0)
+        }
+    }
+    if s.mask.kind != .None {
+        let least: f32 = 1.0
+        let most: f32 = 0.0
+        for stop in [s.mask.c0, s.mask.c1, s.mask.c2, s.mask.c3] {
+            if !stop.is_set() { continue }
+            least = least.min(stop.a)
+            most = most.max(stop.a)
+        }
+        left.least = left.least * least
+        left.most = left.most * most.max(least)
+    }
+    left
+}
+
+/// Where the letters of a text are, which is often less than its box.
+priv fn ink_of(ui: sp.Ui, n: u64) -> sp.Rect {
+    let r = ui.kept[ui.nodes[n].kept].laid
+    let para = ui.nodes[n].para
+    if para == sp.NIL || para >= ui.texts.paras.len() { return r }
+    let s: view sp.Style = ui.nodes[n].style
+    let pad = s.padding()
+    let free = r.w - pad.l - pad.r - ui.texts.paras[para].w
+    if free <= 0.0 { return r }
+    let x = match s.text_align { .Center => free * 0.5, .End => free, _ => 0.0 }
+    sp.Rect { x: r.x + pad.l + x, w: ui.texts.paras[para].w, ..r }
+}
+
+/// The background of a node over what's there. An opaque one makes unknown colors known again. One that fades out behind
+/// the text gives the colors at both ends.
+priv fn paint_on(ui: sp.Ui, n: u32, left: Left, mut colors: Vec<sp.Color>) {
+    if left.least < left.most - 0.01 {
+        if colors.is_empty() || colors.len() > 32 { return }
+        let thin = colors.clone()
+        paint_evenly(ui, n, left.least, mut thin)
+        paint_evenly(ui, n, left.most, mut colors)
+        for c in thin { colors.push(c) }
+    } else { paint_evenly(ui, n, left.most, mut colors) }
+}
+
+priv fn paint_evenly(ui: sp.Ui, n: u32, opacity: f32, mut colors: Vec<sp.Color>) {
     let bg = ui.nodes[n].style.bg
     if bg.is_set() && bg.a > 0.0 {
         if colors.is_empty() && bg.a * opacity > 0.99 { colors.push(bg) }
@@ -227,15 +290,17 @@ priv fn backdrops(ui: sp.Ui, l: Lint, c: u32, n: u64, opacity: f32, mut colors: 
     // Floats start over from the window, and most parents have nothing of the kind
     if parent == sp.NIL || !l.piled[parent] || ui.nodes[c].style.place.floats() { return }
     let text = ui.kept[ui.nodes[n].kept].laid
+    let ink = ink_of(ui, n)
     let b = ui.nodes[parent].first
     while b != sp.NIL {
         if b != c && l.height[b] < l.height[c] && !ui.nodes[b].style.place.floats() {
             let m = b
             while m < ui.nodes.len() && (m == b || (ui.nodes[m].parent != sp.NIL && ui.nodes[m].parent >= b)) {
                 if !ui.is_gone(m.to_u64()) && covers(ui.kept[ui.nodes[m].kept].laid, text) {
-                    let seen = opacity * opacity_in(ui, m, b)
+                    let left = left_in(ui, m, b, ink)
+                    let seen = opacity * left.most
                     let by_hand = ui.nodes[m].marks_to > ui.nodes[m].marks_from || ui.nodes[m].style.image.n != 0
-                    paint_on(ui, m, seen, mut colors)
+                    paint_on(ui, m, Left { least: opacity * left.least, most: seen }, mut colors)
                     if by_hand && seen > 0.01 { colors.clear() }
                 }
                 m += 1
@@ -249,15 +314,17 @@ priv fn covers(a: sp.Rect, b: sp.Rect) -> bool {
     a.x <= b.x + 0.5 && a.y <= b.y + 0.5 && a.right() >= b.right() - 0.5 && a.bottom() >= b.bottom() - 0.5
 }
 
-/// How opaque `n` is within `outer`, both included.
-priv fn opacity_in(ui: sp.Ui, n: u32, outer: u32) -> f32 {
-    let o: f32 = 1.0
+/// How much of `n` is seen behind `text` within `outer`, both included.
+priv fn left_in(ui: sp.Ui, n: u32, outer: u32, text: sp.Rect) -> Left {
+    let all = Left {}
     let at = n
     while at != sp.NIL && at >= outer {
-        o = o * ui.nodes[at].style.opacity
+        let one = left_of(ui, at, text)
+        all.least = all.least * one.least * ui.nodes[at].style.opacity
+        all.most = all.most * one.most * ui.nodes[at].style.opacity
         at = ui.nodes[at].parent
     }
-    o
+    all
 }
 
 priv fn worst_contrast(fg: sp.Color, opacity: f32, behind: Vec<sp.Color>) -> (f32, sp.Color) {

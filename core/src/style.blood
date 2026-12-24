@@ -28,6 +28,8 @@ pub enum Justify { Start, Center, End, Between, Around, Evenly }
 /// What a node does with its children.
 @derive(Copy, Eq)
 pub enum Flow {
+    /// A column, or what the widget has of its own
+    Default
     Column
     Row
     /// On top of each other, each placed by `align` and `justify`
@@ -155,7 +157,7 @@ pub struct Style {
     pub tone: Tone = .Plain
 
     // Size and flow
-    pub flow: Flow = .Column
+    pub flow: Flow = .Default
     pub w: Len = .Fit
     pub h: Len = .Fit
     pub min_w: f32 = UNSET

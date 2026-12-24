@@ -22,7 +22,7 @@ priv fn justify_text(j: sp.Justify) -> str {
     }
 }
 
-priv fn flow_text(f: sp.Flow) -> str { match f { .Column => "col", .Row => "row", .Stack => "stack", .Grid => "grid" } }
+priv fn flow_text(f: sp.Flow) -> str { match f { .Column | .Default => "col", .Row => "row", .Stack => "stack", .Grid => "grid" } }
 
 priv fn byte_of(x: f32) -> u64 { (x.clamp(0.0, 1.0) * 255.0).round().to_u64() }
 

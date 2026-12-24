@@ -7,6 +7,14 @@
 /// ui.pages("pages", app.tab, app.names.len(), keep: true) { ui, i => .. }
 /// ```
 ///
+/// With more than a text in them, here a picture above its name:
+/// ```
+/// app.room = ui.tabs_of("rooms", app.room, app.rooms.len(), tab: .{ flow: .Column, gap: 4.0 }) { ui, i, on =>
+///     ui.image(app.rooms[i].picture, w: .Px(64.0), h: .Px(40.0))
+///     ui.text(app.rooms[i].name)
+/// }
+/// ```
+///
 /// Tabs only tell that one should close or move, the app does it.
 namespace sp
 
@@ -20,6 +28,8 @@ pub struct TabsLook {
     pub reorder: bool = false
     /// Share all the width equally instead of being as wide as their labels
     pub fill: bool = false
+    /// Of each tab
+    pub tab: Style = .{}
     pub style: Style = .{}
 }
 
@@ -40,6 +50,27 @@ const TABS_FADE: f32 = 24.0
 
 /// Chooses one of `labels`. True when the user did. When there's no room for all they scroll, also with the wheel.
 pub fn Ui.tabs(mut ui: Ui, key: str, mut current: u64, labels: [str], move how: TabsLook = .{}) -> bool {
+    let marks = tab_marks(labels, how.ids)
+    ui.tab_strip(key, mut current, labels, marks, move how) { ui, i, _ => ui.text(labels[i], nowrap: true) }
+}
+
+/// `count` tabs with anything in them. Takes the chosen one and returns the one that is now, so that the body can use the
+/// app too. It's called with the number of a tab and whether that's the chosen one. The text inside is its name, or the
+/// `label` of a picture. They need `ids` when they can move or close.
+pub fn Ui.tabs_of(
+    mut ui: Ui, key: str, current: u64, count: u64, move how: TabsLook = .{}, body: (mut Ui, u64, bool) -> (),
+) -> u64 {
+    let now = current
+    let marks: Vec<u64> = []
+    for i in 0..count { marks.push(if i < how.ids.len() { how.ids[i] } else { id_nth(0x18, 0x15, i) }) }
+    let _ = ui.tab_strip(key, mut now, [], marks, move how) { ui, i, on => body(mut ui, i, on) }
+    now
+}
+
+/// Tabs known by `marks`, as high as controls when they have `labels` and as what's inside otherwise.
+priv fn Ui.tab_strip(
+    mut ui: Ui, key: str, mut current: u64, labels: [str], marks: Vec<u64>, move how: TabsLook, body: (mut Ui, u64, bool) -> (),
+) -> bool {
     let t = ui.theme
     let style = std.mem.replace(mut how.style, Style {})
     if style.key.is_empty() { style.key = key.clone() }
@@ -47,7 +78,6 @@ pub fn Ui.tabs(mut ui: Ui, key: str, mut current: u64, labels: [str], move how: 
     let strip = ui.id()
     let area = ui.area_id()
     let row = id_of(area ^ ui.scope, "tabs")
-    let marks = tab_marks(labels, how.ids)
     let ids: Vec<u64> = []
     for m in marks { ids.push(id_of(row ^ id_nth(ui.scope, 0x14, m), "tab")) }
     let st = TabsPlace {}
@@ -69,12 +99,13 @@ pub fn Ui.tabs(mut ui: Ui, key: str, mut current: u64, labels: [str], move how: 
     if from == ids.len() { st.drag = 0 }
     let held = tab_held(mut ui, st, area)
     let to = if st.drag == 0 { from } else { tab_under(ui, ids, from, held, st.wide) }
-    for i in 0..labels.len() {
-        if st.drag != 0 && i == to && to < from { ui.block(key: "room", w: .Px(st.wide)) }
+    let high = if st.drag == 0 { 0.0 } else { ui.kept[ui.index.lookup(st.drag) ?? 0].laid.h }
+    for i in 0..ids.len() {
+        if st.drag != 0 && i == to && to < from { ui.block(key: "room", w: .Px(st.wide), h: .Px(high)) }
         let lifted = st.drag == ids[i]
-        let way_in = current == i || (i == 0 && current >= labels.len())
-        let one = OneTab { mark: marks[i], i, count: labels.len(), on: current == i, way_in, lifted, held, h, strip }
-        let did = one_tab(mut ui, labels[i], one, how)
+        let way_in = current == i || (i == 0 && current >= ids.len())
+        let one = OneTab { mark: marks[i], i, count: ids.len(), on: current == i, way_in, lifted, held, h, strip }
+        let did = one_tab(mut ui, if i < labels.len() { labels[i] } else { "" }, one, how) { ui, i, on => body(mut ui, i, on) }
         if did.chosen {
             current = i
             ui.set_focus(ids[i])
@@ -89,7 +120,7 @@ pub fn Ui.tabs(mut ui: Ui, key: str, mut current: u64, labels: [str], move how: 
             if to != i { ui.note(strip, .Moved, i, to) }
             st.drag = 0
         }
-        if lifted && i == to || st.drag != 0 && i == to && to > from { ui.block(key: "room", w: .Px(st.wide)) }
+        if lifted && i == to || st.drag != 0 && i == to && to > from { ui.block(key: "room", w: .Px(st.wide), h: .Px(high)) }
     }
     if current < ids.len() {
         let r = ui.rect_in(ids[current], row)
@@ -150,12 +181,12 @@ priv fn tab_marks(labels: [str], own: Vec<u64>) -> Vec<u64> {
     out
 }
 
-priv fn one_tab(mut ui: Ui, label: str, o: OneTab, how: TabsLook) -> TabDid {
+priv fn one_tab(mut ui: Ui, label: str, o: OneTab, how: TabsLook, body: (mut Ui, u64, bool) -> ()) -> TabDid {
     let t = ui.theme
     let scope = ui.scope
     ui.scope = id_nth(scope, 0x14, o.mark)
     let s = Style {
-        key: "tab", label: label.clone(), role: .Tab, flow: .Row, align: .Center, justify: .Center, gap: t.gap * 0.75, h: .Px(o.h),
+        key: "tab", label: label.clone(), role: .Tab, flow: .Row, align: .Center, justify: .Center, gap: t.gap * 0.75,
         w: if how.fill { .Fill } else { .Fit }, pad_x: t.gap * 1.5, weight: .Medium, fg: if o.on { t.text } else { t.muted },
         hover: .{ fg: t.text, bg: t.text.alpha(0.06) }, press: .{ bg: t.text.alpha(0.12) }, bg: t.text.alpha(0.0),
         // Inside, what's around it cuts it off
@@ -163,17 +194,29 @@ priv fn one_tab(mut ui: Ui, label: str, o: OneTab, how: TabsLook) -> TabDid {
         layout_motion: t.layout_motion, enter: .{ opacity: 0.0 },
     }
     if how.closable { s.pad_r = t.gap * 0.75 }
+    if label.is_empty() {
+        s.min_h = o.h
+        s.pad_y = t.gap * 0.75
+    } else { s.h = .Px(o.h) }
+    s = ui.dress(move s, how.tab.clone())
+    // The strip finds it by these
+    s.key = "tab"
     if o.lifted {
         lift_up(ui, mut s)
         s.left = o.held
         s.top = 0.0
-        s.w = .Px(ui.kept[ui.index.lookup(id_of(ui.id() ^ ui.scope, "tab")) ?? 0].laid.w)
+        let was = ui.kept[ui.index.lookup(id_of(ui.id() ^ ui.scope, "tab")) ?? 0].laid
+        s.w = .Px(was.w)
+        s.h = .Px(was.h)
     }
     let _ = ui.start(move s)
     ui.describe(selected: o.on, pos: short_count(o.i + 1), count: short_count(o.count))
     let chosen = !o.on && (ui.press_started() || ui.clicked())
     ui.press_at_once()
-    ui.text(label, nowrap: true)
+    body(mut ui, o.i, o.on)
+    // Or the cross would be a part of its name
+    let n = ui.here()
+    if how.closable && ui.nodes[n].style.label.is_empty() { ui.nodes[n].style.label = ui.text_inside(n.to_u64()) }
     if how.closable && close_mark(mut ui) {
         ui.note(o.strip, .Closed, o.i, o.count)
         ui.declare_again()

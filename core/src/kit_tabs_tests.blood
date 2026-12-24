@@ -153,3 +153,60 @@ test "tabs without a chosen one let the keyboard in" {
         assert app.tab == 0
     }
 }
+
+struct CardApp { tab: u64 = 0, ids: Vec<u64> = [7, 8, 9], closable: bool = false, on: str = "" }
+
+/// Tabs of a block 40 wide and 30 high above a letter.
+priv fn cards_view(mut ui: Ui, mut app: CardApp) {
+    let on: str = ""
+    app.tab = ui.tabs_of(
+        "c", app.tab, app.ids.len(), ids: app.ids.clone(), closable: app.closable, reorder: true, tab: .{ flow: .Column, gap: 2.0 },
+    ) { ui, i, is_on =>
+        if is_on { on.push("${app.ids[i]}") }
+        ui.block(w: .Px(40.0), h: .Px(30.0))
+        ui.text("n${app.ids[i]}")
+    }
+    app.on = move on
+    if ui.closed("c", mut app.tab) is .Some(i) { let _ = app.ids.try_remove(i) }
+    if ui.reordered("c") is .Some(m) {
+        m.apply(mut app.ids)
+        app.tab = m.follow(app.tab)
+    }
+}
+
+priv fn cards_run(mut ui: Ui, mut app: CardApp, move e: Vec<Event>) needs { Fonts } {
+    let _ = kit_frame(mut ui, move e, ui.now + 0.5) { mut ui => cards_view(mut ui, mut app) }
+    let _ = kit_frame(mut ui, [], ui.now + 0.5) { mut ui => cards_view(mut ui, mut app) }
+}
+
+test "tabs with anything in them are chosen, moved and closed like others" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = CardApp {}
+        cards_run(mut ui, mut app, [])
+        // One above the other, with 12 at the sides, and the marker below
+        let first = ui.kept[ui.nodes[named(ui, "n7").node].kept].shown
+        assert near_to(first.w, 64.0) && first.h > 50.0 && near_to(tab_seen(ui, "marker").bottom(), first.bottom())
+        assert app.on == "7" && ui.said[named(ui, "n9").said].meaning.count == 3
+
+        cards_run(mut ui, mut app, [kit_press(64.0 * 1.5, 20.0), kit_let_go(64.0 * 1.5, 20.0)])
+        assert app.tab == 1 && app.on == "8" && ui.focus == named(ui, "n8").id && near_to(tab_seen(ui, "marker").x, 72.0)
+        cards_run(mut ui, mut app, [type_key(.Right)])
+        assert app.tab == 2 && ui.focus == named(ui, "n9").id
+
+        // Dragged to the front, the strip stays as high as it was
+        let high = tab_seen(ui, "tabs", "c").h
+        let _ = kit_frame(mut ui, [kit_press(64.0 * 2.5, 20.0)], ui.now + 0.5) { mut ui => cards_view(mut ui, mut app) }
+        cards_run(mut ui, mut app, [.Move(vec2(20.0, 20.0))])
+        assert near_to(tab_seen(ui, "tabs", "c").h, high)
+        cards_run(mut ui, mut app, [kit_let_go(20.0, 20.0)])
+        assert app.ids == [9, 7, 8] && app.tab == 0
+
+        // The cross isn't a part of the name
+        app.closable = true
+        cards_run(mut ui, mut app, [])
+        assert named(ui, "n9").role == .Tab
+        cards_run(mut ui, mut app, [type_key(.Delete)])
+        assert app.ids == [7, 8]
+    }
+}

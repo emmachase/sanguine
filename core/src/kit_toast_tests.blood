@@ -177,3 +177,20 @@ test "toasts at the top have the newest first, with an icon and a detail" {
         assert all == 2
     }
 }
+
+test "a see-through panel blurs what's behind a toast, a solid one doesn't" {
+    provide { Fonts.Mono } {
+        for a in [1.0f32, 0.6] {
+            let ui = Ui.new()
+            ui.theme.panel = ui.theme.panel.alpha(a)
+            let app = ToastApp {}
+            let now: f64 = 0.0
+            float_go(mut ui, [], mut now) { ui => toast_view(mut app, mut ui) }
+            let at = float_mid(ui, "Save")
+            float_step(mut ui, float_click(at), 0.016, mut now) { ui => toast_view(mut app, mut ui) }
+            for _ in 0u64..3 { float_after(mut ui, 0.3, mut now) { ui => toast_view(mut app, mut ui) } }
+            assert float_node(ui, "Saved") != NIL
+            assert ui.scene.steps.any({ s => s is .Backdrop { .. } }) == (a < 1.0)
+        }
+    }
+}

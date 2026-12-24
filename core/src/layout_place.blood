@@ -57,6 +57,7 @@ priv fn place_at_sides(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>
     let from: [f32; 2] = [s.left, s.top]
     let to: [f32; 2] = [s.right, s.bottom]
     let align = s.self_align ?? .Start
+    size_by_sides(s, mut boxes[r], outer)
     layer_widths(mut ui, mut boxes, mut flex, r, absolute_size(boxes[r], 0, from[0], to[0], outer[0]))
     layer_heights(mut ui, mut boxes, mut flex, r, absolute_size(boxes[r], 1, from[1], to[1], outer[1]))
     for a in 0u64..2 {
@@ -71,10 +72,23 @@ priv fn in_parent(ui: Ui, boxes: Vec<LBox>, r: u32, p: Vec2) -> Vec2 {
     if parent == NIL { p } else { p.sub(window_pos(ui, boxes, parent)).add(scroll_of(ui, boxes, parent)) }
 }
 
+/// Two opposite sides say how big a node is, and proportions only count where that leaves something open. A picture has
+/// some of its own, so those of the style are what an app can insist on.
+priv fn size_by_sides(s: Style, mut b: LBox, outer: [f32; 2]) {
+    let wide = b.len[0] is .Fit && is_set(s.left) && is_set(s.right)
+    let tall = b.len[1] is .Fit && is_set(s.top) && is_set(s.bottom)
+    let known = (wide || !(b.len[0] is .Fit)) && (tall || !(b.len[1] is .Fit))
+    if known && is_set(s.aspect) { return }
+    if wide { b.len[0] = .Px((outer[0] - s.left - s.right).max(0.0)) }
+    if tall { b.len[1] = .Px(b.limit(1, (outer[1] - s.top - s.bottom).max(0.0))) }
+}
+
 priv fn absolute_size(b: LBox, a: u64, from: f32, to: f32, outer: f32) -> f32 {
     let room = (outer - or_else(from, 0.0) - or_else(to, 0.0)).max(0.0)
     let size = match b.len[a] {
-        .Fit => if is_set(from) && is_set(to) && !(fixed_size(b, a) is .Some(_)) { room } else { b.fit[a].min(room).max(b.low_across(a)) },
+        .Fit => if is_set(from) && is_set(to) && !(fixed_size(b, a) is .Some(_)) { room } else {
+            (if a == 0 { fixed_size(b, a) ?? b.fit[a] } else { b.fit[a] }).min(room).max(b.low_across(a))
+        },
         .Fill | .Share(_) => room,
         .Px(v) => v,
         .Part(p) => p * outer,

@@ -29,6 +29,8 @@ ui.list("log", app.lines.len(), 20.0) { ui, i => .. }         // only declares r
   first in it says what it is: `ui.choose(mut app.plan, p.id)`, `ui.flip(mut app.wifi)` or `ui.check(mut app.news)`.
   `ui.choice_mark()` draws the circle, switch or box where it's wanted. `ui.choices("Plan") { ui => .. }` around those with
   `choose` makes them a group with arrow keys, however they are laid out in it.
+- Tabs with more than a text in them are `app.room = ui.tabs_of("rooms", app.room, count) { ui, i, on => .. }`, with the style
+  of each in `tab`. Keys, dragging, closing and the marker are those of `ui.tabs`.
 - What opens takes whether it's open and returns whether it stays open, so that its block can change the app too.
 - Choices from a list of `str` are indices (`mut u64`). `ui.choose` takes any value, also an enum.
 - Nothing is stored that the app has to clean up, and no closure is kept.
@@ -41,6 +43,8 @@ ui.list("log", app.lines.len(), 20.0) { ui, i => .. }         // only declares r
 - States move by themselves through `hover`, `press`, `focus`, `enter` and `exit`. A widget only animates by hand what
   those can't say.
 - Text and background contrast at least 4.5 to 1, in both themes.
+- With a see-through `panel` color in the theme, menus, popovers, dialogs and toasts blur what's behind them by `panel_blur`.
+- `flow` puts what's in a widget in a column, row, stack or grid, also `flow: .Column` in one that's a row by itself.
 
 ## Behavior
 

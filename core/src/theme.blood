@@ -23,6 +23,8 @@ pub struct Theme {
     pub size: f32 = 14.0
     pub radius: f32 = 8.0
     pub gap: f32 = 8.0
+    /// How blurred what's behind menus, popovers, dialogs and toasts is, when `panel` lets it shine through
+    pub panel_blur: f32 = 24.0
     /// Position and size
     pub layout_motion: Motion = .Spring { response: 0.35, bounce: 0.0 }
     /// Everything else

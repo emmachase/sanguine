@@ -98,6 +98,7 @@ pub fn Ui.last_id(ui: Ui) -> u64 {
 fn Ui.panel_style(ui: Ui) -> Style {
     let t = ui.theme
     Style {
+        backdrop: if t.panel.a < 1.0 { t.panel_blur } else { 0.0 },
         bg: t.panel, fg: t.text, border: 1.0, border_color: t.line, radius: t.radius, offset: 4.0, motion: t.motion,
         shadow: Shadow { color: rgba(if ui.dark { 0x00000080 } else { 0x00000030 }), y: 8.0, blur: 24.0 },
         enter: .{ opacity: 0.0, scale: 0.95 }, exit: .{ opacity: 0.0, scale: 0.97 },

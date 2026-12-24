@@ -128,6 +128,7 @@ pub fn Ui.start(mut ui: Ui, move style: Style) -> u32 {
     } else {
         ui.next_unnamed(parent_id, style.role.hash())
     }
+    if style.flow == .Default { style.flow = .Column }
     let kept = ui.keep(id)
     ui.kept[kept].node = n
     let true_id = ui.kept[kept].id
@@ -164,14 +165,14 @@ pub fn Ui.col(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) {
 }
 
 pub fn Ui.row(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) {
-    if style.flow == .Column { style.flow = .Row }
+    if style.flow == .Default { style.flow = .Row }
     let _ = ui.start(move style)
     body(mut ui)
     ui.shut()
 }
 
 pub fn Ui.stack(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) {
-    if style.flow == .Column { style.flow = .Stack }
+    if style.flow == .Default { style.flow = .Stack }
     let _ = ui.start(move style)
     body(mut ui)
     ui.shut()
