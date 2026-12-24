@@ -1,0 +1,298 @@
+/// Where rasterized glyphs are on the GPU: pages of shelves, each shelf a row of glyphs of about the same height.
+/// What wasn't used for longest makes room.
+namespace sg
+
+const ATLAS_PAGE: u32 = 2048
+/// For each of the two kinds, coverage and color
+const ATLAS_PAGES: u32 = 4
+/// A shelf nobody used for this many paints goes before a new page is made
+const ATLAS_IDLE: u64 = 240
+
+/// Sizes in the key are in sixteenths of a pixel.
+const GLYPH_STEPS: f32 = 16.0
+
+@derive(Copy)
+struct GlyphSlot {
+    key: u64 = 0
+    /// x | y << 16 and w | h << 16 in texels, as [[Shape.Glyph]] wants them
+    at: u32 = 0
+    size: u32 = 0
+    w: f32 = 0.0
+    h: f32 = 0.0
+    /// From the origin to the top left pixel
+    left: f32 = 0.0
+    top: f32 = 0.0
+    /// How much larger than rasterized it has to be drawn
+    grow: f32 = 1.0
+    page: u32 = 0
+    color: bool = false
+    /// NIL for glyphs with nothing to see, like a space
+    shelf: u32 = NIL
+}
+
+@derive(Copy)
+struct Shelf {
+    page: u32
+    color: bool
+    y: u32
+    h: u32
+    /// Where the next glyph goes
+    x: u32 = 0
+    /// The paint it was last used in
+    used: u64 = 0
+}
+
+@derive(Copy)
+struct AtlasPage { color: bool, next_y: u32 = 0 }
+
+struct Atlas {
+    // From key to slot, open addressing. 0 is an empty place.
+    keys: Vec<u64> = []
+    places: Vec<u32> = []
+    slots: Vec<GlyphSlot> = []
+    free: Vec<u32> = []
+    shelves: Vec<Shelf> = []
+    pages: Vec<AtlasPage> = []
+    /// Counts paints
+    now: u64 = 0
+    /// Smaller in tests
+    side: u32 = ATLAS_PAGE
+    max_pages: u32 = ATLAS_PAGES
+    /// What the renderer has to upload
+    patches: Vec<AtlasPatch> = []
+    image: GlyphImage = .{}
+}
+
+/// `px16` is the size in sixteenths of a pixel, below 8192, `sub` the quarter of a pixel, and `font` below 2^28.
+@inline(always)
+fn glyph_key(font: u32, glyph: u32, px16: u32, sub: u32) -> u64 {
+    (font.to_u64() << 36) | (glyph.to_u64() << 15) | (px16.to_u64() << 2) | sub.to_u64()
+}
+
+fn Atlas.forget(mut a: Atlas) {
+    a.keys.clear()
+    a.places.clear()
+    a.slots.clear()
+    a.free.clear()
+    a.shelves.clear()
+    a.pages.clear()
+    a.patches.clear()
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn atlas_hash(key: u64) -> u64 {
+    let h = key * 0x9e37_79b9_7f4a_7c15
+    h ^ (h >> 32)
+}
+
+/// The slot of a glyph, rasterized if it's new. NIL when there's no room for it in this frame.
+@inline
+fn Atlas.glyph(mut a: Atlas, font: u32, glyph: u32, px16: u32, sub: u32) -> u32 needs { Fonts } {
+    let key = glyph_key(font, glyph, px16, sub)
+    let slot = a.find(key)
+    if slot == NIL { return a.add(font, glyph, px16, sub) }
+    let shelf = a.slots[slot].shelf
+    if shelf != NIL { a.shelves[shelf].used = a.now }
+    slot
+}
+
+@inline(always)
+fn Atlas.find(a: Atlas, key: u64) -> u32 {
+    let n = a.keys.len()
+    if n == 0 { return NIL }
+    let i = atlas_hash(key) & (n - 1)
+    while a.keys[i] != 0 {
+        if a.keys[i] == key { return a.places[i] }
+        i = (i + 1) & (n - 1)
+    }
+    NIL
+}
+
+@inline(never)
+fn Atlas.add(mut a: Atlas, font: u32, glyph: u32, px16: u32, sub: u32) -> u32 needs { Fonts } {
+    let image = std.mem.replace(mut a.image, GlyphImage {})
+    image.w = 0
+    image.h = 0
+    image.left = 0
+    image.top = 0
+    image.color = false
+    image.pixels.clear()
+    let grow: f32 = 1.0
+    loop {
+        image.scale = 1.0
+        image.pixels.clear()
+        Fonts.raster(font, glyph, px16.to_f32() / GLYPH_STEPS / grow, sub, mut image)
+        // Some ligatures are as wide as a sentence: smaller until it fits on a page
+        if (image.w + 2 <= a.side && image.h + 2 <= a.side) || grow > 64.0 { break }
+        grow *= 2.0
+    }
+    grow *= image.scale
+    let slot = GlyphSlot {
+        key: glyph_key(font, glyph, px16, sub), w: image.w.to_f32(), h: image.h.to_f32(),
+        left: image.left.to_f32(), top: image.top.to_f32(), grow, color: image.color,
+    }
+    // One pixel of nothing all around, so neighbors don't shine in when it's drawn scaled
+    let w = image.w + 2
+    let h = image.h + 2
+    if image.w > 0 && image.h > 0 {
+        let shelf = if w <= a.side && h <= a.side { a.room(w, h, image.color) } else { NIL }
+        if shelf == NIL {
+            a.image = move image
+            return NIL
+        }
+        let x = a.shelves[shelf].x
+        let y = a.shelves[shelf].y
+        a.shelves[shelf].x += w
+        a.shelves[shelf].used = a.now
+        slot.shelf = shelf
+        slot.page = a.shelves[shelf].page
+        slot.at = (x + 1) | ((y + 1) << 16)
+        slot.size = image.w | (image.h << 16)
+        a.patches.push(AtlasPatch { color: image.color, page: slot.page, x, y, w, h, pixels: framed(image) })
+    }
+    a.image = move image
+    let n = a.free.len()
+    let index = if n > 0 {
+        let i = a.free[n - 1]
+        a.free.truncate(n - 1)
+        a.slots[i] = slot
+        i
+    } else {
+        a.slots.push(slot)
+        (a.slots.len() - 1).to_u32()
+    }
+    if a.slots.len() * 2 > a.keys.len() { a.index_all() } else { a.index_one(slot.key, index) }
+    index
+}
+
+/// The pixels with an empty frame around them.
+priv fn framed(image: GlyphImage) -> Vec<u8> {
+    let bytes: u64 = if image.color { 4 } else { 1 }
+    let w = image.w.to_u64() * bytes
+    let stride = w + 2 * bytes
+    let out = Vec.zeroed_u8(stride * (image.h.to_u64() + 2))
+    for y in 0..image.h.to_u64() {
+        out.copy_from_slice((y + 1) * stride + bytes, image.pixels, y * w, w)
+    }
+    out
+}
+
+fn Atlas.index_one(mut a: Atlas, key: u64, slot: u32) {
+    let n = a.keys.len()
+    let i = atlas_hash(key) & (n - 1)
+    while a.keys[i] != 0 { i = (i + 1) & (n - 1) }
+    a.keys[i] = key
+    a.places[i] = slot
+}
+
+/// Builds the table again, at most a quarter full.
+fn Atlas.index_all(mut a: Atlas) {
+    let n: u64 = 1024
+    while n < a.slots.len() * 4 { n *= 2 }
+    a.keys.clear()
+    a.places.clear()
+    for _ in 0..n {
+        a.keys.push(0)
+        a.places.push(0)
+    }
+    for i in 0..a.slots.len() {
+        if a.slots[i].key != 0 { a.index_one(a.slots[i].key, i.to_u32()) }
+    }
+}
+
+/// A shelf with room for `w` x `h`, made or cleared when there's none.
+fn Atlas.room(mut a: Atlas, w: u32, h: u32, color: bool) -> u32 {
+    // Heights in steps, so glyphs of nearly the same height share
+    let step: u32 = if h <= 32 { 4 } else if h <= 96 { 8 } else { 32 }
+    let tall = least32((h + step - 1) / step * step, a.side)
+    for i in 0..a.shelves.len() {
+        let s = a.shelves[i]
+        if s.color == color && s.h == tall && s.x + w <= a.side { return i.to_u32() }
+    }
+    let fresh = a.new_shelf(tall, color)
+    if fresh != NIL { return fresh }
+    let idle = a.oldest_shelf(tall, color, tall * 2, if a.now > ATLAS_IDLE { a.now - ATLAS_IDLE } else { 0 })
+    if idle != NIL { return a.clear_shelf(idle) }
+    let made: u32 = 0
+    for p in a.pages { if p.color == color { made += 1 } }
+    if made < a.max_pages {
+        a.pages.push(AtlasPage { color })
+        return a.new_shelf(tall, color)
+    }
+    let old = a.oldest_shelf(tall, color, a.side, a.now)
+    if old != NIL { return a.clear_shelf(old) }
+    // Only shelves that are too low: a whole page then, if nothing of it was used in this frame
+    for page in 0..a.pages.len() {
+        if a.pages[page].color == color && a.clear_page(page.to_u32()) { return a.new_shelf(tall, color) }
+    }
+    NIL
+}
+
+@inline
+fn least32(a: u32, b: u32) -> u32 { if a < b { a } else { b } }
+
+fn Atlas.new_shelf(mut a: Atlas, h: u32, color: bool) -> u32 {
+    for i in 0..a.pages.len() {
+        if a.pages[i].color != color || a.pages[i].next_y + h > a.side { continue }
+        // Pages of a kind count from 0, as the renderer sees them
+        let page: u32 = 0
+        for j in 0..i { if a.pages[j].color == color { page += 1 } }
+        let shelf = Shelf { page, color, y: a.pages[i].next_y, h, used: a.now }
+        a.pages[i].next_y += h
+        if a.shelves.find_index({ s => s.h == 0 }) is .Some(gone) {
+            a.shelves[gone] = shelf
+            return gone.to_u32()
+        }
+        a.shelves.push(shelf)
+        return (a.shelves.len() - 1).to_u32()
+    }
+    NIL
+}
+
+/// The shelf at least `h` and at most `most` high that was unused for longest, last used before `before`.
+fn Atlas.oldest_shelf(a: Atlas, h: u32, color: bool, most: u32, before: u64) -> u32 {
+    let best = NIL
+    let used = before
+    for i in 0..a.shelves.len() {
+        let s = a.shelves[i]
+        if s.color == color && s.h >= h && s.h <= most && s.used < used {
+            best = i.to_u32()
+            used = s.used
+        }
+    }
+    best
+}
+
+fn Atlas.clear_shelf(mut a: Atlas, shelf: u32) -> u32 {
+    a.drop_glyphs { s => s == shelf }
+    a.shelves[shelf].x = 0
+    a.shelves[shelf].used = a.now
+    shelf
+}
+
+/// Empties a page, unless this frame uses it. Its shelves stay in the list with no height, so indices hold.
+fn Atlas.clear_page(mut a: Atlas, index: u32) -> bool {
+    let color = a.pages[index].color
+    let page: u32 = 0
+    for j in 0..index { if a.pages[j].color == color { page += 1 } }
+    for s in a.shelves { if s.color == color && s.page == page && s.h > 0 && s.used >= a.now { return false } }
+    for i in 0..a.shelves.len() {
+        if a.shelves[i].color == color && a.shelves[i].page == page && a.shelves[i].h > 0 {
+            let _ = a.clear_shelf(i.to_u32())
+            a.shelves[i].h = 0
+        }
+    }
+    a.pages[index].next_y = 0
+    true
+}
+
+fn Atlas.drop_glyphs(mut a: Atlas, gone: (u32) -> bool) {
+    for i in 0..a.slots.len() {
+        if a.slots[i].key != 0 && a.slots[i].shelf != NIL && gone(a.slots[i].shelf) {
+            a.slots[i] = GlyphSlot {}
+            a.free.push(i.to_u32())
+        }
+    }
+    a.index_all()
+}

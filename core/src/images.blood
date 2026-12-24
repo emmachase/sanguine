@@ -62,6 +62,7 @@ pub fn Images.size(all: Images, id: ImageId) -> Vec2 {
 /// The renderer has done what's in `scene.atlas` and `scene.images`. Hosts call it after every render that worked.
 pub fn Ui.sent(mut ui: Ui) {
     ui.scene.atlas.clear()
+    ui.scene.same = true
     for change in move std.mem.take(mut ui.scene.images) {
         match move change {
             .Add { id, rgba, .. } => {

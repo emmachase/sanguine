@@ -475,8 +475,9 @@ test "a ghost keeps the parts of its text, its marks and its outline" {
                 p.text("12:40 ", weight: .Bold)
                 p.text("hello")
             }
-            ui.marks.push(.Label { at: .{}, text: "first", size: 9.0, color: BLACK })
-            ui.marks.push(.Label { at: .{}, text: "second", size: 9.0, color: BLACK })
+            ui.brush.pool.text = "firstsecond"
+            ui.marks.push(.Text { from: 0, to: 5, at: .{}, ink: .{} })
+            ui.marks.push(.Text { from: 5, to: 11, at: .{}, ink: .{} })
             ui.nodes[2].marks_from = 1
             ui.nodes[2].marks_to = 2
         }
@@ -486,7 +487,7 @@ test "a ghost keeps the parts of its text, its marks and its outline" {
     assert ui.text_pool == "12:40 hello" && n.spans_from == 0 && n.spans_to == 2 && ui.spans.len() == 2
     assert ui.text_pool[ui.spans[1].from.to_u64()..ui.spans[1].to.to_u64()] == "hello"
     assert n.style.outline.n == 1 && ui.outlines.len() == 1 && ui.outlines[0].ops[0].op.head[0] == 7.0
-    assert ui.marks.len() == 1 && ui.marks[n.marks_from] is .Label { text, .. } && text == "second"
+    assert ui.marks.len() == 1 && ui.marks[n.marks_from] is .Text { from: 0, to: 6, .. } && ui.brush.pool.text == "second"
 }
 
 test "nothing runs in a hidden window" {
