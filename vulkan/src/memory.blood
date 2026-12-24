@@ -1,0 +1,144 @@
+/// The card's memory. Vulkan only promises 4096 allocations, so textures share big blocks.
+namespace sg.vulkan
+
+/// Free bytes of a block.
+@derive(Copy, Eq)
+struct Span { at: u64, size: u64 }
+
+struct Block {
+    memory: u64
+    size: u64
+    memory_kind: u32
+    /// By place, and never two that touch
+    free: Vec<Span>
+}
+
+/// Where something is. `size` 0 is nowhere.
+@derive(Copy)
+struct Place { memory: u64 = 0, at: u64 = 0, size: u64 = 0, alone: bool = false }
+
+const BLOCK_SIZE: u64 = 33554432
+/// What's bigger gets an allocation of its own
+const MOST_SHARED: u64 = 8388608
+
+/// Takes `size` bytes at a multiple of `align` from the first span that has them.
+fn take_span(mut free: Vec<Span>, size: u64, align: u64) -> Option<u64> {
+    for i in 0..free.len() {
+        let f = free[i]
+        let at = round_up(f.at, align)
+        let end = f.at + f.size
+        if at + size > end { continue }
+        // What's left before and after it
+        let _ = try free.remove(i)
+        if at + size < end { let _ = try free.insert(i, Span { at: at + size, size: end - at - size }) }
+        if at > f.at { let _ = try free.insert(i, Span { at: f.at, size: at - f.at }) }
+        return .Some(at)
+    }
+    .None
+}
+
+fn give_span(mut free: Vec<Span>, given: Span) {
+    let i: u64 = 0
+    while i < free.len() && free[i].at < given.at { i += 1 }
+    let s = given
+    if i < free.len() && s.at + s.size == free[i].at {
+        s.size += free[i].size
+        let _ = try free.remove(i)
+    }
+    if i > 0 && free[i - 1].at + free[i - 1].size == s.at {
+        free[i - 1].size += s.size
+        return
+    }
+    let _ = try free.insert(i, s)
+}
+
+/// The kind of memory for something that can be in `kinds`, with `good` if there is one and with `must` in any case.
+fn Gpu.memory_kind(gpu: Gpu, kinds: u32, must: u32, good: u32) -> Option<u32> {
+    for want in [must | good, must] {
+        for i in 0..gpu.memory.count {
+            if (kinds >> i) & 1 == 1 && gpu.memory.kinds[i][0] & want == want { return .Some(i) }
+        }
+    }
+    .None
+}
+
+fn Gpu.allocate(mut gpu: Gpu, size: u64, memory_kind: u32) -> u64 needs { Native, std.Unsafe } fails { Failed } {
+    gpu.scratch.clear()
+    let out: u64 = 0
+    let info = gpu.scratch.put(MemoryInfo { size, memory_kind })
+    check(Calls.make(gpu.vk.allocate, gpu.device, info, 0, mut out), "vkAllocateMemory")?
+    out
+}
+
+/// Room for an image.
+fn Gpu.place(mut gpu: Gpu, wanted: Wanted) -> Place needs { Native, std.Unsafe } fails { Failed } {
+    // 1 is DEVICE_LOCAL
+    let memory_kind = gpu.memory_kind(wanted.kinds, 0, 1) ?? { fail Failed { code: OUT_OF_MEMORY, what: "finding memory for an image" } }
+    if wanted.size > MOST_SHARED {
+        return Place { memory: gpu.allocate(wanted.size, memory_kind)?, size: wanted.size, alone: true }
+    }
+    for b in mut gpu.blocks {
+        if b.memory_kind != memory_kind { continue }
+        if take_span(mut b.free, wanted.size, wanted.align) is .Some(at) {
+            return Place { memory: b.memory, at, size: wanted.size }
+        }
+    }
+    let memory = gpu.allocate(BLOCK_SIZE, memory_kind)?
+    let rest = Span { at: wanted.size, size: BLOCK_SIZE - wanted.size }
+    gpu.blocks.push(Block { memory, size: BLOCK_SIZE, memory_kind, free: [rest] })
+    Place { memory, size: wanted.size }
+}
+
+fn Gpu.give_back(mut gpu: Gpu, p: Place) needs { Native, std.Unsafe } {
+    if p.size == 0 { return }
+    if p.alone {
+        Calls.drop(gpu.vk.free, gpu.device, p.memory, 0)
+        return
+    }
+    let many = gpu.blocks.len() > 1
+    for i in 0..gpu.blocks.len() {
+        if gpu.blocks[i].memory != p.memory { continue }
+        give_span(mut gpu.blocks[i].free, Span { at: p.at, size: p.size })
+        // The last one stays for what comes next
+        if many && gpu.blocks[i].free.len() == 1 && gpu.blocks[i].free[0].size == gpu.blocks[i].size {
+            Calls.drop(gpu.vk.free, gpu.device, p.memory, 0)
+            let _ = try gpu.blocks.swap_remove(i)
+        }
+        return
+    }
+}
+
+/// A buffer with memory of its own that the CPU sees at `mapped`.
+@derive(Copy)
+struct Buffer { object: u64 = 0, memory: u64 = 0, mapped: u64 = 0, size: u64 = 0 }
+
+/// Usages: 1 copied from, 2 copied to, 0x20 read by shaders.
+fn Gpu.make_buffer(mut gpu: Gpu, size: u64, usage: u32, for_reading: bool) -> Buffer
+needs { Native, std.Unsafe } fails { Failed } {
+    let b = Buffer { size }
+    gpu.scratch.clear()
+    let info = gpu.scratch.put(BufferInfo { size, usage })
+    check(Calls.make(gpu.vk.make_buffer, gpu.device, info, 0, mut b.object), "vkCreateBuffer")?
+    let made = try gpu.back_buffer(mut b, for_reading)
+    if made is .Err(e) {
+        gpu.drop_buffer(b)
+        fail e
+    }
+    b
+}
+
+priv fn Gpu.back_buffer(mut gpu: Gpu, mut b: Buffer, for_reading: bool) needs { Native, std.Unsafe } fails { Failed } {
+    let wanted = Wanted {}
+    Calls.wanted(gpu.vk.buffer_wants, gpu.device, b.object, mut wanted)
+    // HOST_VISIBLE and HOST_COHERENT, and HOST_CACHED to read it
+    let memory_kind = gpu.memory_kind(wanted.kinds, 6, if for_reading { 8 } else { 0 })
+        ?? { fail Failed { code: OUT_OF_MEMORY, what: "finding memory for a buffer" } }
+    b.memory = gpu.allocate(wanted.size, memory_kind)?
+    check(Calls.put_at(gpu.vk.buffer_at, gpu.device, b.object, b.memory, 0), "vkBindBufferMemory")?
+    check(Calls.map(gpu.vk.map, gpu.device, b.memory, 0, wanted.size, 0, mut b.mapped), "vkMapMemory")?
+}
+
+fn Gpu.drop_buffer(gpu: Gpu, b: Buffer) needs { Native } {
+    if b.object != 0 { Calls.drop(gpu.vk.drop_buffer, gpu.device, b.object, 0) }
+    if b.memory != 0 { Calls.drop(gpu.vk.free, gpu.device, b.memory, 0) }
+}

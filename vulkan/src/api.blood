@@ -1,0 +1,988 @@
+/// Vulkan as it is called here. Structs have the layout of vulkan_core.h, where `kind` is `sType` and `next` is `pNext`.
+/// Objects and addresses are `u64`, 0 for none.
+namespace sg.vulkan
+
+const FMT_R8: u32 = 9
+const FMT_RGBA8: u32 = 37
+const FMT_BGRA8: u32 = 44
+const FMT_RGBA16F: u32 = 97
+
+const LAYOUT_TARGET: u32 = 2
+const LAYOUT_READ: u32 = 5
+const LAYOUT_COPY_SOURCE: u32 = 6
+const LAYOUT_COPY_DEST: u32 = 7
+const LAYOUT_PRESENT: u32 = 1000001002
+
+const STAGE_FRAGMENT: u32 = 0x80
+const STAGE_TARGET: u32 = 0x400
+const STAGE_COPY: u32 = 0x1000
+const STAGE_END: u32 = 0x2000
+const STAGE_HOST: u32 = 0x4000
+
+const TIMED_OUT: i32 = 2
+const SUBOPTIMAL: i32 = 1000001003
+const OUT_OF_MEMORY: i32 = -2
+const DEVICE_LOST: i32 = -4
+const SURFACE_LOST: i32 = -1000000000
+const OUT_OF_DATE: i32 = -1000001004
+
+/// For vertices and pixels
+const STAGES_DRAW: u32 = 0x11
+
+@derive(Copy)
+@repr(C)
+struct AppInfo {
+    kind: u32 = 0
+    next: u64 = 0
+    name: u64 = 0
+    version: u32 = 0
+    engine: u64 = 0
+    engine_version: u32 = 0
+    /// 1.2
+    api: u32 = 0x402000
+}
+
+@derive(Copy)
+@repr(C)
+struct InstanceInfo {
+    kind: u32 = 1
+    next: u64 = 0
+    flags: u32 = 0
+    app: u64
+    layer_count: u32 = 0
+    layers: u64 = 0
+    extension_count: u32 = 0
+    extensions: u64 = 0
+}
+
+/// VkDebugUtilsMessengerCreateInfoEXT
+@derive(Copy)
+@repr(C)
+struct MessengerInfo {
+    kind: u32 = 1000128004
+    next: u64 = 0
+    flags: u32 = 0
+    /// Warnings and errors
+    severity: u32 = 0x1100
+    /// About how Vulkan is used, and how fast that is
+    types: u32 = 6
+    call: u64
+    data: u64
+}
+
+@derive(Copy)
+@repr(C)
+struct QueueInfo { kind: u32 = 2, next: u64 = 0, flags: u32 = 0, family: u32, count: u32 = 1, priorities: u64 }
+
+@derive(Copy)
+@repr(C)
+struct DeviceInfo {
+    kind: u32 = 3
+    next: u64 = 0
+    flags: u32 = 0
+    queue_count: u32 = 1
+    queues: u64
+    layer_count: u32 = 0
+    layers: u64 = 0
+    extension_count: u32 = 0
+    extensions: u64 = 0
+    features: u64 = 0
+}
+
+/// VkPhysicalDeviceFeatures2. Which number is what: see [[ARRAYS]].
+@derive(Copy)
+@repr(C)
+struct Features { kind: u32 = 1000059000, next: u64 = 0, on: [u32; 55] = [0; 55] }
+
+/// VkPhysicalDeviceVulkan12Features
+@derive(Copy)
+@repr(C)
+struct Features12 { kind: u32 = 51, next: u64 = 0, on: [u32; 47] = [0; 47] }
+
+/// shaderSampledImageArrayDynamicIndexing in [[Features]]
+const ARRAYS: u64 = 34
+/// In [[Features12]]: shaderSampledImageArrayNonUniformIndexing, descriptorBindingSampledImageUpdateAfterBind,
+/// descriptorBindingUpdateUnusedWhilePending, descriptorBindingPartiallyBound, runtimeDescriptorArray, timelineSemaphore
+const NEEDED12: [u64; 6] = [14, 21, 26, 27, 29, 37]
+
+@derive(Copy)
+@repr(C)
+struct SubmitInfo {
+    kind: u32 = 4
+    next: u64 = 0
+    wait_count: u32 = 0
+    waits: u64 = 0
+    wait_stages: u64 = 0
+    list_count: u32 = 1
+    lists: u64
+    signal_count: u32
+    signals: u64
+}
+
+@derive(Copy)
+@repr(C)
+struct TimelineSubmit {
+    kind: u32 = 1000207003
+    next: u64 = 0
+    wait_count: u32 = 0
+    waits: u64 = 0
+    signal_count: u32
+    signals: u64
+}
+
+@derive(Copy)
+@repr(C)
+struct SemaphoreInfo { kind: u32 = 9, next: u64 = 0, flags: u32 = 0 }
+
+/// A semaphore that counts
+@derive(Copy)
+@repr(C)
+struct TimelineInfo { kind: u32 = 1000207002, next: u64 = 0, counts: u32 = 1, first: u64 = 0 }
+
+@derive(Copy)
+@repr(C)
+struct WaitInfo { kind: u32 = 1000207004, next: u64 = 0, flags: u32 = 0, count: u32 = 1, semaphores: u64, values: u64 }
+
+@derive(Copy)
+@repr(C)
+struct MemoryInfo { kind: u32 = 5, next: u64 = 0, size: u64, memory_kind: u32 }
+
+/// VkMemoryRequirements
+@derive(Copy)
+@repr(C)
+struct Wanted { size: u64 = 0, align: u64 = 0, kinds: u32 = 0 }
+
+/// VkPhysicalDeviceMemoryProperties: flags and heap of up to 32 kinds
+@derive(Copy)
+@repr(C)
+struct MemoryKinds { count: u32 = 0, kinds: [[u32; 2]; 32] = [[0; 2]; 32], heap_count: u32 = 0, heaps: [[u64; 2]; 16] = [[0; 2]; 16] }
+
+@derive(Copy)
+@repr(C)
+struct QueryInfo { kind: u32 = 11, next: u64 = 0, flags: u32 = 0, what: u32 = 2, count: u32, statistics: u32 = 0 }
+
+@derive(Copy)
+@repr(C)
+struct BufferInfo {
+    kind: u32 = 12
+    next: u64 = 0
+    flags: u32 = 0
+    size: u64
+    usage: u32
+    sharing: u32 = 0
+    family_count: u32 = 0
+    families: u64 = 0
+}
+
+@derive(Copy)
+@repr(C)
+struct ImageInfo {
+    kind: u32 = 14
+    next: u64 = 0
+    flags: u32 = 0
+    dimension: u32 = 1
+    format: u32
+    w: u32
+    h: u32
+    depth: u32 = 1
+    mips: u32 = 1
+    layers: u32 = 1
+    samples: u32 = 1
+    tiling: u32 = 0
+    usage: u32
+    sharing: u32 = 0
+    family_count: u32 = 0
+    families: u64 = 0
+    layout: u32 = 0
+}
+
+/// VkImageSubresourceRange
+@derive(Copy)
+@repr(C)
+struct Part { aspect: u32 = 1, first_mip: u32 = 0, mips: u32 = 0xffffffff, first_layer: u32 = 0, layers: u32 = 1 }
+
+@derive(Copy)
+@repr(C)
+struct ViewInfo {
+    kind: u32 = 15
+    next: u64 = 0
+    flags: u32 = 0
+    image: u64
+    dimension: u32 = 1
+    format: u32
+    swizzle: [u32; 4] = [0; 4]
+    part: Part = .{}
+}
+
+@derive(Copy)
+@repr(C)
+struct ModuleInfo { kind: u32 = 16, next: u64 = 0, flags: u32 = 0, size: u64, code: u64 }
+
+@derive(Copy)
+@repr(C)
+struct StageInfo { kind: u32 = 18, next: u64 = 0, flags: u32 = 0, stage: u32, module: u64, name: u64, constants: u64 = 0 }
+
+@derive(Copy)
+@repr(C)
+struct VertexInfo {
+    kind: u32 = 19
+    next: u64 = 0
+    flags: u32 = 0
+    binding_count: u32 = 0
+    bindings: u64 = 0
+    attribute_count: u32 = 0
+    attributes: u64 = 0
+}
+
+/// A strip of triangles
+@derive(Copy)
+@repr(C)
+struct AssemblyInfo { kind: u32 = 20, next: u64 = 0, flags: u32 = 0, topology: u32 = 4, restart: u32 = 0 }
+
+@derive(Copy)
+@repr(C)
+struct ViewportInfo { kind: u32 = 22, next: u64 = 0, flags: u32 = 0, viewports: u32 = 1, at: u64 = 0, scissors: u32 = 1, scissor_at: u64 = 0 }
+
+/// Solid, no culling
+@derive(Copy)
+@repr(C)
+struct RasterInfo {
+    kind: u32 = 23
+    next: u64 = 0
+    flags: u32 = 0
+    clamp: u32 = 0
+    discard: u32 = 0
+    fill: u32 = 0
+    cull: u32 = 0
+    front: u32 = 0
+    bias: u32 = 0
+    bias_numbers: [f32; 3] = [0.0, 0.0, 0.0]
+    line: f32 = 1.0
+}
+
+@derive(Copy)
+@repr(C)
+struct SampleInfo {
+    kind: u32 = 24
+    next: u64 = 0
+    flags: u32 = 0
+    samples: u32 = 1
+    shading: u32 = 0
+    least: f32 = 0.0
+    mask: u64 = 0
+    alpha_to_coverage: u32 = 0
+    alpha_to_one: u32 = 0
+}
+
+@derive(Copy)
+@repr(C)
+struct Blend {
+    on: u32 = 0
+    src: u32 = 1
+    dest: u32 = 0
+    op: u32 = 0
+    src_a: u32 = 1
+    dest_a: u32 = 0
+    op_a: u32 = 0
+    mask: u32 = 15
+}
+
+/// ONE and ONE_MINUS_SRC_ALPHA, for color and alpha
+const OVER: Blend = Blend { on: 1, dest: 7, dest_a: 7 }
+const REPLACE: Blend = Blend {}
+
+@derive(Copy)
+@repr(C)
+struct BlendInfo {
+    kind: u32 = 26
+    next: u64 = 0
+    flags: u32 = 0
+    logic: u32 = 0
+    logic_op: u32 = 0
+    count: u32 = 1
+    targets: u64
+    constants: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+}
+
+@derive(Copy)
+@repr(C)
+struct DynamicInfo { kind: u32 = 27, next: u64 = 0, flags: u32 = 0, count: u32, states: u64 }
+
+@derive(Copy)
+@repr(C)
+struct PipelineInfo {
+    kind: u32 = 28
+    next: u64 = 0
+    flags: u32 = 0
+    stage_count: u32 = 2
+    stages: u64
+    vertex: u64
+    assembly: u64
+    tessellation: u64 = 0
+    viewport: u64
+    raster: u64
+    samples: u64
+    depth: u64 = 0
+    blend: u64
+    dynamics: u64
+    layout: u64
+    pass: u64
+    subpass: u32 = 0
+    base: u64 = 0
+    base_index: i32 = -1
+}
+
+@derive(Copy)
+@repr(C)
+struct LayoutInfo {
+    kind: u32 = 30
+    next: u64 = 0
+    flags: u32 = 0
+    set_count: u32
+    sets: u64
+    push_count: u32 = 1
+    push: u64
+}
+
+@derive(Copy)
+@repr(C)
+struct PushRange { stages: u32 = STAGES_DRAW, at: u32 = 0, size: u32 = 64 }
+
+/// Linear between texels and levels
+@derive(Copy)
+@repr(C)
+struct SamplerInfo {
+    kind: u32 = 31
+    next: u64 = 0
+    flags: u32 = 0
+    larger: u32 = 1
+    smaller: u32 = 1
+    mips: u32 = 1
+    /// 0 repeat, 1 mirror, 2 clamp
+    beyond: [u32; 3]
+    bias: f32 = 0.0
+    anisotropy: u32 = 0
+    most_anisotropy: f32 = 1.0
+    compare: u32 = 0
+    compare_op: u32 = 0
+    min_lod: f32 = 0.0
+    max_lod: f32 = 1000.0
+    border: u32 = 0
+    in_texels: u32 = 0
+}
+
+const D_SAMPLER: u32 = 0
+const D_IMAGE: u32 = 2
+const D_BUFFER: u32 = 7
+
+@derive(Copy)
+@repr(C)
+struct Binding { at: u32, what: u32, count: u32 = 1, stages: u32 = STAGES_DRAW, samplers: u64 = 0 }
+
+@derive(Copy)
+@repr(C)
+struct SetInfo { kind: u32 = 32, next: u64 = 0, flags: u32 = 0, count: u32, bindings: u64 }
+
+@derive(Copy)
+@repr(C)
+struct BindingFlags { kind: u32 = 1000161000, next: u64 = 0, count: u32 = 1, flags: u64 }
+
+@derive(Copy)
+@repr(C)
+struct PoolSize { what: u32, count: u32 }
+
+@derive(Copy)
+@repr(C)
+struct PoolInfo { kind: u32 = 33, next: u64 = 0, flags: u32 = 2, sets: u32, count: u32, sizes: u64 }
+
+@derive(Copy)
+@repr(C)
+struct SetsInfo { kind: u32 = 34, next: u64 = 0, pool: u64, count: u32, layouts: u64 }
+
+@derive(Copy)
+@repr(C)
+struct Write {
+    kind: u32 = 35
+    next: u64 = 0
+    set: u64
+    binding: u32 = 0
+    first: u32 = 0
+    count: u32 = 1
+    what: u32
+    images: u64 = 0
+    buffers: u64 = 0
+    texels: u64 = 0
+}
+
+@derive(Copy)
+@repr(C)
+struct ImagePlace { sampler: u64 = 0, view: u64, layout: u32 = LAYOUT_READ }
+
+@derive(Copy)
+@repr(C)
+struct BufferPlace { buffer: u64, at: u64, size: u64 }
+
+@derive(Copy)
+@repr(C)
+struct FramebufferInfo {
+    kind: u32 = 37
+    next: u64 = 0
+    flags: u32 = 0
+    pass: u64
+    count: u32 = 1
+    views: u64
+    w: u32
+    h: u32
+    layers: u32 = 1
+}
+
+/// What was there stays
+@derive(Copy)
+@repr(C)
+struct Attachment {
+    flags: u32 = 0
+    format: u32
+    samples: u32 = 1
+    load: u32 = 0
+    store: u32 = 0
+    stencil_load: u32 = 2
+    stencil_store: u32 = 1
+    before: u32 = LAYOUT_TARGET
+    after: u32 = LAYOUT_TARGET
+}
+
+@derive(Copy)
+@repr(C)
+struct Subpass {
+    flags: u32 = 0
+    bind: u32 = 0
+    input_count: u32 = 0
+    inputs: u64 = 0
+    color_count: u32 = 1
+    colors: u64
+    resolves: u64 = 0
+    depth: u64 = 0
+    keep_count: u32 = 0
+    keeps: u64 = 0
+}
+
+/// From what was painted before into the same texture to what's painted now
+@derive(Copy)
+@repr(C)
+struct Dependency {
+    from: u32 = 0xffffffff
+    to: u32 = 0
+    from_stage: u32 = STAGE_TARGET
+    to_stage: u32 = STAGE_TARGET
+    from_access: u32 = 0x100
+    to_access: u32 = 0x180
+    flags: u32 = 0
+}
+
+@derive(Copy)
+@repr(C)
+struct PassInfo {
+    kind: u32 = 38
+    next: u64 = 0
+    flags: u32 = 0
+    attachment_count: u32 = 1
+    attachments: u64
+    subpass_count: u32 = 1
+    subpasses: u64
+    dependency_count: u32 = 1
+    dependencies: u64
+}
+
+@derive(Copy)
+@repr(C)
+struct ListPoolInfo { kind: u32 = 39, next: u64 = 0, flags: u32 = 0, family: u32 }
+
+@derive(Copy)
+@repr(C)
+struct ListInfo { kind: u32 = 40, next: u64 = 0, pool: u64, level: u32 = 0, count: u32 = 1 }
+
+/// Recorded for one use
+@derive(Copy)
+@repr(C)
+struct BeginInfo { kind: u32 = 42, next: u64 = 0, flags: u32 = 1, inherit: u64 = 0 }
+
+@derive(Copy)
+@repr(C)
+struct PassBegin {
+    kind: u32 = 43
+    next: u64 = 0
+    pass: u64
+    framebuffer: u64
+    area: Area
+    clear_count: u32 = 0
+    clears: u64 = 0
+}
+
+@derive(Copy)
+@repr(C)
+struct ImageBarrier {
+    kind: u32 = 45
+    next: u64 = 0
+    from_access: u32
+    to_access: u32
+    from: u32
+    to: u32
+    from_family: u32 = 0xffffffff
+    to_family: u32 = 0xffffffff
+    image: u64
+    part: Part = .{}
+}
+
+@derive(Copy)
+@repr(C)
+struct MemoryBarrier { kind: u32 = 46, next: u64 = 0, from_access: u32, to_access: u32 }
+
+/// VkBufferImageCopy
+@derive(Copy)
+@repr(C)
+struct Copying {
+    at: u64
+    /// Texels of a row in the buffer, 0 when they are close together
+    row: u32 = 0
+    rows: u32 = 0
+    aspect: u32 = 1
+    mip: u32 = 0
+    first_layer: u32 = 0
+    layers: u32 = 1
+    x: i32 = 0
+    y: i32 = 0
+    z: i32 = 0
+    w: u32
+    h: u32
+    depth: u32 = 1
+}
+
+@derive(Copy)
+@repr(C)
+struct Viewport { x: f32 = 0.0, y: f32 = 0.0, w: f32, h: f32, near: f32 = 0.0, far: f32 = 1.0 }
+
+/// VkRect2D
+@derive(Copy)
+@repr(C)
+struct Area { x: i32 = 0, y: i32 = 0, w: u32, h: u32 }
+
+/// VkClearAttachment and VkClearRect
+@derive(Copy)
+@repr(C)
+struct ClearWhat { aspect: u32 = 1, target: u32 = 0, color: sg.Color }
+
+@derive(Copy)
+@repr(C)
+struct ClearWhere { area: Area, first_layer: u32 = 0, layers: u32 = 1 }
+
+@derive(Copy)
+@repr(C)
+struct IntRect { l: i32, t: i32, r: i32, b: i32 }
+
+@derive(Copy)
+@repr(C)
+struct WaylandInfo { kind: u32 = 1000006000, next: u64 = 0, flags: u32 = 0, display: u64, surface: u64 }
+
+/// VkSurfaceCapabilitiesKHR
+@derive(Copy)
+@repr(C)
+struct SurfaceLimits {
+    least_images: u32 = 0
+    most_images: u32 = 0
+    /// 0xffffffff when it's as big as the swapchain
+    w: u32 = 0
+    h: u32 = 0
+    least: [u32; 2] = [0; 2]
+    most: [u32; 2] = [0; 2]
+    layers: u32 = 0
+    transforms: u32 = 0
+    transform: u32 = 0
+    alphas: u32 = 0
+    usages: u32 = 0
+}
+
+@derive(Copy)
+@repr(C)
+struct SwapInfo {
+    kind: u32 = 1000001000
+    next: u64 = 0
+    flags: u32 = 0
+    surface: u64
+    images: u32
+    format: u32
+    /// The numbers are sRGB, whatever the format is called
+    space: u32 = 0
+    w: u32
+    h: u32
+    layers: u32 = 1
+    usage: u32
+    sharing: u32 = 0
+    family_count: u32 = 0
+    families: u64 = 0
+    transform: u32
+    alpha: u32
+    mode: u32
+    clipped: u32 = 1
+    old: u64
+}
+
+@derive(Copy)
+@repr(C)
+struct PresentInfo {
+    kind: u32 = 1000001001
+    next: u64 = 0
+    wait_count: u32 = 1
+    waits: u64
+    count: u32 = 1
+    swapchains: u64
+    images: u64
+    results: u64 = 0
+}
+
+/// `struct Frame` in shaders/common.hlsl, 64 bytes.
+@derive(Copy)
+@repr(C)
+struct Constants {
+    origin_x: f32 = 0.0
+    origin_y: f32 = 0.0
+    scale_x: f32 = 0.0
+    scale_y: f32 = 0.0
+    first: u32 = 0
+    numbers: u32 = 0
+    px: f32 = 1.0
+    contrast: f32 = 0.0
+    gamma: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pad: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+}
+
+/// What the system offers as plain functions.
+pub shareable extern service Sys {
+    @target(os: "linux") fn dlopen(@ptr name: [u8], flags: i32) -> u64 = "dlopen"
+    @target(os: "linux") fn dlsym(lib: u64, @ptr name: [u8]) -> u64 = "dlsym"
+    @target(os: "windows") fn load_library(@ptr name: [u8]) -> u64 = "LoadLibraryA"
+    @target(os: "windows") fn proc_address(lib: u64, @ptr name: [u8]) -> u64 = "GetProcAddress"
+    fn malloc(size: u64) -> u64 = "malloc"
+    fn calloc(count: u64, size: u64) -> u64 = "calloc"
+    fn free(at: u64) = "free"
+    fn copy_quads(to: u64, @ptr from: [sg.Quad], bytes: u64) -> u64 = "memmove"
+    fn copy_clips(to: u64, @ptr from: [sg.Clip], bytes: u64) -> u64 = "memmove"
+    fn copy_affines(to: u64, @ptr from: [sg.Affine], bytes: u64) -> u64 = "memmove"
+    fn copy_data(to: u64, @ptr from: [[f32; 4]], bytes: u64) -> u64 = "memmove"
+    fn copy_bytes(to: u64, @ptr from: [u8], bytes: u64) -> u64 = "memmove"
+    fn copy_out(@ptr mut to: [u8], from: u64, bytes: u64) -> u64 = "memmove"
+    @c_symbol("sg_vulkan_message") fn message_address() -> std.ffi.CFn<fn(u32, u32, u64, u64) -> u32>
+}
+
+/// Vulkan's functions by their shape. `f` is the address from [[Vk]], structs are addresses from [[Scratch]].
+pub shareable extern service Calls {
+    @indirect fn find(f: u64, of: u64, @ptr name: [u8]) -> u64
+    @indirect fn version(f: u64, mut out: u32) -> i32
+    @indirect fn list_all(f: u64, mut count: u32, to: u64) -> i32
+    @indirect fn list(f: u64, of: u64, mut count: u32, to: u64) -> i32
+    @indirect fn list_for(f: u64, of: u64, surface: u64, mut count: u32, to: u64) -> i32
+    /// The same without a result
+    @indirect fn families(f: u64, of: u64, mut count: u32, to: u64)
+    @indirect fn describe(f: u64, of: u64, to: u64)
+    @indirect fn kinds(f: u64, of: u64, mut to: MemoryKinds)
+    @indirect fn can_present(f: u64, card: u64, family: u32, surface: u64, mut can: u32) -> i32
+    @indirect fn surface_limits(f: u64, card: u64, surface: u64, mut to: SurfaceLimits) -> i32
+
+    @indirect fn make_first(f: u64, info: u64, allocator: u64, mut out: u64) -> i32
+    @indirect fn make(f: u64, of: u64, info: u64, allocator: u64, mut out: u64) -> i32
+    @indirect fn make_pipelines(f: u64, device: u64, cache: u64, n: u32, infos: u64, allocator: u64, mut out: u64) -> i32
+    @indirect fn make_some(f: u64, device: u64, info: u64, @ptr mut out: [u64]) -> i32
+    @indirect fn drop_first(f: u64, object: u64, allocator: u64)
+    @indirect fn drop(f: u64, of: u64, object: u64, allocator: u64)
+    @indirect fn get_queue(f: u64, device: u64, family: u32, i: u32, mut out: u64)
+    @indirect fn wanted(f: u64, device: u64, object: u64, mut out: Wanted)
+    @indirect fn put_at(f: u64, device: u64, object: u64, memory: u64, at: u64) -> i32
+    @indirect fn map(f: u64, device: u64, memory: u64, at: u64, size: u64, flags: u32, mut out: u64) -> i32
+    @indirect fn update_sets(f: u64, device: u64, n: u32, writes: u64, copies: u32, from: u64)
+    @indirect fn wait_all(f: u64, of: u64) -> i32
+    @indirect fn wait(f: u64, device: u64, info: u64, ns: u64) -> i32
+    @indirect fn counter(f: u64, device: u64, semaphore: u64, mut out: u64) -> i32
+    @indirect fn submit(f: u64, queue: u64, n: u32, infos: u64, fence: u64) -> i32
+    @indirect fn times(f: u64, device: u64, pool: u64, first: u32, n: u32, bytes: u64, @ptr mut out: [u64], step: u64, flags: u32) -> i32
+    @indirect fn acquire(f: u64, device: u64, swapchain: u64, ns: u64, semaphore: u64, fence: u64, mut image: u32) -> i32
+    @indirect fn present(f: u64, queue: u64, info: u64) -> i32
+
+    // Recording
+    @indirect fn reset(f: u64, device: u64, pool: u64, flags: u32) -> i32
+    @indirect fn begin(f: u64, list: u64, info: u64) -> i32
+    @indirect fn end(f: u64, list: u64) -> i32
+    @indirect fn end_pass(f: u64, list: u64)
+    @indirect fn begin_pass(f: u64, list: u64, info: u64, contents: u32)
+    @indirect fn draw(f: u64, list: u64, vertices: u32, instances: u32, first_vertex: u32, first_instance: u32)
+    @indirect fn use_pipeline(f: u64, list: u64, point: u32, pipeline: u64)
+    @indirect fn use_sets(f: u64, list: u64, point: u32, layout: u64, first: u32, n: u32, @ptr sets: [u64], offsets: u32, at: u64)
+    @indirect fn push(f: u64, list: u64, layout: u64, stages: u32, at: u32, size: u32, from: u64)
+    @indirect fn set_area(f: u64, list: u64, first: u32, n: u32, at: u64)
+    @indirect fn clear_parts(f: u64, list: u64, n: u32, what: u64, areas: u32, at: u64)
+    @indirect fn clear_image(f: u64, list: u64, image: u64, layout: u32, color: u64, n: u32, parts: u64)
+    @indirect fn barrier(f: u64, list: u64, from: u32, to: u32, flags: u32, memories: u32, memory: u64, buffers: u32, buffer: u64, images: u32, image: u64)
+    @indirect fn to_image(f: u64, list: u64, buffer: u64, image: u64, layout: u32, n: u32, parts: u64)
+    @indirect fn to_buffer(f: u64, list: u64, image: u64, layout: u32, buffer: u64, n: u32, parts: u64)
+    @indirect fn reset_queries(f: u64, list: u64, pool: u64, first: u32, n: u32)
+    @indirect fn write_time(f: u64, list: u64, stage: u32, pool: u64, i: u32)
+}
+
+/// Everything a program has to provide around its use of the renderer, inside of `std.Unsafe`.
+pub bundle Native = { Sys, Calls }
+
+/// What failed, with Vulkan's result, or 0 when it wasn't a call of Vulkan's.
+pub struct Failed { pub code: i32, pub what: str }
+
+fn check(code: i32, what: str) fails { Failed } {
+    if code < 0 { fail Failed { code, what: what.clone() } }
+}
+
+/// The addresses of Vulkan's functions.
+@derive(Copy)
+struct Vk {
+    get: u64 = 0
+    get_device: u64 = 0
+    // Instance
+    drop_instance: u64 = 0
+    cards: u64 = 0
+    card: u64 = 0
+    card_features: u64 = 0
+    card_families: u64 = 0
+    card_memory: u64 = 0
+    card_extensions: u64 = 0
+    make_device: u64 = 0
+    // Of windows, 0 without one
+    make_surface: u64 = 0
+    drop_surface: u64 = 0
+    can_present: u64 = 0
+    surface_limits: u64 = 0
+    surface_formats: u64 = 0
+    surface_modes: u64 = 0
+    make_swapchain: u64 = 0
+    drop_swapchain: u64 = 0
+    swapchain_images: u64 = 0
+    acquire: u64 = 0
+    present: u64 = 0
+    // Device
+    drop_device: u64 = 0
+    queue: u64 = 0
+    device_idle: u64 = 0
+    submit: u64 = 0
+    make_semaphore: u64 = 0
+    drop_semaphore: u64 = 0
+    wait: u64 = 0
+    counter: u64 = 0
+    allocate: u64 = 0
+    free: u64 = 0
+    map: u64 = 0
+    make_buffer: u64 = 0
+    drop_buffer: u64 = 0
+    buffer_wants: u64 = 0
+    buffer_at: u64 = 0
+    make_image: u64 = 0
+    drop_image: u64 = 0
+    image_wants: u64 = 0
+    image_at: u64 = 0
+    make_view: u64 = 0
+    drop_view: u64 = 0
+    make_framebuffer: u64 = 0
+    drop_framebuffer: u64 = 0
+    make_pass: u64 = 0
+    drop_pass: u64 = 0
+    make_module: u64 = 0
+    drop_module: u64 = 0
+    make_pipelines: u64 = 0
+    drop_pipeline: u64 = 0
+    make_layout: u64 = 0
+    drop_layout: u64 = 0
+    make_sampler: u64 = 0
+    drop_sampler: u64 = 0
+    make_set_layout: u64 = 0
+    drop_set_layout: u64 = 0
+    make_pool: u64 = 0
+    drop_pool: u64 = 0
+    make_sets: u64 = 0
+    update_sets: u64 = 0
+    make_queries: u64 = 0
+    drop_queries: u64 = 0
+    query_results: u64 = 0
+    make_list_pool: u64 = 0
+    drop_list_pool: u64 = 0
+    reset_list_pool: u64 = 0
+    make_lists: u64 = 0
+    // Recording
+    begin: u64 = 0
+    end: u64 = 0
+    begin_pass: u64 = 0
+    end_pass: u64 = 0
+    draw: u64 = 0
+    use_pipeline: u64 = 0
+    use_sets: u64 = 0
+    push: u64 = 0
+    set_viewport: u64 = 0
+    set_scissor: u64 = 0
+    clear_parts: u64 = 0
+    clear_image: u64 = 0
+    barrier: u64 = 0
+    to_image: u64 = 0
+    to_buffer: u64 = 0
+    reset_queries: u64 = 0
+    write_time: u64 = 0
+}
+
+fn c_text(text: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(text.len() + 1)
+    out.push_bytes(text)
+    out.push(0)
+    out
+}
+
+/// `vkGetInstanceProcAddr` from the system's loader, which stays loaded until the program ends.
+fn load_vulkan() -> u64 needs { Sys } fails { Failed } {
+    let name = if std.os.target() is .Windows { "vulkan-1.dll" } else { "libvulkan.so.1" }
+    let get = "vkGetInstanceProcAddr"
+    let found: u64 = 0
+    if std.os.target() is .Linux {
+        let lib = Sys.dlopen(c_text(name).view_of(), 2)
+        if lib != 0 { found = Sys.dlsym(lib, c_text(get).view_of()) }
+    }
+    if std.os.target() is .Windows {
+        let lib = Sys.load_library(c_text(name).view_of())
+        if lib != 0 { found = Sys.proc_address(lib, c_text(get).view_of()) }
+    }
+    if found == 0 { fail Failed { code: 0, what: "loading $name, which comes with the graphics driver," } }
+    found
+}
+
+fn Vk.of_loader(vk: Vk, name: str) -> u64 needs { Calls } { Calls.find(vk.get, 0, c_text(name).view_of()) }
+
+/// A function of the instance or, with `get_device`, of the device.
+priv fn look_up(get: u64, of: u64, name: str) -> u64 needs { Calls } fails { Failed } {
+    let at = Calls.find(get, of, c_text(name).view_of())
+    if at == 0 { fail Failed { code: 0, what: "finding $name" } }
+    at
+}
+
+fn Vk.load_instance(mut vk: Vk, instance: u64, window: bool) needs { Calls } fails { Failed } {
+    let get = vk.get
+    vk.get_device = look_up(get, instance, "vkGetDeviceProcAddr")?
+    vk.drop_instance = look_up(get, instance, "vkDestroyInstance")?
+    vk.cards = look_up(get, instance, "vkEnumeratePhysicalDevices")?
+    vk.card = look_up(get, instance, "vkGetPhysicalDeviceProperties")?
+    vk.card_features = look_up(get, instance, "vkGetPhysicalDeviceFeatures2")?
+    vk.card_families = look_up(get, instance, "vkGetPhysicalDeviceQueueFamilyProperties")?
+    vk.card_memory = look_up(get, instance, "vkGetPhysicalDeviceMemoryProperties")?
+    vk.card_extensions = look_up(get, instance, "vkEnumerateDeviceExtensionProperties")?
+    vk.make_device = look_up(get, instance, "vkCreateDevice")?
+    if !window { return }
+    vk.make_surface = look_up(get, instance, "vkCreateWaylandSurfaceKHR")?
+    vk.drop_surface = look_up(get, instance, "vkDestroySurfaceKHR")?
+    vk.can_present = look_up(get, instance, "vkGetPhysicalDeviceSurfaceSupportKHR")?
+    vk.surface_limits = look_up(get, instance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")?
+    vk.surface_formats = look_up(get, instance, "vkGetPhysicalDeviceSurfaceFormatsKHR")?
+    vk.surface_modes = look_up(get, instance, "vkGetPhysicalDeviceSurfacePresentModesKHR")?
+}
+
+fn Vk.load_device(mut vk: Vk, device: u64, window: bool) needs { Calls } fails { Failed } {
+    let get = vk.get_device
+    vk.drop_device = look_up(get, device, "vkDestroyDevice")?
+    vk.queue = look_up(get, device, "vkGetDeviceQueue")?
+    vk.device_idle = look_up(get, device, "vkDeviceWaitIdle")?
+    vk.submit = look_up(get, device, "vkQueueSubmit")?
+    vk.make_semaphore = look_up(get, device, "vkCreateSemaphore")?
+    vk.drop_semaphore = look_up(get, device, "vkDestroySemaphore")?
+    vk.wait = look_up(get, device, "vkWaitSemaphores")?
+    vk.counter = look_up(get, device, "vkGetSemaphoreCounterValue")?
+    vk.allocate = look_up(get, device, "vkAllocateMemory")?
+    vk.free = look_up(get, device, "vkFreeMemory")?
+    vk.map = look_up(get, device, "vkMapMemory")?
+    vk.make_buffer = look_up(get, device, "vkCreateBuffer")?
+    vk.drop_buffer = look_up(get, device, "vkDestroyBuffer")?
+    vk.buffer_wants = look_up(get, device, "vkGetBufferMemoryRequirements")?
+    vk.buffer_at = look_up(get, device, "vkBindBufferMemory")?
+    vk.make_image = look_up(get, device, "vkCreateImage")?
+    vk.drop_image = look_up(get, device, "vkDestroyImage")?
+    vk.image_wants = look_up(get, device, "vkGetImageMemoryRequirements")?
+    vk.image_at = look_up(get, device, "vkBindImageMemory")?
+    vk.make_view = look_up(get, device, "vkCreateImageView")?
+    vk.drop_view = look_up(get, device, "vkDestroyImageView")?
+    vk.make_framebuffer = look_up(get, device, "vkCreateFramebuffer")?
+    vk.drop_framebuffer = look_up(get, device, "vkDestroyFramebuffer")?
+    vk.make_pass = look_up(get, device, "vkCreateRenderPass")?
+    vk.drop_pass = look_up(get, device, "vkDestroyRenderPass")?
+    vk.make_module = look_up(get, device, "vkCreateShaderModule")?
+    vk.drop_module = look_up(get, device, "vkDestroyShaderModule")?
+    vk.make_pipelines = look_up(get, device, "vkCreateGraphicsPipelines")?
+    vk.drop_pipeline = look_up(get, device, "vkDestroyPipeline")?
+    vk.make_layout = look_up(get, device, "vkCreatePipelineLayout")?
+    vk.drop_layout = look_up(get, device, "vkDestroyPipelineLayout")?
+    vk.make_sampler = look_up(get, device, "vkCreateSampler")?
+    vk.drop_sampler = look_up(get, device, "vkDestroySampler")?
+    vk.make_set_layout = look_up(get, device, "vkCreateDescriptorSetLayout")?
+    vk.drop_set_layout = look_up(get, device, "vkDestroyDescriptorSetLayout")?
+    vk.make_pool = look_up(get, device, "vkCreateDescriptorPool")?
+    vk.drop_pool = look_up(get, device, "vkDestroyDescriptorPool")?
+    vk.make_sets = look_up(get, device, "vkAllocateDescriptorSets")?
+    vk.update_sets = look_up(get, device, "vkUpdateDescriptorSets")?
+    vk.make_queries = look_up(get, device, "vkCreateQueryPool")?
+    vk.drop_queries = look_up(get, device, "vkDestroyQueryPool")?
+    vk.query_results = look_up(get, device, "vkGetQueryPoolResults")?
+    vk.make_list_pool = look_up(get, device, "vkCreateCommandPool")?
+    vk.drop_list_pool = look_up(get, device, "vkDestroyCommandPool")?
+    vk.reset_list_pool = look_up(get, device, "vkResetCommandPool")?
+    vk.make_lists = look_up(get, device, "vkAllocateCommandBuffers")?
+    vk.begin = look_up(get, device, "vkBeginCommandBuffer")?
+    vk.end = look_up(get, device, "vkEndCommandBuffer")?
+    vk.begin_pass = look_up(get, device, "vkCmdBeginRenderPass")?
+    vk.end_pass = look_up(get, device, "vkCmdEndRenderPass")?
+    vk.draw = look_up(get, device, "vkCmdDraw")?
+    vk.use_pipeline = look_up(get, device, "vkCmdBindPipeline")?
+    vk.use_sets = look_up(get, device, "vkCmdBindDescriptorSets")?
+    vk.push = look_up(get, device, "vkCmdPushConstants")?
+    vk.set_viewport = look_up(get, device, "vkCmdSetViewport")?
+    vk.set_scissor = look_up(get, device, "vkCmdSetScissor")?
+    vk.clear_parts = look_up(get, device, "vkCmdClearAttachments")?
+    vk.clear_image = look_up(get, device, "vkCmdClearColorImage")?
+    vk.barrier = look_up(get, device, "vkCmdPipelineBarrier")?
+    vk.to_image = look_up(get, device, "vkCmdCopyBufferToImage")?
+    vk.to_buffer = look_up(get, device, "vkCmdCopyImageToBuffer")?
+    vk.reset_queries = look_up(get, device, "vkCmdResetQueryPool")?
+    vk.write_time = look_up(get, device, "vkCmdWriteTimestamp")?
+    if !window { return }
+    vk.make_swapchain = look_up(get, device, "vkCreateSwapchainKHR")?
+    vk.drop_swapchain = look_up(get, device, "vkDestroySwapchainKHR")?
+    vk.swapchain_images = look_up(get, device, "vkGetSwapchainImagesKHR")?
+    vk.acquire = look_up(get, device, "vkAcquireNextImageKHR")?
+    vk.present = look_up(get, device, "vkQueuePresentKHR")?
+}
+
+// ---- Structs for Vulkan to read ----
+
+/// Memory for the structs of one call and what they point at. Every function that fills it starts from the front.
+@derive(Copy)
+struct Scratch { at: u64 = 0, used: u64 = 0 }
+
+const SCRATCH: u64 = 65536
+
+/// Copies `x` and returns where it is.
+fn Scratch.put<T: std.Copy>(mut s: Scratch, x: T) -> u64 needs { std.Unsafe } {
+    let at = s.at + s.used
+    s.used += round_up(std.mem.size_of<T>(), 8)
+    assert s.used <= SCRATCH
+    std.ffi.MutPtr.from_raw<T>(at).write(x.clone())
+    at
+}
+
+fn Scratch.put_all<T: std.Copy>(mut s: Scratch, list: [T]) -> u64 needs { std.Unsafe } {
+    let at = s.at + s.used
+    s.used += round_up(std.mem.size_of<T>() * list.len(), 8)
+    assert s.used <= SCRATCH
+    let to = std.ffi.MutPtr.from_raw<T>(at)
+    for i in 0..list.len() { to.write_at(i, list[i].clone()) }
+    at
+}
+
+fn Scratch.text(mut s: Scratch, text: str) -> u64 needs { std.Unsafe } { s.put_all<u8>(c_text(text).view_of()) }
+
+fn Scratch.clear(mut s: Scratch) { s.used = 0 }
+
+fn round_up(x: u64, to: u64) -> u64 { (x + to - 1) / to * to }

@@ -1,0 +1,66 @@
+/// What the validation layer says, with [[Options.debug]]. It calls back, from any thread, so the texts go into a block
+/// of plain memory until [[Gpu.messages]] takes them out.
+namespace sg.vulkan
+
+/// The first 8 bytes are how much of it is used.
+const LOG: u64 = 65536
+
+/// PFN_vkDebugUtilsMessengerCallbackEXT. `data` is a VkDebugUtilsMessengerCallbackDataEXT, `log` the block.
+@c_fn("sg_vulkan_message")
+pub fn sg_vulkan_message(severity: u32, about: u32, data: u64, log: u64) -> u32 {
+    provide { std.Unsafe } {
+        // pMessage
+        write_message(std.ffi.Ptr.from_raw<u64>(data).read_at(5), log)
+    }
+    0
+}
+
+priv fn write_message(text: u64, log: u64) needs { std.Unsafe } {
+    let from = std.ffi.Ptr.from_raw<u8>(text)
+    let to = std.ffi.MutPtr.from_raw<u8>(log)
+    let used = std.ffi.MutPtr.from_raw<u64>(log)
+    let at = 8 + used.read()
+    let i: u64 = 0
+    while text != 0 && from.read_at(i) != 0 && at + i + 1 < LOG {
+        to.write_at(at + i, from.read_at(i))
+        i += 1
+    }
+    if i == 0 || at + i + 1 >= LOG { return }
+    to.write_at(at + i, 0)
+    used.write(used.read() + i + 1)
+}
+
+fn Gpu.listen(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
+    if gpu.log == 0 { gpu.log = Sys.calloc(1, LOG) }
+    let make = Calls.find(gpu.vk.get, gpu.instance, c_text("vkCreateDebugUtilsMessengerEXT").view_of())
+    if make == 0 { return }
+    gpu.scratch.clear()
+    let info = gpu.scratch.put(MessengerInfo { call: Sys.message_address().raw(), data: gpu.log })
+    check(Calls.make(make, gpu.instance, info, 0, mut gpu.messenger), "vkCreateDebugUtilsMessengerEXT")?
+}
+
+fn Gpu.stop_listening(mut gpu: Gpu) needs { Native, std.Unsafe } {
+    if gpu.messenger == 0 { return }
+    let drop = Calls.find(gpu.vk.get, gpu.instance, c_text("vkDestroyDebugUtilsMessengerEXT").view_of())
+    if drop != 0 { Calls.drop(drop, gpu.instance, gpu.messenger, 0) }
+    gpu.messenger = 0
+}
+
+/// What the validation layer has said since the last call, with [[Options.debug]]. Nothing when it isn't installed, see
+/// [[Gpu.is_checked]].
+pub fn Gpu.messages(mut gpu: Gpu) -> Vec<str> needs { Native, std.Unsafe } {
+    let out: Vec<str> = []
+    if gpu.log == 0 { return out }
+    let used = std.ffi.MutPtr.from_raw<u64>(gpu.log)
+    let at: u64 = 0
+    while at < used.read() {
+        let text = text_at(gpu.log + 8 + at)
+        at += text.len() + 1
+        out.push(text)
+    }
+    used.write(0)
+    out
+}
+
+/// Whether the validation layer looks at what's done.
+pub fn Gpu.is_checked(gpu: Gpu) -> bool { gpu.messenger != 0 }

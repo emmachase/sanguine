@@ -1,0 +1,13 @@
+/// The renderer for Linux, straight on Vulkan 1.2, whose library is loaded when a renderer is opened. It also runs on
+/// Windows without a window, which is good for tests.
+Package {
+    name: "sanguine.vulkan"
+    src: "src"
+    deps: [Dep { name: "sanguine", source: .Path { path: "../core" } }]
+    ffi: Ffi {
+        symbols: [
+            "dlopen", "dlsym", "LoadLibraryA", "GetProcAddress", "malloc", "calloc", "free", "memmove",
+            "sg_vulkan_message", "@indirect",
+        ]
+    }
+}

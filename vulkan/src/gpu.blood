@@ -1,0 +1,768 @@
+/// The device and what lives as long as it: frames in flight, descriptors, textures.
+namespace sg.vulkan
+
+/// Which graphics card to use.
+@derive(Copy, Eq)
+pub enum Card {
+    /// The one the system names first
+    Display
+    /// The one that needs the least power
+    Saving
+    /// The fastest
+    Fast
+    /// None: a renderer on the CPU, like Mesa's lavapipe. Also used when there's nothing else.
+    Software
+}
+
+@derive(Copy)
+pub struct Options {
+    pub card: Card = .Display
+    /// The checks of the Khronos validation layer if it's installed, slow. What they say is in [[Gpu.messages]].
+    pub debug: bool = false
+    /// Measure how long the card takes, see [[Gpu.gpu_ms]]
+    pub timing: bool = false
+}
+
+/// Something with pixels on the card. `slot` is its place in the table of textures.
+@derive(Copy)
+struct Texture {
+    image: u64 = 0
+    /// All levels, for shaders
+    view: u64 = 0
+    /// For painting into it, 0 when that's not possible
+    framebuffer: u64 = 0
+    place: Place = .{}
+    w: u32 = 0
+    h: u32 = 0
+    mips: u32 = 1
+    format: u32 = 0
+    state: State = .New
+    slot: u32 = 0
+    /// The image belongs to the swapchain
+    borrowed: bool = false
+}
+
+/// What a texture is ready for.
+@derive(Copy, Eq)
+enum State { New, Target, Read, CopyDest, CopySource, Present }
+
+/// One of the frames in flight. Its memory is reused when the card is done with `fence`.
+@derive(Copy)
+struct Flight {
+    pool: u64 = 0
+    list: u64 = 0
+    fence: u64 = 0
+    /// The records, which the card reads over the bus
+    buffer: Buffer = .{}
+    /// The descriptors of `buffer` and the samplers
+    set: u64 = 0
+    /// Signaled when the window's image may be painted into
+    acquired: u64 = 0
+    timed: bool = false
+}
+
+/// To free when the card is done with `fence`.
+@derive(Copy)
+struct Retired { texture: Texture = .{}, buffer: Buffer = .{}, pipeline: u64 = 0, fence: u64 = 0 }
+
+struct Shader { code: Vec<u8>, pipeline: u64 = 0 }
+
+/// The renderer. It isn't freed by itself, see [[Gpu.close]]. Use it from one thread.
+pub struct Gpu {
+    pub options: Options
+    pub w: u32
+    pub h: u32
+    /// The name of the card in use
+    pub card_name: str = ""
+    /// How long the card took for the last frame it finished, with [[Options.timing]]
+    pub gpu_ms: f32 = 0.0
+    /// How often the device was lost
+    pub losses: u32 = 0
+    lost_at: u64 = 0
+
+    /// `wl_display` and `wl_surface`, 0 without a window
+    display: u64 = 0
+    window: u64 = 0
+
+    vk: Vk = .{}
+    scratch: Scratch = .{}
+    instance: u64 = 0
+    messenger: u64 = 0
+    /// What the checks said, see [[sg_vulkan_message]]
+    log: u64 = 0
+    card: u64 = 0
+    family: u32 = 0
+    device: u64 = 0
+    queue: u64 = 0
+    memory: MemoryKinds = .{}
+    blocks: Vec<Block> = []
+    /// The biggest side of a texture
+    most_pixels: u32 = 4096
+    /// A semaphore that counts frames
+    fence: u64 = 0
+    /// The last one given to the queue
+    fence_value: u64 = 0
+    flights: Vec<Flight> = []
+    flight: u64 = 0
+    list: u64 = 0
+    retired: Vec<Retired> = []
+    /// Commands are being recorded
+    recording: bool = false
+    /// Between vkCmdBeginRenderPass and its end
+    in_pass: bool = false
+
+    // The format of what is shown, and of layers. BGRA unless the window can't
+    format: u32 = FMT_BGRA8
+    /// One for each format that is painted into: `format`, half floats for blurs and RGBA for pictures
+    passes: [u64; 3] = [0; 3]
+    samplers: [u64; 3] = [0; 3]
+    frame_sets: u64 = 0
+    table_sets: u64 = 0
+    layout: u64 = 0
+    pool: u64 = 0
+    table: u64 = 0
+    /// One transparent texel, in every place of the table without a texture
+    nothing: Texture = .{}
+    main: u64 = 0
+
+    /// What the app turned on, see blur.blood, image.blood and custom.blood
+    pass_vs: Vec<u8> = []
+    blur_ps: Vec<u8> = []
+    blur_pipeline: u64 = 0
+    mips_ps: Vec<u8> = []
+    mips_pipeline: u64 = 0
+    shaders: Vec<Shader> = []
+
+    free_slots: Vec<u32> = []
+    next_slot: u32 = OWN_SLOTS
+
+    swap: Swap = .{}
+    /// The window's images, or the one texture that is drawn to without a window
+    targets: Vec<Texture> = []
+    /// Which of them was drawn last
+    drawn: u64 = 0
+
+    gray: Vec<Texture> = []
+    color: Vec<Texture> = []
+    /// By [[sg.ImageId]]
+    images: Vec<Texture> = []
+    layers: Vec<Pooled> = []
+
+    queries: u64 = 0
+    ns_per_tick: f32 = 1.0
+
+    /// The look of text: DirectWrite's gamma correction and contrast
+    gamma: [f32; 4]
+    contrast: f32 = 1.0
+    frame: Recording = .{}
+}
+
+/// The table of textures, see shaders/common.hlsl
+const TABLE_SIZE: u32 = 16384
+const GRAY_PAGES: u32 = 1
+const COLOR_PAGES: u32 = 65
+const MAX_PAGES: u32 = 64
+/// The renderer's layers, then the pictures by their id
+const OWN_SLOTS: u32 = 129
+const FIRST_IMAGE: u32 = 1024
+const IN_FLIGHT: u64 = 2
+
+/// A renderer for a window on Wayland. `w` and `h` are its size in pixels. The addresses are of a `wl_display` and a
+/// `wl_surface`, which have to exist until [[Gpu.close]].
+pub fn open_wayland(display: u64, surface: u64, w: u32, h: u32, options: Options = .{}) -> Gpu
+needs { Native, std.Unsafe } fails { Failed } {
+    open_any(display, surface, w, h, options)?
+}
+
+/// A renderer that draws into memory, see [[Gpu.read_back]].
+pub fn open_headless(w: u32, h: u32, options: Options = .{}) -> Gpu needs { Native, std.Unsafe } fails { Failed } {
+    open_any(0, 0, w, h, options)?
+}
+
+priv fn open_any(display: u64, window: u64, w: u32, h: u32, options: Options) -> Gpu
+needs { Native, std.Unsafe } fails { Failed } {
+    let gpu = Gpu { options, display, window, w: std.num.max(w, 1), h: std.num.max(h, 1), gamma: gamma_numbers(1.8) }
+    gpu.scratch.at = Sys.malloc(SCRATCH)
+    let made = try gpu.build()
+    if made is .Err(e) {
+        gpu.close()
+        fail e
+    }
+    gpu
+}
+
+/// Makes everything from the instance on. What an app registered stays valid, but textures are empty.
+fn Gpu.build(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
+    gpu.vk = Vk { get: load_vulkan()? }
+    gpu.make_instance()?
+    if gpu.window != 0 { gpu.make_surface()? }
+    gpu.choose_card()?
+    gpu.make_device()?
+    gpu.fence = gpu.make_semaphore(.Some(TimelineInfo {}))?
+    gpu.fence_value = 0
+
+    if gpu.window != 0 { gpu.choose_format()? }
+    gpu.passes = [gpu.make_pass(gpu.format)?, gpu.make_pass(FMT_RGBA16F)?, gpu.make_pass(FMT_RGBA8)?]
+    gpu.make_layouts()?
+    gpu.make_sets()?
+    gpu.main = gpu.make_pipeline(MAIN_VS, MAIN_PS, gpu.format, OVER)?
+
+    if gpu.options.timing {
+        gpu.scratch.clear()
+        let info = gpu.scratch.put(QueryInfo { count: 2 * IN_FLIGHT.to_u32() })
+        check(Calls.make(gpu.vk.make_queries, gpu.device, info, 0, mut gpu.queries), "vkCreateQueryPool")?
+    }
+    gpu.make_nothing()?
+    if gpu.window != 0 { gpu.make_swapchain()? } else {
+        gpu.targets.push(gpu.make_texture(gpu.w, gpu.h, 1, gpu.format, true)?)
+    }
+}
+
+// ---- Instance and device ----
+
+/// Whether a list of properties, whose entries start with a name of 256 bytes, has one with this name.
+priv fn has_named(list: u64, count: u32, step: u64, name: str) -> bool needs { std.Unsafe } {
+    for i in 0..count.to_u64() {
+        if text_at(list + i * step) == name { return true }
+    }
+    false
+}
+
+/// The bytes until the zero.
+fn text_at(at: u64) -> str needs { std.Unsafe } {
+    let bytes: Vec<u8> = []
+    if at == 0 { return "" }
+    let from = std.ffi.Ptr.from_raw<u8>(at)
+    while from.read_at(bytes.len()) != 0 { bytes.push(from.read_at(bytes.len())) }
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+/// Asks for a list the way Vulkan does it: how many, then all of them. The caller frees the memory.
+priv fn listed(f: u64, of: u64, step: u64, mut count: u32) -> u64 needs { Native } {
+    count = 0
+    let _ = Calls.list(f, of, mut count, 0)
+    // Never 0 bytes
+    let at = Sys.calloc(count.to_u64() + 1, step)
+    if count > 0 { let _ = Calls.list(f, of, mut count, at) }
+    at
+}
+
+const CHECKS: str = "VK_LAYER_KHRONOS_validation"
+
+priv fn Gpu.make_instance(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
+    let vk = gpu.vk
+    let version: u32 = 0
+    let ask = vk.of_loader("vkEnumerateInstanceVersion")
+    if ask != 0 { let _ = Calls.version(ask, mut version) }
+    if version < 0x402000 { fail Failed { code: 0, what: "Vulkan 1.2, which the graphics driver doesn't have," } }
+
+    // VkLayerProperties has 520 bytes
+    let checked = false
+    if gpu.options.debug {
+        let count: u32 = 0
+        let list = vk.of_loader("vkEnumerateInstanceLayerProperties")
+        let _ = Calls.list_all(list, mut count, 0)
+        let layers = Sys.calloc(count.to_u64() + 1, 520)
+        let _ = Calls.list_all(list, mut count, layers)
+        checked = has_named(layers, count, 520, CHECKS)
+        Sys.free(layers)
+    }
+    gpu.scratch.clear()
+    let extensions: Vec<u64> = []
+    if gpu.window != 0 {
+        extensions.push(gpu.scratch.text("VK_KHR_surface"))
+        extensions.push(gpu.scratch.text("VK_KHR_wayland_surface"))
+    }
+    if checked { extensions.push(gpu.scratch.text("VK_EXT_debug_utils")) }
+    let name = gpu.scratch.text("Sanguine")
+    let app = gpu.scratch.put(AppInfo { engine: name })
+    let layer = gpu.scratch.text(CHECKS)
+    let layers = gpu.scratch.put(layer)
+    let list = gpu.scratch.put_all<u64>(extensions.view_of())
+    let info = gpu.scratch.put(InstanceInfo {
+        app, layer_count: if checked { 1 } else { 0 }, layers, extension_count: extensions.len().to_u32(), extensions: list,
+    })
+    check(Calls.make_first(vk.of_loader("vkCreateInstance"), info, 0, mut gpu.instance), "vkCreateInstance")?
+    gpu.vk.load_instance(gpu.instance, gpu.window != 0)?
+    if checked { gpu.listen()? }
+}
+
+/// The least a card has to be able to do.
+priv fn Gpu.is_able(mut gpu: Gpu, card: u64) -> bool needs { Native, std.Unsafe } {
+    gpu.scratch.clear()
+    let more = gpu.scratch.put(Features12 {})
+    let all = gpu.scratch.put(Features { next: more })
+    Calls.describe(gpu.vk.card_features, card, all)
+    let first = std.ffi.Ptr.from_raw<Features>(all).read()
+    let second = std.ffi.Ptr.from_raw<Features12>(more).read()
+    let able = first.on[ARRAYS] != 0
+    for i in NEEDED12 { if second.on[i] == 0 { able = false } }
+    if able && gpu.window != 0 {
+        // VkExtensionProperties has 260 bytes
+        let count: u32 = 0
+        let _ = Calls.list_for(gpu.vk.card_extensions, card, 0, mut count, 0)
+        let list = Sys.calloc(count.to_u64() + 1, 260)
+        let _ = Calls.list_for(gpu.vk.card_extensions, card, 0, mut count, list)
+        able = has_named(list, count, 260, "VK_KHR_swapchain")
+        Sys.free(list)
+    }
+    able
+}
+
+/// The first kind of queue that draws, and shows on the window.
+priv fn Gpu.family_of(gpu: Gpu, card: u64) -> Option<u32> needs { Native, std.Unsafe } {
+    let count: u32 = 0
+    Calls.families(gpu.vk.card_families, card, mut count, 0)
+    // VkQueueFamilyProperties: flags, count, bits of time stamps and three more
+    let list = Sys.calloc(count.to_u64() + 1, 24)
+    Calls.families(gpu.vk.card_families, card, mut count, list)
+    let found: Option<u32> = .None
+    for i in 0..count {
+        if found is .Some(_) || std.ffi.Ptr.from_raw<u32>(list).read_at(i.to_u64() * 6) & 1 == 0 { continue }
+        let can: u32 = 1
+        if gpu.window != 0 {
+            can = 0
+            let _ = Calls.can_present(gpu.vk.can_present, card, i, gpu.swap.surface, mut can)
+        }
+        if can != 0 { found = .Some(i) }
+    }
+    Sys.free(list)
+    found
+}
+
+/// How well a kind of card (1 integrated, 2 discrete, 3 virtual, 4 the CPU) fits what was asked for.
+fn card_points(card: Card, card_type: u32) -> u32 {
+    if card == .Software { return if card_type == 4 { 9 } else { 0 } }
+    match card_type {
+        1 => if card == .Saving { 4 } else { 3 },
+        2 => if card == .Saving { 2 } else if card == .Fast { 4 } else { 3 },
+        3 => 2,
+        4 => 0,
+        _ => 1,
+    }
+}
+
+const NO_CARD: str = "finding a graphics card with Vulkan 1.2 and descriptor indexing"
+
+/// Where the limits start in VkPhysicalDeviceProperties
+const LIMITS: u64 = 296
+
+priv fn Gpu.choose_card(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
+    let count: u32 = 0
+    let cards = listed(gpu.vk.cards, gpu.instance, 8, mut count)
+    // VkPhysicalDeviceProperties: versions, vendor, device, type, name, 16 bytes, limits
+    let about = Sys.calloc(1, 1024)
+    let best: i32 = -1
+    for i in 0..count.to_u64() {
+        let card = std.ffi.Ptr.from_raw<u64>(cards).read_at(i)
+        Calls.describe(gpu.vk.card, card, about)
+        let numbers = std.ffi.Ptr.from_raw<u32>(about)
+        let card_type = numbers.read_at(4)
+        let points = card_points(gpu.options.card, card_type).to_i32()
+        if points <= best || numbers.read_at(0) < 0x402000 || !gpu.is_able(card) { continue }
+        let family = gpu.family_of(card) ?? { continue }
+        best = points
+        gpu.card = card
+        gpu.family = family
+        gpu.card_name = text_at(about + 20)
+        gpu.most_pixels = std.ffi.Ptr.from_raw<u32>(about + LIMITS).read_at(1)
+        gpu.ns_per_tick = std.ffi.Ptr.from_raw<f32>(about + LIMITS + 424).read()
+        if card_type == 4 { gpu.options.card = .Software }
+    }
+    Sys.free(about)
+    Sys.free(cards)
+    if best < 0 { fail Failed { code: 0, what: NO_CARD } }
+    Calls.kinds(gpu.vk.card_memory, gpu.card, mut gpu.memory)
+}
+
+priv fn Gpu.make_device(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
+    gpu.scratch.clear()
+    let first = Features {}
+    first.on[ARRAYS] = 1
+    let second = Features12 {}
+    for i in NEEDED12 { second.on[i] = 1 }
+    first.next = gpu.scratch.put(second)
+    let next = gpu.scratch.put(first)
+    let priorities = gpu.scratch.put(1.0f32)
+    let queues = gpu.scratch.put(QueueInfo { family: gpu.family, priorities })
+    let name = gpu.scratch.text("VK_KHR_swapchain")
+    let extensions = gpu.scratch.put(name)
+    let info = gpu.scratch.put(DeviceInfo {
+        next, queues, extension_count: if gpu.window != 0 { 1 } else { 0 }, extensions,
+    })
+    check(Calls.make(gpu.vk.make_device, gpu.card, info, 0, mut gpu.device), "vkCreateDevice")?
+    gpu.vk.load_device(gpu.device, gpu.window != 0)?
+    Calls.get_queue(gpu.vk.queue, gpu.device, gpu.family, 0, mut gpu.queue)
+}
+
+/// Without `counting` an ordinary one, for the window.
+fn Gpu.make_semaphore(mut gpu: Gpu, counting: Option<TimelineInfo>) -> u64 needs { Native, std.Unsafe } fails { Failed } {
+    gpu.scratch.clear()
+    let next: u64 = 0
+    if counting is .Some(c) { next = gpu.scratch.put(c) }
+    let out: u64 = 0
+    let info = gpu.scratch.put(SemaphoreInfo { next })
+    check(Calls.make(gpu.vk.make_semaphore, gpu.device, info, 0, mut out), "vkCreateSemaphore")?
+    out
+}
+
+// ---- Pipelines and what they read ----
+
+priv fn Gpu.make_pass(mut gpu: Gpu, format: u32) -> u64 needs { Native, std.Unsafe } fails { Failed } {
+    gpu.scratch.clear()
+    let attachments = gpu.scratch.put(Attachment { format })
+    // Attachment 0, as a target
+    let colors = gpu.scratch.put_all<u32>([0, LAYOUT_TARGET])
+    let subpasses = gpu.scratch.put(Subpass { colors })
+    let dependencies = gpu.scratch.put(Dependency {})
+    let info = gpu.scratch.put(PassInfo { attachments, subpasses, dependencies })
+    let out: u64 = 0
+    check(Calls.make(gpu.vk.make_pass, gpu.device, info, 0, mut out), "vkCreateRenderPass")?
+    out
+}
+
+fn Gpu.pass_for(gpu: Gpu, format: u32) -> u64 {
+    if format == FMT_RGBA16F { gpu.passes[1] } else if format == gpu.format { gpu.passes[0] } else { gpu.passes[2] }
+}
+
+/// What the shaders find where, see the table in shaders/common.hlsl.
+priv fn Gpu.make_layouts(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
+    let beyond: [u32; 3] = [2, 0, 1]
+    for i in 0u64..3 {
+        gpu.scratch.clear()
+        let b = beyond[i]
+        let info = gpu.scratch.put(SamplerInfo { beyond: [b, b, b] })
+        check(Calls.make(gpu.vk.make_sampler, gpu.device, info, 0, mut gpu.samplers[i]), "vkCreateSampler")?
+    }
+    gpu.scratch.clear()
+    let list: Vec<Binding> = []
+    for i in 0u32..4 { list.push(Binding { at: i, what: D_BUFFER }) }
+    for i in 0u64..3 {
+        let samplers = gpu.scratch.put(gpu.samplers[i])
+        list.push(Binding { at: 4 + i.to_u32(), what: D_SAMPLER, samplers })
+    }
+    let bindings = gpu.scratch.put_all<Binding>(list.view_of())
+    let info = gpu.scratch.put(SetInfo { count: 7, bindings })
+    check(Calls.make(gpu.vk.make_set_layout, gpu.device, info, 0, mut gpu.frame_sets), "vkCreateDescriptorSetLayout")?
+
+    // Places in the table change while frames that don't look at them are on their way
+    gpu.scratch.clear()
+    let flags = gpu.scratch.put(7u32)
+    let next = gpu.scratch.put(BindingFlags { flags })
+    let bindings = gpu.scratch.put(Binding { at: 0, what: D_IMAGE, count: TABLE_SIZE })
+    let info = gpu.scratch.put(SetInfo { next, flags: 2, count: 1, bindings })
+    check(Calls.make(gpu.vk.make_set_layout, gpu.device, info, 0, mut gpu.table_sets), "vkCreateDescriptorSetLayout")?
+
+    gpu.scratch.clear()
+    let sets = gpu.scratch.put_all<u64>([gpu.frame_sets, gpu.table_sets])
+    let push = gpu.scratch.put(PushRange {})
+    let info = gpu.scratch.put(LayoutInfo { set_count: 2, sets, push })
+    check(Calls.make(gpu.vk.make_layout, gpu.device, info, 0, mut gpu.layout), "vkCreatePipelineLayout")?
+}
+
+/// The frames in flight with their descriptors, and the table of textures.
+priv fn Gpu.make_sets(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
+    let n = IN_FLIGHT.to_u32()
+    gpu.scratch.clear()
+    let sizes = gpu.scratch.put_all<PoolSize>([
+        PoolSize { what: D_BUFFER, count: 4 * n }, PoolSize { what: D_SAMPLER, count: 3 * n },
+        PoolSize { what: D_IMAGE, count: TABLE_SIZE },
+    ])
+    let info = gpu.scratch.put(PoolInfo { sets: n + 1, count: 3, sizes })
+    check(Calls.make(gpu.vk.make_pool, gpu.device, info, 0, mut gpu.pool), "vkCreateDescriptorPool")?
+    gpu.scratch.clear()
+    let layouts = gpu.scratch.put_all<u64>([gpu.frame_sets, gpu.frame_sets, gpu.table_sets])
+    let info = gpu.scratch.put(SetsInfo { pool: gpu.pool, count: 3, layouts })
+    let sets: [u64; 3] = [0; 3]
+    check(Calls.make_some(gpu.vk.make_sets, gpu.device, info, mut sets), "vkAllocateDescriptorSets")?
+    gpu.table = sets[2]
+    gpu.flights.clear()
+    for i in 0..IN_FLIGHT {
+        let f = Flight { set: sets[i] }
+        gpu.scratch.clear()
+        let info = gpu.scratch.put(ListPoolInfo { family: gpu.family })
+        check(Calls.make(gpu.vk.make_list_pool, gpu.device, info, 0, mut f.pool), "vkCreateCommandPool")?
+        gpu.flights.push(f)
+        gpu.scratch.clear()
+        let info = gpu.scratch.put(ListInfo { pool: f.pool })
+        let list: [u64; 1] = [0]
+        check(Calls.make_some(gpu.vk.make_lists, gpu.device, info, mut list), "vkAllocateCommandBuffers")?
+        gpu.flights[i].list = list[0]
+        if gpu.window != 0 { gpu.flights[i].acquired = gpu.make_semaphore(.None)? }
+    }
+    gpu.flight = 0
+}
+
+/// The texel for places without a texture. Reading one of those gives transparent black, as in Direct3D.
+priv fn Gpu.make_nothing(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
+    let nothing = gpu.make_image(1, 1, 1, FMT_RGBA8, false)?
+    gpu.nothing = nothing
+    gpu.begin_commands()?
+    gpu.clear_new(mut nothing)
+    gpu.nothing = nothing
+    gpu.submit()?
+    let at: u32 = 0
+    while at < TABLE_SIZE {
+        gpu.scratch.clear()
+        let list: Vec<ImagePlace> = Vec.filled(1024, ImagePlace { view: gpu.nothing.view })
+        let images = gpu.scratch.put_all<ImagePlace>(list.view_of())
+        let write = gpu.scratch.put(Write { set: gpu.table, first: at, count: 1024, what: D_IMAGE, images })
+        Calls.update_sets(gpu.vk.update_sets, gpu.device, 1, write, 0, 0)
+        at += 1024
+    }
+}
+
+priv fn Gpu.make_module(mut gpu: Gpu, code: [u8]) -> u64 needs { Native, std.Unsafe } fails { Failed } {
+    // Drivers believe what they're given, so at least it has to begin like SPIR-V
+    let good = code.len() >= 20 && code.len() % 4 == 0 && code[0] == 3 && code[1] == 2 && code[2] == 0x23 && code[3] == 7
+    if !good { fail Failed { code: 0, what: "a shader that isn't SPIR-V" } }
+    // Code has to lie at a multiple of 4
+    let at = Sys.malloc(code.len())
+    let _ = Sys.copy_bytes(at, code, code.len())
+    gpu.scratch.clear()
+    let info = gpu.scratch.put(ModuleInfo { size: code.len(), code: at })
+    let out: u64 = 0
+    let made = Calls.make(gpu.vk.make_module, gpu.device, info, 0, mut out)
+    Sys.free(at)
+    check(made, "vkCreateShaderModule")?
+    out
+}
+
+/// The function of `vs` is called `vs` and that of `ps` is called `ps`.
+fn Gpu.make_pipeline(mut gpu: Gpu, vs: [u8], ps: [u8], format: u32, blend: Blend) -> u64
+needs { Native, std.Unsafe } fails { Failed } {
+    let first = gpu.make_module(vs)?
+    let second = try gpu.make_module(ps)
+    let .Ok(module) = second else {
+        Calls.drop(gpu.vk.drop_module, gpu.device, first, 0)
+        if second is .Err(e) { fail e }
+        return 0
+    }
+    gpu.scratch.clear()
+    let vs_name = gpu.scratch.text("vs")
+    let ps_name = gpu.scratch.text("ps")
+    let stages = gpu.scratch.put_all<StageInfo>([
+        StageInfo { stage: 1, module: first, name: vs_name }, StageInfo { stage: 0x10, module, name: ps_name },
+    ])
+    let targets = gpu.scratch.put(blend)
+    // Viewport and scissor
+    let states = gpu.scratch.put_all<u32>([0, 1])
+    let vertex = gpu.scratch.put(VertexInfo {})
+    let assembly = gpu.scratch.put(AssemblyInfo {})
+    let viewport = gpu.scratch.put(ViewportInfo {})
+    let raster = gpu.scratch.put(RasterInfo {})
+    let samples = gpu.scratch.put(SampleInfo {})
+    let blending = gpu.scratch.put(BlendInfo { targets })
+    let dynamics = gpu.scratch.put(DynamicInfo { count: 2, states })
+    let info = gpu.scratch.put(PipelineInfo {
+        stages, vertex, assembly, viewport, raster, samples, blend: blending, dynamics, layout: gpu.layout,
+        pass: gpu.pass_for(format),
+    })
+    let out: u64 = 0
+    let made = Calls.make_pipelines(gpu.vk.make_pipelines, gpu.device, 0, 1, info, 0, mut out)
+    Calls.drop(gpu.vk.drop_module, gpu.device, first, 0)
+    Calls.drop(gpu.vk.drop_module, gpu.device, module, 0)
+    check(made, "vkCreateGraphicsPipelines")?
+    out
+}
+
+// ---- Waiting for the card ----
+
+/// How many frames the card is done with. Everything when it's lost.
+fn Gpu.done(gpu: Gpu) -> u64 needs { Native, std.Unsafe } {
+    let value: u64 = 0
+    if Calls.counter(gpu.vk.counter, gpu.device, gpu.fence, mut value) < 0 { return gpu.fence_value }
+    value
+}
+
+fn Gpu.wait_for(mut gpu: Gpu, value: u64) needs { Native, std.Unsafe } fails { Failed } {
+    if gpu.done() >= value { return }
+    gpu.scratch.clear()
+    let semaphores = gpu.scratch.put(gpu.fence)
+    let values = gpu.scratch.put(value)
+    let info = gpu.scratch.put(WaitInfo { semaphores, values })
+    // After ten seconds the card hangs
+    let waited = Calls.wait(gpu.vk.wait, gpu.device, info, 10_000_000_000)
+    check(if waited == TIMED_OUT { DEVICE_LOST } else { waited }, "vkWaitSemaphores")?
+}
+
+fn Gpu.wait_idle(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } { gpu.wait_for(gpu.fence_value)? }
+
+/// Frees what the card is done with.
+fn Gpu.collect(mut gpu: Gpu) needs { Native, std.Unsafe } {
+    let done = gpu.done()
+    let i: u64 = 0
+    while i < gpu.retired.len() {
+        let r = gpu.retired[i]
+        if r.fence > done { i += 1; continue }
+        let slot = r.texture.slot
+        if slot != 0 { gpu.describe(gpu.nothing.view, slot) }
+        if slot != 0 && slot < FIRST_IMAGE { gpu.free_slots.push(slot) }
+        gpu.free(r)
+        let _ = try gpu.retired.swap_remove(i)
+    }
+}
+
+/// Frees these at once.
+priv fn Gpu.free(mut gpu: Gpu, r: Retired) needs { Native, std.Unsafe } {
+    gpu.free_texture(r.texture)
+    gpu.drop_buffer(r.buffer)
+    if r.pipeline != 0 { Calls.drop(gpu.vk.drop_pipeline, gpu.device, r.pipeline, 0) }
+}
+
+fn Gpu.free_texture(mut gpu: Gpu, t: Texture) needs { Native, std.Unsafe } {
+    if t.framebuffer != 0 { Calls.drop(gpu.vk.drop_framebuffer, gpu.device, t.framebuffer, 0) }
+    if t.view != 0 { Calls.drop(gpu.vk.drop_view, gpu.device, t.view, 0) }
+    if t.image != 0 && !t.borrowed { Calls.drop(gpu.vk.drop_image, gpu.device, t.image, 0) }
+    gpu.give_back(t.place)
+}
+
+/// Frees an object and its place in the table once the frame being made, and all before it, are done.
+fn Gpu.retire(mut gpu: Gpu, r: Retired) { gpu.retired.push(Retired { fence: gpu.fence_value + 1, ..r }) }
+
+// ---- Textures and their places in the table ----
+
+/// An image with a view, and a framebuffer if it can be painted into. It's in no state yet.
+fn Gpu.make_image(mut gpu: Gpu, w: u32, h: u32, mips: u32, format: u32, target: bool) -> Texture
+needs { Native, std.Unsafe } fails { Failed } {
+    let t = Texture { w, h, mips, format }
+    let made = try gpu.fill_image(mut t, target)
+    if made is .Err(e) {
+        gpu.free_texture(t)
+        fail e
+    }
+    t
+}
+
+priv fn Gpu.fill_image(mut gpu: Gpu, mut t: Texture, target: bool) needs { Native, std.Unsafe } fails { Failed } {
+    // Copied from and to, read by shaders, painted into
+    let usage: u32 = if target || t.mips > 1 { 0x17 } else { 0x7 }
+    gpu.scratch.clear()
+    let info = gpu.scratch.put(ImageInfo { format: t.format, w: t.w, h: t.h, mips: t.mips, usage })
+    check(Calls.make(gpu.vk.make_image, gpu.device, info, 0, mut t.image), "vkCreateImage")?
+    let wanted = Wanted {}
+    Calls.wanted(gpu.vk.image_wants, gpu.device, t.image, mut wanted)
+    t.place = gpu.place(wanted)?
+    check(Calls.put_at(gpu.vk.image_at, gpu.device, t.image, t.place.memory, t.place.at), "vkBindImageMemory")?
+    t.view = gpu.make_view(t, .{})?
+    if target { t.framebuffer = gpu.make_framebuffer(t.view, t.format, t.w, t.h)? }
+}
+
+fn Gpu.make_view(mut gpu: Gpu, t: Texture, part: Part) -> u64 needs { Native, std.Unsafe } fails { Failed } {
+    gpu.scratch.clear()
+    let out: u64 = 0
+    let info = gpu.scratch.put(ViewInfo { image: t.image, format: t.format, part })
+    check(Calls.make(gpu.vk.make_view, gpu.device, info, 0, mut out), "vkCreateImageView")?
+    out
+}
+
+fn Gpu.make_framebuffer(mut gpu: Gpu, view: u64, format: u32, w: u32, h: u32) -> u64
+needs { Native, std.Unsafe } fails { Failed } {
+    gpu.scratch.clear()
+    let views = gpu.scratch.put(view)
+    let out: u64 = 0
+    let info = gpu.scratch.put(FramebufferInfo { pass: gpu.pass_for(format), views, w, h })
+    check(Calls.make(gpu.vk.make_framebuffer, gpu.device, info, 0, mut out), "vkCreateFramebuffer")?
+    out
+}
+
+/// A texture with a place in the table.
+fn Gpu.make_texture(mut gpu: Gpu, w: u32, h: u32, mips: u32, format: u32, target: bool) -> Texture
+needs { Native, std.Unsafe } fails { Failed } {
+    // Not in the table yet, so it can go back at any time
+    let slot = gpu.take_slot()?
+    let made = try gpu.make_image(w, h, mips, format, target)
+    if made.is_err() { gpu.free_slots.push(slot) }
+    let t = made?
+    t.slot = slot
+    gpu.describe(t.view, slot)
+    t
+}
+
+fn Gpu.take_slot(mut gpu: Gpu) -> u32 fails { Failed } {
+    if (try gpu.free_slots.pop()).ok() is .Some(i) { return i }
+    if gpu.next_slot >= FIRST_IMAGE { fail Failed { code: OUT_OF_MEMORY, what: "more than 890 layers" } }
+    gpu.next_slot += 1
+    gpu.next_slot - 1
+}
+
+fn Gpu.describe(mut gpu: Gpu, view: u64, slot: u32) needs { Native, std.Unsafe } {
+    gpu.scratch.clear()
+    let images = gpu.scratch.put(ImagePlace { view })
+    let write = gpu.scratch.put(Write { set: gpu.table, first: slot, what: D_IMAGE, images })
+    Calls.update_sets(gpu.vk.update_sets, gpu.device, 1, write, 0, 0)
+}
+
+// ---- The end ----
+
+/// Releases everything. The window has to exist until then.
+pub fn Gpu.close(mut gpu: Gpu) needs { Native, std.Unsafe } {
+    gpu.let_go()
+    if gpu.scratch.at != 0 { Sys.free(gpu.scratch.at) }
+    if gpu.log != 0 { Sys.free(gpu.log) }
+    gpu.scratch = .{}
+    gpu.log = 0
+}
+
+/// Releases all that belongs to the device, whether it still works or not.
+fn Gpu.let_go(mut gpu: Gpu) needs { Native, std.Unsafe } {
+    if gpu.device != 0 && gpu.vk.device_idle != 0 { let _ = Calls.wait_all(gpu.vk.device_idle, gpu.device) }
+    for list in [std.mem.take(mut gpu.targets), std.mem.take(mut gpu.gray), std.mem.take(mut gpu.color), std.mem.take(mut gpu.images)] {
+        for t in list { gpu.free_texture(t) }
+    }
+    for p in std.mem.take(mut gpu.layers) { gpu.free_texture(p.texture) }
+    for r in std.mem.take(mut gpu.retired) { gpu.free(r) }
+    gpu.free_texture(gpu.nothing)
+    gpu.nothing = .{}
+    let vk = gpu.vk
+    let device = gpu.device
+    for i in 0..gpu.shaders.len() {
+        drop_one(vk.drop_pipeline, device, gpu.shaders[i].pipeline)
+        gpu.shaders[i].pipeline = 0
+    }
+    for f in std.mem.take(mut gpu.flights) {
+        gpu.drop_buffer(f.buffer)
+        drop_one(vk.drop_list_pool, device, f.pool)
+        drop_one(vk.drop_semaphore, device, f.acquired)
+    }
+    gpu.drop_swapchain()
+    for p in [gpu.main, gpu.blur_pipeline, gpu.mips_pipeline] { drop_one(vk.drop_pipeline, device, p) }
+    for p in gpu.passes { drop_one(vk.drop_pass, device, p) }
+    drop_one(vk.drop_queries, device, gpu.queries)
+    drop_one(vk.drop_pool, device, gpu.pool)
+    drop_one(vk.drop_layout, device, gpu.layout)
+    drop_one(vk.drop_set_layout, device, gpu.frame_sets)
+    drop_one(vk.drop_set_layout, device, gpu.table_sets)
+    for s in gpu.samplers { drop_one(vk.drop_sampler, device, s) }
+    drop_one(vk.drop_semaphore, device, gpu.fence)
+    for b in std.mem.take(mut gpu.blocks) { drop_one(vk.free, device, b.memory) }
+    if device != 0 && vk.drop_device != 0 { Calls.drop_first(vk.drop_device, device, 0) }
+    if gpu.instance != 0 {
+        drop_one(vk.drop_surface, gpu.instance, gpu.swap.surface)
+        gpu.stop_listening()
+        if vk.drop_instance != 0 { Calls.drop_first(vk.drop_instance, gpu.instance, 0) }
+    }
+    gpu.main = 0
+    gpu.blur_pipeline = 0
+    gpu.mips_pipeline = 0
+    gpu.passes = [0; 3]
+    gpu.samplers = [0; 3]
+    gpu.queries = 0
+    gpu.pool = 0
+    gpu.layout = 0
+    gpu.frame_sets = 0
+    gpu.table_sets = 0
+    gpu.fence = 0
+    gpu.fence_value = 0
+    gpu.device = 0
+    gpu.instance = 0
+    gpu.swap = .{}
+    gpu.free_slots.clear()
+    gpu.next_slot = OWN_SLOTS
+    gpu.recording = false
+    gpu.in_pass = false
+}
+
+priv fn drop_one(f: u64, of: u64, object: u64) needs { Calls } {
+    if f != 0 && object != 0 { Calls.drop(f, of, object, 0) }
+}
