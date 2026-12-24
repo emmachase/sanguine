@@ -1,0 +1,17 @@
+/// With `Fonts.Mono` at size 10, so every character is 6 wide and a line is 12 high.
+namespace sg
+
+/// A whole frame with layout and motion, what a host does. Returns how many passes it took.
+priv fn live_frame(mut ui: Ui, move events: Vec<Event>, now: f64, view: (mut Ui) -> ()) -> u32 needs { Fonts } {
+    ui.theme.size = 10.0
+    ui.size = vec2(400.0, 300.0)
+    let passes: u32 = 1
+    ui.begin(move events, now)
+    loop {
+        view(mut ui)
+        if ui.finish() == .Painted { return passes }
+        ui.begin([], now)
+        passes += 1
+        assert passes <= PASSES
+    }
+}

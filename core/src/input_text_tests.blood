@@ -1,109 +1,104 @@
 namespace sg
 
-/// Makes up a layout for a text: characters 10 wide, lines 20 high with 5 characters each.
-priv fn lay_text(mut ui: Ui, key: str) {
-    let n = ui.find_node(top_id(key))
-    let text = ui.text_of(n.to_u64()).to_owned()
-    let para = Para { shaped: Shaped {} }
-    let at: u64 = 0
-    let line = ParaLine { start: 0, end: 0, y: 0.0, base: 16.0, h: 20.0, x: 0.0, w: 0.0 }
-    let lines: Vec<ParaLine> = []
-    let count: u64 = 0
-    while at < text.len() {
-        if count == 5 {
-            lines.push(line)
-            line = ParaLine { start: at.to_u32(), end: 0, y: line.y + 20.0, w: 0.0, ..line }
-            count = 0
-        }
-        para.shaped.glyphs.push(Glyph { id: 0, advance: 10.0, cluster: at.to_u32() })
-        at = std.text.next_grapheme(text, at)
-        line.end = at.to_u32()
-        line.w += 10.0
-        count += 1
-    }
-    lines.push(line)
-    para.lines = move lines
-    ui.nodes[n].para = ui.texts.paras.len().to_u32()
-    ui.texts.paras.push(move para)
-}
-
-/// The same loop as [[frame_of]], with that layout for the node `"text"`.
-priv fn text_frame(mut ui: Ui, move events: Vec<Event>, view: (mut Ui) -> ()) {
-    ui.begin(move events, 0.0)
-    loop {
-        view(mut ui)
-        ui.open.clear()
-        if !ui.again {
-            input_test_layout(mut ui)
-            lay_text(mut ui, "text")
-            arrange(mut ui)
-            settle_input(mut ui)
-            if !ui.again { return }
-        }
-        ui.begin([], 0.0)
-    }
-}
-
 test "plain text is selected with the pointer and copied" {
-    let ui = Ui.new()
-    let copied: str = ""
-    let batches: Vec<Vec<Event>> = [
-        [],
-        // Padding 10: the b of ab日de is at x 20 to 30
-        [press_at(21.0, 15.0), .Move(vec2(48.0, 15.0))],
-        [release_at(48.0, 15.0), type_key(.C, Mods { ctrl: true })],
-        [press_at(12.0, 35.0, 2), release_at(12.0, 35.0)],
-        [press_at(90.0, 100.0)],
-    ]
-    let ranges: Vec<EditRange> = []
-    for batch in batches {
-        text_frame(mut ui, batch.clone()) { mut ui =>
-            ui.text("ab日defg hi", key: "text", selectable: true, pad: 10.0, left: 0.0, top: 0.0, w: .Px(80.0), h: .Px(60.0))
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let copied: str = ""
+        // Padding 10, and lines of 5 characters: ab日, defg, hi. The b is at x 16 to 22.
+        let batches: Vec<Vec<Event>> = [
+            [],
+            [press_at(17.0, 15.0), .Move(vec2(27.0, 15.0))],
+            [release_at(27.0, 15.0), type_key(.C, Mods { ctrl: true })],
+            [press_at(12.0, 28.0, 2), release_at(12.0, 28.0)],
+            [press_at(90.0, 100.0)],
+        ]
+        let ranges: Vec<EditRange> = []
+        for batch in batches {
+            let _ = live_frame(mut ui, batch.clone(), 0.0) { mut ui =>
+                ui.text("ab日defg hi", key: "text", selectable: true, pad: 10.0, place: .Absolute, w: .Px(50.0))
+            }
+            for r in ui.requests { if r is .Copy(t) { copied.push(t) } }
+            ranges.push(ui.selected_in(ui.find_node(top_id("text"))))
         }
-        for r in ui.requests { if r is .Copy(t) { copied.push(t) } }
-        ranges.push(ui.selected_in(ui.find_node(top_id("text"))))
+        assert ranges[1] == EditRange { from: 1, to: 5 }
+        assert copied == "b日"
+        assert ranges[3] == EditRange { from: 5, to: 9 }
+        assert ranges[4].is_empty()
     }
-    assert ranges[1] == EditRange { from: 1, to: 6 }
-    assert copied == "b日d"
-    // The second line starts with fg, and the word they're in is defg after the 日
-    assert ranges[3] == EditRange { from: 5, to: 9 }
-    assert ranges[4].is_empty()
+}
+
+test "text from right to left is selected where it's painted" {
+    provide { Fonts.TestBidi } {
+        let ui = Ui.new()
+        // א ב ג at bytes 3, 5 and 7 are painted from right to left at x 18 to 36
+        let batches: Vec<Vec<Event>> = [[], [press_at(35.0, 5.0), .Move(vec2(25.0, 5.0))]]
+        for events in batches {
+            let _ = live_frame(mut ui, events.clone(), 0.0) { mut ui =>
+                ui.text("ab אבג cd", key: "text", selectable: true, place: .Absolute, w: .Px(90.0))
+            }
+        }
+        assert ui.selected_text() == "אב"
+    }
+}
+
+test "selecting past the edge scrolls on" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let batches: Vec<Vec<Event>> = [[], [press_at(1.0, 5.0), .Move(vec2(1.0, 44.0))], [], [], []]
+        let now: f64 = 0.0
+        for batch in batches {
+            let _ = live_frame(mut ui, batch.clone(), now) { mut ui =>
+                ui.col(key: "area", place: .Absolute, scroll_y: true, h: .Px(24.0)) { ui =>
+                    ui.text("a\nb\nc\nd\ne\nf", selectable: true)
+                }
+            }
+            now += 0.05
+        }
+        let k = ui.nodes[ui.find_node(top_id("area"))].kept
+        // 20 points outside, so 200 a second for 3 frames of 0.05
+        assert (ui.kept[k].scroll.y - 30.0).abs() < 0.1 && ui.awake
+        assert ui.selected_text() == "a\nb\nc\nd\ne\n" || ui.selected_text() == "a\nb\nc\nd\n"
+    }
 }
 
 test "a changed text ends its selection" {
-    let ui = Ui.new()
-    let text: str = "hello"
-    for i in 0u64..3 {
-        if i == 2 { text = "other" }
-        text_frame(mut ui, if i == 1 { [press_at(1.0, 5.0, 2)] } else { [] }) { mut ui =>
-            ui.text(text, key: "text", selectable: true, left: 0.0, top: 0.0, w: .Px(80.0), h: .Px(60.0))
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let text: str = "hello"
+        for i in 0u64..3 {
+            if i == 2 { text = "other" }
+            let _ = live_frame(mut ui, if i == 1 { [press_at(1.0, 5.0, 2)] } else { [] }, 0.0) { mut ui =>
+                ui.text(text, key: "text", selectable: true)
+            }
+            assert ui.selected_text() == ["", "hello", ""][i]
         }
-        assert ui.selected_text() == ["", "hello", ""][i]
     }
 }
 
 test "links are pressed by themselves, not what's around them" {
-    let ui = Ui.new()
-    let log: str = ""
-    let batches: Vec<Vec<Event>> = [
-        [], [press_at(35.0, 5.0), release_at(35.0, 5.0)], [press_at(5.0, 5.0), release_at(5.0, 5.0)],
-        [press_at(35.0, 5.0), release_at(5.0, 5.0)], [press_at(15.0, 25.0), release_at(15.0, 25.0)],
-        [press_at(29.0, 5.0), release_at(29.0, 5.0)],
-    ]
-    for batch in batches {
-        text_frame(mut ui, batch.clone()) { mut ui =>
-            if ui.clicked() { log.push("card ") }
-            ui.rich(key: "text", left: 0.0, top: 0.0, w: .Px(80.0), h: .Px(60.0)) { mut p =>
-                p.text("go ")
-                p.text("home", link: 7)
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let log: str = ""
+        // "home" is at x 18 to 42
+        let batches: Vec<Vec<Event>> = [
+            [], [press_at(25.0, 5.0), release_at(25.0, 5.0)], [press_at(5.0, 5.0), release_at(5.0, 5.0)],
+            [press_at(25.0, 5.0), release_at(5.0, 5.0)], [press_at(17.0, 5.0), release_at(17.0, 5.0)],
+            [press_at(43.0, 5.0), release_at(43.0, 5.0)],
+        ]
+        for batch in batches {
+            let _ = live_frame(mut ui, batch.clone(), 0.0) { mut ui =>
+                if ui.clicked() { log.push("card ") }
+                ui.rich(key: "text", w: .Px(80.0)) { mut p =>
+                    p.text("go ")
+                    p.text("home", link: 7)
+                }
+                let link = ui.clicked_span()
+                if link != 0 { log.push("$link ") }
             }
-            let link = ui.clicked_span()
-            if link != 0 { log.push("$link ") }
+            if ui.input.pointer.x == 25.0 { assert ui.input.cursor == .Pointer }
         }
-        if ui.input.pointer.x == 35.0 { assert ui.input.cursor == .Pointer }
+        assert log == "7 card card card "
     }
-    // It wraps after "go ho", so 15, 25 is on "me". 29, 5 is just before the link.
-    assert log == "7 card 7 card "
 }
 
 test "the pointer follows the outline of a box" {

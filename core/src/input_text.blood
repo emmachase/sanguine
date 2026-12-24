@@ -2,43 +2,11 @@
 /// goes away with a press anywhere else, except on what has `keep_focus`.
 namespace sg
 
-/// The lines of a node's text from its [[Para]], left to right.
-struct NodeLines { text: str, glyphs: Vec<Glyph>, lines: Vec<ParaLine> }
-
-impl EditLines for NodeLines {
-    fn total(l: NodeLines) -> u64 { l.lines.len() }
-    fn bytes(l: NodeLines, line: u64) -> EditRange {
-        EditRange { from: l.lines[line].start.to_u64(), to: l.lines[line].end.to_u64() }
-    }
-    fn x_at(l: NodeLines, line: u64, at: u64) -> f32 {
-        let x = l.lines[line].x
-        for g in l.glyphs { if g.cluster >= l.lines[line].start && g.cluster < at { x += g.advance } }
-        x
-    }
-    fn at_x(l: NodeLines, line: u64, x: f32) -> u64 {
-        let range = l.bytes(line)
-        let left = l.lines[line].x
-        let at = range.from
-        while at < range.to {
-            let next = std.text.next_grapheme(l.text, at)
-            let right = left
-            for g in l.glyphs { if g.cluster >= at && g.cluster < next { right += g.advance } }
-            if x < (left + right) * 0.5 { break }
-            left = right
-            at = next
-        }
-        at
-    }
-}
-
-
-/// `None` when the node has no text or no layout yet.
-fn node_lines(ui: Ui, n: u32) -> Option<NodeLines> {
+/// The [[Para]] with the lines of a node's text, or [[NIL]] when it has no text or no layout yet.
+fn para_of(ui: Ui, n: u32) -> u32 {
     let node = ui.nodes[n]
-    if node.text_to <= node.text_from || node.para >= ui.texts.paras.len() { return .None }
-    let para = ui.texts.paras[node.para]
-    if para.lines.len() == 0 { return .None }
-    .Some(NodeLines { text: ui.text_of(n.to_u64()).to_owned(), glyphs: para.shaped.glyphs.clone(), lines: para.lines.clone() })
+    if node.text_to <= node.text_from || node.para == NIL || node.para >= ui.texts.paras.len() { return NIL }
+    if ui.texts.paras[node.para].lines.len() == 0 { NIL } else { node.para }
 }
 
 /// From a point in the window to one in the text.
@@ -47,31 +15,22 @@ fn in_text(ui: Ui, n: u32, at: Vec2) -> Vec2 {
     at.sub(ui.shown_at(n)).sub(vec2(pad.l, pad.t))
 }
 
-fn text_line_at(lines: NodeLines, y: f32) -> u64 {
-    let line: u64 = 0
-    while line + 1 < lines.lines.len() && lines.lines[line + 1].y <= y { line += 1 }
-    line
-}
-
 /// The link under a point, 0 for none.
 fn link_at(ui: Ui, n: u32, at: Vec2) -> u32 {
     if n == NIL || ui.nodes[n].spans_from >= ui.nodes[n].spans_to { return 0 }
     let has_link = false
     for i in ui.nodes[n].spans_from..ui.nodes[n].spans_to { if ui.spans[i].link != 0 { has_link = true } }
     if !has_link { return 0 }
-    let .Some(lines) = node_lines(ui, n) else { return 0 }
+    let para = para_of(ui, n)
+    if para == NIL { return 0 }
     let p = in_text(ui, n, at)
-    let line = text_line_at(lines, p.y)
-    let l = lines.lines[line]
-    if p.y < l.y || p.y >= l.y + l.h || p.x < l.x || p.x >= l.x + l.w { return 0 }
-    let byte = lines.at_x(line, p.x)
-    // That's the nearer side of the character, which may be its end
-    if byte > l.start && p.x < lines.x_at(line, byte) { byte = std.text.prev_grapheme(lines.text, byte) }
+    let boxes: Vec<Rect> = []
     for i in ui.nodes[n].spans_from..ui.nodes[n].spans_to {
         let s = ui.spans[i]
-        let from = (s.from - ui.nodes[n].text_from).to_u64()
-        let to = (s.to - ui.nodes[n].text_from).to_u64()
-        if s.link != 0 && byte >= from && byte < to { return s.link }
+        if s.link == 0 { continue }
+        boxes.clear()
+        ui.texts.paras[para].rects(s.from - ui.nodes[n].text_from, s.to - ui.nodes[n].text_from, mut boxes)
+        for b in boxes { if b.contains(p) { return s.link } }
     }
     0
 }
@@ -110,7 +69,8 @@ fn press_text(mut ui: Ui, hit: u32, at: Vec2, clicks: u32, mods: Mods) -> bool {
         ui.input.link_held = link
         ui.input.link_node = ui.nodes[hit].id
     }
-    if ui.nodes[hit].style.selectable && node_lines(ui, hit) is .Some(lines) {
+    let para = para_of(ui, hit)
+    if ui.nodes[hit].style.selectable && para != NIL {
         let id = ui.nodes[hit].id
         let extend = mods.shift && ui.input.selecting == id
         if ui.input.selecting != id {
@@ -118,7 +78,8 @@ fn press_text(mut ui: Ui, hit: u32, at: Vec2, clicks: u32, mods: Mods) -> bool {
             ui.input.selection = Editor { multiline: true }
         }
         let p = in_text(ui, hit, at)
-        ui.input.selection.press(lines.text, lines, text_line_at(lines, p.y), p.x, clicks, extend)
+        let lines: view Para = ui.texts.paras[para]
+        ui.input.selection.press(lines.text, lines, lines.line_at(p.y), p.x, clicks, extend)
         ui.input.select_held = true
     } else if !keeps_focus(ui, hit) {
         ui.input.selecting = 0
@@ -140,9 +101,11 @@ fn drag_selection(mut ui: Ui, to: Vec2) -> bool {
     if !ui.input.select_held { return false }
     let n = ui.find_node(ui.input.selecting)
     if n == NIL { return false }
-    if node_lines(ui, n) is .Some(lines) {
+    let para = para_of(ui, n)
+    if para != NIL {
         let p = in_text(ui, n, to)
-        ui.input.selection.drag(lines.text, lines, text_line_at(lines, p.y), p.x)
+        let lines: view Para = ui.texts.paras[para]
+        ui.input.selection.drag(lines.text, lines, lines.line_at(p.y), p.x)
     }
     true
 }
@@ -187,10 +150,45 @@ fn settle_selection(mut ui: Ui) {
     let n = ui.find_node(ui.input.selecting)
     if n != NIL {
         let text = ui.text_of(n.to_u64()).to_owned()
-        if !ui.input.selection.sync(text) { return }
+        if !ui.input.selection.sync(text) {
+            if ui.input.select_held { scroll_selecting(mut ui, n) }
+            return
+        }
     }
     ui.input.selecting = 0
     ui.input.select_held = false
+}
+
+/// While the pointer selects and is outside of what the text scrolls in, that scrolls on.
+priv fn scroll_selecting(mut ui: Ui, n: u32) {
+    let at = n
+    while at != NIL && !(ui.nodes[at].style.scroll_x || ui.nodes[at].style.scroll_y) { at = ui.nodes[at].parent }
+    if at == NIL { return }
+    let to = ui.input.pointer
+    let kept = ui.nodes[at].kept
+    if scroll_past_edge(mut ui, kept, to) { let _ = drag_selection(mut ui, to) }
+}
+
+/// How many points a second an area scrolls for each point the pointer is outside of it.
+const EDGE_SPEED: f32 = 10.0
+const EDGE_MOST: f32 = 2500.0
+
+/// Scrolls an area on while the pointer at `to` is outside of it. `true` when it moved, and then there will be another frame.
+fn scroll_past_edge(mut ui: Ui, kept: u32, to: Vec2) -> bool {
+    let r = ui.kept[kept].shown
+    let out = vec2(to.x - to.x.clamp(r.x, r.right()), to.y - to.y.clamp(r.y, r.bottom()))
+    if out == vec2(0.0, 0.0) { return false }
+    let from = ui.kept[kept].scroll
+    let by = vec2(
+        (out.x * EDGE_SPEED).clamp(0.0 - EDGE_MOST, EDGE_MOST) * ui.dt, (out.y * EDGE_SPEED).clamp(0.0 - EDGE_MOST, EDGE_MOST) * ui.dt,
+    )
+    let next = within_scroll(from.add(by), ui.kept[kept].scroll_max)
+    let end = within_scroll(from.add(out), ui.kept[kept].scroll_max)
+    if end != from { ui.awake = true }
+    if next == from { return false }
+    ui.kept[kept].scroll = next
+    ui.kept[kept].scroll_to = next
+    true
 }
 
 /// What the pointer looks like over plain text, when its style doesn't say.
