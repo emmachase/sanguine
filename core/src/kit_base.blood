@@ -1,0 +1,317 @@
+/// What all widgets share: laying the app's [[Style]] over a widget's own, colors by tone, focus rings, disabled looks,
+/// heights that follow the text, and ranges of numbers. A widget usually starts with
+/// ```
+/// let t = ui.theme
+/// let c = t.colors(style.tone)
+/// let s = ui.dress(Style { h: .Px(t.height(ui.text_size(style.size))), bg: c.bg, focus: t.ring_look() }, move style)
+/// let _ = ui.start(move s)
+/// ```
+namespace sg
+
+/// The opacity of what's disabled
+pub const OFF: f32 = 0.45
+
+/// A widget's own style with the app's over it, and faint when it or something around it is disabled.
+pub fn Ui.dress(ui: Ui, move base: Style, move over: Style) -> Style {
+    let s = base.under(move over)
+    let off = s.disabled
+    let i = ui.open.len()
+    while i > 0 {
+        i -= 1
+        let around = ui.nodes[ui.open[i]].style
+        // It fades everything inside already
+        if around.disabled && around.opacity < 1.0 {
+            s.cursor = .Default
+            return s
+        }
+        off = off || around.disabled
+    }
+    if off {
+        s.opacity *= OFF
+        s.cursor = .Default
+    }
+    s
+}
+
+/// `over` where it says something, `base` elsewhere. A field of `over` that's as in `Style {}` counts as not said, so
+/// for no background over one of the widget's say `bg: t.bg.alpha(0.0)`, and for no gap a tiny one.
+///
+/// What's said in general wins over what the widget says in detail: `pad` over its `pad_x`, `bg` over its `hover.bg`.
+pub fn Style.under(move base: Style, move over: Style) -> Style {
+    let s = move over
+    if s.key.is_empty() { s.key = std.mem.take(mut base.key) }
+    if s.label.is_empty() { s.label = std.mem.take(mut base.label) }
+    if s.role == .None { s.role = base.role }
+    if s.tone == .Plain { s.tone = base.tone }
+    under_size(base, mut s)
+    under_place(base, mut s)
+    // Before the looks are filled in, while it's known what the app said
+    s.hover = under_state(s, base.hover, 0.08).under(s.hover)
+    s.press = under_state(s, base.press, 0.16).under(s.press)
+    s.focus = base.focus.under(s.focus)
+    s.enter = base.enter.under(s.enter)
+    s.exit = base.exit.under(s.exit)
+    under_looks(base, mut s)
+    under_text(mut base, mut s)
+    under_behavior(base, mut s)
+    s
+}
+
+/// A widget's look for a state, without what the app decided for all states.
+priv fn under_state(over: Style, look: Look, shade: f32) -> Look {
+    let l = look
+    if !same_paint(over.bg, CLEAR) && l.bg.is_set() { l.bg = over.bg.pressed_by(shade) }
+    if over.fg.is_set() { l.fg = NO_COLOR }
+    if over.border_color.is_set() { l.border_color = NO_COLOR }
+    if over.border != 0.0 { l.border = UNSET }
+    if over.radius != 0.0 { l.radius = UNSET }
+    l
+}
+
+priv fn under_size(base: Style, mut s: Style) {
+    if s.flow == .Column { s.flow = base.flow }
+    // A size of its own isn't held back by the widget's limits
+    if s.w is .Px(_) {} else {
+        s.min_w = or_else(s.min_w, base.min_w)
+        s.max_w = or_else(s.max_w, base.max_w)
+    }
+    if s.h is .Px(_) {} else {
+        s.min_h = or_else(s.min_h, base.min_h)
+        s.max_h = or_else(s.max_h, base.max_h)
+    }
+    if s.w is .Fit { s.w = base.w }
+    if s.h is .Fit { s.h = base.h }
+    s.aspect = or_else(s.aspect, base.aspect)
+    if s.gap == 0.0 {
+        s.gap = base.gap
+        s.gap_cross = or_else(s.gap_cross, base.gap_cross)
+    }
+    if s.pad == 0.0 {
+        if !is_set(s.pad_x) {
+            s.pad_l = or_else(s.pad_l, base.pad_l)
+            s.pad_r = or_else(s.pad_r, base.pad_r)
+        }
+        if !is_set(s.pad_y) {
+            s.pad_t = or_else(s.pad_t, base.pad_t)
+            s.pad_b = or_else(s.pad_b, base.pad_b)
+        }
+        s.pad = base.pad
+        s.pad_x = or_else(s.pad_x, base.pad_x)
+        s.pad_y = or_else(s.pad_y, base.pad_y)
+    }
+    if s.align == .Stretch { s.align = base.align }
+    if s.justify == .Start { s.justify = base.justify }
+    if s.self_align is .None { s.self_align = base.self_align }
+    s.wrap = s.wrap || base.wrap
+    if s.cols == 0 { s.cols = base.cols }
+    s.col_min = or_else(s.col_min, base.col_min)
+    s.scroll_x = s.scroll_x || base.scroll_x
+    s.scroll_y = s.scroll_y || base.scroll_y
+    s.clip = s.clip || base.clip
+    s.stick_end = s.stick_end || base.stick_end
+}
+
+priv fn under_place(base: Style, mut s: Style) {
+    if s.place == .Inline { s.place = base.place }
+    s.left = or_else(s.left, base.left)
+    s.top = or_else(s.top, base.top)
+    s.right = or_else(s.right, base.right)
+    s.bottom = or_else(s.bottom, base.bottom)
+    if s.anchor == 0 { s.anchor = base.anchor }
+    if s.offset == 0.0 { s.offset = base.offset }
+    if s.z == 0 { s.z = base.z }
+}
+
+priv fn under_looks(base: Style, mut s: Style) {
+    if !s.fg.is_set() {
+        s.fg = base.fg
+        // The widget's text color was for the widget's background
+        if s.bg.a == 1.0 && s.fg.is_set() && contrast(s.fg, s.bg) < 4.5 { s.fg = s.bg.readable() }
+    }
+    if same_paint(s.bg, CLEAR) { s.bg = base.bg }
+    if s.gradient.kind == .None { s.gradient = base.gradient }
+    if s.borders is .None && s.border == 0.0 { s.borders = base.borders }
+    if s.border == 0.0 { s.border = base.border }
+    s.border_color = s.border_color.or_else(base.border_color)
+    if s.corners is .None && s.radius == 0.0 { s.corners = base.corners }
+    if s.radius == 0.0 { s.radius = base.radius }
+    if s.opacity == 1.0 { s.opacity = base.opacity }
+    if s.scale == 1.0 { s.scale = base.scale }
+    if s.rotate == 0.0 { s.rotate = base.rotate }
+    if s.x == 0.0 { s.x = base.x }
+    if s.y == 0.0 { s.y = base.y }
+    if s.blur == 0.0 { s.blur = base.blur }
+    if !s.shadow.color.is_set() { s.shadow = base.shadow }
+    if s.smooth == 0.0 { s.smooth = base.smooth }
+    if s.backdrop == 0.0 { s.backdrop = base.backdrop }
+    if s.outline.n == 0 { s.outline = base.outline }
+    if s.fade == (Edges {}) { s.fade = base.fade }
+    if s.mask.kind == .None { s.mask = base.mask }
+    if s.image.n == 0 {
+        s.image = base.image
+        s.fit = base.fit
+        s.image_at = base.image_at
+        s.beyond = base.beyond
+        s.silhouette = base.silhouette
+    }
+}
+
+priv fn under_text(mut base: Style, mut s: Style) {
+    s.size = or_else(s.size, base.size)
+    if s.weight == .Theme { s.weight = base.weight }
+    s.italic = s.italic || base.italic
+    if s.font.is_empty() { s.font = std.mem.take(mut base.font) }
+    if s.features.is_empty() { s.features = std.mem.take(mut base.features) }
+    s.line_height = or_else(s.line_height, base.line_height)
+    s.spacing = or_else(s.spacing, base.spacing)
+    if s.text_align == .Start { s.text_align = base.text_align }
+    if s.lines == 0 { s.lines = base.lines }
+    s.nowrap = s.nowrap || base.nowrap
+    s.selectable = s.selectable || base.selectable
+}
+
+priv fn under_behavior(base: Style, mut s: Style) {
+    if s.motion is .Default { s.motion = base.motion }
+    if s.layout_motion is .Default { s.layout_motion = base.layout_motion }
+    if s.enter_motion is .Default { s.enter_motion = base.enter_motion }
+    if s.exit_motion is .Default { s.exit_motion = base.exit_motion }
+    if s.delay == 0.0 { s.delay = base.delay }
+    s.pressable = s.pressable || base.pressable
+    s.focusable = s.focusable || base.focusable
+    s.keep_focus = s.keep_focus || base.keep_focus
+    s.disabled = s.disabled || base.disabled
+    if s.cursor == .Default { s.cursor = base.cursor }
+    s.ghost = s.ghost || base.ghost
+    s.modal = s.modal || base.modal
+    if s.arrows == .None { s.arrows = base.arrows }
+}
+
+priv fn same_paint(a: Color, b: Color) -> bool { a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a }
+
+/// The colors of something in a tone: at rest, under the pointer and pressed. `fg` can be read on all three.
+@derive(Copy)
+pub struct ToneColors {
+    pub bg: Color
+    pub hover: Color
+    pub press: Color
+    pub fg: Color
+    /// Its border, the same as `bg` where there shouldn't be one
+    pub line: Color
+}
+
+pub fn Theme.colors(t: Theme, tone: Tone) -> ToneColors {
+    match tone {
+        .Plain => ToneColors { bg: t.raised, hover: t.hover, press: t.line, fg: t.text, line: t.line }
+        // See-through, so it looks right on anything
+        .Quiet => ToneColors {
+            bg: t.text.alpha(0.0), hover: t.text.alpha(0.08), press: t.text.alpha(0.15), fg: t.text, line: t.text.alpha(0.0),
+        }
+        _ => {
+            let bg = t.of(tone)
+            let fg = if tone == .Accent { t.accent_text } else { bg.readable() }
+            ToneColors { bg, hover: bg.away_from(fg, 0.1), press: bg.away_from(fg, 0.22), fg, line: bg }
+        }
+    }
+}
+
+/// A little darker under light text and lighter under dark text, so what's on it gets easier to read, not harder.
+pub fn Color.away_from(c: Color, text: Color, by: f32) -> Color {
+    if text.luminance() > c.luminance() { c.darken(by) } else { c.lighten(by) }
+}
+
+/// A background under the pointer or pressed, when only the one at rest is known.
+pub fn Color.pressed_by(c: Color, by: f32) -> Color { c.away_from(c.readable(), by) }
+
+/// A `focus` look: a ring around the node. It's only seen when the focus came from the keyboard.
+pub fn Theme.ring_look(t: Theme) -> Look { Look { shadow: Shadow { color: t.ring, spread: 2.0 } } }
+
+/// The same with a gap, for things filled with a strong color, where the ring alone wouldn't stand out.
+pub fn Theme.ring_gap(t: Theme) -> Look { Look { border: 2.0, border_color: t.bg, ..t.ring_look() } }
+
+/// The text size in the open node, or `own` when that's set.
+pub fn Ui.text_size(ui: Ui, own: f32) -> f32 {
+    if is_set(own) { return own }
+    let i = ui.open.len()
+    while i > 0 {
+        i -= 1
+        let size = ui.nodes[ui.open[i]].style.size
+        if is_set(size) { return size }
+    }
+    ui.theme.size
+}
+
+/// How high a control with text of this size is: `t.control` with the theme's size, and more or less in proportion.
+pub fn Theme.height(t: Theme, size: f32) -> f32 { (t.control * size / t.size).max(size * 1.5).round() }
+
+/// Numbers from `from` to `to`, which may be the smaller one, in steps when `step` is set. See [[range]].
+@derive(Copy)
+pub struct Range { pub from: f32 = 0.0, pub to: f32 = 1.0, pub step: f32 = UNSET }
+
+/// `range(0.0, 100.0, step: 5.0)`
+pub fn range(from: f32, to: f32, how: Steps = .{}) -> Range { Range { from, to, step: how.step } }
+
+/// The labels of [[range]].
+@derive(Copy)
+pub struct Steps { pub step: f32 = UNSET }
+
+pub fn Range.low(r: Range) -> f32 { r.from.min(r.to) }
+pub fn Range.high(r: Range) -> f32 { r.from.max(r.to) }
+
+/// The nearest value that's allowed. Both ends are, even if the last step is shorter.
+pub fn Range.snap(r: Range, value: f32) -> f32 {
+    if value.is_nan() { return r.from }
+    let v = value.clamp(r.low(), r.high())
+    if !(r.step > 0.0) || v == r.to { return v }
+    let step = r.step.to_f64()
+    let from = r.from.to_f64()
+    let n = ((v.to_f64() - from) / step).round()
+    let on = (from + n * step).to_f32().clamp(r.low(), r.high())
+    if (r.to - v).abs() < (on - v).abs() { r.to } else { on }
+}
+
+/// Where a value is, 0 at `from` and 1 at `to`.
+pub fn Range.part(r: Range, value: f32) -> f32 {
+    if r.from == r.to || value.is_nan() { 0.0 } else { ((value - r.from) / (r.to - r.from)).clamp(0.0, 1.0) }
+}
+
+/// The allowed value nearest to a part of the way, the other way around.
+pub fn Range.at(r: Range, part: f32) -> f32 { r.snap(r.from + (r.to - r.from) * part.clamp(0.0, 1.0)) }
+
+/// How much an arrow key changes: a step, or a hundredth when there are none.
+pub fn Range.stride(r: Range) -> f32 { if r.step > 0.0 { r.step } else { (r.to - r.from).abs() / 100.0 } }
+
+/// `value` moved by `steps` strides toward `to`, or `from` when it's less than 0.
+pub fn Range.moved(r: Range, value: f32, steps: f32) -> f32 {
+    r.snap(value + r.stride() * steps * (if r.to < r.from { -1.0f32 } else { 1.0 }))
+}
+
+/// How many digits after the point it takes to tell two steps apart.
+pub fn Range.decimals(r: Range) -> u64 {
+    let step = r.stride().to_f64()
+    let digits: u64 = 0
+    while digits < 6 && step > 0.0 && (step - step.round()).abs() > 0.001 * step {
+        step *= 10.0
+        digits += 1
+    }
+    // Without steps, a hundredth of the range is enough
+    if r.step > 0.0 || digits < 2 { digits } else { 2 }
+}
+
+/// A value as text, always with the same number of digits after the point, so it doesn't jump.
+pub fn Range.text(r: Range, value: f32) -> str { fixed(value, r.decimals()) }
+
+/// `value` with this many digits after the point.
+pub fn fixed(value: f32, digits: u64) -> str {
+    let scale: f64 = 1.0
+    for _ in 0..digits { scale *= 10.0 }
+    let all = (value.to_f64().abs() * scale).round()
+    let whole = (all / scale).floor()
+    let out: str = if value < 0.0 && all > 0.0 { "-" } else { "" }
+    out.push("${whole.to_u64()}")
+    if digits == 0 { return out }
+    let rest = "${(all - whole * scale).round().to_u64()}"
+    out.push(".")
+    for _ in rest.len()..digits { out.push("0") }
+    out.push(rest)
+    out
+}
