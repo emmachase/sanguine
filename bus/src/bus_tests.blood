@@ -137,3 +137,9 @@ test "starting at login is a file with a command" {
     assert entry_counts("[Desktop Entry]\nExec=/a\n") && !entry_counts("")
     assert !entry_counts("Exec=/a\nHidden = true\n") && !entry_counts("X-GNOME-Autostart-enabled=false\n")
 }
+
+test "a press with any number is one of an item or nothing" {
+    let t = Tray { key: "tray", tip: "", items: ["&Show", "", "Quit"], w: 0, h: 0, rgba: [] }
+    assert t.pressed(1) == .Some(0) && t.pressed(3) == .Some(2)
+    for id in [0i32, 2, 4, -1, std.i32.MIN, std.i32.MAX] { assert t.pressed(id) is .None }
+}
