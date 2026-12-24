@@ -1,0 +1,155 @@
+namespace sg.win
+
+test "a wheel notch is 100 points and a touchpad's small turns keep their fractions" {
+    assert wheel_points(120, 3, 800.0).round() == 100.0
+    assert wheel_points(-240, 3, 800.0).round() == -200.0
+    assert (wheel_points(30, 3, 800.0) * 100.0).round() == 2500.0
+    assert (wheel_points(1, 3, 800.0) * 1000.0).round() == 833.0
+    // One page a notch
+    assert wheel_points(120, PAGE_LINES, 800.0).round() == 720.0
+}
+
+test "pixels and points" {
+    assert points(150, 144) == 100.0
+    assert points(-3, 192) == -1.5
+    assert pixels(100.0, 144) == 150
+    assert pixels(33.3, 120) == 42
+}
+
+test "positions from both halves of an lParam keep their sign" {
+    // Left of and above the main monitor
+    assert point_of(0xfff6_ffecu32.to_i64()) == Point32 { x: -20, y: -10 }
+    assert point_of(0x0010_0020) == Point32 { x: 32, y: 16 }
+}
+
+test "letters go by the layout, punctuation by place" {
+    // Z on a German keyboard is where Y is on a US one
+    assert key_of(0x5a, 0x15) == .Z
+    assert key_of(0x31, 0x02) == .D1 && key_of(0x69, 0x49) == .D9
+    assert key_of(0x7b, 0x58) == .F12
+    assert key_of(0x0d, 0x1c) == .Enter && key_of(0x25, 0x4b) == .Left
+    // Two layouts, one place, different numbers from Windows
+    assert key_of(0xba, 0x27) == .Semicolon && key_of(0xc0, 0x27) == .Semicolon
+    // The German plus is where a US keyboard has ]
+    assert key_of(0xbb, 0x1b) == .Equal
+    assert key_of(0x10, 0x2a) == .Unknown
+}
+
+test "AltGr is neither Ctrl nor Alt" {
+    assert mod_bits(false, true, false, false, true, false) == 0
+    assert mod_bits(true, true, false, false, false, false) == 3
+    assert mod_bits(false, false, false, false, true, false) == 4
+    assert mod_bits(false, false, true, true, false, true) == 14
+    assert mods_of(14) == sg.Mods { ctrl: true, alt: true, super_key: true }
+}
+
+test "two halves make one character" {
+    let high: u32 = 0
+    assert next_char(mut high, 0x61) == 0x61
+    assert next_char(mut high, 0xd83d) == 0
+    assert next_char(mut high, 0xde00) == 0x1f600
+    assert high == 0
+    // A second half alone
+    assert next_char(mut high, 0xde00) == 0xfffd
+    // A first half that never got its second
+    assert next_char(mut high, 0xd83d) == 0 && next_char(mut high, 0x62) == 0x62
+    assert char_text(0x1f600) == "😀" && char_text(0xe9) == "é"
+}
+
+test "Enter, Ctrl+C and Ctrl+Backspace are no text" {
+    assert !is_text(13) && !is_text(3) && !is_text(0x7f) && !is_text(0)
+    assert is_text(0x20) && is_text(0xe4) && is_text(0x1f600)
+}
+
+test "clicks count up close together in place and time" {
+    let last = Clicks {}
+    let at = Clicks { x: 10, y: 10, time: 1000 }
+    assert count_click(mut last, at, 500, 4) == 1
+    assert count_click(mut last, Clicks { x: 13, time: 1400, ..at }, 500, 4) == 2
+    assert count_click(mut last, Clicks { x: 13, time: 1900, ..at }, 500, 4) == 3
+    assert count_click(mut last, Clicks { x: 13, time: 2401, ..at }, 500, 4) == 1
+    assert count_click(mut last, Clicks { x: 30, time: 2500, ..at }, 500, 4) == 1
+    assert count_click(mut last, Clicks { x: 30, time: 2500, button: 1, ..at }, 500, 4) == 1
+}
+
+test "clicks survive the clock starting over" {
+    let last = Clicks {}
+    assert count_click(mut last, Clicks { time: 0xffff_fff0 }, 500, 4) == 1
+    assert count_click(mut last, Clicks { time: 20 }, 500, 4) == 2
+}
+
+test "the caret of a composition counts bytes" {
+    // a, ä, and a pair: 1, 2 and 4 bytes
+    let units: [u16; 4] = [0x61, 0xe4, 0xd83d, 0xde00]
+    assert caret_bytes(units, 0) == 0
+    assert caret_bytes(units, 2) == 3
+    assert caret_bytes(units, 4) == 7
+    assert caret_bytes(units, 99) == 7
+    let e = event_of(Rec { kind: E_COMPOSE, n: 2 }, units)
+    assert e is .Some(.Compose { text, caret }) && text == "aä😀" && caret == 3
+}
+
+test "lines end in two characters on the clipboard only" {
+    assert clipboard_text("a\nb\r\nc") == "a\r\nb\r\nc"
+    assert from_clipboard(['a', 13, 10, 'b', 13, 'c']) == "a\nb\nc"
+}
+
+test "dropped paths come apart" {
+    let paths = split_paths(['a', '.', 'b', 0, 0xe4, 0])
+    assert paths.len() == 2 && paths[0] == "a.b" && paths[1] == "ä"
+}
+
+test "events carry what they should" {
+    let rec = Rec { kind: E_DOWN, n: 1, m: 2, x: 5.0, y: 6.0, mods: 1 }
+    assert event_of(rec, []) is .Some(.Down { at, button, clicks, mods })
+        && at == sg.vec2(5.0, 6.0) && button == .Right && clicks == 2 && mods.shift
+    let key = event_of(Rec { kind: E_KEY_DOWN, n: 0x41, m: 0x11e }, [])
+    assert key is .Some(.KeyDown { key, repeat, .. }) && key == .A && repeat
+    let size = event_of(Rec { kind: E_RESIZE, w: 400.0, h: 300.0, x: 1.5 }, [])
+    assert size is .Some(.Resize { w, h, scale }) && w == 400.0 && h == 300.0 && scale == 1.5
+    assert event_of(Rec { kind: 99 }, []) is .None
+}
+
+test "the parts of an own title bar" {
+    let areas = [area(.Bar, sg.rect(0.0, 0.0, 400.0, 32.0)), area(.Maximize, sg.rect(300.0, 0.0, 50.0, 32.0)),
+        area(.Inside, sg.rect(20.0, 4.0, 60.0, 24.0))]
+    assert hit_area(areas, 200.0, 20.0, 400.0, 8.0) == HTCAPTION
+    assert hit_area(areas, 320.0, 20.0, 400.0, 8.0) == HTMAXBUTTON
+    assert hit_area(areas, 40.0, 20.0, 400.0, 8.0) == HTCLIENT
+    assert hit_area(areas, 200.0, 100.0, 400.0, 8.0) == HTCLIENT
+    // The top edge resizes, unless there is none because it's maximized
+    assert hit_area(areas, 200.0, 3.0, 400.0, 8.0) == HTTOP
+    assert hit_area(areas, 3.0, 3.0, 400.0, 8.0) == HTTOPLEFT
+    assert hit_area(areas, 398.0, 3.0, 400.0, 8.0) == HTTOPRIGHT
+    assert hit_area(areas, 320.0, 3.0, 400.0, 0.0) == HTMAXBUTTON
+}
+
+test "only addresses of the web and mail open" {
+    assert is_safe_url("HTTPS://blood-lang.org") && is_safe_url("mailto:a@b.c")
+    assert !is_safe_url("file:///c:/windows/system32/calc.exe") && !is_safe_url("calc.exe")
+}
+
+test "words of a command line" {
+    assert has_word("\"C:\\a b\\app.exe\" --drive x", "--drive")
+    assert !has_word("app.exe --driver", "--drive")
+}
+
+test "a window moves onto the screen that's left and shrinks when it has to" {
+    let room = Box32 { l: 0, t: 0, r: 1920, b: 1040 }
+    assert fit_into(Box32 { l: 100, t: 50, r: 900, b: 650 }, room) == Box32 { l: 100, t: 50, r: 900, b: 650 }
+    assert fit_into(Box32 { l: 1800, t: -300, r: 2600, b: 300 }, room) == Box32 { l: 1120, t: 0, r: 1920, b: 600 }
+    assert fit_into(Box32 { l: -5000, t: 900, r: -2000, b: 3000 }, room) == room
+}
+
+test "answers have their key first" {
+    let units: [u16; 8] = ['k', 0, 'a', 0, 'b', ' ', 'c', 0]
+    let e = answer_of(Rec { n: 1 }, units)
+    assert e is .Answer { key, answer } && key == "k" && answer is .Paths(p) && p == ["a", "b c"]
+    assert answer_of(Rec { n: 2, m: 3 }, ['k', 0]) is .Answer { answer, .. } && answer is .Item(i) && i == 3
+    assert answer_of(Rec {}, ['k']) is .Answer { key, answer } && key == "k" && answer is .Cancelled
+}
+
+test "two notches zoom as far as one of two" {
+    let twice = pinch_scale(120) * pinch_scale(120)
+    assert (twice - pinch_scale(240)).abs() < 0.0001 && (pinch_scale(-120) * 1.1 - 1.0).abs() < 0.0001
+}

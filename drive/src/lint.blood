@@ -12,6 +12,24 @@ pub struct Finding {
     pub fix: str
 }
 
+/// The same thing about the same node, numbers aside.
+pub fn Finding.is_like(a: Finding, b: Finding) -> bool {
+    a.rule == b.rule && a.id == b.id && a.who == b.who && without_numbers(a.what) == without_numbers(b.what)
+}
+
+priv fn without_numbers(text: str) -> str {
+    let out: str = ""
+    for word in text.split(" ") {
+        if word.len() > 0 && ((word.byte(0) >= '0' && word.byte(0) <= '9') || word.byte(0) == '-') { continue }
+        out.push(word)
+        out.push(" ")
+    }
+    out
+}
+
+/// More than this isn't read anyway, and the first ones often cause the others.
+priv const MOST_FINDINGS: u64 = 20
+
 pub const RULES: [str; 13] = [
     "overflow", "text-clipped", "overlap", "contrast", "target-size", "no-name", "no-alt", "no-role", "duplicate-key", "unkeyed-list",
     "unreachable", "impure-view", "restless",
@@ -428,16 +446,23 @@ pub fn findings_text(found: Vec<Finding>, wanted: str) -> str {
     }
     if count == 0 { return "nothing found\n" }
     let told: Map<(str, str), bool> = Map.new()
+    let kinds: u64 = 0
     for rule in 0..RULES.len() {
         for f in found {
             if f.rule != RULES[rule] || !in_run(f.rule, wanted) { continue }
             let k = (f.rule.clone(), f.what.clone())
             if told.contains(k) { continue }
+            kinds += 1
+            if kinds > MOST_FINDINGS {
+                told.insert(move k, true)
+                continue
+            }
             let n = more.lookup(k) ?? 1
             out.push("${f.rule}: ${f.who}${if n > 1 { " and ${n - 1} more" } else { "" }}\n  ${f.what}\n  fix: ${f.fix}\n")
             told.insert(move k, true)
         }
     }
+    if kinds > MOST_FINDINGS { out.push("… ${kinds - MOST_FINDINGS} more kinds, --rule <name> shows those of one rule\n") }
     out.push("$count ${if count == 1 { "finding" } else { "findings" }}\n")
     out
 }

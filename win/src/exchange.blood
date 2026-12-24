@@ -1,0 +1,238 @@
+/// What goes through other parts of Windows on the window's thread: commands, input methods, the clipboard and dropped files.
+namespace sg.win
+
+fn run_commands(mem: u64, window: u64) needs { Sys, std.Unsafe } {
+    while next_command(mem) is .Some(rec) {
+        run_command(mem, window, rec)
+        free_text(rec)
+    }
+    if shared(mem).closing { let _ = User.DestroyWindow(window) }
+}
+
+fn run_command(mem: u64, window: u64, rec: Rec) needs { Sys, std.Unsafe } {
+    match rec.kind {
+        C_SHOW => {
+            with(mem) { mut s => s.visible = rec.n != SHOW_NOT }
+            show_window(mem, window, rec.n)
+            tell_visible(mem)
+        },
+        C_TITLE => { let _ = User.SetWindowTextW(window, rec.text) },
+        C_CURSOR => {
+            with_own(mem) { mut o => o.cursor = rec.n }
+            if own(mem).inside { show_cursor(rec.n) }
+        },
+        C_IME => set_caret(mem, window, rec),
+        C_COPY => { let _ = write_clipboard(window, rec.text, rec.len) },
+        C_PASTE => paste(mem, window),
+        C_URL => { let _ = Shell.ShellExecuteW(window, 0, rec.text, 0, 0, 1) },
+        C_PLACE => {
+            let _ = User.SetWindowPos(window, 0, rec.n.to_i32(), rec.m.to_i32(), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+        },
+        C_SIZE => resize_inside(mem, window, rec.w, rec.h, false),
+        C_STATE => set_state(mem, window, rec.n),
+        C_DARK => {
+            with_own(mem) { mut o => o.theme = rec.n }
+            paint_bar(window, own(mem))
+        },
+        C_CALL => Calls.call(rec.call, mem, window, rec.text, rec.len, rec.data),
+        _ => {},
+    }
+}
+
+// How to show a window
+const SHOW: u32 = 0
+const SHOW_QUIET: u32 = 1
+const SHOW_NOT: u32 = 2
+const SHOW_LARGE: u32 = 3
+
+/// The way to show a window that doesn't activate it: `SW_SHOWMINNOACTIVE`, `SW_HIDE` or `SW_SHOWNOACTIVATE`.
+fn calm_way(how: i32) -> i32 { match how { 6 => 7, 0 => 0, _ => 4 } }
+
+fn show_window(mem: u64, window: u64, how: u32) needs { User, std.Unsafe } {
+    let n = match how {
+        SHOW_QUIET => 4,
+        SHOW_NOT => 0,
+        SHOW_LARGE => 3,
+        // Back from the taskbar, or as it was
+        _ => if User.IsIconic(window) != 0 { 9 } else { 5 },
+    }
+    if own(mem).desktop != 0 {
+        let _ = User.ShowWindow(window, calm_way(n))
+        return
+    }
+    let _ = User.ShowWindow(window, n)
+    // Windows only does this for a program the user is dealing with
+    if how == SHOW { let _ = User.SetForegroundWindow(window) }
+}
+
+// What [[call_tray]] says besides mouse messages
+const TRAY_AGAIN: u64 = 0
+const TRAY_GONE: u64 = 1
+
+fn call_tray(mem: u64, window: u64, n: u64) needs { Sys, std.Unsafe } {
+    let f = own(mem).tray_call
+    if f != 0 { Calls.call(f, mem, window, 0, 0, n) }
+}
+
+/// Marks a `WM_COPYDATA` as one of ours: "sg1!"
+const HANDED: u64 = 0x2131_6773
+
+/// Another instance of the program gives its arguments, see [[Window.single]]. The text is already an answer.
+fn on_handed(mem: u64, from: u64, b: i64) -> i64 needs { Sys, std.Unsafe } {
+    let at = b.to_u64()
+    if peek<u64>(at) != HANDED { return 0 }
+    let units = peek<u32>(at + 8).to_u64() / 2
+    let data = peek<u64>(at + 16)
+    // More than a command line can have isn't one
+    if data == 0 || units > 40000 { return 0 }
+    let text = new_text(units)
+    if text == 0 { return 0 }
+    copy_units(data, text, units)
+    send_event(mem, Rec { kind: E_ANSWER, n: 1, text, len: units })
+    1
+}
+
+/// Puts a window where it was, on a monitor that exists.
+fn open_at(window: u64, place: Box32) needs { User } {
+    let info = MonitorInfo {}
+    let r = place
+    if User.GetMonitorInfoW(User.MonitorFromRect(place, 2), mut info) != 0 { r = fit_into(place, info.work) }
+    // Arriving on a monitor with another scale resizes it, so the second time counts
+    for i in 0u32..2 {
+        let _ = User.SetWindowPos(window, 0, r.l, r.t, r.r - r.l, r.b - r.t, SWP_NOZORDER | SWP_NOACTIVATE)
+    }
+}
+
+/// `n` is 0 when no text field has the focus.
+fn set_caret(mem: u64, window: u64, rec: Rec) needs { Sys, std.Unsafe } {
+    if rec.n == 0 {
+        let imc = Shell.ImmGetContext(window)
+        if imc != 0 {
+            // NI_COMPOSITIONSTR, CPS_CANCEL
+            let _ = Shell.ImmNotifyIME(imc, 0x15, 4, 0)
+            let _ = Shell.ImmReleaseContext(window, imc)
+        }
+        let _ = Shell.ImmAssociateContextEx(window, 0, 0)
+        return
+    }
+    let dpi = own(mem).dpi
+    let l = pixels(rec.x, dpi)
+    let t = pixels(rec.y, dpi)
+    let caret = Box32 { l, t, r: l + std.num.max(pixels(rec.w, dpi), 1), b: t + pixels(rec.h, dpi) }
+    with_own(mem) { mut o => o.caret = caret }
+    // IACE_DEFAULT
+    let _ = Shell.ImmAssociateContextEx(window, 0, 0x10)
+    place_candidates(window, caret)
+}
+
+/// Puts the list of an input method next to the caret, without covering it.
+fn place_candidates(window: u64, caret: Box32) needs { Shell } {
+    let imc = Shell.ImmGetContext(window)
+    if imc == 0 { return }
+    // CFS_EXCLUDE and CFS_POINT
+    let _ = Shell.ImmSetCandidateWindow(imc, CandidateForm { style: 0x80, at: Point32 { x: caret.l, y: caret.b }, area: caret })
+    let _ = Shell.ImmSetCompositionWindow(imc, CompositionForm { style: 2, at: Point32 { x: caret.l, y: caret.t } })
+    let _ = Shell.ImmReleaseContext(window, imc)
+}
+
+fn on_compose(mem: u64, window: u64, b: i64) needs { Sys, std.Unsafe } {
+    let imc = Shell.ImmGetContext(window)
+    if imc == 0 { return }
+    // GCS_RESULTSTR, then GCS_COMPSTR with GCS_CURSORPOS
+    if b & 0x800 != 0 { send_composition(mem, imc, 0x800, Rec { kind: E_TEXT }) }
+    if b & 8 != 0 {
+        let caret = std.num.max(Shell.ImmGetCompositionStringW(imc, 0x80, 0, 0), 0).to_u32()
+        send_composition(mem, imc, 8, Rec { kind: E_COMPOSE, n: caret & 0xffff })
+    }
+    let _ = Shell.ImmReleaseContext(window, imc)
+    place_candidates(window, own(mem).caret)
+}
+
+fn send_composition(mem: u64, imc: u64, what: u32, rec: Rec) needs { Sys, std.Unsafe } {
+    let bytes = Shell.ImmGetCompositionStringW(imc, what, 0, 0)
+    if bytes <= 0 {
+        if rec.kind == E_COMPOSE { send_event(mem, rec) }
+        return
+    }
+    let units = bytes.to_u64() / 2
+    let at = new_text(units)
+    if at == 0 { return }
+    let _ = Shell.ImmGetCompositionStringW(imc, what, at, bytes.to_u32())
+    send_event(mem, Rec { text: at, len: units, ..rec })
+}
+
+/// Another program can hold the clipboard for a moment.
+fn open_clipboard(window: u64) -> bool needs { Kernel, User } {
+    for i in 0u32..10 {
+        if User.OpenClipboard(window) != 0 { return true }
+        Kernel.Sleep(5)
+    }
+    false
+}
+
+/// `text` ends in 0.
+fn write_clipboard(window: u64, text: u64, len: u64) -> bool needs { Sys, std.Unsafe } {
+    let h = Kernel.GlobalAlloc(2, len * 2 + 2)
+    if h == 0 { return false }
+    copy_units(text, Kernel.GlobalLock(h), len + 1)
+    let _ = Kernel.GlobalUnlock(h)
+    if open_clipboard(window) {
+        let _ = User.EmptyClipboard()
+        let ok = User.SetClipboardData(13, h) != 0
+        let _ = User.CloseClipboard()
+        // From here it belongs to Windows
+        if ok { return true }
+    }
+    let _ = Kernel.GlobalFree(h)
+    false
+}
+
+/// Answers with an empty text when there's none.
+fn paste(mem: u64, window: u64) needs { Sys, std.Unsafe } {
+    let rec = Rec { kind: E_PASTE }
+    if open_clipboard(window) {
+        rec = read_clipboard(rec)
+        let _ = User.CloseClipboard()
+    }
+    send_event(mem, rec)
+}
+
+fn read_clipboard(rec: Rec) -> Rec needs { Sys, std.Unsafe } {
+    let h = User.GetClipboardData(13)
+    if h == 0 { return rec }
+    let from = Kernel.GlobalLock(h)
+    if from == 0 { return rec }
+    // The 0 at the end is a habit, not a promise
+    let max = Kernel.GlobalSize(h) / 2
+    let units = std.ffi.Ptr.from_raw<u16>(from)
+    let len: u64 = 0
+    while len < max && units.read_at(len) != 0 { len += 1 }
+    let at = new_text(len)
+    if at != 0 { copy_units(from, at, len) }
+    let _ = Kernel.GlobalUnlock(h)
+    Rec { text: at, len: if at == 0 { 0 } else { len }, ..rec }
+}
+
+fn copy_units(from: u64, to: u64, n: u64) needs { std.Unsafe } {
+    let a = std.ffi.Ptr.from_raw<u16>(from)
+    let b = std.ffi.MutPtr.from_raw<u16>(to)
+    for i in 0..n { b.write_at(i, a.read_at(i)) }
+}
+
+fn on_drop(mem: u64, drop: u64) needs { Sys, std.Unsafe } {
+    let p = Point32 {}
+    let _ = Shell.DragQueryPoint(drop, mut p)
+    let files = Shell.DragQueryFileW(drop, 0xffff_ffff, 0, 0)
+    let units: u64 = 0
+    for i in 0..files { units += Shell.DragQueryFileW(drop, i, 0, 0).to_u64() + 1 }
+    let at = new_text(units)
+    if at != 0 {
+        let used: u64 = 0
+        for i in 0..files {
+            used += Shell.DragQueryFileW(drop, i, at + used * 2, (units - used).to_u32() + 1).to_u64() + 1
+        }
+        let dpi = own(mem).dpi
+        send_event(mem, Rec { kind: E_DROP, x: points(p.x, dpi), y: points(p.y, dpi), text: at, len: units })
+    }
+    Shell.DragFinish(drop)
+}

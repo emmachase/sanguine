@@ -1,0 +1,212 @@
+/// From what Windows says to what the tree understands. Nothing here calls the system.
+namespace sg.win
+
+/// Pixels a notch of an ordinary wheel scrolls per line, as browsers have it: 3 lines are 100 points.
+const LINE: f32 = 33.333332
+/// `SPI_GETWHEELSCROLLLINES` when a notch scrolls a page
+const PAGE_LINES: u32 = 0xffff_ffff
+
+/// The two signed halves of an `lParam` with a position.
+fn point_of(b: i64) -> Point32 {
+    Point32 { x: b.to_u16().to_i16().to_i32(), y: (b >> 16).to_u16().to_i16().to_i32() }
+}
+
+fn high_word(a: u64) -> u32 { (a >> 16).to_u16().to_u32() }
+
+fn points(px: i32, dpi: u32) -> f32 { px.to_f32() * 96.0 / dpi.to_f32() }
+fn pixels(pt: f32, dpi: u32) -> i32 { (pt * dpi.to_f32() / 96.0).round().to_i32() }
+
+fn mods_of(bits: u32) -> sg.Mods {
+    sg.Mods { shift: bits & 1 != 0, ctrl: bits & 2 != 0, alt: bits & 4 != 0, super_key: bits & 8 != 0 }
+}
+
+/// AltGr arrives as the right Alt and a left Ctrl that nobody pressed, and types letters: it's neither here.
+fn mod_bits(shift: bool, left_ctrl: bool, right_ctrl: bool, left_alt: bool, right_alt: bool, super_key: bool) -> u32 {
+    let alt_gr = right_alt && left_ctrl
+    let ctrl = right_ctrl || (left_ctrl && !alt_gr)
+    let alt = left_alt || (right_alt && !alt_gr)
+    (if shift { 1u32 } else { 0 }) | (if ctrl { 2 } else { 0 }) | (if alt { 4 } else { 0 }) | (if super_key { 8 } else { 0 })
+}
+
+const LETTERS: [sg.Key; 26] = [.A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V,
+    .W, .X, .Y, .Z]
+const DIGITS: [sg.Key; 10] = [.D0, .D1, .D2, .D3, .D4, .D5, .D6, .D7, .D8, .D9]
+const F_KEYS: [sg.Key; 12] = [.F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12]
+
+/// Letters, digits and named keys are what the layout says, so Ctrl+Z is where Z is printed. The rest of the
+/// punctuation differs too much between layouts and goes by its place on the keyboard.
+fn key_of(vk: u32, scan: u32) -> sg.Key {
+    if vk >= 0x41 && vk <= 0x5a { return LETTERS[vk - 0x41] }
+    if vk >= 0x30 && vk <= 0x39 { return DIGITS[vk - 0x30] }
+    if vk >= 0x60 && vk <= 0x69 { return DIGITS[vk - 0x60] }
+    if vk >= 0x70 && vk <= 0x7b { return F_KEYS[vk - 0x70] }
+    match vk {
+        0x08 => .Backspace, 0x09 => .Tab, 0x0d => .Enter, 0x1b => .Escape, 0x20 => .Space,
+        0x21 => .PageUp, 0x22 => .PageDown, 0x23 => .End, 0x24 => .Home,
+        0x25 => .Left, 0x26 => .Up, 0x27 => .Right, 0x28 => .Down,
+        0x2d => .Insert, 0x2e => .Delete, 0x5d => .Menu,
+        0x6b | 0xbb => .Equal, 0x6d | 0xbd => .Minus, 0x6e | 0xbe => .Period, 0x6f => .Slash, 0xbc => .Comma,
+        0xba | 0xbf | 0xc0 | 0xdb | 0xdc | 0xdd | 0xde | 0xdf | 0xe2 => punctuation_at(scan),
+        _ => .Unknown,
+    }
+}
+
+/// Punctuation by the key's place, named after what's there on a US keyboard.
+fn punctuation_at(scan: u32) -> sg.Key {
+    match scan {
+        0x0c => .Minus, 0x0d => .Equal, 0x1a => .BracketLeft, 0x1b => .BracketRight, 0x27 => .Semicolon, 0x28 => .Quote,
+        0x29 => .Backquote, 0x2b | 0x56 => .Backslash, 0x33 => .Comma, 0x34 => .Period, 0x35 => .Slash,
+        _ => .Unknown,
+    }
+}
+
+/// A character from units that come one at a time: 0 after the first half of a pair.
+fn next_char(mut high: u32, unit: u32) -> u32 {
+    let first = high
+    high = 0
+    if unit >= 0xd800 && unit < 0xdc00 {
+        high = unit
+        return 0
+    }
+    if unit >= 0xdc00 && unit < 0xe000 {
+        if first == 0 { return 0xfffd }
+        return 0x10000 + ((first - 0xd800) << 10) + (unit - 0xdc00)
+    }
+    unit
+}
+
+/// Keys like Enter and Ctrl+C also make characters, which aren't text.
+fn is_text(c: u32) -> bool { c >= 0x20 && c != 0x7f && !(c >= 0x80 && c < 0xa0) }
+
+/// How far to scroll in points. `turn` is 120 for a notch, `per_notch` lines or characters as set in Windows and
+/// `page` the length of the window in points.
+fn wheel_points(turn: i32, per_notch: u32, page: f32) -> f32 {
+    let notch = if per_notch == PAGE_LINES { page * 0.9 } else { per_notch.to_f32() * LINE }
+    turn.to_f32() / 120.0 * notch
+}
+
+@derive(Copy)
+@repr(C)
+struct Clicks { button: u32 = 0, count: u32 = 0, x: i32 = 0, y: i32 = 0, time: u32 = 0 }
+
+/// 2 for the second press at about the same place in time, 3 for the third and so on.
+@overflow(wrap)
+fn count_click(mut last: Clicks, now: Clicks, limit: u32, slack: i32) -> u32 {
+    let again = last.count > 0 && last.button == now.button && now.time - last.time <= limit
+        && (now.x - last.x).abs() <= slack && (now.y - last.y).abs() <= slack
+    last = Clicks { count: if again { last.count + 1 } else { 1 }, ..now }
+    last.count
+}
+
+const BUTTONS: [sg.MouseButton; 5] = [.Left, .Right, .Middle, .Back, .Forward]
+
+/// UTF-16 with a 0 behind it.
+pub fn wide(text: str) -> Vec<u16> {
+    let units = std.utf16.utf8_to_utf16(text)
+    units.push(0)
+    units
+}
+
+fn narrow(units: [u16]) -> str { std.utf16.utf16_to_utf8_lossy(units) }
+
+/// Bytes before the caret, which Windows counts in units of UTF-16.
+fn caret_bytes(units: [u16], caret: u32) -> u32 {
+    let at = std.num.min(caret.to_u64(), units.len())
+    narrow(units[..at]).len().to_u32()
+}
+
+/// Lines end in one character inside, and in two on the clipboard.
+fn from_clipboard(units: [u16]) -> str { narrow(units).replace("\r\n", "\n").replace("\r", "\n") }
+fn clipboard_text(text: str) -> str { text.replace("\r\n", "\n").replace("\n", "\r\n") }
+
+/// The paths of a drop, each with a 0 behind it.
+fn split_paths(units: [u16]) -> Vec<str> {
+    let paths: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..units.len() {
+        if units[i] == 0 {
+            if i > from { paths.push(narrow(units[from..i])) }
+            from = i + 1
+        }
+    }
+    paths
+}
+
+/// What a record from the window means, with the text it came with.
+fn event_of(rec: Rec, units: [u16]) -> Option<sg.Event> {
+    let at = sg.vec2(rec.x, rec.y)
+    let mods = mods_of(rec.mods)
+    let on = rec.n != 0
+    match rec.kind {
+        E_MOVE => .Some(.Move(at)),
+        E_LEAVE => .Some(.Leave),
+        E_DOWN => .Some(.Down { at, button: BUTTONS[rec.n], clicks: rec.m, mods }),
+        E_UP => .Some(.Up { at, button: BUTTONS[rec.n], mods }),
+        E_WHEEL => .Some(.Wheel { at, dx: rec.w, dy: rec.h, precise: on, mods, phase: phase_of(on) }),
+        E_PINCH => .Some(.Pinch { at, scale: rec.w, phase: phase_of(on) }),
+        E_KEY_DOWN => .Some(.KeyDown { key: key_of(rec.n, rec.m & 0xff), mods, repeat: rec.m & 0x100 != 0 }),
+        E_KEY_UP => .Some(.KeyUp { key: key_of(rec.n, rec.m & 0xff), mods }),
+        E_TEXT => .Some(.Text(if units.len() > 0 { narrow(units) } else { char_text(rec.n) })),
+        E_COMPOSE => .Some(.Compose { text: narrow(units), caret: caret_bytes(units, rec.n) }),
+        E_PASTE => .Some(.Paste(from_clipboard(units))),
+        E_RESIZE => .Some(.Resize { w: rec.w, h: rec.h, scale: rec.x }),
+        E_FOCUS => .Some(.Focus(on)),
+        E_DROP => .Some(.Drop { at, paths: split_paths(units) }),
+        E_DARK => .Some(.Dark(on)),
+        E_REDUCED => .Some(.ReducedMotion(on)),
+        E_CLOSE => .Some(.Close),
+        E_VISIBLE => .Some(.Visible(on)),
+        E_ANSWER => .Some(answer_of(rec, units)),
+        _ => .None,
+    }
+}
+
+/// Wheel messages don't say when the fingers leave a touchpad, so nothing ever ends here.
+fn phase_of(fine: bool) -> sg.Phase { if fine { .Moving } else { .Notch } }
+
+/// A notch away from the hand makes things a tenth larger.
+fn pinch_scale(turn: i32) -> f32 { std.f32.pow(1.1, turn.to_f32() / 120.0) }
+
+fn answer_of(rec: Rec, units: [u16]) -> sg.Event {
+    let end = units.len()
+    for i in 0..units.len() { if units[i] == 0 {
+        end = i
+        break
+    } }
+    let rest = units[std.num.min(end + 1, units.len())..]
+    let answer: sg.Answer = match rec.n {
+        1 => .Paths(split_paths(rest)),
+        2 => .Item(rec.m),
+        _ => .Cancelled,
+    }
+    .Answer { key: narrow(units[..end]), answer: move answer }
+}
+
+fn char_text(c: u32) -> str {
+    if c < 0x10000 { return narrow([c.to_u16()]) }
+    narrow([(0xd800 + ((c - 0x10000) >> 10)).to_u16(), (0xdc00 + ((c - 0x10000) & 0x3ff)).to_u16()])
+}
+
+/// `r` moved into `room`, and made smaller if it has to be.
+fn fit_into(r: Box32, room: Box32) -> Box32 {
+    let w = std.num.min(r.r - r.l, room.r - room.l)
+    let h = std.num.min(r.b - r.t, room.b - room.t)
+    let l = std.num.max(room.l, std.num.min(r.l, room.r - w))
+    let t = std.num.max(room.t, std.num.min(r.t, room.b - h))
+    Box32 { l, t, r: l + w, b: t + h }
+}
+
+/// Which part of a window with its own title bar `x`, `y` is in, in points from the window's top left. `edge` is
+/// how high the strip on top is that resizes, 0 when it can't.
+fn hit_area(areas: [Area], x: f32, y: f32, w: f32, edge: f32) -> i64 {
+    let found = HTCLIENT
+    for a in areas {
+        if x >= a.x && y >= a.y && x < a.x + a.w && y < a.y + a.h { found = a.kind.to_i64() }
+    }
+    if y < edge {
+        if x < edge * 2.0 { return HTTOPLEFT }
+        if x >= w - edge * 2.0 { return HTTOPRIGHT }
+        return HTTOP
+    }
+    found
+}

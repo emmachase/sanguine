@@ -1,0 +1,111 @@
+namespace portrait
+
+struct App { count: u64 = 0, picked: u64 = 1 }
+
+const DROP: str = "M12 2 C12 2 5 10.5 5 15 A7 7 0 0 0 19 15 C19 10.5 12 2 12 2 Z"
+const NAMES: [str; 5] = ["Overview", "Donors", "Inventory", "Requests", "Settings"]
+
+fn view(mut app: App, mut ui: sg.Ui) {
+    let t = ui.theme
+    ui.row(w: .Fill, h: .Fill, bg: t.bg) { ui =>
+        sidebar(mut app, mut ui)
+        ui.col(w: .Fill, h: .Fill, pad: 28.0, gap: 20.0) { ui =>
+            ui.row(align: .Center, justify: .Between) { ui =>
+                ui.col(gap: 2.0) { ui =>
+                    ui.text("Good evening", size: 28.0, weight: .Bold)
+                    ui.rich(fg: t.muted) { mut p =>
+                        p.text("There are ")
+                        p.text("12 new requests", fg: t.text, weight: .Semibold)
+                        p.text(" since yesterday, and ")
+                        p.text("one is urgent", fg: t.danger, underline: true)
+                        p.text(".")
+                    }
+                }
+                let _ = button(mut ui, "New request", true)
+            }
+            ui.row(gap: 16.0) { ui =>
+                card(mut ui, "O negative", "38", 0.38, sg.rgb(0xff5c5c))
+                card(mut ui, "A positive", "214", 0.82, sg.rgb(0xd11f3a))
+                card(mut ui, "AB positive", "97", 0.61, sg.rgb(0xff8a5c))
+            }
+            chart(mut ui)
+            ui.row(gap: 12.0, align: .Center) { ui =>
+                let _ = button(mut ui, "Less", false)
+                let _ = button(mut ui, "More", false)
+                ui.text("\u{645}\u{631}\u{62d}\u{628}\u{627} \u{4f60}\u{597d} \u{1f9d1}\u{200d}\u{1f52c} \u{1fa78}", size: 18.0)
+            }
+        }
+    }
+}
+
+fn sidebar(mut app: App, mut ui: sg.Ui) {
+    let t = ui.theme
+    ui.col(w: .Px(200.0), h: .Fill, bg: t.panel, pad: 14.0, gap: 4.0, borders: .Some(sg.Edges { r: 1.0 }), border_color: t.line) { ui =>
+        ui.row(gap: 10.0, align: .Center, pad: 8.0, pad_b: 18.0) { ui =>
+            ui.icon(DROP, w: .Px(26.0), h: .Px(26.0), fg: t.accent)
+            ui.text("Sanguine", size: 18.0, weight: .Bold)
+        }
+        for i in 0u64..5 {
+            let on = app.picked == i
+            ui.row(
+                key: NAMES[i].clone(), pad_x: 12.0, h: .Px(34.0), align: .Center, radius: 8.0, pressable: true,
+                bg: if on { t.accent.alpha(0.22) } else { sg.CLEAR }, hover: .{ bg: t.hover },
+            ) { ui =>
+                if ui.clicked() { app.picked = i }
+                ui.text(NAMES[i], fg: if on { t.text } else { t.muted }, weight: if on { .Semibold } else { .Regular })
+            }
+        }
+    }
+}
+
+fn button(mut ui: sg.Ui, label: str, main: bool) -> bool {
+    let t = ui.theme
+    let hit = false
+    ui.row(
+        key: label.clone(), role: .Button, pressable: true, h: .Px(36.0), pad_x: 16.0, align: .Center, radius: t.radius,
+        bg: if main { t.accent } else { t.raised }, fg: if main { t.accent_text } else { t.text },
+        border: if main { 0.0 } else { 1.0 }, border_color: t.line, hover: .{ scale: 1.04 }, press: .{ scale: 0.97 },
+        shadow: if main { sg.Shadow { y: 4.0, blur: 14.0, color: t.accent.alpha(0.45) } } else { sg.Shadow {} },
+    ) { ui =>
+        hit = ui.clicked()
+        ui.text(label, weight: .Medium)
+    }
+    hit
+}
+
+fn card(mut ui: sg.Ui, name: str, value: str, part: f32, color: sg.Color) {
+    let t = ui.theme
+    ui.row(
+        key: name.clone(), w: .Fill, bg: t.panel, radius: 16.0, pad: 18.0, align: .Center, justify: .Between, border: 1.0,
+        border_color: t.line, shadow: sg.Shadow { y: 8.0, blur: 24.0, color: sg.BLACK.alpha(0.3) },
+        enter: .{ opacity: 0.0, y: 24.0 },
+    ) { ui =>
+        ui.col(gap: 2.0) { ui =>
+            ui.text(name, fg: t.muted, size: 13.0)
+            ui.text(value, size: 30.0, weight: .Bold, features: "tnum")
+        }
+        ui.canvas(w: .Px(56.0), h: .Px(56.0)) { mut p =>
+            let m = sg.vec2(28.0, 28.0)
+            p.arc(m, 23.0, 0.0, 1.0, width: 7.0, color: t.raised)
+            p.arc(m, 23.0, -0.25, part, width: 7.0, color: color, cap: .Round)
+        }
+    }
+}
+
+fn chart(mut ui: sg.Ui) {
+    let t = ui.theme
+    ui.col(
+        key: "chart", w: .Fill, h: .Fill, radius: 16.0, border: 1.0, border_color: t.line, clip: true, pad: 18.0, gap: 8.0,
+        gradient: sg.linear(t.panel, t.accent.mix(t.panel, 0.8), 0.25),
+    ) { ui =>
+        ui.text("Donations", weight: .Semibold)
+        ui.canvas(w: .Fill, h: .Fill) { mut p =>
+            let points: Vec<sg.Vec2> = []
+            for i in 0u64..60 {
+                let x = i.to_f32() / 59.0
+                points.push(sg.vec2(x * p.size.x, p.size.y * (0.55 - 0.3 * (x * 9.0).sin() * (1.0 - x * 0.5))))
+            }
+            p.polyline(points, width: 3.0, color: t.accent)
+        }
+    }
+}

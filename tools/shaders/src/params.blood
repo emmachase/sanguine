@@ -1,0 +1,98 @@
+/// The numbers of an app's shader: from `struct Params` in HLSL to a struct in Blood and the code that hands them over.
+namespace sg.shaders
+
+@derive(Copy, Eq)
+pub enum Kind { Float, Float2, Float3, Float4, Color }
+
+/// Where a number is: `at` counts floats, of which there are 16. No field crosses a multiple of 4.
+pub struct Param { pub name: str, pub kind: Kind, pub at: u32 }
+
+pub struct BadParams { pub why: str }
+
+priv fn Kind.floats(k: Kind) -> u32 {
+    match k { .Float => 1, .Float2 => 2, .Float3 => 3, .Float4 => 4, .Color => 4 }
+}
+
+/// The fields of `struct Params { .. }`, none if there is no such struct.
+pub fn params_of(hlsl: str) -> Vec<Param> fails { BadParams } {
+    let text = without_comments(hlsl)
+    let out: Vec<Param> = []
+    let start = text.find("struct Params") ?? { return out }
+    let rest: str = text[start..].clone()
+    let open = rest.find("{") ?? { fail BadParams { why: "struct Params has no {" } }
+    let close = rest.find("}") ?? { fail BadParams { why: "struct Params has no }" } }
+    let at: u32 = 0
+    let body = rest[open + 1..close].clone()
+    for line in body.split(";") {
+        let field = line.trim().clone()
+        if field.is_empty() { continue }
+        let space = field.find(" ") ?? { fail BadParams { why: "can't read `$field` in struct Params" } }
+        let kind: Kind = match field[0..space].trim() {
+            "float" => .Float,
+            "float2" => .Float2,
+            "float3" => .Float3,
+            "float4" => .Float4,
+            "Color" => .Color,
+            other => { fail BadParams { why: "$other in struct Params: only float, float2, float3, float4 and Color" } }
+        }
+        let names = field[space + 1..].clone()
+        for name in names.split(",") {
+            let n = kind.floats()
+            if at % 4 + n > 4 { at = (at / 4 + 1) * 4 }
+            if at + n > 16 { fail BadParams { why: "struct Params is over 16 floats, counting the gaps" } }
+            out.push(Param { name: name.trim().clone(), kind, at })
+            at += n
+        }
+    }
+    out
+}
+
+priv fn without_comments(hlsl: str) -> str {
+    let out = ""
+    for line in hlsl.split("\n") {
+        let end = line.find("//") ?? line.len()
+        out.push(line[0..end])
+        out.push("\n")
+    }
+    out
+}
+
+const PLACES: str = "xyzw"
+
+/// Reads them from the array `d` in shaders/custom.hlsl.
+pub fn read_params(params: Vec<Param>) -> str {
+    let out = ""
+    for p in params {
+        let c = (p.at % 4).to_u64()
+        let end = c + p.kind.floats().to_u64()
+        out.push("    u.${p.name} = d[${p.at / 4}].${PLACES[c..end]};\n")
+    }
+    out
+}
+
+/// The struct and how it becomes the numbers of `Mark.Custom`.
+pub fn blood_params(name: str, file: str, params: Vec<Param>) -> str {
+    let fields = ""
+    let puts = ""
+    for p in params {
+        let (ty, zero) = match p.kind {
+            .Float => ("f32", "0.0"),
+            .Float2 => ("sg.Vec2", ".{}"),
+            .Float3 => ("[f32; 3]", "[0.0, 0.0, 0.0]"),
+            .Float4 => ("[f32; 4]", "[0.0, 0.0, 0.0, 0.0]"),
+            .Color => ("sg.Color", "sg.CLEAR"),
+        }
+        fields.push("    pub ${p.name}: $ty = $zero\n")
+        let parts: Vec<str> = match p.kind {
+            .Float => [""],
+            .Float2 => [".x", ".y"],
+            .Float3 => ["[0]", "[1]", "[2]"],
+            .Float4 => ["[0]", "[1]", "[2]", "[3]"],
+            .Color => [".r", ".g", ".b", ".a"],
+        }
+        for i in 0..parts.len() { puts.push("    n[${p.at.to_u64() + i}] = p.${p.name}${parts[i]}\n") }
+    }
+    let head = "/// The numbers of `struct Params` in $file.\n@derive(Copy)\npub struct $name {\n$fields}\n\n"
+    let zeros = "0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0"
+    "${head}pub fn $name.numbers(p: $name) -> [f32; 16] {\n    let n: [f32; 16] = [$zeros]\n$puts    n\n}\n"
+}

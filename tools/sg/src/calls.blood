@@ -1,0 +1,100 @@
+/// The side of a single `sg` command: finds the keeper and asks it.
+namespace sg.tool
+
+/// `None` when nobody answers there any more.
+pub fn call(s: Session, line: str) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Trouble } {
+    let fd = std.sys.Net.connect(.localhost(s.port), .Some(std.os.Timespec { sec: 2, nsec: 0 })) catch { _ => return .None }
+    let got = try talk(fd, s.token, line)
+    std.sys.Net.close_quiet(move fd)
+    match got {
+        .Ok { value } => value,
+        .Err { error } => fail Trouble { why: "talking to '${s.name}' failed: ${error.kind.message()}" },
+    }
+}
+
+priv fn talk(fd: std.os.Fd, token: str, line: str) -> Option<str>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError }
+{
+    std.sys.Net.send(fd, "$token\n$line\n")?
+    std.sys.Net.set_nonblocking(fd, true)?
+    let bytes = std.bytes.Bytes.new()
+    read_line(fd, mut bytes, 1 << 30, PATIENCE + 10 * SECOND)?
+}
+
+/// Whether its keeper is there. Another program may have got the port since, so only connecting isn't enough.
+pub fn is_alive(s: Session) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let got = try call(s, sg.drive.ask_line(1, ["help"], ""))
+    got is .Ok { value: .Some(_) }
+}
+
+/// The session that's meant: the named one, or the only one.
+pub fn choose(folder: str, name: str) -> Session needs { std.sys.Fs } fails { Trouble } {
+    if !name.is_empty() {
+        return load_session(folder, name) ?? fail Trouble { why: "no app runs as '$name', sg list shows what does" }
+    }
+    let all = all_sessions(folder)
+    if all.len() == 0 { fail Trouble { why: "no app runs. Start one: sg start path/to/app.exe" } }
+    if all.len() > 1 {
+        let names: Vec<str> = []
+        for s in all { names.push(s.name.clone()) }
+        fail Trouble { why: "several apps run: ${std.text.join(names, ", ")}. Say which: sg -s ${names[0]} snap" }
+    }
+    all[0].clone()
+}
+
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat(path) catch { _ => return false }
+    s.kind is .File
+}
+
+/// Starts the keeper, waits until it listens and gives the first look at the app.
+pub fn start(folder: str, wanted: str, program: str, args: Vec<str>) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Trouble, std.sys.IoError }
+{
+    let found = if is_file(program) { program.clone() } else { "$program.exe" }
+    if !is_file(found) { fail Trouble { why: "there's no program $program. Build it first: blood build" } }
+    let path = std.sys.Fs.resolve(found)?
+    let name = if wanted.is_empty() { name_of(path) } else { wanted.clone() }
+    if load_session(folder, name) is .Some(old) {
+        if is_alive(old) { fail Trouble { why: "'$name' runs already. sg -s $name stop ends it, or give this one a name: sg -s other start .." } }
+        forget_session(folder, name)
+    }
+    std.sys.Fs.make_dir_all(folder)?
+    let trouble = "$folder/$name.trouble"
+    let _ = try std.sys.Fs.remove(trouble)
+
+    let command = std.sys.command(std.sys.Process.self_path()?)
+    command.args = ["__keep", name.clone(), path.clone()]
+    for a in args { command.args.push(a.clone()) }
+    let how = std.sys.SpawnOptions.piped()
+    how.stdin = .Null
+    how.stdout = .Null
+    how.stderr = .File { path: trouble.clone() }
+    how.detached = true
+    let keeper = std.sys.spawn_io(command, how)?
+    let until = std.sys.Clock.now() + 10 * SECOND
+    let ended = false
+    while load_session(folder, name) is .None {
+        ended = (keeper.try_wait() catch { _ => .None }) is .Some(_)
+        if ended || std.sys.Clock.now() > until { break }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    match move keeper.detach() {
+        .Ok { value: _ } => {}
+        .Err { error } => {
+            let std.sys.IoDetachError { child, error: _ } = move error
+            child.abort()
+        }
+    }
+    let s = load_session(folder, name) ?? {
+        let why = std.sys.Fs.read_text(trouble) catch { _ => "" }
+        let _ = try std.sys.Fs.remove(trouble)
+        fail Trouble { why: "couldn't start it: ${last_lines(why, 5)}" }
+    }
+    // The keeper still has it open, on Windows it stays until the next start
+    let _ = try std.sys.Fs.remove(trouble)
+    let line = call(s, sg.drive.ask_line(1, ["snap"], ""))? ?? fail Trouble { why: "'$name' ended at once" }
+    let a = sg.drive.Answered.parse(line) catch { sg.drive.Refused { why } => fail Trouble { why } }
+    if !a.ok { fail Trouble { why: a.text } }
+    "'$name' runs. sg stop ends it\n${a.text}"
+}

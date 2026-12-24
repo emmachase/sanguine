@@ -1,6 +1,8 @@
 /// Sanguine, a native GUI library.
 Workspace {
     members: [
-        "core", "com", "dwrite", "dwrite/sample", "drive", "freetype", "freetype/sample", "wayland", "wayland/sample",
+        "core", "com", "d3d12", "d3d12/pictures", "drive", "dwrite", "dwrite/sample", "examples/counter",
+        "examples/portrait", "freetype", "freetype/sample", "run", "tools/sg", "tools/sg/sample", "tools/shaders",
+        "wayland", "wayland/sample", "win",
     ]
 }

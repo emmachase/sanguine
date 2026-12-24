@@ -104,6 +104,8 @@ fn Ui.start_button(mut ui: Ui, label: str, on: bool, square: bool, move style: S
     }
     if square { base.w = .Px(h) }
     if ui.in_button_group() {
+        // The group's line around it is part of the height
+        base.min_h = h - 2.0
         // It's cut at the edge of the group, so the ring goes inside
         base.focus = Look { border: 2.0, border_color: if style.tone == .Plain && !on { t.ring } else { c.fg } }
     } else {

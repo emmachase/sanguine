@@ -1,0 +1,133 @@
+namespace sg
+
+test "progress is as long as its part, and says it" {
+    let ui = Ui.new()
+    for part in [0.0f32, 0.25, 1.0, 7.0, UNSET] {
+        kit_run(mut ui, []) { mut ui => ui.row(w: .Px(200.0)) { ui => ui.progress("Loading", part) } }
+        let s = kit_sem(ui, .Progress, "Loading")
+        let fill = ui.kept[ui.nodes[ui.nodes[s.node].first].kept].shown
+        let want = or_else(part, 0.0).min(1.0)
+        assert s.bounds.w == 200.0 && fill.w == want * 200.0
+        assert kit_said(ui, .Progress, "Loading").now == want
+    }
+    assert kit_said(ui, .Progress, "Loading").value == "0%"
+}
+
+test "what's busy asks for frames, and hardly any with reduced motion" {
+    provide { Fonts.Mono } {
+        for reduced in [false, true] {
+            let ui = Ui.new()
+            ui.reduced_motion = reduced
+            for i in 0u64..3 {
+                ui.begin([], i.to_f64() * 0.5)
+                ui.progress_busy("Working")
+                ui.skeleton()
+                let _ = ui.finish()
+            }
+            assert kit_said(ui, .Progress, "Working").busy
+            assert !ui.unsettled
+            let wait = ui.wake_at - ui.now
+            assert if reduced { wait > 0.05 && wait < 0.08 } else { wait > 0.01 && wait < 0.02 }
+        }
+    }
+}
+
+test "a chip is on or off, a tag goes away" {
+    let ui = Ui.new()
+    let on = false
+    let gone: u64 = 0
+    kit_click(mut ui, vec2(20.0, 10.0)) { mut ui => ui.row { ui =>
+        let _ = ui.chip("Unread", mut on)
+        if ui.tag("Ada") { gone += 1 }
+    } }
+    assert on && kit_said(ui, .Checkbox, "Unread").checked == .On
+    kit_click(mut ui, kit_sem(ui, .Button, "×").bounds.center()) { mut ui => ui.row { ui =>
+        let _ = ui.chip("Unread", mut on)
+        if ui.tag("Ada") { gone += 1 }
+    } }
+    assert gone == 1 && kit_sem(ui, .ListItem, "Ada").focused
+    kit_key(mut ui, .Delete) { mut ui => ui.row { ui =>
+        let _ = ui.chip("Unread", mut on)
+        if ui.tag("Ada") { gone += 1 }
+    } }
+    assert gone == 2
+}
+
+test "initials are those of the first and last word" {
+    assert initials("Ada Lovelace") == "AL" && initials("ada") == "A" && initials("  Jean  le Rond d'Alembert ") == "JD"
+    assert initials("") == "" && initials("Émile Zola") == "ÉZ"
+    for i in 0u64..40 {
+        let hue = name_hue("${i}")
+        assert contrast(oklch(0.42, 0.08, hue).readable(), oklch(0.42, 0.08, hue)) >= 4.5
+        assert contrast(oklch(0.86, 0.06, hue).readable(), oklch(0.86, 0.06, hue)) >= 4.5
+    }
+}
+
+test "small things have a role, a name and a size that follows the text" {
+    let ui = Ui.new()
+    kit_run(mut ui, []) { mut ui => ui.row(align: .Center) { ui =>
+        ui.badge("3")
+        ui.badge("1000")
+        ui.avatar("Ada Lovelace", w: .Px(40.0))
+        ui.separator_up()
+        ui.key_hint("Ctrl++")
+        ui.col(w: .Px(50.0)) { ui => ui.separator() }
+    } }
+    let small = kit_sem(ui, .Status, "3").bounds
+    assert small.w == small.h && kit_sem(ui, .Status, "1000").bounds.w > small.w
+    let face = kit_sem(ui, .Image, "Ada Lovelace").bounds
+    assert face.w == 40.0 && face.h == 40.0
+    assert kit_sem(ui, .Separator, "").bounds.w == 1.0 && kit_sem(ui, .Separator, "", 1).bounds.w == 50.0
+    let hint = kit_sem(ui, .Text, "Ctrl++")
+    let caps: u64 = 0
+    let at = ui.nodes[hint.node].first
+    while at != NIL {
+        caps += 1
+        at = ui.nodes[at].next
+    }
+    assert caps == 2
+}
+
+test "a card is pressed as a whole, but not by the button in it" {
+    let ui = Ui.new()
+    let opened: u64 = 0
+    let deleted: u64 = 0
+    for at in [vec2(5.0, 5.0), vec2(30.0, 30.0)] {
+        kit_click(mut ui, at) { mut ui => ui.row { ui =>
+            if (ui.card_button(label: "Photo") { ui => if ui.button("Delete") { deleted += 1 } }) { opened += 1 }
+        } }
+    }
+    assert opened == 1 && deleted == 1
+}
+
+test "stars are pressed, taken back, and moved by arrows" {
+    let ui = Ui.new()
+    let stars: u64 = 2
+    let seen: str = ""
+    // 21 points each
+    for x in [70.0f32, 70.0, 100.0] {
+        kit_click(mut ui, vec2(x, 10.0)) { mut ui => ui.row { ui => let _ = ui.rating("Quality", mut stars, 5) } }
+        seen.push("${stars}")
+    }
+    for key in [Key.Right, .Left, .Home, .Left] {
+        kit_key(mut ui, key) { mut ui => ui.row { ui => let _ = ui.rating("Quality", mut stars, 5) } }
+        seen.push("${stars}")
+    }
+    assert seen == "4355400"
+    assert kit_said(ui, .Slider, "Quality").value == "0" && kit_said(ui, .Slider, "Quality").max == 5.0
+}
+
+test "rings and spinners are named, square, and only spinners never rest" {
+    let ui = Ui.new()
+    kit_run(mut ui, []) { mut ui => ui.row { ui =>
+        ui.progress_ring("Battery", 0.8, w: .Px(48.0))
+        ui.spinner("Saving")
+    } }
+    let ring = kit_sem(ui, .Progress, "Battery")
+    assert ring.bounds.w == 48.0 && ring.bounds.h == 48.0 && kit_said(ui, .Progress, "Battery").value == "80%"
+    let spin = kit_sem(ui, .Progress, "Saving")
+    assert spin.bounds.w == 18.0 && spin.bounds.h == 18.0 && kit_said(ui, .Progress, "Saving").busy
+    assert ui.wake_at < ui.now + 0.02
+    kit_run(mut ui, []) { mut ui => ui.row { ui => ui.progress_ring("Battery", 0.8, w: .Px(48.0)) } }
+    assert ui.wake_at == NEVER && !ui.awake
+}

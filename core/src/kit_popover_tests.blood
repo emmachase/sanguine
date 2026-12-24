@@ -104,7 +104,6 @@ test "a popover hides when its anchor scrolls away and comes back with it" {
     provide { Fonts.Mono } {
         let ui = Ui.new()
         let now: f64 = 0.0
-        let area: u64 = 0
         for step in 0u64..3 {
             let events: Vec<Event> = if step == 0 { [] } else {
                 let dy: f32 = if step == 1 { 200.0 } else { -200.0 }

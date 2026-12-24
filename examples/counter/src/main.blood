@@ -1,0 +1,22 @@
+namespace counter
+
+struct App { count: i64 = 0 }
+
+fn view(mut app: App, mut ui: sg.Ui) {
+    let t = ui.theme
+    ui.col(w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 16.0, bg: t.bg) { ui =>
+        ui.text("${app.count}", size: 48.0, weight: .Bold)
+        ui.row(gap: 8.0) { ui =>
+            if ui.button("Less") { app.count -= 1 }
+            if ui.button("More", tone: .Accent) { app.count += 1 }
+        }
+    }
+}
+
+pub fn main() {
+    provide { std.Unsafe } { provide { sg.Native } {
+        let app = App {}
+        let win = sg.open(title: "Counter", w: 420.0, h: 280.0)
+        while win.frame() { view(mut app, mut win.ui) }
+    } }
+}
