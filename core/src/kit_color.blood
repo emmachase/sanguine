@@ -50,7 +50,7 @@ pub fn Ui.color_picker(mut ui: Ui, label: str, mut color: Color, move how: Color
     let t = ui.theme
     let style = std.mem.replace(mut how.style, Style {})
     if style.key.is_empty() { style.key = label.clone() }
-    let _ = ui.start(ui.dress(Style { label: label.clone(), role: .Group, w: .Px(240.0), gap: t.gap * 1.25 }, move style))
+    let _ = ui.start(ui.dress(Style { label: label.clone(), role: .Group, w: .Px(240.0), gap: t.gap * 0.5 }, move style))
     let was = color
     let p = ColorPlace {}
     ui.state(ColorPlace {}) { mut s => p = std.mem.replace(mut s, ColorPlace {}) }
@@ -82,7 +82,7 @@ pub fn Ui.color_picker(mut ui: Ui, label: str, mut color: Color, move how: Color
         p.learn(k)
     }
     if !how.swatches.is_empty() {
-        ui.row(wrap: true, gap: t.gap * 0.75, role: .Group, arrows: .X) { ui =>
+        ui.row(wrap: true, gap: t.gap * 0.75, pad_t: t.gap * 0.5, role: .Group, arrows: .X) { ui =>
             for i in 0..how.swatches.len() {
                 if swatch(mut ui, how.swatches[i], i, same_paint(how.swatches[i], color)) {
                     color = how.swatches[i]
@@ -106,7 +106,7 @@ pub fn Ui.color_picker(mut ui: Ui, label: str, mut color: Color, move how: Color
 pub fn Ui.color_field(mut ui: Ui, label: str, mut color: Color, move how: Coloring = .{}) -> bool {
     let t = ui.theme
     let style = std.mem.replace(mut how.style, Style {})
-    let _ = ui.start(.{ key: "color ${if style.key.is_empty() { label } else { style.key }}", flow: .Row })
+    let _ = ui.start(.{ key: "color ${if style.key.is_empty() { label } else { style.key }}", flow: .Row, align: .Start })
     let open = false
     ui.state(ColorOpen {}) { mut s => open = s.open }
     let was = open
@@ -224,7 +224,8 @@ priv fn color_area(mut ui: Ui, label: str, mut c: Hsv) {
 }
 
 const COLOR_THUMB: f32 = 16.0
-const COLOR_STRIP_H: f32 = 12.0
+/// Strips look half as high as they are, so they're easy to hit
+const COLOR_STRIP_H: f32 = 24.0
 
 /// White with a dark line around it, so it's seen on every color.
 priv fn color_thumb(mut ui: Ui, at: Vec2, color: Color) {
@@ -250,7 +251,10 @@ priv fn color_strip(mut ui: Ui, label: str, mut value: f32, r: Range, color: Col
     let _ = ui.slide_by_keys(mut value, r)
     let _ = ui.slide_by_wheel(mut value, r)
     ui.tell_value(value, r)
-    let _ = ui.start(.{ flow: .Row, w: .Fill, h: .Fill, radius: COLOR_STRIP_H * 0.5, clip: true, ghost: true })
+    let _ = ui.start(.{
+        place: .Absolute, left: 0.0, right: 0.0, top: COLOR_STRIP_H * 0.25, h: .Px(COLOR_STRIP_H * 0.5), flow: .Row,
+        radius: COLOR_STRIP_H * 0.25, clip: true, ghost: true,
+    })
     body(mut ui)
     ui.shut()
     if size.w > 0.0 { color_thumb(mut ui, vec2(r.part(value) * size.w, COLOR_STRIP_H * 0.5), color) }

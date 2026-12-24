@@ -1,8 +1,9 @@
 namespace sg
 
+@derive(Copy)
 struct InkApp { color: Color = rgb(0xff0000), changes: u64 = 0, alpha: bool = false, field: bool = false }
 
-/// 200 wide: an area of 160, then strips of 12 with 10 between them.
+/// 200 wide: an area of 160, then strips of 24 with 4 between them.
 priv fn ink_view(mut ui: Ui, mut app: InkApp) {
     let swatches: Vec<Color> = [rgb(0x00ff00), rgb(0x0000ff)]
     let hit = if app.field { ui.color_field("Ink", mut app.color, alpha: app.alpha) }

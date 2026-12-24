@@ -1,5 +1,6 @@
 namespace sg
 
+@derive(Copy)
 struct DueApp { due: Day, changes: u64 = 0, field: bool = false }
 
 priv fn due_view(mut ui: Ui, mut app: DueApp) {

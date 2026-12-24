@@ -1,5 +1,6 @@
 namespace sg
 
+@derive(Copy)
 struct SplitApp { size: f32 = 100.0, after: bool = false, lying: bool = false, changes: u64 = 0 }
 
 /// Two parts with a line of 1 between them in 300 by 200.

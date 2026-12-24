@@ -149,7 +149,7 @@ pub fn Ui.calendar(mut ui: Ui, label: str, mut chosen: Day, move how: Calendar =
 /// A button with the day on it that opens a [[Ui.calendar]], which closes once a day is chosen.
 pub fn Ui.date_field(mut ui: Ui, label: str, mut chosen: Day, move how: Calendar = .{}) -> bool {
     let style = std.mem.replace(mut how.style, Style {})
-    let _ = ui.start(.{ key: "date ${if style.key.is_empty() { label } else { style.key }}", flow: .Row })
+    let _ = ui.start(.{ key: "date ${if style.key.is_empty() { label } else { style.key }}", flow: .Row, align: .Start })
     let open = false
     ui.state(DateOpen {}) { mut s => open = s.open }
     let was = open
