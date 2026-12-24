@@ -1,6 +1,6 @@
 namespace sp
 
-struct PagerApp { page: u64 = 0, count: u64 = 3, across: bool = false, keep: bool = false, called: Vec<u64> = [] }
+struct PagerApp { page: u64 = 0, count: u64 = 3, across: bool = false, keep: bool = false, called: Vec<u64> = [], at: f32 = -1.0 }
 
 /// Pages of 200 x 100 in a page of 150 that scrolls when it's `inside`, and the second one scrolls itself.
 priv fn pager_view(mut ui: Ui, mut app: PagerApp, inside: bool) {
@@ -11,6 +11,7 @@ priv fn pager_view(mut ui: Ui, mut app: PagerApp, inside: bool) {
         ui.col(w: .Fill, h: .Fill, scroll_y: true) { ui => ui.block(h: .Px(if i == 1 { 150.0 } else { 40.0 }), label: "page $i") }
     }
     app.called = move called
+    app.at = ui.pager_at("p")
     if inside { ui.block(h: .Px(50.0)) }
     ui.shut()
 }
@@ -32,7 +33,7 @@ priv fn pager_turn(dx: f32, dy: f32, phase: Phase) -> Event {
 priv fn pager_at(ui: Ui, i: u64) -> Vec2 {
     for x in ui.nodes {
         if x.style.label == "page $i" {
-            let r = ui.kept[ui.nodes[ui.nodes[x.parent].parent].kept].shown
+            let r = ui.kept[ui.nodes[ui.nodes[ui.nodes[x.parent].parent].parent].kept].shown
             return vec2(r.x, r.y)
         }
     }
@@ -105,6 +106,90 @@ test "a notch turns a page, and a wheel that goes on turns the next one after a 
             for i in 0u32..7 { pager_run(mut ui, mut app, [pager_turn(0.0, 48.0, .Notch)], 0.05) }
             assert app.page == 2
         }
+    }
+}
+
+test "the new page slides in after it, whatever turned it and however often the frame is declared" {
+    provide { Fonts.Mono } {
+        for keep in [false, true] { for notch in [false, true] {
+            let ui = pager_ui()
+            let app = PagerApp { keep }
+            pager_rest(mut ui, mut app)
+            if notch { pager_run(mut ui, mut app, [pager_turn(0.0, 48.0, .Notch)], 0.01) } else {
+                app.page = 1
+                // The app declares it twice
+                ui.begin([], ui.now + 0.01)
+                pager_view(mut ui, mut app, false)
+                ui.declare_again()
+                assert ui.finish() != .Painted
+                ui.begin([], ui.now)
+                pager_view(mut ui, mut app, false)
+                assert ui.finish() == .Painted
+            }
+            let before: f32 = 0.0
+            for _ in 0u32..5 {
+                let (old, new) = (pager_at(ui, 0).y, pager_at(ui, 1).y)
+                assert new > 0.0 && new <= 100.0 && (new - old - 100.0).abs() < 0.5
+                assert old <= before
+                before = old
+                pager_run(mut ui, mut app, [], 0.01)
+            }
+            assert before < -5.0
+        } }
+    }
+}
+
+test "a page that's turned while the last one still slides follows right behind it" {
+    provide { Fonts.Mono } {
+        let ui = pager_ui()
+        let app = PagerApp {}
+        pager_rest(mut ui, mut app)
+        assert app.at == 0.0
+        let last: f32 = 0.0
+        for i in 0u32..150 {
+            if i == 0 || i == 6 { app.page += 1 }
+            pager_run(mut ui, mut app, [], 0.01)
+            let at = app.at
+            assert at >= last && at - last < 0.25
+            last = at
+            if i == 6 { assert (pager_at(ui, 2).y - pager_at(ui, 1).y - 100.0).abs() < 10.0 }
+        }
+        assert last == 2.0
+        // Over one that isn't shown it passes that number too
+        app.page = 0
+        for _ in 0u32..150 {
+            pager_run(mut ui, mut app, [], 0.01)
+            let at = app.at
+            assert at <= last && last - at < 0.5
+            last = at
+        }
+        assert last == 0.0
+        pager_run(mut ui, mut app, [pager_turn(0.0, 25.0, .Moving)], 0.01)
+        // The fingers rest there
+        pager_run(mut ui, mut app, [], 0.01)
+        assert (app.at - 0.25).abs() < 0.001
+    }
+}
+
+test "what's inside of a page moves as the theme says, not like the page" {
+    provide { Fonts.Mono } {
+        let ui = pager_ui()
+        for far in [false, true] {
+            for _ in 0u32..6 {
+                let _ = kit_frame(mut ui, [], ui.now + 0.01) { mut ui =>
+                    let _ = ui.pager("p", 0, 2, style: .{ w: .Px(400.0), h: .Px(100.0), motion: .Spring { response: 3.0, bounce: 0.0 } }) { ui, _ =>
+                        ui.row(w: .Fill, justify: if far { .End } else { .Start }) { ui =>
+                            ui.block(key: "dot", w: .Px(20.0), h: .Px(20.0), opacity: if far { 0.0 } else { 1.0 })
+                        }
+                    }
+                }
+            }
+        }
+        for n in ui.nodes { if n.style.key == "dot" {
+            let kept = ui.kept[n.kept]
+            assert kept.shown.x > 20.0 && kept.shown.x < 300.0
+            assert kept.channels.now[8] > 0.05 && kept.channels.now[8] < 0.7
+        } }
     }
 }
 

@@ -72,6 +72,14 @@ test "what floats doesn't take the weight and spacing of the text it's next to" 
         let calm = ui.text_look(float_node(ui, "calm"))
         assert calm.weight == 400 && !calm.italic && calm.spacing == 0.0 && !is_set(calm.line_height) && calm.size == 20.0
         assert ui.text_look(float_node(ui, "own")).weight == 600
+        // What the theme says is for all text
+        ui.theme.spacing = 0.5
+        ui.theme.line_height = 1.5
+        float_go(mut ui, [], mut now) { ui =>
+            ui.row(weight: .Bold, spacing: 6.0) { ui => let _ = ui.popover(true, .{ style: .{ key: "calm" } }) { ui => ui.text("Loud") } }
+        }
+        let calm = ui.text_look(float_node(ui, "calm"))
+        assert calm.weight == 400 && calm.spacing == 0.5 && calm.line_height == 1.5
     }
 }
 

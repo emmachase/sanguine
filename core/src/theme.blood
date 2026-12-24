@@ -21,6 +21,9 @@ pub struct Theme {
     /// Height of buttons, fields and the like
     pub control: f32 = 32.0
     pub size: f32 = 14.0
+    /// Of all text, like `spacing` and `line_height` of a style
+    pub spacing: f32 = 0.0
+    pub line_height: f32 = UNSET
     pub radius: f32 = 8.0
     pub gap: f32 = 8.0
     /// How blurred what's behind menus, popovers, dialogs and toasts is, when `panel` lets it shine through

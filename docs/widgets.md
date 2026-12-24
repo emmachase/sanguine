@@ -35,6 +35,7 @@ ui.list("log", app.lines.len(), 20.0) { ui, i => .. }         // only declares r
   `bare: true` leaves it out for tabs that show it themselves, and `names` says what tabs without a text are called.
 - `app.page = ui.pager("steps", app.page, count) { ui, i => .. }` are pages turned by the wheel or two fingers, one with each
   scroll, `across: true` beside each other. `ui.pages` only shows the one it's told.
+  `ui.pager_at("steps")` is where it is, 0.5 halfway to the second page, for something behind it that moves along.
 - What opens takes whether it's open and returns whether it stays open, so that its block can change the app too.
 - Choices from a list of `str` are indices (`mut u64`). `ui.choose` takes any value, also an enum.
 - Nothing is stored that the app has to clean up, and no closure is kept.
@@ -52,7 +53,8 @@ ui.list("log", app.lines.len(), 20.0) { ui, i => .. }         // only declares r
 - In a row with `align: .Baseline` a field with a title stands on the line of what's typed, so a button is level with it.
   `baseline: true` says so of any other part of a column or grid.
 - `blur_inside: true` blurs a canvas or anything else up to the edges of its box instead of past them. Pictures always do.
-- What floats takes size and font from what it's declared in, but not weight, spacing, line height and slant.
+- What floats takes size and font from what it's declared in, but not weight, spacing, line height and slant. Spacing and
+  line height of a whole app are `ui.theme.spacing` and `ui.theme.line_height`.
 - `flow` puts what's in a widget in a column, row, stack or grid, also `flow: .Column` in one that's a row by itself.
 
 ## Behavior

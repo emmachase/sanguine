@@ -157,7 +157,7 @@ priv fn gather(mut ui: Ui, mut boxes: Vec<LBox>, mut roots: Vec<u32>) needs { Fo
         let n = i.to_u32()
         let parent = ui.nodes[i].parent
         let look = if parent == NIL { 0 } else { ui.texts.look_of[parent] }
-        if own_look(ui.nodes[i].style, ui.texts.looks[look], n, ui.nodes, ui.font) is .Some(own) {
+        if own_look(ui.nodes[i].style, ui.texts.looks[look], base, n, ui.nodes, ui.font) is .Some(own) {
             look = ui.texts.looks.len().to_u32()
             ui.texts.looks.push(own)
         }

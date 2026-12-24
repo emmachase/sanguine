@@ -260,7 +260,7 @@ pub fn Ui.state<T: bind.Pack>(mut ui: Ui, move first: T, body: (mut T) -> ()) {
     ui.kept[k].state = move packed
 }
 
-priv fn unpack_or<T: bind.Pack>(bytes: [u8], move first: T) -> T {
+fn unpack_or<T: bind.Pack>(bytes: [u8], move first: T) -> T {
     if bytes.len() == 0 { return first }
     let r = bind.reader(bytes) catch { _ => return first }
     bind.Pack.unpack<T>(bytes, mut r) ?? first

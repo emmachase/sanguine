@@ -16,9 +16,19 @@ pub struct PagerLook {
 
 @derive(Copy, bind.Pack)
 struct PagerPlace {
-    /// The page of the last frame, and whether there was one
+    /// The page of the last frame, its node, and whether there was one
     page: u64 = 0
+    node: u64 = 0
     known: bool = false
+    /// When the page last changed, and where the new one started then
+    changed: u64 = 0
+    from: f32 = 0.0
+    /// What it showed then
+    before: f32 = 0.0
+    /// How many pages it stands for that one slides over the whole size, and that size
+    far: f32 = 1.0
+    size: f32 = 0.0
+    across: bool = false
     /// How far it's pulled over without being turned yet, positive is toward the next one
     pull: f32 = 0.0
     /// This scroll has turned one already, that way, at that time
@@ -32,6 +42,26 @@ const PAGER_PULL: f32 = 60.0
 const PAGER_AGAIN: f64 = 0.4
 /// Where `x` is in [[Channels.now]]
 const NOW_X: u64 = 4
+
+/// How far page `node` is from its place, as it was painted last. `None` when it isn't there.
+priv fn Ui.page_off(ui: Ui, node: u64, across: bool) -> Option<f32> {
+    let k = ui.index.lookup(node) ?? return .None
+    .Some(ui.kept[k].channels.now[if across { NOW_X } else { NOW_X + 1 }])
+}
+
+priv fn PagerPlace.shows(p: PagerPlace, ui: Ui) -> f32 {
+    // The new page isn't painted yet
+    if p.known && p.changed == ui.motions.tick { return p.before }
+    let off = ui.page_off(p.node, p.across) ?? 0.0
+    p.page.to_f32() - (if p.size > 0.0 { off / p.size * p.far } else { 0.0 })
+}
+
+/// Where the pager `key` in the open node is, from 0.0 at the first page: 0.5 is halfway to the second. It has the slide and
+/// the fingers in it, for something that moves along: `ui.block(image: art, y: -80.0 * ui.pager_at("steps"))`.
+pub fn Ui.pager_at(ui: Ui, key: str) -> f32 {
+    let k = ui.index.lookup(ui.id_inside(key)) ?? return 0.0
+    unpack_or(ui.kept[k].state, PagerPlace {}).shows(ui)
+}
 
 /// Shows page `current` of `count` and returns the one that is now, after the user turned it with the wheel or a touchpad.
 /// One scroll turns one page, however long it is. The page follows the fingers and goes back when they stop too early. A
@@ -79,6 +109,13 @@ pub fn Ui.pager(
     if w.ended { p.pull = 0.0 }
 
     let around = ui.scope
+    let tick = ui.motions.tick
+    let shows = p.shows(ui)
+    let old_off = ui.page_off(p.node, how.across) ?? 0.0
+    // It's there, so from now on a page is one again
+    if p.changed != tick && old_off.abs() < 0.5 { p.far = 1.0 }
+    p.size = size
+    p.across = how.across
     for i in 0..count {
         ui.scope = id_nth(around, 0x17, if i < how.ids.len() { how.ids[i] } else { i })
         let shown = i == page
@@ -87,17 +124,27 @@ pub fn Ui.pager(
         // Only the next one follows the fingers with it
         let pulled = if shown || i == page + 1 || i + 1 == page { p.pull } else { 0.0 }
         let there = side * size - pulled
-        let old = ui.index.lookup(ui.id_inside("page"))
-        let now = if old is .Some(k) { ui.kept[k].channels.now[if how.across { NOW_X } else { NOW_X + 1 }] } else { side * size }
+        let node = ui.id_inside("page")
+        let old = ui.page_off(node, how.across)
+        let now = old ?? (side * size)
         let seen = shown || there.abs() < size - 0.5 || now.abs() < size - 0.5
         if !seen && !(how.keep && old is .Some(_)) { continue }
         let h = if tall { Len.Fill } else { Len.Fit }
         let s = Style { key: "page", role: .TabPanel, h, motion, layout_motion: .None }
         if how.across { s.x = side * size } else { s.y = side * size }
-        if shown && p.known && p.page != i {
-            // From the side it's on for the one before
-            let from = if i < p.page { 0.0 - size } else { size }
-            s.enter = if how.across { Look { x: from } } else { Look { y: from } }
+        if shown {
+            if p.known && p.page != i {
+                // Right beside the one before, on the side it's on for that, also when that is still on its way
+                p.from = old ?? (old_off + (if i < p.page { 0.0 - size } else { size }))
+                p.far = if p.from.abs() > 0.5 { (i.to_f32() - shows) * size / p.from } else { 1.0 }
+                p.changed = tick
+                p.before = shows
+            }
+            p.page = i
+            p.node = node
+            p.known = true
+            // In every pass of the frame
+            if p.changed == tick { s.enter = if how.across { Look { x: p.from } } else { Look { y: p.from } } }
         }
         if !shown {
             // As big as it was, so nothing inside changes
@@ -112,12 +159,13 @@ pub fn Ui.pager(
         let _ = ui.start(move s)
         // The fingers have it, and then it goes on from there with their speed
         if pulled != 0.0 { ui.drive_node(if how.across { .MoveX } else { .MoveY }, there) }
+        // The slide's motion isn't that of what's inside
+        let _ = ui.start(Style { h, motion: ui.theme.motion, layout_motion: ui.theme.layout_motion })
         body(mut ui, i)
+        ui.shut()
         ui.shut()
     }
     ui.scope = around
-    p.page = page
-    p.known = true
     ui.state(PagerPlace {}) { mut s => s = p }
     ui.shut()
     page

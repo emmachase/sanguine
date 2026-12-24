@@ -186,15 +186,20 @@ fn TextLook.keyed(look: TextLook, nodes: Vec<Node>, usual: str) -> TextLook {
     TextLook { key: h, ..look }
 }
 
-fn theme_look(t: Theme, usual: str) -> TextLook { TextLook { size: t.size, fg: t.text }.keyed([], usual) }
+fn theme_look(t: Theme, usual: str) -> TextLook { 
+    TextLook { size: t.size, fg: t.text, spacing: t.spacing, line_height: t.line_height }.keyed([], usual)
+}
 
-/// The look of node `n`, whose parent has `above`, or nothing when it's the same.
-fn own_look(s: Style, above: TextLook, n: u32, nodes: Vec<Node>, usual: str) -> Option<TextLook> {
+/// The look of node `n`, whose parent has `above`, or nothing when it's the same. `theme` is [[theme_look]].
+fn own_look(s: Style, above: TextLook, theme: TextLook, n: u32, nodes: Vec<Node>, usual: str) -> Option<TextLook> {
     let font = !s.font.is_empty()
     let features = !s.features.is_empty()
     // What floats isn't part of the text it hangs on, so a tooltip of a bold button isn't bold
-    let anew = s.place.floats() && (above.weight != 400 || above.italic || is_set(above.line_height) || above.spacing != 0.0)
-    let above = if anew { TextLook { weight: 400, italic: false, line_height: UNSET, spacing: 0.0, ..above } } else { above }
+    let anew = s.place.floats() && (above.weight != theme.weight || above.italic || above.spacing != theme.spacing
+        || or_else(above.line_height, 0.0) != or_else(theme.line_height, 0.0))
+    let above = if anew {
+        TextLook { weight: theme.weight, italic: false, line_height: theme.line_height, spacing: theme.spacing, ..above }
+    } else { above }
     if !(anew || is_set(s.size) || s.weight != .Theme || s.italic || font || features || is_set(s.line_height)
         || is_set(s.spacing) || s.fg.is_set()) { return .None }
     let look = TextLook {
