@@ -1,0 +1,117 @@
+/// The parts of the contract that hosts and widgets lean on.
+namespace sg
+
+priv fn new_ui() -> Ui {
+    let ui = Ui.new()
+    let _ = ui.start(Style { key: "window" })
+    ui
+}
+
+/// The keys of the nodes in painting order.
+priv fn painted(mut ui: Ui) -> str {
+    ui.open.clear()
+    arrange(mut ui)
+    let out = ""
+    for n in ui.order {
+        out.push(ui.nodes[n].style.key)
+        out.push(" ")
+    }
+    out
+}
+
+test "z orders siblings only, and floats come last" {
+    let ui = new_ui()
+    ui.col(key: "a", z: 2) { ui =>
+        ui.block(key: "a1")
+        ui.block(key: "pop", place: .Below)
+        ui.block(key: "a2", z: -1)
+    }
+    ui.block(key: "b")
+    ui.block(key: "c", z: 1)
+    ui.block(key: "d")
+    assert painted(mut ui) == "window b d c a a2 a1 pop "
+}
+
+test "a float inside a float comes after it, and brings what's inside" {
+    let ui = new_ui()
+    ui.col(key: "menu", place: .Below) { ui =>
+        ui.block(key: "sub", place: .Below)
+        ui.block(key: "item")
+    }
+    ui.block(key: "toast", place: .Window)
+    assert painted(mut ui) == "window menu item toast sub "
+}
+
+test "pictures are uploaded once, reuse numbers and survive a lost device" {
+    let ui = Ui.new()
+    let a = ui.images.add(1, 1, [1u8, 2, 3, 4])
+    let b = ui.images.add(1, 1, [5u8, 6, 7, 8], keep: false)
+    assert a.n == 1 && b.n == 2
+    assert ui.images.add(2, 2, [0u8]).n == 0
+    assert ui.images.size(a).x == 1.0
+    ui.scene.images = std.mem.take(mut ui.images.changes)
+    ui.sent()
+    assert ui.scene.images.len() == 0
+    ui.resend()
+    assert ui.images.has(a) && !ui.images.has(b)
+    assert ui.images.changes.len() == 2
+    ui.images.drop(a)
+    assert !ui.images.has(a)
+    assert ui.images.add(1, 1, [0u8, 0, 0, 0]).n == 1
+}
+
+test "a picture that wasn't uploaded yet isn't sent twice when the device is lost" {
+    let ui = Ui.new()
+    let a = ui.images.add(1, 1, [1u8, 2, 3, 4])
+    ui.resend()
+    assert ui.images.has(a)
+    assert ui.images.changes.len() == 1
+}
+
+test "the earliest wake wins" {
+    let ui = new_ui()
+    ui.now = 10.0
+    ui.wake_in(5.0)
+    ui.wake_in(2.0)
+    ui.wake_in(3.0)
+    assert ui.wake_at == 12.0
+}
+
+test "an answer is given once, to its key" {
+    let ui = Ui.new()
+    ui.answers.push(Answered { key: "other", answer: .Cancelled })
+    ui.answers.push(Answered { key: "export", answer: .Item(3) })
+    assert ui.answer("export") is .Some(.Item(3))
+    assert ui.answer("export") is .None
+    assert ui.answers.len() == 1
+}
+
+test "rich text keeps the ranges of its parts" {
+    let ui = new_ui()
+    ui.text("before")
+    ui.rich(size: 14.0) { mut p =>
+        p.text("12:40 ", weight: .Bold)
+        p.text("hello")
+    }
+    let n = ui.nodes[2]
+    assert ui.text_pool[n.text_from.to_u64()..n.text_to.to_u64()] == "12:40 hello"
+    assert n.spans_to - n.spans_from == 2
+    let s = ui.spans[1]
+    assert ui.text_pool[s.from.to_u64()..s.to.to_u64()] == "hello"
+}
+
+test "outlines follow the size of their box" {
+    let o = OutlineOp {
+        op: SdfOp { head: [0.0, 0.0, 0.0, 0.0], a: [-8.0, 8.0, 6.0, 0.0], b: [0.0, 0.0, 0.0, 0.0] },
+        part: SdfOp { head: [0.0, 0.0, 0.0, 0.0], a: [1.0, 0.0, 0.0, 0.0], b: [0.0, 0.0, 0.0, 0.0] },
+    }
+    let at = o.at(rect(10.0, 20.0, 100.0, 50.0))
+    assert at.a[0] == 92.0 && at.a[1] == 8.0 && at.a[2] == 6.0
+}
+
+test "oklch and back" {
+    let red = rgb(0xff0000).to_oklch()
+    assert (red.l - 0.628).abs() < 0.001 && (red.c - 0.2577).abs() < 0.001 && (red.h * 360.0 - 29.23).abs() < 0.1
+    let c = oklch(red.l, red.c, red.h)
+    assert (c.r - 1.0).abs() < 0.002 && c.g < 0.01 && c.b < 0.01
+}
