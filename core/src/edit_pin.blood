@@ -68,7 +68,8 @@ priv fn settle_caret(mut ui: Ui, p: EditPin) {
     let pad = ui.nodes[p.text].style.padding()
     let text = pos_in(ui, p.text, p.area)
     // Between the letters, not on the next one
-    let x = (c.x - CARET_W * 0.5).max(0.0)
+    // Behind the letter before it, as Windows and macOS do
+    let x = c.x
     let r = rect(text.x + pad.l + x, text.y + pad.t + c.y, CARET_W, c.h)
     let parent = ui.nodes[p.caret].parent
     let outer = pos_in(ui, parent, p.area)

@@ -79,6 +79,8 @@ popovers) have a required key. The same key twice gets a different id and is rep
 
 - What's animated is relative to the parent, so nested moves don't add up. Springs in closed form keep their speed when
   the target changes and give the same result at any frame rate.
+- Endless animations (`ui.cycle`, `ui.pulse`, `ui.elapsed`) get every frame the screen can show while the window is in
+  use, 30 a second when it lost the keyboard or had no input for `ui.easy_after` seconds, and none while it's hidden.
 - Snaps instead: the first frame of a node or window, resizing the window, scrolling by touch, dragging, typing, and
   position and size with reduced motion.
 - Followed directly: a target that changes in two frames in a row, since something else is moving it already, and floating

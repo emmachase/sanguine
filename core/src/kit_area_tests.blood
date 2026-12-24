@@ -27,7 +27,7 @@ test "an area wraps, grows with its text and then scrolls" {
         play_area(mut ui, mut app, [[]], min_lines: 2, max_lines: 3)
         assert field_box(ui, "Notes").h == 36.0
         play_area(mut ui, mut app, [[type_key(.Tab)], [.Text("aaaa bbbb cccc")]], min_lines: 2, max_lines: 3)
-        assert field_box(ui, "Notes").h == 36.0 && caret_at(ui) == (34.0, 18.0)
+        assert field_box(ui, "Notes").h == 36.0 && caret_at(ui) == (34.75, 18.0)
         play_area(mut ui, mut app, [[type_key(.Enter)]], min_lines: 2, max_lines: 3)
         // At once, and the caret is already there
         assert field_box(ui, "Notes").h == 48.0 && caret_at(ui) == (10.75, 30.0)
@@ -45,17 +45,17 @@ test "up and down go through wrapped lines and keep the column" {
         let app = FieldTest { text: "aaaa bbbb cccc dddd\nee\nffff gggg hhhh" }
         // aaaa bbbb| cccc dddd| ee| ffff gggg| hhhh
         play_area(mut ui, mut app, [[], click_on(vec2(57.0, 10.0))])
-        assert caret_at(ui) == (58.0, 6.0)
+        assert caret_at(ui) == (58.75, 6.0)
         let down: Vec<(f32, f32)> = []
         for i in 0u64..4 {
             play_area(mut ui, mut app, [[type_key(.Down)]])
             down.push(caret_at(ui))
         }
-        assert down == [(58.0, 18.0), (22.0, 30.0), (58.0, 42.0), (34.0, 54.0)]
+        assert down == [(58.75, 18.0), (22.75, 30.0), (58.75, 42.0), (34.75, 54.0)]
         play_area(mut ui, mut app, [[type_key(.Up)]])
-        assert caret_at(ui) == (58.0, 42.0)
+        assert caret_at(ui) == (58.75, 42.0)
         play_area(mut ui, mut app, [[type_key(.Home)], [type_key(.Left)]])
-        assert caret_at(ui) == (22.0, 30.0)
+        assert caret_at(ui) == (22.75, 30.0)
         play_area(mut ui, mut app, [[type_key(.End, WITH_CTRL)], [type_key(.Home, WITH_CTRL)]])
         assert caret_at(ui) == (10.75, 6.0)
     }
@@ -71,7 +71,7 @@ test "a selection over lines covers their newlines" {
         assert is_near(s[0], 16.0, 6.0, 6.0, 12.0) && is_near(s[1], 22.0, 6.0, 3.0, 12.0)
         assert is_near(s[2], 10.0, 18.0, 3.0, 12.0) && is_near(s[3], 10.0, 30.0, 6.0, 12.0)
         play_area(mut ui, mut app, [[release_at(16.0, 35.0)], [type_key(.Backspace)]])
-        assert app.text == "ad" && test_selected(ui).len() == 0 && caret_at(ui) == (16.0, 6.0)
+        assert app.text == "ad" && test_selected(ui).len() == 0 && caret_at(ui) == (16.75, 6.0)
     }
 }
 

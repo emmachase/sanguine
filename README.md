@@ -1,8 +1,52 @@
 # Sanguine
 
 A native GUI library for [Blood](https://blood-lang.org): code that reads like immediate mode, a retained tree that
-remembers and animates, and drawing straight on D3D12, Vulkan and Metal.
+remembers and animates, and drawing straight on Direct3D 12, Vulkan and Metal.
 
 *Sanguine* is the blood-red chalk that artists have drawn with since the Renaissance.
 
-Being built. See [the design](docs/DESIGN.md).
+```blood
+struct App { count: i64 = 0 }
+
+fn view(mut app: App, mut ui: sg.Ui) {
+    ui.col(w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 16.0, bg: ui.theme.bg) { ui =>
+        ui.text("${app.count}", size: 48.0, weight: .Bold)
+        if ui.button("More", tone: .Accent) { app.count += 1 }
+    }
+}
+
+pub fn main() { provide { std.Unsafe } { provide { sg.Native } { run() } } }
+
+fn run() needs { sg.Native, std.Unsafe } {
+    let app = App {}
+    let win = sg.open(title: "Counter", w: 420.0, h: 280.0)
+    while win.frame() { view(mut app, mut win.ui) }
+}
+```
+
+- **Everything moves by itself.** Sizes, places and looks glide to their new values, what's removed fades out. Switch it
+  off or steer it wherever you like.
+- **Only what's used is in the app.** The counter is one file of about 1 MB, without a runtime to install.
+- **Nothing to do, nothing used.** An app at rest takes no CPU time.
+- **Made to be worked on by agents.** `sg` clicks, types, reads and photographs a running app without a window, and says
+  what's wrong with it: [docs/agents.md](docs/agents.md).
+
+## Try it
+
+```
+blood build gallery.main -o gallery.exe      # everything there is, to look at
+blood build sg.tool.main -o sg.exe           # the tool, `sg new my-app` makes an app to start from
+```
+
+`sg pack app.exe` makes a finished Windows program that opens no console.
+
+## Where things are
+
+| | |
+|---|---|
+| [docs/DESIGN.md](docs/DESIGN.md) | how it works and why |
+| [docs/widgets.md](docs/widgets.md) | the widgets and how to write your own |
+| [docs/agents.md](docs/agents.md) | driving an app from a shell |
+| [examples](examples) | a counter and the gallery |
+
+Windows works from end to end. Linux (Vulkan, Wayland) and macOS (Metal) are being built.

@@ -43,6 +43,10 @@ pub struct Ui {
     pub unsettled: bool = false
     /// When the app wants a frame although nothing happens, as in `now`. See [[Ui.wake_in]].
     pub wake_at: f64 = NEVER
+    /// When the person last did something with this window
+    pub used_at: f64 = 0.0
+    /// Seconds without input after which endless animations only get [[EASY_RATE]]
+    pub easy_after: f64 = 30.0
     /// The window is hidden, minimized or covered
     pub hidden: bool = false
     /// Answers the app hasn't taken

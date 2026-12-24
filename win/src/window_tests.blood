@@ -554,3 +554,22 @@ test "the list of programs that start at login" {
         assert TestSys.RegDeleteTreeW(CURRENT_USER, wide(key)) == 0
     } }
 }
+
+test "short waits are exact, so that slow animations are even" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let w = open_hidden(desktop, Options { w: 300.0, h: 200.0 })?
+        let _ = present_until(w, 300.0, 200.0)
+        // The best of a few, since the computer may be busy
+        let best = 9.0f64
+        for _ in 0u32..6 {
+            let start = seconds()
+            for _ in 0u32..5 { if wait([w], [], 20) == .Events { let _ = w.events() } }
+            best = best.min(seconds() - start)
+        }
+        // 5 times 20 ms, which an ordinary time-out makes 5 times 31
+        assert best < 0.12
+        w.close()
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}

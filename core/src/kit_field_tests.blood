@@ -97,10 +97,10 @@ test "what an input method composes is shown with a line and its caret, and isn'
         assert app.text == "ab" && ui.text_pool.starts_with("aにほb")
         let under = ui.spans.find_index { s => s.underline }
         assert under is .Some(1) && ui.spans[1].from == 1 && ui.spans[1].to == 7
-        assert (test_caret_x(ui) - 22.0).abs() < 0.01
+        assert (test_caret_x(ui) - 22.75).abs() < 0.01
         // The window of the input method goes there
         assert ui.input.ime is .Some(_)
-        if ui.input.ime is .Some(r) { assert (r.x - 21.25).abs() < 0.01 && r.h == 12.0 }
+        if ui.input.ime is .Some(r) { assert (r.x - 22.0).abs() < 0.01 && r.h == 12.0 }
         play_fields(mut ui, mut app, [[.Text("日")]]) { mut ui, mut app => let _ = ui.text_field("Name", mut app.text) }
         assert app.text == "a日b" && ui.spans.len() == 0
     }
@@ -209,14 +209,14 @@ test "the caret glides over a letter and jumps over many" {
         let _ = live_frame(mut ui, [type_key(.Right)], 3.6) { mut ui => let _ = ui.text_field("Name", mut text) }
         let _ = live_frame(mut ui, [], 3.616) { mut ui => let _ = ui.text_field("Name", mut text) }
         let on_way = shown_caret(ui)
-        assert on_way > from && on_way < 15.25
+        assert on_way > from && on_way < 16.0
         live_settle(mut ui, 4.0) { mut ui => let _ = ui.text_field("Name", mut text) }
-        assert (shown_caret(ui) - 15.25).abs() < 0.01
+        assert (shown_caret(ui) - 16.0).abs() < 0.01
         let _ = live_frame(mut ui, [type_key(.End)], 9.0) { mut ui => let _ = ui.text_field("Name", mut text) }
-        assert (shown_caret(ui) - 75.25).abs() < 0.01
+        assert (shown_caret(ui) - 76.0).abs() < 0.01
         ui.reduced_motion = true
         let _ = live_frame(mut ui, [type_key(.Left)], 9.1) { mut ui => let _ = ui.text_field("Name", mut text) }
-        assert (shown_caret(ui) - 69.25).abs() < 0.01
+        assert (shown_caret(ui) - 70.0).abs() < 0.01
     }
 }
 

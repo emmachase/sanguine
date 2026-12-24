@@ -119,6 +119,10 @@ fn Input.signal(mut input: Input, id: u64, change: (mut Signals) -> ()) {
 }
 
 /// Gives each event to one node of the last tree. At most one press, release or key, the rest waits for the next pass.
+priv fn is_use(e: Event) -> bool {
+    match e { .Resize { .. } | .Dark(_) | .Visible(_) | .Answer { .. } | .Focus(false) => false, _ => true }
+}
+
 fn route(mut ui: Ui, move events: Vec<Event>) {
     let laid_out = ui.input.settled
     if ui.again {
@@ -144,7 +148,9 @@ fn route(mut ui: Ui, move events: Vec<Event>) {
     ui.input.want_ime = .None
     ui.input.read_hover = false
     ui.input.read_focus = false
+    if ui.frame == 0 { ui.used_at = ui.now }
     for e in move events {
+        if is_use(e) { ui.used_at = ui.now }
         match move e {
             // About the window, not about a place in it, so there's nothing to wait for
             .Resize { w, h, scale } => {

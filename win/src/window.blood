@@ -162,8 +162,15 @@ pub fn wait(windows: [Window], handles: [u64], ms: u32) -> Woke needs { Kernel, 
     }
     let start = seconds()
     let left = ms
+    // A time-out may come 15 ms late, which would make animations jerk. This timer is exact, from Windows 10 1803 on.
+    let timer = if ms > 0 && ms <= 100 && all.len() < 64 { Kernel.CreateWaitableTimerExW(0, 0, 2, 0x1f0003) } else { 0 }
+    defer { if timer != 0 { let _ = Kernel.CloseHandle(timer) } }
+    // In 100 ns, less than 0 for from now on
+    let due = -(ms.to_i64() * 10_000)
+    if timer != 0 && Kernel.SetWaitableTimer(timer, mut due, 0, 0, 0, 0) != 0 { all.push(timer) }
     loop {
         let r = Kernel.WaitForMultipleObjects(all.len().to_u32(), all, 0, left)
+        if timer != 0 && r.to_u64() == all.len() - 1 && all[r] == timer { return .TimeOut }
         if r.to_u64() >= all.len() { return .TimeOut }
         if r.to_u64() >= own_count { return .Handle(r - own_count.to_u32()) }
         if r % 2 == 1 { return .Poked }
