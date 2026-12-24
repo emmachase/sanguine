@@ -59,6 +59,21 @@ pub layer DWrite: sg.Fonts, WindowsFonts needs { Dw, Kernel, sg.com.Unknown, std
         }
     }
 
+    fn add(file: [u8]) -> bool {
+        std.sync.Shared.with_mutex(state) { mut e =>
+            try {
+                let opened = open_bytes(mut e, file)?
+                let _ = add_fonts(mut e, opened)?
+                true
+            } catch {
+                sg.com.Failed { code, what } => {
+                    e.failure = "$what: $code"
+                    false
+                }
+            }
+        }
+    }
+
     fn failure() -> str { std.sync.Shared.with_mutex(state) { mut e => e.failure.clone() } }
 
     fn contrast() -> TextContrast fails { sg.com.Failed } {
