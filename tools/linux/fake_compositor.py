@@ -2,7 +2,8 @@
 protocols that WSLg lacks, or with --old less than WSLg, and nothing shows up on the desktop. Run in Linux:
     python3 tools/linux/fake_compositor.py [--old] out/sample [picture.png]
 With --counter it's examples/counter that has to draw with Vulkan, react, rest, resize and close:
-    python3 tools/linux/fake_compositor.py --counter out/counter [picture.png]"""
+    python3 tools/linux/fake_compositor.py --counter out/counter [picture.png]
+and with --bar it's run/sample, for its own title bar, movement, a task and a dialog."""
 import ctypes, mmap, os, pathlib, select, socket, struct, subprocess, sys, tempfile, threading, time, zlib
 
 # Requests of the core protocol: name signature [interface it makes]
@@ -458,6 +459,51 @@ def play_counter(c, check, picture, pid):
         pass
 
 
+def play_bar(c, check, picture, pid):
+    c.pump(0.5)
+    check("wants its own title bar", c.calls("set_mode") == [[1]])
+    c.send("zxdg_toplevel_decoration_v1", 0, "u", 1)
+    # A screen that shows 50 frames a second
+    c.covered = True
+    c.configure(0, 0, [4])
+    for _ in range(100):
+        c.pump_for(0.02)
+        c.ask()
+    c.covered = False
+    c.ask()
+    c.pump_for(0.5)
+    used = ticks(pid)
+    c.pump_for(2)
+    check("rests when it's done", ticks(pid) - used <= 1)
+
+    surface, pointer = c.id("wl_surface", first=True), "wl_pointer"
+    def press(x, y, button=0x110, times=1):
+        c.together((pointer, 0, "uoff", c.tick(), surface, x, y), (pointer, 5))
+        c.pump_for(0.2)
+        for down in (1, 0) * times:
+            c.together((pointer, 3, "uuuu", c.tick(), 0, button, down), (pointer, 5))
+            c.pump_for(0.05)
+        c.pump_for(0.3)
+        c.together((pointer, 1, "uo", c.tick(), surface), (pointer, 5))
+        c.pump_for(0.1)
+    press(100, 15)
+    check("the bar moves the window", len(c.calls("move")) == 1)
+    press(100, 15, button=0x111)
+    check("and has the system's menu", len(c.calls("show_window_menu")) == 1)
+    press(100, 15, times=2)
+    check("two clicks make it large", len(c.calls("set_maximized")) == 1)
+    press(340, 15)
+    check("so does its button", len(c.calls("set_maximized")) == 2 and len(c.calls("move")) == 2)
+    press(20, 95)
+    if picture:
+        png(picture, *c.shown)
+    try:
+        press(380, 15)
+        c.pump_for(1)
+    except (EOFError, ConnectionError):
+        pass
+
+
 def serve_others(listener):
     """Mesa connects once more by itself to ask which card the compositor uses."""
     def serve(sock):
@@ -474,8 +520,11 @@ def serve_others(listener):
 
 def main():
     old, counter = "--old" in sys.argv, "--counter" in sys.argv
+    bar = "--bar" in sys.argv
     if counter:
         sys.argv.remove("--counter")
+    if bar:
+        sys.argv.remove("--bar")
     if old:
         sys.argv.remove("--old")
     said = {}
@@ -487,7 +536,7 @@ def main():
         listener.bind(folder + "/wayland-fake")
         listener.listen(1)
         env = dict(os.environ, XDG_RUNTIME_DIR=folder, WAYLAND_DISPLAY="wayland-fake", LC_ALL="en_US.UTF-8")
-        client = subprocess.Popen([sys.argv[1]] + ([] if counter else ["20"]), env=env, stderr=subprocess.PIPE, text=True)
+        client = subprocess.Popen([sys.argv[1]] + ([] if counter or bar else ["20"]), env=env, stderr=subprocess.PIPE, text=True)
         listener.settimeout(5)
         c = Compositor(listener.accept()[0], OLD if old else GLOBALS)
         listener.settimeout(None)
@@ -496,6 +545,8 @@ def main():
             picture = sys.argv[2] if len(sys.argv) > 2 else None
             if counter:
                 play_counter(c, check, picture, client.pid)
+            elif bar:
+                play_bar(c, check, picture, client.pid)
             else:
                 (play_old if old else play)(c, check, picture)
         except (EOFError, ConnectionError):
@@ -509,7 +560,12 @@ def main():
                 output = client.communicate()[0] or client.stderr.read()
                 check("ended by itself", False)
     print(output)
-    if counter:
+    if bar:
+        frames = [int(l.split()[0]) for l in output.splitlines() if l.endswith(" frames")]
+        check("about 50 frames in the second it moved", len(frames) == 1 and 40 <= frames[0] <= 60)
+        check("a task woke it", "heard from a task" in output)
+        check("there are no dialogs yet, and it says so", output.count("cancelled true") == 1)
+    if counter or bar:
         check("ended by itself", client.returncode == 0)
         sys.exit(not all(said.values()))
     lines = output.splitlines()

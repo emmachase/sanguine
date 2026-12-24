@@ -52,6 +52,8 @@ pub struct Window {
     priv begun: bool = false
     /// The last frame couldn't be painted, or the renderer lost it
     priv owed: bool = false
+    /// How many of the frame's requests were carried out, as they stay there while the app declares again
+    priv asked: u64 = 0
     /// It was drawn, so the screen says when the next one may begin
     priv drew: bool = false
     /// To be shown once a frame is drawn, so nobody sees an empty window
@@ -320,6 +322,7 @@ fn Window.settle_queue(mut win: Window) {
 fn Window.begin_frame(mut win: Window) {
     let events = std.mem.take(mut win.queue)
     for e in events { if e is .Close { win.closing = true } }
+    if !win.ui.again { win.asked = 0 }
     win.ui.begin(move events, win.clock)
     if win.ui.dark != win.was_dark {
         win.was_dark = win.ui.dark
@@ -350,7 +353,9 @@ pub fn Window.is_open(win: Window) -> bool { !win.ended }
 fn Window.do_requests(mut win: Window) needs { Native, std.Unsafe } {
     // The driver tells and answers them itself
     if win.driver.drive is .Some(_) { return }
-    for i in 0..win.ui.requests.len() {
+    let from = win.asked
+    win.asked = win.ui.requests.len()
+    for i in from..win.asked {
         let request = win.ui.requests[i].clone()
         if win.host.is_open() {
             match request {
@@ -371,6 +376,7 @@ fn Window.do_requests(mut win: Window) needs { Native, std.Unsafe } {
 }
 
 /// A shader for `p.shader(..)` in a canvas, from the bytes that `shaders custom` made of an HLSL file.
+/// Direct3D and Vulkan each want their own: `if std.os.target() is .Linux { name_spirv() } else { name() }`.
 pub fn Window.add_shader(mut win: Window, move code: Vec<u8>) -> ShaderId { screen_shader(mut win.screen, move code) }
 
 /// Lets something happen in the next frame, as if the user did it.

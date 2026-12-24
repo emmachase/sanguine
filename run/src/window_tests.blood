@@ -59,6 +59,25 @@ test "copy and paste without a system" {
     } }
 }
 
+test "a request is carried out once, however often the app declares" {
+    provide { std.Unsafe } { provide { Native } {
+        let win = headless()
+        assert win.frame()
+        win.queue.clear()
+        win.ui.requests.push(.Paste)
+        win.do_requests()
+        win.ui.again = true
+        win.begin_frame()
+        win.ui.requests.push(.Paste)
+        win.do_requests()
+        // The second, the first was taken in by the pass
+        assert win.queue.len() == 1 && win.ui.requests.len() == 2
+        win.ui.again = false
+        win.begin_frame()
+        assert win.asked == 0
+    } }
+}
+
 test "input that never settles doesn't stop the loop" {
     provide { std.Unsafe } { provide { Native } {
         let win = headless()

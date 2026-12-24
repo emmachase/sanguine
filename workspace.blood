@@ -2,7 +2,7 @@
 Workspace {
     members: [
         "core", "com", "d3d12", "d3d12/pictures", "drive", "dwrite", "dwrite/sample", "examples/counter",
-        "examples/portrait", "freetype", "freetype/sample", "pictures", "run", "tools/sg", "tools/sg/sample", "tools/shaders",
+        "examples/portrait", "freetype", "freetype/sample", "pictures", "run", "run/sample", "tools/sg", "tools/sg/sample", "tools/shaders",
         "vulkan", "vulkan/pictures", "wayland", "wayland/sample", "win",
     ]
 }

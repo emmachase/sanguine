@@ -1,0 +1,9 @@
+/// What the counter leaves out: an own title bar, something that moves, another thread, a question to the system. For the
+/// check of `tools/linux/fake_compositor.py --bar`.
+Package {
+    name: "sanguine.run.sample"
+    src: "src"
+    entry: "sg.run.sample.main"
+    deps: [Dep { name: "sanguine" }, Dep { name: "sanguine.run", allow_ffi: true }]
+    ffi: Ffi {}
+}
