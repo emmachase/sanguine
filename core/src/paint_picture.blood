@@ -36,7 +36,20 @@ fn Shown.place(p: Shown, r: Rect, k: f32) -> Rect {
 }
 
 /// The part of `r` that has something of it.
-fn Shown.area(p: Shown, r: Rect, k: f32) -> Rect { if p.beyond == .Clear { r.intersect(p.place(r, k)) } else { r } }
+fn Shown.area(p: Shown, r: Rect, k: f32) -> Rect {
+    if p.beyond != .Clear { return r }
+    let some = r.intersect(p.place(r, k))
+    // One that fills the box can come out a hair smaller
+    let off = (some.x - r.x).max(some.y - r.y).max(r.right() - some.right()).max(r.bottom() - some.bottom())
+    if off < 0.01 { r } else { some }
+}
+
+/// Whether something of `area` lies where the round corners of `r` cut.
+priv fn meets_corners(area: Rect, r: Rect, c: Corners) -> bool {
+    let (l, t) = (area.x - r.x, area.y - r.y)
+    let (e, b) = (r.right() - area.right(), r.bottom() - area.bottom())
+    l.max(t) < c.tl || e.max(t) < c.tr || e.max(b) < c.br || l.max(b) < c.bl
+}
 
 /// Paints it in the box `r`, in pixels. With a `spill` its edges go on that far outside, for a blur that shouldn't
 /// fade there.
@@ -46,6 +59,10 @@ fn Brush.picture(mut b: Brush, s: Spot, r: Rect, radii: Corners, p: Shown, spill
     let area = p.area(r, s.k)
     if area.is_empty() || whole.is_empty() { return }
     let beyond = p.beyond
+    if beyond == .Clear && area == r {
+        // Its edge is the one of the box, which is smoothed already
+        if r.intersect(whole) != r { beyond = .Clamp }
+    } else if beyond == .Clear && meets_corners(area, r, radii) { area = r }
     if spill > 0.0 {
         area = area.inset(0.0 - spill)
         if beyond == .Clear { beyond = .Clamp }

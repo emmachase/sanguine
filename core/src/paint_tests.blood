@@ -692,6 +692,35 @@ test "pictures are cut, fitted and go on outside their edges" {
     }
 }
 
+test "a picture keeps its round corners at every size on the way to another" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let pic = ui.images.add(320, 200, Vec.zeroed_u8(320 * 200 * 4))
+        for i in 0u32..400 {
+            let grow = 1.0 + i.to_f32() * 0.35 / 400.0
+            paint_view(mut ui) { ui =>
+                ui.block(image: pic, left: 31.3, top: 11.7, w: .Px(128.0 * grow), h: .Px(80.0 * grow), radius: 16.0)
+                ui.block(image: pic, left: 31.3, top: 11.7, w: .Px(128.0 * grow), h: .Px(80.0 * grow), radius: 16.0, blur: 2.0)
+            }
+            let q = ui.scene.quads[0]
+            assert q.shape == .Image && q.a != 0 && entry(ui, q.a)[0] == 16.0
+            assert ui.scene.clips[1].radii == corners(16.0)
+        }
+    }
+}
+
+test "a picture that leaves thin bars is cut by the corners of its box" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let pic = ui.images.add(2, 1, Vec.zeroed_u8(8))
+        // 2 free above and below, where the corners are 8
+        paint_view(mut ui) { ui => ui.block(image: pic, w: .Px(40.0), h: .Px(24.0), radius: 8.0, fit: .Contain) }
+        let q = ui.scene.quads[0]
+        assert q.rect == rect(0.0, 0.0, 40.0, 24.0) && q.a != 0 && q.flags == 0
+        assert same_entry(entry(ui, q.c), [0.0, -0.1, 1.0, 1.2])
+    }
+}
+
 test "a blurred picture goes on outside and the layer is cut to the box" {
     provide { Fonts.Mono } {
         let ui = Ui.new()
