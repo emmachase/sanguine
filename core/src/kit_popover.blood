@@ -1,0 +1,270 @@
+/// Panels that float next to something, and what all things that float share: growing out of the side they're on, hiding
+/// with what they belong to, and what's open.
+///
+/// The app says whether one is open and gets back whether it still is. It isn't changed in place because a body that
+/// uses `app` can't be in the same call as `mut app.open`:
+/// ```
+/// ui.row { ui =>
+///     if ui.button("Filter") { app.filtering = !app.filtering }
+///     app.filtering = ui.popover(app.filtering, anchor: ui.last_id()) { ui =>
+///         let _ = ui.checkbox("Only unread", mut app.unread)
+///         if ui.button("Done") { ui.close() }
+///     }
+/// }
+/// ```
+namespace sg
+
+/// What menus, combos, toasts and tooltips remember between frames. One menu or list is open at a time, so none of them
+/// needs a place of its own.
+pub struct Floats {
+    /// [[Ui.close]] was called and the thing around it hasn't heard yet
+    closing: bool = false
+    opened: Opened = .{}
+    typed: Typed = .{}
+    menus: Vec<MenuLevel> = []
+    in_menus: Vec<MenuSpot> = []
+    bar: Bar = .{}
+    combo: ComboOpen = .{}
+    suggest: Suggesting = .{}
+    tip: TipTime = .{}
+    toasts: Toasts = .{}
+}
+
+/// The menu or list that's open, by the node it belongs to. For those where the app doesn't keep that itself.
+@derive(Copy)
+struct Opened {
+    owner: u64 = 0
+    /// The last pass its owner was declared in. If that's longer ago, nothing is open.
+    seen: u64 = 0
+    /// Where in the window, for a menu at the pointer
+    at: Vec2 = .{}
+    by_keyboard: bool = false
+    /// The menu bar the owner is in
+    bar: u64 = 0
+}
+
+/// How a popover is placed and looks.
+pub struct Popover {
+    pub place: Place = .Below
+    /// How it lines up with the edges of what it's next to, `.Stretch` makes it at least as wide
+    pub align: Align = .Start
+    /// The node it's next to, or the open one when 0. See [[Ui.last_id]].
+    pub anchor: u64 = 0
+    /// Points at what it's next to
+    pub arrow: bool = false
+    pub style: Style = .{}
+}
+
+/// A panel next to the open node or `anchor`, while `open`. Returns whether it stays open: Escape, a press anywhere else
+/// and [[Ui.close]] in it close it. The focus goes to the first thing in it, and back afterwards.
+///
+/// Give it a `label` or `key` in its style when there are two in one node.
+pub fn Ui.popover(mut ui: Ui, open: bool, move how: Popover = .{}, body: (mut Ui) -> ()) -> bool {
+    if !open { return false }
+    let Popover { place, align, anchor, arrow, style } = move how
+    let t = ui.theme
+    let base = Style {
+        key: "popover", role: .Group, place, anchor, self_align: .Some(align), pad: 12.0, gap: t.gap, scroll_y: true,
+        ..ui.panel_style()
+    }
+    let s = ui.dress(move base, move style)
+    let appears = ui.start_float(move s, arrow)
+    if appears { ui.set_focus(ui.id()) }
+    body(mut ui)
+    let stays = !ui.dismissed()
+    if ui.take_close() { stays = false }
+    ui.shut()
+    stays
+}
+
+/// Closes the popover, menu or dialog around the open node.
+pub fn Ui.close(mut ui: Ui) {
+    ui.floats.closing = true
+    ui.declare_again()
+}
+
+/// Whether [[Ui.close]] was called in what's just been declared.
+fn Ui.take_close(mut ui: Ui) -> bool { std.mem.replace(mut ui.floats.closing, false) }
+
+/// The id of the node declared last in the open one, to put something next to it: `let b = ui.last_id()`. 0 for none.
+pub fn Ui.last_id(ui: Ui) -> u64 {
+    let n = ui.nodes[ui.here()].last
+    if n == NIL { 0 } else { ui.nodes[n].id }
+}
+
+/// How everything that floats looks.
+fn Ui.panel_style(ui: Ui) -> Style {
+    let t = ui.theme
+    Style {
+        bg: t.panel, fg: t.text, border: 1.0, border_color: t.line, radius: t.radius, offset: 4.0, motion: t.motion,
+        shadow: Shadow { color: rgba(if ui.dark { 0x00000080 } else { 0x00000030 }), y: 8.0, blur: 24.0 },
+        enter: .{ opacity: 0.0, scale: 0.95 }, exit: .{ opacity: 0.0, scale: 0.97 },
+    }
+}
+
+/// The open node wasn't there in the last frame. True in every pass until it's seen.
+pub fn Ui.appears(ui: Ui) -> bool {
+    let k = ui.nodes[ui.here()].kept
+    !ui.kept[k].motion.placed || ui.kept[k].leaving
+}
+
+/// Starts a floating node, which grows out of what it's next to and can't be seen or used while that is out of view.
+/// Says whether it's new.
+fn Ui.start_float(mut ui: Ui, move s: Style, arrow: bool = false) -> bool {
+    let at_point = is_set(s.left) && is_set(s.top)
+    if s.anchor == 0 { s.anchor = ui.id() }
+    let anchor = s.anchor
+    let near = if at_point { rect(s.left, s.top, 0.0, 0.0) } else { ui.rect_of(anchor) ?? Rect {} }
+    let hidden = !at_point && ui.is_out_of_view(anchor)
+    if hidden {
+        s.opacity = 0.0
+        s.ghost = true
+        s.disabled = true
+    }
+    let n = ui.start(move s)
+    let r = ui.laid()
+    if !r.is_empty() {
+        let from = nearest_in(r, near.center())
+        ui.nodes[n].style.enter = ui.nodes[n].style.enter.grown_from(r, from)
+        ui.nodes[n].style.exit = ui.nodes[n].style.exit.grown_from(r, from)
+    }
+    ui.appears()
+}
+
+/// The point of `r` that's nearest to `p`.
+fn nearest_in(r: Rect, p: Vec2) -> Vec2 { vec2(p.x.clamp(r.x, r.right()), p.y.clamp(r.y, r.bottom())) }
+
+/// Nodes scale around their middle. With this added to its `scale`, the point `from` of the node at `r` stays in place.
+fn Look.grown_from(l: Look, r: Rect, from: Vec2) -> Look {
+    if !is_set(l.scale) { return l }
+    let by = from.sub(r.center()).scale(1.0 - l.scale)
+    Look { x: or_else(l.x, 0.0) + by.x, y: or_else(l.y, 0.0) + by.y, ..l }
+}
+
+/// Nothing of a node can be seen, because it's scrolled away or cut off, or it's in a float for which that's true.
+pub fn Ui.is_out_of_view(mut ui: Ui, id: u64) -> bool {
+    let at = ui.find_node(id)
+    if at == NIL { return false }
+    let seen = ui.rect_of(id) ?? return false
+    // Not laid out yet
+    if seen == (Rect {}) { return false }
+    loop {
+        let floats = ui.nodes[at].style.place.floats()
+        if floats && ui.nodes[at].style.ghost && ui.nodes[at].style.disabled { return true }
+        at = ui.nodes[at].parent
+        if at == NIL { return false }
+        // What floats isn't cut by what it's in, but goes when that does
+        let cuts = ui.nodes[at].style.clip || ui.nodes[at].style.scroll_x || ui.nodes[at].style.scroll_y
+        if floats {
+            let outer = ui.nodes[at].id
+            return ui.is_out_of_view(outer)
+        }
+        if at != 0 && !cuts { continue }
+        let around = ui.rect_of(ui.nodes[at].id) ?? return false
+        if around.is_empty() { return false }
+        if seen.right() <= around.x || seen.bottom() <= around.y || seen.x >= around.right() || seen.y >= around.bottom() {
+            return true
+        }
+    }
+}
+
+// What's open, for menus and combos
+
+/// Opens the menu or list of `owner`, and closes any other.
+fn Ui.open_for(mut ui: Ui, owner: u64, how: Opened = .{}) {
+    ui.floats.opened = Opened { owner, seen: ui.frame, ..how }
+    ui.declare_again()
+}
+
+fn Ui.is_open_for(mut ui: Ui, owner: u64) -> bool {
+    if ui.floats.opened.owner != owner || ui.floats.opened.seen + 1 < ui.frame { return false }
+    ui.floats.opened.seen = ui.frame
+    true
+}
+
+fn Ui.close_for(mut ui: Ui, owner: u64) {
+    if ui.floats.opened.owner != owner { return }
+    ui.floats.opened.owner = 0
+    ui.declare_again()
+}
+
+// Typing to find something
+
+/// What was typed lately at the node `owner`.
+struct Typed { owner: u64 = 0, text: str = "", at: f64 = 0.0 }
+
+/// A pause this long starts over.
+const TYPING_PAUSE: f64 = 1.0
+
+/// Takes what was typed since the last pass. True when there's something new to look for in `ui.floats.typed.text`.
+/// Only while `owner` or something in it has the focus.
+fn Ui.take_typed(mut ui: Ui, owner: u64) -> bool {
+    let new: str = ""
+    let i: u64 = 0
+    while i < ui.input.keys.len() {
+        if ui.input.keys[i] is .Text(text) {
+            new.push(text)
+            let _ = ui.input.keys.try_remove(i)
+        } else { i += 1 }
+    }
+    if new.is_empty() { return false }
+    if ui.floats.typed.owner != owner || ui.now - ui.floats.typed.at > TYPING_PAUSE { ui.floats.typed.text = "" }
+    // Space alone presses things
+    if ui.floats.typed.text.is_empty() && new == " " { return false }
+    ui.floats.typed.owner = owner
+    ui.floats.typed.at = ui.now
+    ui.floats.typed.text.push(new)
+    ui.used(true)
+}
+
+/// Something is being typed at `owner`, so Space is a part of it.
+fn Ui.is_typing(ui: Ui, owner: u64) -> bool {
+    ui.floats.typed.owner == owner && ui.now - ui.floats.typed.at <= TYPING_PAUSE && !ui.floats.typed.text.is_empty()
+}
+
+/// The next name after `from` that starts with `typed`, or `from` itself if it still does. The same letter again and
+/// again goes through all that start with it, as in the system's lists. `names.len()` when there's none.
+fn find_typed(names: [str], from: u64, typed: str) -> u64 {
+    let n = names.len()
+    if n == 0 || typed.is_empty() { return n }
+    let first = std.text.next_grapheme(typed, 0)
+    let repeats = typed.len() > first
+    let at = first
+    while at < typed.len() {
+        let next = std.text.next_grapheme(typed, at)
+        if typed[at..next] != typed[..first] { repeats = false }
+        at = next
+    }
+    let look: view str = if repeats { typed[..first] } else { typed }
+    let skip: u64 = if repeats || typed.len() == first { 1 } else { 0 }
+    for i in 0..n {
+        let k = if from >= n { i } else { (from + skip + i) % n }
+        if starts_like(names[k], look) { return k }
+    }
+    n
+}
+
+/// `name` starts with `with`, in small or capital letters.
+fn starts_like(name: str, with: str) -> bool {
+    let at: u64 = 0
+    let want: u64 = 0
+    while want < with.len() {
+        if at >= name.len() { return false }
+        let a = std.text.next_grapheme(name, at)
+        let b = std.text.next_grapheme(with, want)
+        if !std.text.eq_fold(name[at..a], with[want..b]) { return false }
+        at = a
+        want = b
+    }
+    true
+}
+
+/// [[Ui.shortcut_of]] for another node than the open one.
+fn Ui.shortcut_on(mut ui: Ui, node: u64, keys: Shortcut) -> bool {
+    ui.input.shortcuts.push(InputShortcut { node, keys })
+    let fired = if ui.input.fired is .Some(f) { f.node == node && f.keys == keys } else { false }
+    ui.used(fired)
+}
+
+/// A key without modifiers, on the open node.
+fn Ui.plain_key(mut ui: Ui, key: Key) -> bool { ui.shortcut_of(Shortcut { key }) }

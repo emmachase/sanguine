@@ -1,0 +1,617 @@
+/// Menus: next to a button, at the pointer, and in a bar.
+/// ```
+/// ui.menu_bar { ui =>
+///     ui.bar_menu("Edit") { ui =>
+///         if ui.menu_item("Copy", keys: "Ctrl+C") { copy(mut app) }
+///         let _ = ui.menu_check("Show grid", mut app.grid)
+///         ui.menu_line()
+///         ui.submenu("Export") { ui => if ui.menu_item("PNG") { export(mut app) } }
+///     }
+/// }
+/// ```
+/// The keys of an item work while its menu is closed too: those in a bar everywhere, others while the focus is in the
+/// node the menu belongs to. For that the body runs then as well, so nothing but menu things should be in it, and
+/// what's expensive to find out should wait for [[Ui.menu_is_open]].
+namespace sg
+
+/// What a menu remembers while it's open.
+struct MenuLevel {
+    id: u64
+    seen: u64
+    /// The item whose submenu is open, and that submenu
+    sub: u64 = 0
+    sub_menu: u64 = 0
+    /// It was opened with a key, so the first item in it gets the focus
+    sub_by_keyboard: bool = false
+    /// An item with a submenu under the pointer, and when that opens
+    next: u64 = 0
+    next_at: f64 = 0.0
+    /// Where the pointer was when it was last looked at. Only when it moves it counts, not when something moves below it.
+    at: Vec2
+    /// Until then the pointer may be on its way to the submenu
+    aims_until: f64 = 0.0
+    /// Room for icons and checkmarks
+    has_marks: bool = false
+
+    // From this pass
+    items: Vec<MenuEntry> = []
+    /// The one under the pointer
+    over: u64 = 0
+    marks: bool = false
+}
+
+struct MenuEntry { id: u64, name: str, has_sub: bool }
+
+/// A menu whose items are being declared.
+@derive(Copy)
+struct MenuSpot {
+    /// Index in [[Floats.menus]], or [[NIL]] when it's closed and only listens for keys
+    level: u32
+    /// The node the keys belong to
+    owner: u64
+    /// Something was chosen
+    done: bool = false
+}
+
+/// What a menu bar remembers, and what it collects while it's declared.
+struct Bar {
+    id: u64 = 0
+    seen: u64 = 0
+    at: Vec2 = .{}
+    /// What had the focus before Alt
+    back: u64 = 0
+    items: Vec<u64> = []
+    /// The letters that are taken with Alt
+    letters: str = ""
+    chosen: bool = false
+}
+
+/// Seconds the pointer has to stay on an item before its submenu opens
+const SUBMENU_WAIT: f64 = 0.12
+/// How long the pointer may take from one place to the next on its way to a submenu, across other items
+const SUBMENU_AIM: f64 = 0.3
+
+pub struct MenuItem {
+    /// An SVG path, see [[Ui.icon]]
+    pub icon: str = ""
+    /// `"Ctrl+S"`, see [[Ui.shortcut]]
+    pub keys: str = ""
+    pub checked: Checked = .None
+    pub disabled: bool = false
+    pub tone: Tone = .Plain
+    pub style: Style = .{}
+}
+
+/// What became of an open menu in this pass: Escape or Left went back from it, a press was somewhere else, or something
+/// in it was chosen.
+@derive(Copy, Eq)
+enum MenuEnd { Stays, Back, Outside, Chosen }
+
+/// A menu next to the open node or `anchor`, for when the app keeps whether it's open. Returns whether it stays open.
+/// Mostly [[Ui.menu_button]], [[Ui.context_menu]] or [[Ui.menu_bar]] is simpler.
+pub fn Ui.menu(mut ui: Ui, open: bool, move how: Popover = .{}, body: (mut Ui) -> ()) -> bool {
+    let owner = ui.id()
+    if !open {
+        if ui.focus_within() { ui.listen_for_keys(owner, body) }
+        return false
+    }
+    let by_keyboard = ui.input.by_keyboard
+    ui.menu_panel(move how, true, by_keyboard, body) == .Stays
+}
+
+/// A button that opens a menu.
+pub fn Ui.menu_button(mut ui: Ui, label: str, move style: Style = .{}, body: (mut Ui) -> ()) {
+    let t = ui.theme
+    let c = t.colors(style.tone)
+    let s = ui.dress(Style {
+        flow: .Row, align: .Center, justify: .Center, gap: 6.0, pad_x: 12.0, h: .Px(t.height(ui.text_size(style.size))),
+        role: .Button, label: label.clone(), bg: c.bg, fg: c.fg, border: 1.0, border_color: c.line, radius: t.radius,
+        hover: .{ bg: c.hover }, press: .{ bg: c.press }, focus: t.ring_look(), pressable: true, focusable: true,
+    }, move style)
+    let _ = ui.start(move s)
+    let id = ui.id()
+    if ui.clicked() || (ui.focused() && ui.shortcut("Alt+Down")) {
+        let by_keyboard = ui.input.by_keyboard
+        ui.open_for(id, .{ by_keyboard })
+    }
+    let open = ui.is_open_for(id)
+    ui.describe(expanded: if open { .Open } else { .Closed })
+    if !label.is_empty() { ui.text(label, nowrap: true) }
+    ui.menu_mark(CHEVRON_DOWN, 12.0)
+    if open {
+        let by_keyboard = ui.floats.opened.by_keyboard
+        let end = ui.menu_panel(.{ style: .{ label: label.clone() } }, true, by_keyboard, body)
+        if end != .Stays { ui.close_for(id) }
+    } else if ui.focus_within() { ui.listen_for_keys(id, body) }
+    ui.shut()
+}
+
+/// A menu for the open node, at the pointer after a right click in it, or next to what has the focus with the menu key
+/// or Shift+F10.
+pub fn Ui.context_menu(mut ui: Ui, move how: Popover = .{}, body: (mut Ui) -> ()) {
+    let owner = ui.id()
+    if ui.right_clicked() {
+        let at = ui.pointer()
+        ui.open_for(owner, .{ at })
+    }
+    let open = ui.is_open_for(owner)
+    if !open {
+        if !ui.focus_within() { return }
+        if ui.plain_key(.Menu) || ui.shortcut_of(Shortcut { key: .F10, mods: Mods { shift: true } }) {
+            let focus = ui.focus
+            let r = ui.rect_of(focus) ?? Rect {}
+            ui.open_for(owner, .{ at: vec2(r.x + 8.0, r.bottom()), by_keyboard: true })
+            open = true
+        } else {
+            ui.listen_for_keys(owner, body)
+            return
+        }
+    }
+    let Opened { at, by_keyboard, .. } = ui.floats.opened
+    how.style.left = at.x
+    how.style.top = at.y
+    let end = ui.menu_panel(move how, true, by_keyboard, body)
+    if end != .Stays { ui.close_for(owner) }
+}
+
+/// Whether the menu that's being declared can be seen. Its body also runs for the keys of its items.
+pub fn Ui.menu_is_open(ui: Ui) -> bool {
+    let n = ui.floats.in_menus.len()
+    n > 0 && ui.floats.in_menus[n - 1].level != NIL
+}
+
+/// Something to choose. True when it was chosen or its keys were pressed, and the menu closes.
+pub fn Ui.menu_item(mut ui: Ui, label: str, move how: MenuItem = .{}) -> bool {
+    let disabled = how.disabled || how.style.disabled
+    let keys = if how.keys.is_empty() { Option<Shortcut>.None } else { Shortcut.parse(how.keys) }
+    assert how.keys.is_empty() || keys is .Some(_)
+    let fired = false
+    let owner = ui.keys_owner()
+    if !disabled && owner != 0 {
+        if keys is .Some(k) { fired = ui.shortcut_on(owner, k) }
+    }
+    if ui.floats.in_menus.len() > 0 && !ui.menu_is_open() { return fired }
+    ui.start_item(label, move how, false)
+    let clicked = ui.clicked()
+    ui.shut()
+    if !(fired || clicked) { return false }
+    ui.choose()
+    true
+}
+
+/// An item that switches something on and off. True when it changed.
+pub fn Ui.menu_check(mut ui: Ui, label: str, mut on: bool, move how: MenuItem = .{}) -> bool {
+    how.checked = if on { .On } else { .Off }
+    if !ui.menu_item(label, move how) { return false }
+    on = !on
+    true
+}
+
+/// A line between items.
+pub fn Ui.menu_line(mut ui: Ui) {
+    if ui.floats.in_menus.len() > 0 && !ui.menu_is_open() { return }
+    let line = ui.theme.line
+    ui.col(role: .Separator, pad_y: 4.0) { ui => ui.block(h: .Px(1.0), bg: line) }
+}
+
+/// A heading over some items.
+pub fn Ui.menu_title(mut ui: Ui, text: str) {
+    if ui.floats.in_menus.len() > 0 && !ui.menu_is_open() { return }
+    let t = ui.theme
+    ui.text(text, fg: t.muted, size: t.size - 2.0, weight: .Semibold, pad_x: 8.0, pad_t: 6.0, pad_b: 2.0, nowrap: true)
+}
+
+/// An item that opens another menu beside it.
+pub fn Ui.submenu(mut ui: Ui, label: str, move how: MenuItem = .{}, body: (mut Ui) -> ()) {
+    let disabled = how.disabled || how.style.disabled
+    let count = ui.floats.in_menus.len()
+    if count == 0 || !ui.menu_is_open() {
+        // Whoever listens for the keys around it does so for these too
+        if !disabled { body(mut ui) }
+        return
+    }
+    let level = ui.floats.in_menus[count - 1].level
+    ui.start_item(label, move how, true)
+    let id = ui.id()
+    if ui.clicked() {
+        ui.floats.menus[level].sub = id
+        ui.floats.menus[level].sub_by_keyboard = ui.input.by_keyboard
+    }
+    let open = ui.floats.menus[level].sub == id && !disabled
+    ui.describe(expanded: if open { .Open } else { .Closed })
+    if open {
+        let by_keyboard = ui.floats.menus[level].sub_by_keyboard
+        // So that the first items stand next to each other
+        let end = ui.menu_panel(
+            .{ place: .RightOf, style: .{ label: label.clone(), top: -5.0, offset: 2.0 } }, false, by_keyboard, body,
+        )
+        ui.floats.menus[level].sub_menu = ui.last_id()
+        match end {
+            .Stays => {}
+            .Back => {
+                ui.floats.menus[level].sub = 0
+                ui.set_focus(id)
+                ui.declare_again()
+            }
+            _ => ui.choose()
+        }
+    }
+    ui.shut()
+}
+
+/// The node keys belong to while a menu is declared, 0 outside of one.
+priv fn Ui.keys_owner(ui: Ui) -> u64 {
+    let n = ui.floats.in_menus.len()
+    if n == 0 { 0 } else { ui.floats.in_menus[n - 1].owner }
+}
+
+/// Closes the menu that's being declared after this pass.
+priv fn Ui.choose(mut ui: Ui) {
+    let n = ui.floats.in_menus.len()
+    if n > 0 { ui.floats.in_menus[n - 1].done = true }
+}
+
+/// Runs the body of a closed menu for the keys of its items. What else is in there goes into a box nobody can see.
+fn Ui.listen_for_keys(mut ui: Ui, owner: u64, body: (mut Ui) -> ()) {
+    let _ = ui.start(Style {
+        key: "keys", place: .Absolute, left: 0.0, top: 0.0, w: .Px(0.0), h: .Px(0.0), clip: true, opacity: 0.0, ghost: true,
+        disabled: true,
+    })
+    ui.floats.in_menus.push(MenuSpot { level: NIL, owner })
+    body(mut ui)
+    let _ = ui.floats.in_menus.try_pop()
+    ui.shut()
+}
+
+/// Starts the row of an item and declares what's in it. The highlight is the focus: the pointer moves it as well, so
+/// there's never one for the pointer and another one for the keyboard.
+priv fn Ui.start_item(mut ui: Ui, label: str, move how: MenuItem, has_sub: bool) {
+    let t = ui.theme
+    let MenuItem { icon, keys, checked, disabled, tone, style } = move how
+    let size = ui.text_size(style.size)
+    let count = ui.floats.in_menus.len()
+    let level = if count == 0 { NIL } else { ui.floats.in_menus[count - 1].level }
+    let base = Style {
+        role: .MenuItem, label: label.clone(), flow: .Row, align: .Center, gap: 8.0, pad_x: 8.0,
+        h: .Px(t.height(size) - 4.0), radius: (t.radius - 3.0).max(0.0), fg: t.of(tone), disabled, pressable: true,
+        focusable: true, motion: .None,
+    }
+    let s = ui.dress(move base, move style)
+    let off = s.disabled
+    let n = ui.start(move s)
+    let id = ui.id()
+    let lit = ui.focused()
+    if level != NIL {
+        if ui.floats.menus[level].sub == id { lit = true }
+        if ui.hovered() { ui.floats.menus[level].over = id }
+        if !off { ui.floats.menus[level].items.push(MenuEntry { id, name: label.clone(), has_sub }) }
+        if !icon.is_empty() || checked != .None { ui.floats.menus[level].marks = true }
+    }
+    if lit && !off { ui.nodes[n].style.bg = t.hover }
+    if checked != .None { ui.describe(checked: checked) }
+    if level != NIL && ui.floats.menus[level].has_marks {
+        ui.row(w: .Px(16.0), h: .Px(16.0)) { ui =>
+            if checked == .On {
+                ui.menu_mark(CHECK_MARK, 16.0)
+            } else if checked == .Mixed {
+                ui.menu_mark(MIXED_MARK, 16.0)
+            } else if !icon.is_empty() { ui.menu_mark(icon, 16.0) }
+        }
+    }
+    ui.text(label, nowrap: true, lines: 1, w: .Fill)
+    if !keys.is_empty() { ui.text(keys, fg: t.muted, size: size - 1.0, nowrap: true, pad_l: 16.0) }
+    if has_sub { ui.menu_mark(CHEVRON_RIGHT, 12.0) }
+}
+
+/// Declares the menu itself with what's in it, and moves the focus and submenus by pointer and keyboard.
+priv fn Ui.menu_panel(mut ui: Ui, move how: Popover, root: bool, by_keyboard: bool, body: (mut Ui) -> ()) -> MenuEnd {
+    let Popover { place, align, anchor, arrow, style } = move how
+    let base = Style {
+        key: "menu", role: .Menu, place, anchor, self_align: .Some(align), min_w: 140.0, max_w: 420.0, pad: 4.0,
+        scroll_y: true, focusable: true, arrows: .Y, modal: root, ..ui.panel_style()
+    }
+    let s = ui.dress(move base, move style)
+    let appears = ui.start_float(move s, arrow)
+    let id = ui.id()
+    let level = ui.menu_level(id)
+    ui.floats.in_menus.push(MenuSpot { level, owner: id })
+    if appears && (root || by_keyboard) { ui.set_focus(id) }
+    body(mut ui)
+    let done = ui.take_close()
+    if ui.floats.in_menus.try_pop() is .Some(spot) { done = done || spot.done }
+    // Opened by a key, the first item is ready to be chosen
+    if appears && by_keyboard && ui.floats.menus[level].items.len() > 0 { ui.set_focus(ui.floats.menus[level].items[0].id) }
+    if ui.floats.menus[level].marks != ui.floats.menus[level].has_marks {
+        ui.floats.menus[level].has_marks = ui.floats.menus[level].marks
+        ui.declare_again()
+    }
+    ui.menu_pointer(level)
+    let back = ui.menu_keys(level, id, root)
+    // Submenus are in the first menu, so a press in one isn't outside of it
+    ui.wants_input(if root { ASK_ESCAPE | ASK_OUTSIDE } else { ASK_ESCAPE })
+    let Signals { escaped, outside, .. } = ui.signals()
+    let _ = ui.used(escaped || outside)
+    ui.shut()
+    if done { .Chosen } else if back || escaped { .Back } else if outside { .Outside } else { .Stays }
+}
+
+/// The memory of an open menu, new when it wasn't open in the last pass.
+priv fn Ui.menu_level(mut ui: Ui, id: u64) -> u32 {
+    let at = ui.pointer()
+    let found = ui.floats.menus.find_index { m => m.id == id }
+    let i = if found is .Some(i) { i } else {
+        // Those of menus that are closed
+        let k: u64 = 0
+        while k < ui.floats.menus.len() && ui.floats.menus[k].seen + 1 >= ui.frame { k += 1 }
+        if k == ui.floats.menus.len() { ui.floats.menus.push(MenuLevel { id, seen: 0, at }) }
+        k
+    }
+    if ui.floats.menus[i].id != id || ui.floats.menus[i].seen + 1 < ui.frame {
+        ui.floats.menus[i] = MenuLevel { id, seen: 0, at }
+    }
+    ui.floats.menus[i].seen = ui.frame
+    ui.floats.menus[i].items.clear()
+    ui.floats.menus[i].over = 0
+    ui.floats.menus[i].marks = false
+    i.to_u32()
+}
+
+/// The item under the pointer gets the focus and, after a moment, opens its submenu. Another submenu closes, unless the
+/// pointer is on its way there: then it may cross other items.
+priv fn Ui.menu_pointer(mut ui: Ui, level: u32) {
+    let at = ui.pointer()
+    let was = ui.floats.menus[level].at
+    let moved = at != was
+    ui.floats.menus[level].at = at
+    let over = ui.floats.menus[level].over
+    let sub = ui.floats.menus[level].sub
+    if over == 0 {
+        ui.floats.menus[level].next = 0
+        return
+    }
+    if over == sub {
+        // On its item or already inside
+        ui.floats.menus[level].next = 0
+        ui.floats.menus[level].aims_until = 0.0
+        let inside = ui.input.signals.lookup(ui.floats.menus[level].sub_menu) ?? Signals {}
+        if moved && !inside.hovered { ui.set_focus(over) }
+        return
+    }
+    let waited = false
+    if sub != 0 {
+        if moved && ui.goes_to(was, at, ui.floats.menus[level].sub_menu) {
+            ui.floats.menus[level].aims_until = ui.now + SUBMENU_AIM
+        }
+        let until = ui.floats.menus[level].aims_until
+        if ui.now < until {
+            ui.wake_in(until - ui.now)
+            return
+        }
+        waited = until > 0.0
+        ui.floats.menus[level].aims_until = 0.0
+    }
+    let entry = ui.floats.menus[level].items.find_index { e => e.id == over }
+    if moved || waited {
+        if entry is .Some(_) { ui.set_focus(over) }
+        if sub != 0 {
+            ui.floats.menus[level].sub = 0
+            ui.declare_again()
+        }
+        let opens = if entry is .Some(i) { ui.floats.menus[level].items[i].has_sub } else { false }
+        if !opens {
+            ui.floats.menus[level].next = 0
+        } else if ui.floats.menus[level].next != over {
+            ui.floats.menus[level].next = over
+            ui.floats.menus[level].next_at = ui.now + SUBMENU_WAIT
+        }
+    }
+    if ui.floats.menus[level].next == over {
+        let left = ui.floats.menus[level].next_at - ui.now
+        if left > 0.0 {
+            ui.wake_in(left)
+        } else {
+            ui.floats.menus[level].next = 0
+            ui.floats.menus[level].sub = over
+            ui.floats.menus[level].sub_by_keyboard = false
+            ui.declare_again()
+        }
+    }
+}
+
+/// Going from `was` to `at` leads to the near side of the node `to`.
+priv fn Ui.goes_to(mut ui: Ui, was: Vec2, at: Vec2, to: u64) -> bool {
+    let r = ui.rect_of(to) ?? return false
+    let side = if r.center().x > was.x { r.x } else { r.right() }
+    in_triangle(at, was, vec2(side, r.y - 8.0), vec2(side, r.bottom() + 8.0))
+}
+
+fn in_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
+    let x = turn_of(a, b, p)
+    let y = turn_of(b, c, p)
+    let z = turn_of(c, a, p)
+    (x >= 0.0 && y >= 0.0 && z >= 0.0) || (x <= 0.0 && y <= 0.0 && z <= 0.0)
+}
+
+/// Which side of the line from `a` to `b` a point is on.
+priv fn turn_of(a: Vec2, b: Vec2, p: Vec2) -> f32 { (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) }
+
+/// Arrows, Home, End and typing in the open node, a menu. True when Left goes back to the menu around it.
+priv fn Ui.menu_keys(mut ui: Ui, level: u32, id: u64, root: bool) -> bool {
+    ui.input.read_focus = true
+    let count = ui.floats.menus[level].items.len()
+    let focus = ui.focus
+    let found = ui.floats.menus[level].items.find_index { e => e.id == focus }
+    // Keys belong to the innermost menu with the focus
+    if found is .None && focus != id { return false }
+    let at = found ?? count
+    let to = count
+    if ui.plain_key(.Down) { to = if at + 1 >= count { 0 } else { at + 1 } }
+    if ui.plain_key(.Up) { to = if at == 0 || at == count { std.num.max(count, 1) - 1 } else { at - 1 } }
+    if ui.plain_key(.Home) { to = 0 }
+    if ui.plain_key(.End) { to = std.num.max(count, 1) - 1 }
+    if ui.take_typed(id) {
+        let names = [e.name.clone() for e in ui.floats.menus[level].items]
+        let hit = find_typed(names, at, ui.floats.typed.text)
+        if hit < count { to = hit }
+    }
+    if to < count {
+        ui.set_focus(ui.floats.menus[level].items[to].id)
+        // Whatever the pointer was about to do
+        ui.floats.menus[level].next = 0
+        if ui.floats.menus[level].sub != 0 {
+            ui.floats.menus[level].sub = 0
+            ui.declare_again()
+        }
+    }
+    if at < count && ui.floats.menus[level].items[at].has_sub && ui.plain_key(.Right) {
+        ui.floats.menus[level].sub = focus
+        ui.floats.menus[level].sub_by_keyboard = true
+        // It may be open already, because the pointer is there
+        if ui.floats.menus[level].sub_menu != 0 { ui.focus_first_in(ui.floats.menus[level].sub_menu) }
+        ui.declare_again()
+    }
+    !root && ui.plain_key(.Left)
+}
+
+/// Gives the focus to the first item of an open menu.
+priv fn Ui.focus_first_in(mut ui: Ui, menu: u64) {
+    if ui.floats.menus.find_index({ m => m.id == menu }) is .Some(i) {
+        if ui.floats.menus[i].seen == ui.frame && ui.floats.menus[i].items.len() > 0 {
+            ui.set_focus(ui.floats.menus[i].items[0].id)
+        }
+    }
+}
+
+/// The first letter or digit of `label` that isn't in `taken`, or its length when there's none.
+fn free_letter(label: str, taken: str) -> u64 {
+    for i in 0..label.len() {
+        let c = label.byte(i)
+        let one = label[i..i + 1].clone()
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if plain && !std.text.contains(std.text.ascii_lower_str(taken), std.text.ascii_lower_str(one)) { return i }
+    }
+    label.len()
+}
+
+/// A small picture in a menu, in the color of the text.
+fn Ui.menu_mark(mut ui: Ui, svg: str, size: f32) { ui.block(w: .Px(size), h: .Px(size)) }
+
+const CHECK_MARK: str = "M5 12.5l4.5 4.5L19 7.5"
+const MIXED_MARK: str = "M6 12h12"
+const CHEVRON_RIGHT: str = "M9 5l7 7-7 7"
+const CHEVRON_DOWN: str = "M5 9l7 7 7-7"
+
+// The bar
+
+/// A row of menus, see [[Ui.bar_menu]]. Alt or F10 goes there and back, Alt with an underlined letter opens a menu.
+pub fn Ui.menu_bar(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) {
+    let s = ui.dress(Style { key: "menubar", role: .Menu, label: "Menu", flow: .Row, align: .Center, arrows: .X }, move style)
+    let _ = ui.start(move s)
+    let id = ui.id()
+    if ui.floats.bar.id != id || ui.floats.bar.seen + 1 < ui.frame {
+        ui.floats.bar = Bar { id, at: ui.pointer() }
+    }
+    ui.floats.bar.seen = ui.frame
+    ui.floats.bar.items.clear()
+    ui.floats.bar.letters = ""
+    ui.floats.bar.chosen = false
+    body(mut ui)
+    ui.floats.bar.at = ui.pointer()
+    ui.bar_keys()
+    ui.shut()
+}
+
+priv fn Ui.bar_keys(mut ui: Ui) {
+    let count = ui.floats.bar.items.len()
+    if count == 0 { return }
+    let owner = ui.floats.opened.owner
+    let open = ui.floats.bar.items.find_index { i => i == owner }
+    if open is .Some(i) {
+        // Submenus and items with one take these first
+        let to = i
+        if ui.plain_key(.Right) { to = (i + 1) % count }
+        if ui.plain_key(.Left) { to = (i + count - 1) % count }
+        let next = ui.floats.bar.items[to]
+        let bar = ui.id()
+        if to != i { ui.open_for(next, .{ by_keyboard: true, bar }) }
+        return
+    }
+    let inside = ui.focus_within()
+    let leaves = ui.floats.bar.chosen
+    if inside {
+        if ui.plain_key(.Escape) { leaves = true }
+    }
+    if ui.used(ui.input.alt_tapped) || ui.plain_key(.F10) {
+        if inside {
+            leaves = true
+        } else {
+            ui.floats.bar.back = ui.focus
+            let first = ui.floats.bar.items[0]
+            ui.set_focus(first)
+        }
+    }
+    if leaves && inside {
+        let back = ui.floats.bar.back
+        ui.set_focus(back)
+        ui.floats.bar.back = 0
+    }
+}
+
+/// A menu in a bar.
+pub fn Ui.bar_menu(mut ui: Ui, label: str, move style: Style = .{}, body: (mut Ui) -> ()) {
+    let t = ui.theme
+    let c = t.colors(.Quiet)
+    let s = ui.dress(Style {
+        role: .MenuItem, label: label.clone(), flow: .Row, align: .Center, pad_x: 10.0,
+        h: .Px(t.height(ui.text_size(style.size)) - 4.0), radius: (t.radius - 3.0).max(0.0), bg: c.bg, fg: c.fg,
+        hover: .{ bg: c.hover }, focus: t.ring_look(), pressable: true, focusable: true, keep_focus: true,
+    }, move style)
+    let off = s.disabled
+    let n = ui.start(move s)
+    let id = ui.id()
+    if off {
+        ui.text(label, nowrap: true)
+        ui.shut()
+        return
+    }
+    ui.floats.bar.items.push(id)
+    let bar = ui.floats.bar.id
+    let letter = free_letter(label, ui.floats.bar.letters)
+    if letter < label.len() { ui.floats.bar.letters.push(label[letter..letter + 1]) }
+
+    // Like the system's, it opens when the button goes down
+    let pressed = ui.press_started()
+    let clicked = ui.clicked() && ui.input.by_keyboard
+    let down = ui.focused() && ui.plain_key(.Down)
+    let called = false
+    if letter < label.len() {
+        if key_named(label[letter..letter + 1]) != .Unknown {
+            called = ui.shortcut_on(bar, Shortcut { key: key_named(label[letter..letter + 1]), mods: Mods { alt: true } })
+        }
+    }
+    if pressed || clicked || down || called { ui.open_for(id, .{ by_keyboard: !pressed, bar }) }
+    let other = ui.floats.opened
+    let beside = other.bar == bar && other.owner != id && other.owner != 0 && other.seen + 1 >= ui.frame
+    if ui.hovered() && beside && ui.pointer() != ui.floats.bar.at { ui.open_for(id, .{ bar }) }
+
+    let open = ui.is_open_for(id)
+    ui.describe(expanded: if open { .Open } else { .Closed })
+    if open { ui.nodes[n].style.bg = c.press }
+    let shown = ui.mods().alt || (ui.focus_shown && ui.input.focus_path.contains(bar))
+    if shown && letter < label.len() {
+        ui.rich(nowrap: true) { mut p =>
+            p.text(label[..letter])
+            p.text(label[letter..letter + 1], underline: true)
+            p.text(label[letter + 1..])
+        }
+    } else { ui.text(label, nowrap: true) }
+    if open {
+        let by_keyboard = ui.floats.opened.by_keyboard
+        // Not modal, so the pointer can go on to the next menu
+        let end = ui.menu_panel(.{ style: .{ label: label.clone() } }, true, by_keyboard, body)
+        if end != .Stays { ui.close_for(id) }
+        // Escape goes back to the bar
+        if end == .Outside || end == .Chosen { ui.floats.bar.chosen = true }
+    } else { ui.listen_for_keys(bar, body) }
+    ui.shut()
+}

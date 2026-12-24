@@ -67,8 +67,8 @@ fn is_inside(ui: Ui, n: u32, outer: u32) -> bool {
 }
 
 /// The topmost node at a point of the window, or [[NIL]]. A node that's a `ghost` doesn't count, and what's in it only
-/// counts when it wants input, so a layer over everything can hold buttons and a tooltip is out of the way. Goes by
-/// [[Ui.order]], so it's only right after a layout.
+/// counts when it wants input, so a layer over everything can hold buttons and a tooltip is out of the way. Nothing in a
+/// ghost that's disabled counts. Goes by [[Ui.order]], so it's only right after a layout.
 pub fn node_at(ui: Ui, at: Vec2) -> u32 {
     let from = modal_from(ui)
     for back in 1..=(ui.order.len() - from) {
@@ -86,7 +86,10 @@ fn takes_point(ui: Ui, n: u32, at: Vec2) -> bool {
     let floats = style.place.floats()
     let p = ui.nodes[n].parent
     while p != NIL {
-        if ui.nodes[p].style.ghost { ghostly = true }
+        if ui.nodes[p].style.ghost {
+            if ui.nodes[p].style.disabled { return false }
+            ghostly = true
+        }
         if !floats && ui.nodes[p].style.clip && !ui.inside_outline(p, at) { return false }
         if ui.nodes[p].style.place.floats() { floats = true }
         p = ui.nodes[p].parent

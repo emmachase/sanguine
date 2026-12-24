@@ -69,6 +69,8 @@ pub struct Ui {
     /// Nodes in the order they're painted, which is also what's on top for the pointer, from the bottom. See [[arrange]].
     pub order: Vec<u32> = []
     pub theme: Theme = .{}
+    /// What menus, toasts, tooltips and the like remember
+    pub floats: Floats = .{}
 }
 
 pub fn Ui.new() -> Ui { Ui { index: Map.new(), input: Input.new(), texts: Texts.new(), motions: Motions.new() } }

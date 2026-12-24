@@ -1,0 +1,5 @@
+namespace sg
+struct Toasts { n: u64 = 0 }
+struct TipTime { n: u64 = 0 }
+struct ComboOpen { n: u64 = 0 }
+struct Suggesting { n: u64 = 0 }
