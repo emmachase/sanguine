@@ -1,0 +1,114 @@
+/// `shaders build [sanguine's folder]` compiles Sanguine's own shaders.
+/// `shaders custom file.hlsl [namespace] [sanguine's folder]` makes `file.blood` for a shader of an app.
+/// The environment variable SANGUINE_DXC names another dxc.exe.
+namespace sg.shaders
+
+const OWN: [str; 3] = ["main", "blur", "mips"]
+const GENERATED: str = "// Made by tools/shaders, don't edit.\n"
+
+/// Sanguine's shaders, DXIL for `sanguine.d3d12` and SPIR-V for `sanguine.vulkan`.
+pub fn build(root: str)
+needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { DxcFailed, std.sys.IoError } {
+    write_all(root, .Dxil, "sg.d3d12", "$root/d3d12/src/shaders.blood")?
+    write_all(root, .Spirv, "sg.vulkan", "$root/vulkan/src/shaders.blood")?
+}
+
+priv fn write_all(root: str, target: Target, space: str, to: str)
+needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { DxcFailed, std.sys.IoError } {
+    let kind = if target == .Dxil { "DXIL" } else { "SPIR-V" }
+    let out = "$GENERATED/// The shaders in shaders/ as $kind.\nnamespace $space\n\n"
+    for name in OWN {
+        for entry in ["vs", "ps"] {
+            // Both draw the same triangle over everything
+            if name == "mips" && entry == "vs" { continue }
+            let bytes = compile("$root/shaders/$name.hlsl", "$root/shaders", entry, target)?
+            out.push(const_bytes("${name.upper()}_${entry.upper()}", bytes))
+        }
+    }
+    std.sys.Fs.write_atomic(to, out)?
+}
+
+/// Compiles an app's shader into `file.blood` next to it. Returns where that is.
+pub fn custom(file: str, space: str, root: str) -> str
+needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { DxcFailed, BadParams, std.sys.IoError } {
+    let source = read_source(file)?
+    let params = params_of(source)?
+    let stem = file[0..file.rfind(".") ?? file.len()]
+    let leaf = stem[(stem.rfind("/") ?? stem.rfind("\\") ?? u64.MAX).wrapping_add(1)..]
+    let whole = wrap(read_source("$root/shaders/custom.hlsl")?, source, file, params)
+    let temp = "$stem.whole.tmp.hlsl"
+    std.sys.Fs.write_atomic(temp, whole)?
+    let name = camel(leaf)
+    let upper = leaf.upper().replace("-", "_")
+    let out = "$GENERATED/// The shader in $leaf.hlsl.\nnamespace $space\n\n"
+    if params.len() > 0 {
+        out.push(blood_params(name, "$leaf.hlsl", params))
+        out.push("\n")
+    }
+    out.push("/// Hand this to the renderer once for a [[sg.ShaderId]].\npub fn ${upper.lower()}_shader() -> Vec<u8> {\n")
+    out.push("    if std.os.target() is .Windows { ${upper}_DXIL } else { ${upper}_SPIRV }\n}\n\n")
+    let dxil = compile(temp, "$root/shaders", "ps", .Dxil)?
+    let spirv = compile(temp, "$root/shaders", "ps", .Spirv)?
+    std.sys.Fs.remove(temp)?
+    out.push(const_bytes("${upper}_DXIL", dxil))
+    out.push(const_bytes("${upper}_SPIRV", spirv))
+    let to = "$stem.blood"
+    std.sys.Fs.write_atomic(to, out)?
+    to
+}
+
+/// Puts an app's shader into shaders/custom.hlsl.
+priv fn wrap(frame: str, source: str, file: str, params: Vec<Param>) -> str {
+    let out = ""
+    let n: u64 = 0
+    for line in frame.split("\n") {
+        n += 1
+        let what = line.trim()
+        if what.starts_with("//@ the app's file") {
+            out.push("typedef float4 Color;\n#line 1 \"$file\"\n$source\n")
+            if params.len() == 0 { out.push("struct Params { float none; };\n") }
+            out.push("#line ${n + 1} \"custom.hlsl\"\n")
+        } else if what.starts_with("//@ u.name") {
+            out.push(read_params(params))
+        } else {
+            out.push(line)
+            out.push("\n")
+        }
+    }
+    out
+}
+
+/// `soft-glow` becomes `SoftGlow`
+priv fn camel(name: str) -> str {
+    let out = ""
+    for part in name.replace("-", "_").split("_") {
+        if part.is_empty() { continue }
+        out.push(part[0..1].upper())
+        out.push(part[1..])
+    }
+    out
+}
+
+pub fn main() needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let verb = std.sys.Env.arg(0) ?? ""
+    try {
+        if verb == "build" {
+            build(std.sys.Env.arg(1) ?? ".")?
+        } else if verb == "custom" && std.sys.Env.arg(1) is .Some(file) {
+            let made = custom(file, std.sys.Env.arg(2) ?? "app", std.sys.Env.arg(3) ?? ".")?
+            std.sys.Stdio.eprintln("wrote $made")
+        } else {
+            std.sys.Stdio.eprintln("usage: shaders build [sanguine]\n       shaders custom file.hlsl [namespace] [sanguine]")
+        }
+    } catch {
+        DxcFailed { message } => {
+            std.sys.Stdio.eprintln(message)
+            std.sys.Process.exit(1)
+        }
+        BadParams { why } => {
+            std.sys.Stdio.eprintln(why)
+            std.sys.Process.exit(1)
+        }
+        _ => ?
+    }
+}
