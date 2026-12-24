@@ -42,16 +42,16 @@ priv fn four(c: sp.Color) -> [f32; 4] { [c.r, c.g, c.b, 1.0] }
 
 fn shading_page(mut s: Shading, mut ui: sp.Ui) {
     let t = ui.theme
-    let blood = sp.rgb(0xc4142f)
     ui.grid(cols: 2, gap: 24.0) { ui =>
         panel(mut ui, "A gauge that's alive") { ui =>
             let time = if ui.reduced_motion { 0.0 } else { ui.elapsed().to_f32() }
             // It sloshes as long as the level is on its way
             let level = ui.animate("level", s.filled, .Spring { response: 0.9, bounce: 0.25 })
             let slosh = ui.animate("slosh", ((s.filled - level).abs() * 5.0).min(1.0), sp.SMOOTH)
-            let rim = four(if t.is_dark() { t.muted } else { t.line })
-            ui.canvas(w: .Fill, h: .Px(200.0), role: .Image, label: "A bag, ${(s.filled * 100.0).round().to_u32()}% full") { mut p =>
-                let bag = Liquid { time, level: level.clamp(0.0, 1.0), slosh: slosh.clamp(0.0, 1.0), ink: four(blood), rim }
+            ui.canvas(w: .Fill, h: .Px(200.0), radius: 12.0, clip: true, role: .Image, label: "A bag, ${(s.filled * 100.0).round().to_u32()}% full") { mut p =>
+                let bag = Liquid {
+                    time, level: level.clamp(0.0, 1.0), slosh: slosh.clamp(0.0, 1.0), ink: four(sp.rgb(0xfa0f26)), night: four(sp.rgb(0x0b0b0b)),
+                }
                 p.shader(s.liquid, sp.rect(0.0, 0.0, p.size.x, p.size.y), bag.numbers())
             }
             let _ = ui.slider("Filled", mut s.filled, sp.range(0.0, 1.0))
