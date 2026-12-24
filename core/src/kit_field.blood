@@ -1,0 +1,243 @@
+/// Fields for one line of text: names, passwords, searches.
+namespace sg
+
+pub struct FieldOptions {
+    /// Seen while the field is empty
+    pub hint: str = ""
+    /// Shows the name above the field
+    pub titled: bool = false
+    /// Below the field. An error takes the helper's place and makes the field red.
+    pub helper: str = ""
+    pub error: str = ""
+    /// Short text before and after what's typed, like a unit. For more there's [[Ui.text_field_with]].
+    pub before: str = ""
+    pub after: str = ""
+    /// Shows dots, and a button to look at them
+    pub password: bool = false
+    /// A button that empties it, while there's something in it
+    pub clear: bool = false
+    /// The most characters, 0 for any number, and whether to show how many there are
+    pub limit: u64 = 0
+    pub counter: bool = false
+    pub read_only: bool = false
+    pub required: bool = false
+    /// Takes the focus when it appears
+    pub autofocus: bool = false
+    /// What the buttons say
+    pub words: FieldWords = .{}
+    pub style: Style = .{}
+}
+
+/// For other languages.
+pub struct FieldWords {
+    pub clear: str = "Clear"
+    pub show: str = "Show"
+    pub hide: str = "Hide"
+}
+
+/// Which end of a field is being filled.
+@derive(Copy, Eq)
+pub enum FieldEnd { Before, After }
+
+/// One line of text: `if ui.text_field("Name", mut app.name, hint: "Ada") { .. }` is `true` when the user changed it.
+/// Enter shows up in [[Ui.submitted]].
+pub fn Ui.text_field(mut ui: Ui, name: str, mut text: str, move options: FieldOptions = .{}) -> bool {
+    ui.text_field_with(name, mut text, move options) { ui, end => }
+}
+
+/// With something of your own before and after the text. Buttons there want `keep_focus`, so that typing goes on:
+/// `ui.text_field_with("Path", mut app.path) { ui, end => if end == .After { if ui.button("..", keep_focus: true) { .. } } }`
+pub fn Ui.text_field_with(
+    mut ui: Ui, name: str, mut text: str, move options: FieldOptions = .{}, body: (mut Ui, FieldEnd) -> (),
+) -> bool {
+    let o = move options
+    let style = std.mem.replace(mut o.style, Style {})
+    let align = style.text_align
+    let fg = style.fg
+    let box = ui.open_field(name, move style, FieldFrame { titled: o.titled, error: !o.error.is_empty() })
+    let id = ui.nodes[box].id
+    if o.autofocus { ui.focus_new() }
+    body(mut ui, .Before)
+    ui.field_text(o.before)
+    let r = ui.edit_line(mut text, Editing {
+        hint: o.hint.clone(), secret: o.password, read_only: o.read_only, limit: o.limit, text_align: align, fg,
+    })
+    let changed = r.changed
+    ui.field_text(o.after)
+    if o.clear && !o.read_only && !text.is_empty() && ui.field_button(o.words.clear, "\u{d7}", false) {
+        ui.empty_field(id, mut text)
+        changed = true
+    }
+    if o.password {
+        let f = ui.take_field(id)
+        let word = if f.plain { o.words.hide.clone() } else { o.words.show.clone() }
+        if ui.field_button(word, word, true) { f.plain = !f.plain }
+        ui.keep_field(move f)
+    }
+    body(mut ui, .After)
+    ui.shut()
+    let below = ui.field_below(o.helper, o.error, if o.counter { .Some(std.text.grapheme_count(text)) } else { .None }, o.limit)
+    ui.said.push(Said { node: box, meaning: Meaning {
+        value: if o.password { "" } else { own_text(text) }, placeholder: o.hint.clone(), secret: o.password,
+        read_only: o.read_only, required: o.required, invalid: !o.error.is_empty(), described_by: below,
+    } })
+    ui.shut()
+    changed
+}
+
+/// A field to search with: a button empties it, and so does Escape.
+pub fn Ui.search_field(mut ui: Ui, name: str, mut text: str, move options: FieldOptions = .{}) -> bool {
+    options.clear = true
+    let id = ui.field_id(if options.style.key.is_empty() { name } else { options.style.key })
+    let changed = ui.text_field(name, mut text, move options)
+    if text.is_empty() || ui.focus != id { return changed }
+    let found = ui.input.keys.find_index { e => e is .KeyDown { key: .Escape, .. } }
+    if found is .Some(i) {
+        let _ = ui.input.keys.try_remove(i)
+        ui.empty_field(id, mut text)
+        let _ = ui.used(true)
+        return true
+    }
+    changed
+}
+
+/// The id of the field with this name, or `key`, in the open node, for [[Ui.set_focus]] and [[Ui.rect_of]].
+pub fn Ui.field_id(ui: Ui, name: str) -> u64 { id_of(id_of(ui.id() ^ ui.scope, name), "field") }
+
+// What the kinds of fields share
+
+/// How the box of a field looks.
+@derive(Copy)
+struct FieldFrame {
+    titled: bool = false
+    error: bool = false
+    /// Many lines, and how high they are at least and at most
+    area: bool = false
+    min_h: f32 = UNSET
+    max_h: f32 = UNSET
+}
+
+/// How wide a field is when nobody says, in heights of a control.
+const FIELD_WIDTH: f32 = 7.0
+
+/// Opens a field: a column that has the title and what's below, and in it the box, whose index this returns.
+/// Where the app wants the field and how wide is about the column, everything else about the box.
+fn Ui.open_field(mut ui: Ui, name: str, move style: Style, how: FieldFrame) -> u32 {
+    let t = ui.theme
+    let size = ui.text_size(style.size)
+    let h = t.height(size)
+    let box = Style {
+        key: "field", label: if style.label.is_empty() { name.clone() } else { std.mem.take(mut style.label) },
+        role: if how.area { .TextArea } else { .TextField }, flow: .Row, align: .Center, w: .Fill, h: .Px(h),
+        gap: t.gap * 0.75, pad_x: t.gap * 1.25, radius: t.radius, border: 1.0, bg: t.bg, border_color: t.line, fg: t.text,
+        hover: Look { border_color: t.muted }, focus: t.ring_look(), focusable: true, cursor: .Text,
+    }
+    if how.area {
+        box.flow = .Column
+        box.align = .Stretch
+        box.scroll_y = true
+        box.pad_y = t.gap * 0.75
+        box.h = if style.h is .Fit { .Fit } else { .Fill }
+        box.min_h = how.min_h
+        box.max_h = if style.h is .Fit { how.max_h } else { UNSET }
+    }
+    let column = Style {
+        key: name.clone(), w: .Px((h * FIELD_WIDTH).round()), gap: t.gap * 0.5, size: style.size,
+    }
+    let placed = Style {
+        key: std.mem.take(mut style.key), w: style.w, min_w: style.min_w, max_w: style.max_w, self_align: style.self_align,
+        place: style.place, left: style.left, top: style.top, right: style.right, bottom: style.bottom, anchor: style.anchor,
+        offset: style.offset, z: style.z, opacity: style.opacity, scale: style.scale, rotate: style.rotate, x: style.x,
+        y: style.y, blur: style.blur, enter: style.enter, exit: style.exit, motion: style.motion,
+        layout_motion: style.layout_motion, delay: style.delay, enter_motion: style.enter_motion,
+        exit_motion: style.exit_motion, disabled: style.disabled,
+    }
+    if !(style.h is .Px(_) | .Fit) { placed.h = style.h }
+    let sized = style.h
+    // Those are the column's now
+    let own = Style {
+        h: if sized is .Px(_) { sized } else { .Fit }, w: .Fit, key: "", min_w: UNSET, max_w: UNSET, self_align: .None,
+        place: .Inline, left: UNSET, top: UNSET, right: UNSET, bottom: UNSET, anchor: 0, offset: 0.0, z: 0, opacity: 1.0,
+        scale: 1.0, rotate: 0.0, x: 0.0, y: 0.0, blur: 0.0, enter: .{}, exit: .{}, motion: .Default,
+        layout_motion: .Default, delay: 0.0, enter_motion: .Default, exit_motion: .Default, disabled: false, ..style
+    }
+    if how.area && sized is .Px(_) { box.h = sized }
+    let outer = ui.dress(move column, move placed)
+    let _ = ui.start(move outer)
+    if how.titled {
+        let title = ui.nodes[ui.here()].style.key.clone()
+        ui.text(if name.is_empty() { title } else { name }, weight: .Medium, fg: t.text, ghost: true)
+    }
+    let n = ui.start(box.under(move own))
+    if is_disabled(ui, n) { ui.nodes[n].style.cursor = .Default }
+    if how.error || ui.focused() {
+        let edge = if how.error { t.danger } else { t.ring }
+        ui.nodes[n].style.border_color = edge
+        ui.nodes[n].style.hover.border_color = edge
+    }
+    n
+}
+
+/// Gives the open node the focus when it's new.
+fn Ui.focus_new(mut ui: Ui) {
+    let k = ui.nodes[ui.here()].kept
+    if ui.kept[k].born == ui.frame { ui.set_focus(ui.id()) }
+}
+
+/// Short text at an end of the open field.
+fn Ui.field_text(mut ui: Ui, text: str) {
+    if !text.is_empty() { ui.text(text, fg: ui.theme.muted, nowrap: true) }
+}
+
+/// A small button in the open field. The text keeps the focus when it's pressed.
+fn Ui.field_button(mut ui: Ui, name: str, face: str, by_tab: bool) -> bool {
+    let t = ui.theme
+    let c = t.colors(.Quiet)
+    let size = ui.text_size(UNSET)
+    let _ = ui.start(Style {
+        key: name.clone(), label: name.clone(), role: .Button, pressable: true, keep_focus: true, focusable: by_tab,
+        cursor: .Pointer, h: .Px(t.height(size) - t.gap), min_w: t.height(size) - t.gap, pad_x: t.gap * 0.5, flow: .Row,
+        align: .Center, justify: .Center, radius: t.radius * 0.6, bg: c.bg, hover: .{ bg: c.hover, fg: t.text },
+        press: .{ bg: c.press, fg: t.text }, focus: t.ring_look(), fg: t.muted,
+    })
+    ui.text(face, nowrap: true)
+    let hit = ui.clicked()
+    ui.shut()
+    hit
+}
+
+/// Empties a field so that it can be undone.
+fn Ui.empty_field(mut ui: Ui, id: u64, mut text: str) {
+    let f = ui.take_field(id)
+    f.editor.select_all(text)
+    let _ = f.editor.delete(mut text, .Left, ui.now)
+    f.woke = ui.now
+    ui.keep_field(move f)
+}
+
+/// The line under a field. Returns the id of its text, 0 without one.
+fn Ui.field_below(mut ui: Ui, helper: str, error: str, count: Option<u64>, limit: u64) -> u64 {
+    let t = ui.theme
+    let says: view str = if error.is_empty() { helper } else { error }
+    if says.is_empty() && count is .None { return 0 }
+    let id: u64 = 0
+    let size = ui.text_size(UNSET) * 0.86
+    ui.row(gap: t.gap, size: size, w: .Fill) { ui =>
+        let bad = !error.is_empty()
+        let n = ui.start_text(says, .{}, Style {
+            role: if bad { .Alert } else { .Text }, w: .Fill, fg: if bad { t.danger } else { t.muted },
+        })
+        if bad { ui.describe(live: .Polite) }
+        ui.shut()
+        id = ui.nodes[n].id
+        if count is .Some(c) { ui.text(if limit > 0 { "$c/$limit" } else { "$c" }, fg: t.muted, nowrap: true) }
+    }
+    if says.is_empty() { 0 } else { id }
+}
+
+/// A copy that shares nothing with what it's of.
+fn own_text(text: str) -> str {
+    let own = std.text.with_capacity(text.len())
+    own.push(text)
+    own
+}

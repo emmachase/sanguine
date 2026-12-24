@@ -17,9 +17,9 @@ priv fn live_frame(mut ui: Ui, move events: Vec<Event>, now: f64, view: (mut Ui)
 }
 
 /// Frames until nothing is left to do.
-priv fn live_settle(mut ui: Ui, mut now: f64, view: (mut Ui) -> ()) needs { Fonts } {
-    for i in 0u64..200 {
-        now += 0.016
+priv fn live_settle(mut ui: Ui, start: f64, view: (mut Ui) -> ()) needs { Fonts } {
+    for i in 1u64..200 {
+        let now = start + i.to_f64() * 0.016
         let _ = live_frame(mut ui, [], now) { mut ui => view(mut ui) }
         if !ui.awake { return }
     }
