@@ -1,6 +1,6 @@
 /// The only thing the tree needs from the platform while it lays out: shaped text. Breaking lines, aligning, carets
 /// and caching happen in the core, so text behaves the same everywhere and wrapping again needs no shaping.
-namespace sg
+namespace sp
 
 /// Everything that changes which glyphs come out.
 pub struct TextSpec {
@@ -74,7 +74,7 @@ pub service Fonts {
     fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: GlyphImage);
     /// Makes the fonts in a TTF, OTF or TTC file usable for this program only, together with those of other files, so a family
     /// can come as one file for each weight. Returns the names for [[Style.font]], see [[font_families]], or none when the
-    /// file can't be read. Call it before the first frame: `let names = sg.Fonts.add(bytes)`.
+    /// file can't be read. Call it before the first frame: `let names = sp.Fonts.add(bytes)`.
     fn add(file: [u8]) -> Vec<str>;
 }
 

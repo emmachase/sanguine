@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 struct TreeApp { src: bool = false, core: bool = true, pressed: str = "", part: u64 = NO_PART, called: u64 = 0 }
 

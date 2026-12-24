@@ -1,6 +1,6 @@
 /// Shaping a text once, finding where it may be broken, and breaking it. The rules are the ones of UAX #14 that matter
 /// in an interface: at spaces, after hyphens, and around Chinese, Japanese and Korean characters.
-namespace sg
+namespace sp
 
 /// How much wider than the box a line may be, so that rounding never breaks a text in the box made for it.
 const WRAP_SLACK: f32 = 0.02

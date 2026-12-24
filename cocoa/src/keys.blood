@@ -1,13 +1,13 @@
-/// From the key codes of macOS to [[sg.Key]].
-namespace sg.cocoa
+/// From the key codes of macOS to [[sp.Key]].
+namespace sp.cocoa
 
-const LETTERS: [sg.Key; 26] = [
+const LETTERS: [sp.Key; 26] = [
     .A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V, .W, .X, .Y, .Z,
 ]
-const DIGITS: [sg.Key; 10] = [.D0, .D1, .D2, .D3, .D4, .D5, .D6, .D7, .D8, .D9]
+const DIGITS: [sp.Key; 10] = [.D0, .D1, .D2, .D3, .D4, .D5, .D6, .D7, .D8, .D9]
 
 /// Codes 0 to 126, where they are on a US keyboard. 10 is the key next to the left Shift of European ones.
-const BY_CODE: [sg.Key; 127] = [
+const BY_CODE: [sp.Key; 127] = [
     .A, .S, .D, .F, .H, .G, .Z, .X, .C, .V,
     .Backslash, .B, .Q, .W, .E, .R, .Y, .T, .D1, .D2,
     .D3, .D4, .D6, .D5, .Equal, .D9, .D7, .Minus, .D8, .D0,
@@ -26,7 +26,7 @@ const BY_CODE: [sg.Key; 127] = [
 /// `plain` is what the key types without modifiers in the user's layout, `code` where it is. Letters and digits go by the
 /// layout, so Command Z is where the user's Z is. Punctuation does too when a US keyboard has it. Layouts without Latin
 /// letters go by the place, so shortcuts work there as well.
-fn key_of(plain: u32, code: u32) -> sg.Key {
+fn key_of(plain: u32, code: u32) -> sp.Key {
     // Keys that do something, and those of the number pad
     if code < 127 && (code >= 65 || code == 36 || code == 48 || code == 49 || code == 51 || code == 53) { return BY_CODE[code] }
     if plain >= 'a' && plain <= 'z' { return LETTERS[plain - 'a'] }
@@ -44,8 +44,8 @@ fn mod_bits(flags: u64) -> u32 {
     ((flags >> 17) & 15).to_u32()
 }
 
-fn mods_of(bits: u32) -> sg.Mods {
-    sg.Mods { shift: bits & 1 != 0, ctrl: bits & 2 != 0, alt: bits & 4 != 0, super_key: bits & 8 != 0 }
+fn mods_of(bits: u32) -> sp.Mods {
+    sp.Mods { shift: bits & 1 != 0, ctrl: bits & 2 != 0, alt: bits & 4 != 0, super_key: bits & 8 != 0 }
 }
 
 /// What typed text leaves out: characters of keys like Enter, and the private ones AppKit has for arrows and F keys.

@@ -27,11 +27,12 @@ const PAGES: [Page; 7] = [
 ]
 
 const ACCENTS: [u32; 5] = [0xd11f3a, 0xe2761b, 0x2f9e63, 0x2f7de1, 0x9b51e0]
-const DROP: str = "M12 2 C12 2 5 10.5 5 15 A7 7 0 0 0 19 15 C19 10.5 12 2 12 2 Z"
+/// docs/logo.svg, by `sp svg`
+const MARK: str = "M13.752 10.512C13.752 10.032 13.968 8.448 13.752 7.584C13.56 6.744 12.864 6.048 12.528 5.376C12.168 4.704 11.784 4.176 11.688 3.6C11.592 3.024 11.928 2.208 11.976 1.944Q12.84 0.504 14.424 1.056C14.736 1.2 15.72 1.584 16.368 1.896C17.016 2.232 17.688 2.616 18.288 3C18.888 3.36 19.68 3.984 19.944 4.176Q21.24 5.256 19.584 5.424C19.272 5.616 18.264 5.976 17.736 6.528C17.184 7.056 16.752 8.016 16.344 8.664C15.936 9.336 15.6 10.032 15.24 10.44C14.88 10.824 14.352 10.968 14.184 11.064Q13.464 11.184 13.752 10.512ZM14.16 12.792C14.592 12.528 16.056 11.928 16.704 11.328C17.328 10.704 17.592 9.768 18 9.144C18.408 8.52 18.672 7.896 19.104 7.536C19.56 7.152 20.448 7.032 20.712 6.936Q22.392 6.96 22.704 8.616C22.728 8.976 22.896 10.008 22.92 10.728C22.968 11.448 22.968 12.24 22.944 12.96C22.92 13.656 22.8 14.64 22.752 14.976Q22.464 16.632 21.48 15.288C21.168 15.096 20.352 14.424 19.608 14.232C18.864 14.04 17.832 14.136 17.064 14.112C16.272 14.064 15.504 14.136 14.976 14.016C14.448 13.896 14.088 13.512 13.896 13.416Q13.44 12.864 14.16 12.792ZM12.408 14.256C12.816 14.52 14.088 15.48 14.952 15.72C15.792 15.984 16.728 15.72 17.472 15.768C18.216 15.792 18.888 15.72 19.44 15.912C19.968 16.128 20.52 16.824 20.736 17.016Q21.552 18.48 20.28 19.584C19.992 19.776 19.152 20.448 18.552 20.832C17.952 21.24 17.28 21.624 16.656 21.96C16.032 22.272 15.12 22.656 14.808 22.8Q13.224 23.376 13.896 21.84C13.896 21.48 14.064 20.448 13.872 19.704C13.68 18.96 13.056 18.12 12.696 17.424C12.36 16.752 11.904 16.104 11.736 15.6C11.568 15.072 11.736 14.568 11.712 14.352Q11.976 13.68 12.408 14.256ZM10.248 13.488C10.248 13.968 10.032 15.552 10.248 16.416C10.44 17.256 11.136 17.952 11.472 18.624C11.832 19.296 12.216 19.824 12.312 20.4C12.408 20.976 12.072 21.792 12.024 22.056Q11.16 23.496 9.576 22.944C9.264 22.8 8.28 22.416 7.632 22.104C6.984 21.768 6.312 21.384 5.712 21C5.112 20.64 4.32 20.016 4.056 19.824Q2.76 18.744 4.416 18.576C4.728 18.384 5.736 18.024 6.264 17.472C6.816 16.944 7.248 15.984 7.656 15.336C8.064 14.664 8.4 13.968 8.76 13.56C9.12 13.176 9.648 13.032 9.816 12.936Q10.536 12.816 10.248 13.488ZM9.84 11.208C9.408 11.472 7.944 12.072 7.296 12.672C6.672 13.296 6.408 14.232 6 14.856C5.592 15.48 5.328 16.104 4.896 16.464C4.44 16.848 3.552 16.968 3.288 17.064Q1.608 17.04 1.296 15.384C1.272 15.024 1.104 13.992 1.08 13.272C1.032 12.552 1.032 11.76 1.056 11.04C1.08 10.344 1.2 9.36 1.248 9.024Q1.536 7.368 2.52 8.712C2.832 8.904 3.648 9.576 4.392 9.768C5.136 9.96 6.168 9.864 6.936 9.888C7.728 9.936 8.496 9.864 9.024 9.984C9.552 10.104 9.912 10.488 10.104 10.584Q10.56 11.136 9.84 11.208ZM11.592 9.744C11.184 9.48 9.912 8.52 9.048 8.28C8.208 8.016 7.272 8.28 6.528 8.232C5.784 8.208 5.112 8.28 4.56 8.088C4.032 7.872 3.48 7.176 3.264 6.984Q2.448 5.52 3.72 4.416C4.008 4.224 4.848 3.552 5.448 3.168C6.048 2.76 6.72 2.376 7.344 2.04C7.968 1.728 8.88 1.344 9.192 1.2Q10.776 0.624 10.104 2.16C10.104 2.52 9.936 3.552 10.128 4.296C10.32 5.04 10.944 5.88 11.304 6.576C11.64 7.248 12.096 7.896 12.264 8.4C12.432 8.928 12.264 9.432 12.288 9.648Q12.024 10.32 11.592 9.744Z"
 
-pub fn view(mut app: App, mut ui: sg.Ui) {
-    let base = if app.dark { sg.Theme.dark() } else { sg.Theme.light() }
-    ui.theme = if app.accent == 0 { base } else { base.with_accent(sg.rgb(ACCENTS[app.accent])) }
+pub fn view(mut app: App, mut ui: sp.Ui) {
+    let base = if app.dark { sp.Theme.dark() } else { sp.Theme.light() }
+    ui.theme = if app.accent == 0 { base } else { base.with_accent(sp.rgb(ACCENTS[app.accent])) }
     let t = ui.theme
     ui.row(w: .Fill, h: .Fill, bg: t.bg) { ui =>
         side(mut app, mut ui)
@@ -58,12 +59,12 @@ pub fn view(mut app: App, mut ui: sg.Ui) {
     }
 }
 
-priv fn side(mut app: App, mut ui: sg.Ui) {
+priv fn side(mut app: App, mut ui: sp.Ui) {
     let t = ui.theme
-    ui.col(w: .Px(208.0), h: .Fill, bg: t.panel, pad: 14.0, gap: 4.0, borders: .Some(sg.Edges { r: 1.0 }), border_color: t.line) { ui =>
+    ui.col(w: .Px(208.0), h: .Fill, bg: t.panel, pad: 14.0, gap: 4.0, borders: .Some(sp.Edges { r: 1.0 }), border_color: t.line) { ui =>
         ui.row(gap: 10.0, align: .Center, pad: 8.0, pad_b: 18.0) { ui =>
-            ui.icon(DROP, w: .Px(26.0), h: .Px(26.0), fg: t.accent, label: " ")
-            ui.text("Sanguine", size: 18.0, weight: .Bold)
+            ui.icon(MARK, w: .Px(26.0), h: .Px(26.0), fg: t.accent, label: " ")
+            ui.text("spectrin", size: 18.0, weight: .Bold)
         }
         ui.stack(key: "pages", role: .TabList, w: .Fill, align: .Stretch) { ui =>
             // One bar behind all of them, which glides to the chosen one
@@ -93,7 +94,7 @@ priv fn side(mut app: App, mut ui: sg.Ui) {
                 ui.each(i) { ui =>
                     ui.stack(
                         role: .Radio, label: "Accent ${i + 1}", pressable: true, focusable: true, w: .Px(24.0), h: .Px(24.0), radius: 12.0,
-                        bg: sg.rgb(ACCENTS[i]), border: if on { 3.0 } else { 0.0 }, border_color: t.text, hover: .{ scale: 1.15 },
+                        bg: sp.rgb(ACCENTS[i]), border: if on { 3.0 } else { 0.0 }, border_color: t.text, hover: .{ scale: 1.15 },
                     ) { ui =>
                         ui.describe(checked: if on { .On } else { .Off })
                         if ui.clicked() { app.accent = i }
@@ -106,7 +107,7 @@ priv fn side(mut app: App, mut ui: sg.Ui) {
 }
 
 /// A titled box that every page is made of.
-fn panel(mut ui: sg.Ui, title: str, body: (mut sg.Ui) -> ()) {
+fn panel(mut ui: sp.Ui, title: str, body: (mut sp.Ui) -> ()) {
     let t = ui.theme
     ui.col(key: title.clone(), role: .Group, label: title.clone(), w: .Fill, gap: 14.0, pad: 20.0, radius: 14.0, bg: t.panel, border: 1.0, border_color: t.line) { ui =>
         ui.text(title, weight: .Semibold, size: 13.0, fg: t.muted)
@@ -114,11 +115,11 @@ fn panel(mut ui: sg.Ui, title: str, body: (mut sg.Ui) -> ()) {
     }
 }
 
-pub fn main() { provide { std.Unsafe } { provide { sg.Native } { run() } } }
+pub fn main() { provide { std.Unsafe } { provide { sp.Native } { run() } } }
 
-pub fn run() needs { sg.Native, std.Unsafe } {
+pub fn run() needs { sp.Native, std.Unsafe } {
     let app = App {}
-    let win = sg.open(title: "Sanguine gallery", w: 1080.0, h: 760.0)
+    let win = sp.open(title: "spectrin gallery", w: 1080.0, h: 760.0)
     app.drawing.flow = win.add_shader(flow_shader())
     app.drawing.photo = win.ui.images.add(PHOTO_W, PHOTO_H, photo())
     while win.frame() { view(mut app, mut win.ui) }

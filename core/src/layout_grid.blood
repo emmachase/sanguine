@@ -25,7 +25,7 @@
 /// several rows fills and none of its rows does so already, they all do.
 ///
 /// Cells with `Align.Baseline` stand on one line with the others of the row they start in, and at the left of their column.
-namespace sg
+namespace sp
 
 /// Buffers for grids, which stay from frame to frame.
 struct GridWork {

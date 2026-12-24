@@ -1,5 +1,5 @@
 /// Blurring. An app that wants it calls [[Gpu.use_blur]] once. Only that names the shader, so others don't contain it.
-namespace sg.vulkan
+namespace sp.vulkan
 
 /// Turns on layers with a blur and backdrops.
 pub fn Gpu.use_blur(mut gpu: Gpu) {

@@ -237,7 +237,7 @@ def png(path, w, h, bgra):
 def play(c, check, picture):
     c.pump(0.5)
     check("asked the system for its title bar", c.calls("set_mode") == [[2]])
-    check("named itself", c.calls("set_title")[:1] == [["Sanguine"]] and c.calls("set_app_id") == [["sanguine-sample"]])
+    check("named itself", c.calls("set_title")[:1] == [["spectrin"]] and c.calls("set_app_id") == [["spectrin-sample"]])
     c.send("zxdg_toplevel_decoration_v1", 0, "u", 2)
     c.send("wp_fractional_scale_v1", 0, "u", 150)
     c.send("xdg_wm_base", 0, "u", 77)
@@ -691,9 +691,9 @@ def main():
         check("a task woke it", "heard from a task" in output)
         check("there's nobody to ask, and it says so", "Nobody can answer" in output and "open cancelled" in output)
     if desk:
-        said_so = [l for l in output.splitlines() if l.split()[0] in ("open", "menu", "tray", "sanguine-sample")]
+        said_so = [l for l in output.splitlines() if l.split()[0] in ("open", "menu", "tray", "spectrin-sample")]
         check("was told everything", said_so == ["open /tmp/a.txt", "menu item 0", "menu cancelled", "tray item 0",
-                                                 f"sanguine-sample {os.getcwd()}|--file|b.txt", "tray item 0", "tray item 2"])
+                                                 f"spectrin-sample {os.getcwd()}|--file|b.txt", "tray item 0", "tray item 2"])
     if counter or bar or desk:
         check("ended by itself", client.returncode == 0)
         sys.exit(not all(said.values()))

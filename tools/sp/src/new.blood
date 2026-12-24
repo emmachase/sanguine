@@ -1,5 +1,5 @@
-/// `sg new`: a folder with an app that works, and what an agent has to know to go on.
-namespace sg.tool
+/// `sp new`: a folder with an app that works, and what an agent has to know to go on.
+namespace sp.tool
 
 priv const PACKAGE: str = r#"Package {
     name: "@name"
@@ -7,9 +7,9 @@ priv const PACKAGE: str = r#"Package {
     src: "src"
     entry: "@name.main"
     deps: [
-        Dep { name: "sanguine" },
-        Dep { name: "sanguine.drive" },
-        Dep { name: "sanguine.run", allow_ffi: true },
+        Dep { name: "spectrin" },
+        Dep { name: "spectrin.drive" },
+        Dep { name: "spectrin.run", allow_ffi: true },
     ]
     ffi: Ffi {}
 }
@@ -19,7 +19,7 @@ priv const MAIN: str = r#"namespace @name
 
 struct App { count: i64 = 0 }
 
-fn view(mut app: App, mut ui: sg.Ui) {
+fn view(mut app: App, mut ui: sp.Ui) {
     ui.col(w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 16.0) { ui =>
         ui.text("${app.count}", key: "count", size: 48.0, weight: .Bold)
         ui.row(gap: 8.0) { ui =>
@@ -29,11 +29,11 @@ fn view(mut app: App, mut ui: sg.Ui) {
     }
 }
 
-pub fn main() { provide { std.Unsafe } { provide { sg.Native } { run() } } }
+pub fn main() { provide { std.Unsafe } { provide { sp.Native } { run() } } }
 
-pub fn run() needs { sg.Native, std.Unsafe } {
+pub fn run() needs { sp.Native, std.Unsafe } {
     let app = App {}
-    let win = sg.open(title: "@name", w: 420.0, h: 280.0)
+    let win = sp.open(title: "@name", w: 420.0, h: 280.0)
     while win.frame() { view(mut app, mut win.ui) }
 }
 "#
@@ -43,26 +43,26 @@ priv const DEV_PACKAGE: str = r#"Package {
     name: "@name.dev"
     src: "src"
     entry: "@name.dev.main"
-    deps: [Dep { name: "@name", allow_ffi: true }, Dep { name: "sanguine.run", allow_ffi: true }]
+    deps: [Dep { name: "@name", allow_ffi: true }, Dep { name: "spectrin.run", allow_ffi: true }]
     ffi: Ffi {}
 }
 "#
 
-priv const DEV_MAIN: str = r#"/// The app for agents and scripts, who drive it with `sg`.
+priv const DEV_MAIN: str = r#"/// The app for agents and scripts, who drive it with `sp`.
 namespace @name.dev
 
-pub fn main() { provide { std.Unsafe } { provide { sg.Dev } { @name.run() } } }
+pub fn main() { provide { std.Unsafe } { provide { sp.Dev } { @name.run() } } }
 "#
 
 priv const TESTS: str = r#"namespace @name
 
-/// Runs commands of `sg` against the view, without a window, and gives the last answer or the first complaint.
+/// Runs commands of `sp` against the view, without a window, and gives the last answer or the first complaint.
 priv fn told(mut app: App, commands: [str]) -> str {
-    let ui = sg.Ui.new()
-    let d = sg.drive.Drive.new()
+    let ui = sp.Ui.new()
+    let d = sp.drive.Drive.new()
     let text = ""
     for line in commands {
-        text = provide { sg.Fonts.Mono } { d.tell(mut ui, line) { ui => view(mut app, mut ui) } }
+        text = provide { sp.Fonts.Mono } { d.tell(mut ui, line) { ui => view(mut app, mut ui) } }
         if !d.ok { return "$line: $text" }
     }
     text
@@ -83,19 +83,19 @@ test "nothing is wrong with the layout" {
 
 priv const AGENTS: str = r##"# Working on this app
 
-A native window in Blood, made with Sanguine (in `sanguine/`, don't change it for the app's sake).
+A native window in Blood, made with spectrin (in `spectrin/`, don't change it for the app's sake).
 
     blood test             # runs views without a window, see app/src/main_tests.blood
-    blood build @name.dev.main -o dev.exe    # with the driver in it, for sg
-    sg start dev.exe       # runs it without a window and shows what's in it
-    sg click More          # answers with what changed
-    sg shot out.png        # then look at the picture
-    sg lint --matrix       # overflow, contrast, names and more, in many sizes and both themes
-    sg stop
+    blood build @name.dev.main -o dev.exe    # with the driver in it, for sp
+    sp start dev.exe       # runs it without a window and shows what's in it
+    sp click More          # answers with what changed
+    sp shot out.png        # then look at the picture
+    sp lint --matrix       # overflow, contrast, names and more, in many sizes and both themes
+    sp stop
     blood build @name.main -o @name.exe      # the program for people, smaller and without the driver
-    sg pack @name.exe                      # and without a console window
+    sp pack @name.exe                      # and without a console window
 
-`sg help` lists every command. After building again, `sg stop` and `sg start`.
+`sp help` lists every command. After building again, `sp stop` and `sp start`.
 
 ## The API in short
 
@@ -104,13 +104,13 @@ A native window in Blood, made with Sanguine (in `sanguine/`, don't change it fo
   `ui.row(gap: 8.0, pad: .., align: .Center, w: .Fill, bg: ui.theme.panel) { ui => .. }`.
 - Sizes: `.Fit` (the content), `.Fill` (what's left), `.Px(200.0)` points.
 - Lists: `for x in items { ui.each(x.id) { ui => .. } }`, or state and motion stay behind when items move.
-- `key: "name"` gives a node a name that stays. `sg` finds it as `#name`.
+- `key: "name"` gives a node a name that stays. `sp` finds it as `#name`.
 - Moving: `hover:`, `press:`, `enter:` and `exit:` take a `Look`, and changes of style move there by themselves.
 - Colors come from `ui.theme`, so dark and light both work.
 - Icons without text and pictures need `label: ".."`.
 - Files, network and other effects belong between frames in `main`, not in `view`.
 
-All of the style is in `sanguine/core/src/style.blood`, the rest of `ui` in `sanguine/core/src/ui.blood`.
+All of the style is in `spectrin/core/src/style.blood`, the rest of `ui` in `spectrin/core/src/ui.blood`.
 "##
 
 pub fn filled(template: str, name: str) -> str { template.replace("@name", name) }
@@ -125,12 +125,12 @@ pub fn app_name(folder: str) -> str {
     }
     if out.is_empty() || (out.byte(0) >= '0' && out.byte(0) <= '9') { out = "app_$out" }
     // These are taken
-    if out == "sg" || out == "std" || out == "sanguine" { "${out}_app" } else { out }
+    if out == "sp" || out == "std" || out == "spectrin" { "${out}_app" } else { out }
 }
 
 pub fn workspace_text(packages: Vec<str>) -> str {
     let members: Vec<str> = ["\"app\"", "\"dev\""]
-    for p in packages { members.push("\"sanguine/$p\"") }
+    for p in packages { members.push("\"spectrin/$p\"") }
     "Workspace {\n    members: [${std.text.join(members, ", ")}]\n}\n"
 }
 
@@ -145,18 +145,18 @@ priv fn library_packages(root: str) -> Vec<str> needs { std.sys.Fs } {
 
 priv fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
 
-/// Sanguine's folder: the given one, or the one this program was built in.
+/// spectrin's folder: the given one, or the one this program was built in.
 priv fn find_library(given: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Trouble, std.sys.IoError } {
     if !given.is_empty() {
         if there("$given/core/package.blood") { return given.clone() }
-        fail Trouble { why: "$given isn't Sanguine's folder, there's no core/package.blood in it" }
+        fail Trouble { why: "$given isn't spectrin's folder, there's no core/package.blood in it" }
     }
     let at = std.sys.Process.self_path()?
     loop {
         at = std.path.parent(at) catch { _ => break }
         if there("$at/core/package.blood") && there("$at/drive/package.blood") { return at }
     }
-    fail Trouble { why: "can't find Sanguine from here, say where it is: sg new <folder> --sanguine <path>" }
+    fail Trouble { why: "can't find spectrin from here, say where it is: sp new <folder> --spectrin <path>" }
 }
 
 /// Without folders that start with a dot, packages inside the package, which are samples, and the library's own tests.
@@ -183,15 +183,15 @@ pub fn new_app(words: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } fai
     let library: str = ""
     let i: u64 = 0
     while i < words.len() {
-        if words[i] == "--sanguine" && i + 1 < words.len() {
+        if words[i] == "--spectrin" && i + 1 < words.len() {
             library = words[i + 1].clone()
             i += 1
         } else if folder.is_empty() && !words[i].starts_with("-") { folder = words[i].clone() } else {
-            fail Trouble { why: "sg new <folder> [--sanguine <path>]" }
+            fail Trouble { why: "sp new <folder> [--spectrin <path>]" }
         }
         i += 1
     }
-    if folder.is_empty() { fail Trouble { why: "sg new needs a folder: sg new my-app" } }
+    if folder.is_empty() { fail Trouble { why: "sp new needs a folder: sp new my-app" } }
     let inside: Vec<std.sys.DirEntry> = std.sys.Fs.list(folder) catch { _ => [] }
     if inside.len() > 0 || there(folder) && std.sys.Fs.stat(folder)?.kind is .File { fail Trouble { why: "$folder isn't empty" } }
     let root = find_library(library)?
@@ -199,7 +199,7 @@ pub fn new_app(words: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } fai
     let name = app_name(folder)
     std.sys.Fs.make_dir_all("$folder/app/src")?
     std.sys.Fs.make_dir_all("$folder/dev/src")?
-    for p in packages { copy_folder("$root/$p", "$folder/sanguine/$p")? }
+    for p in packages { copy_folder("$root/$p", "$folder/spectrin/$p")? }
     write_text("$folder/workspace.blood", workspace_text(packages))?
     write_text("$folder/app/package.blood", filled(PACKAGE, name))?
     write_text("$folder/app/src/main.blood", filled(MAIN, name))?
@@ -209,6 +209,6 @@ pub fn new_app(words: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } fai
     write_text("$folder/AGENTS.md", filled(AGENTS, name))?
     write_text("$folder/.gitignore", "/.blood/\n**/.blood/\n*.exe\n*.pdb\n*.ilk\n")?
     let out = "made $folder with ${std.text.join(packages, ", ")}. AGENTS.md says how to go on\n"
-    if !packages.contains("run") { out.push("this Sanguine has no 'run' package, so the app can't be built yet\n") }
+    if !packages.contains("run") { out.push("this spectrin has no 'run' package, so the app can't be built yet\n") }
     out
 }

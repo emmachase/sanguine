@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 test "an icon has parts that are filled or lines, in their own colors" {
     let icons = Icons.new()

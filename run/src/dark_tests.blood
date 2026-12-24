@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 test "an app's own choice of dark or light goes before the system's, until it gives it back" {
     provide { std.Unsafe } { provide { Native } {

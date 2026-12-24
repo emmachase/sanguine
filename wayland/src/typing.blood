@@ -1,5 +1,5 @@
 /// Input methods, through `zwp_text_input_v3`.
-namespace sg.wayland
+namespace sp.wayland
 
 struct Typing {
     manager: u64 = 0
@@ -7,7 +7,7 @@ struct Typing {
     /// Our surface has the input method's attention
     here: bool = false
     /// Where the caret is while a text field has focus
-    caret: Option<sg.Rect> = .None
+    caret: Option<sp.Rect> = .None
     /// What the compositor knows about it
     told: bool = false
     /// How often we committed, which `done` counts back
@@ -27,7 +27,7 @@ fn Window.start_typing(mut w: Window) needs { Native, std.Unsafe } fails { Faile
     }
 }
 
-fn Window.set_caret(mut w: Window, caret: Option<sg.Rect>) needs { Native, std.Unsafe } {
+fn Window.set_caret(mut w: Window, caret: Option<sp.Rect>) needs { Native, std.Unsafe } {
     w.typing.caret = caret
     w.tell_caret()
 }

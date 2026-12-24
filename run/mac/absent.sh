@@ -1,5 +1,5 @@
 #!/bin/sh
-# Writes absent.c: every function of Windows that Sanguine names, for the linker on macOS. Run it from anywhere after a
+# Writes absent.c: every function of Windows that spectrin names, for the linker on macOS. Run it from anywhere after a
 # package for Windows calls something new.
 set -e
 cd "$(dirname "$0")/../.."

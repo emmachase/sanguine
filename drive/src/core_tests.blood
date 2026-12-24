@@ -1,10 +1,10 @@
 /// A small app through the real input, layout and motion, as a test in an app does it. Only the font is made up.
-namespace sg.drive
+namespace sp.drive
 
 @derive(Copy)
 priv struct Notes { count: i64 = 0, asking: bool = false, picked: u64 = 0, toast_until: f64 = 0.0, spins: bool = false }
 
-priv fn notes_button(mut ui: sg.Ui, label: str, off: bool) -> bool {
+priv fn notes_button(mut ui: sp.Ui, label: str, off: bool) -> bool {
     let hit = false
     ui.row(label: label.clone(), role: .Button, pressable: true, focusable: true, disabled: off, pad: 8.0, bg: ui.theme.panel) { ui =>
         hit = ui.clicked()
@@ -13,7 +13,7 @@ priv fn notes_button(mut ui: sg.Ui, label: str, off: bool) -> bool {
     hit
 }
 
-priv fn notes_view(mut app: Notes, mut ui: sg.Ui) {
+priv fn notes_view(mut app: Notes, mut ui: sp.Ui) {
     ui.col(key: "all", w: .Fill, h: .Fill, gap: 16.0, pad: 20.0) { ui =>
         ui.text("${app.count}", key: "count", size: 48.0)
         ui.row(key: "bar", gap: 8.0) { ui =>
@@ -41,15 +41,15 @@ priv fn notes_view(mut app: Notes, mut ui: sg.Ui) {
     }
 }
 
-priv struct Desk { app: Notes = .{}, ui: sg.Ui, d: Drive }
+priv struct Desk { app: Notes = .{}, ui: sp.Ui, d: Drive }
 
-priv fn desk() -> Desk { Desk { ui: sg.Ui.new(), d: Drive.new() } }
+priv fn desk() -> Desk { Desk { ui: sp.Ui.new(), d: Drive.new() } }
 
 /// The answer without refs.
 priv fn tell(mut k: Desk, line: str) -> str {
     // The closure can't hold a part of `k` while the rest is in use
     let app = std.mem.replace(mut k.app, Notes {})
-    let text = provide { sg.Fonts.Mono } { k.d.tell(mut k.ui, line) { ui => notes_view(mut app, mut ui) } }
+    let text = provide { sp.Fonts.Mono } { k.d.tell(mut k.ui, line) { ui => notes_view(mut app, mut ui) } }
     k.app = move app
     for id in k.d.refs.known() { text = text.replace("${k.d.refs.name(id)} ", "") }
     if k.d.ok { text } else { "refused: $text" }
@@ -117,10 +117,10 @@ test "a real layout is linted in many sizes" {
 }
 
 test "a list whose text can't be copied is found" {
-    let ui = sg.Ui.new()
+    let ui = sp.Ui.new()
     let d = Drive.new()
     for (count, gives, found) in [(500u64, false, true), (500, true, false), (3, false, false)] {
-        let text = provide { sg.Fonts.Mono } { d.tell(mut ui, "lint --rule list-copy") { ui =>
+        let text = provide { sp.Fonts.Mono } { d.tell(mut ui, "lint --rule list-copy") { ui =>
             ui.list("log", count, 20.0, style: .{ h: .Px(200.0), selectable: true }) { ui, i => ui.text("Row $i") }
             if gives { ui.copy_rows("log") { i => "Row $i" } }
         } }
@@ -136,10 +136,10 @@ test "a list whose text can't be copied is found" {
 }
 
 test "a list without a height in a page is found" {
-    let ui = sg.Ui.new()
+    let ui = sp.Ui.new()
     let d = Drive.new()
-    for (count, height, found) in [(20000u64, sg.Len.Fit, true), (20000, .Px(200.0), false), (5, .Fit, false)] {
-        let text = provide { sg.Fonts.Mono } { d.tell(mut ui, "lint --rule list-height") { ui =>
+    for (count, height, found) in [(20000u64, sp.Len.Fit, true), (20000, .Px(200.0), false), (5, .Fit, false)] {
+        let text = provide { sp.Fonts.Mono } { d.tell(mut ui, "lint --rule list-height") { ui =>
             ui.col(key: "page", w: .Fill, h: .Fill, scroll_y: true) { ui =>
                 ui.list("log", count, 20.0, style: .{ h: height }) { ui, i => ui.text("Row $i") }
             }

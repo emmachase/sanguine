@@ -1,4 +1,4 @@
-namespace sg.win
+namespace sp.win
 
 @target(os: "windows")
 shareable extern service RelaunchTestSys {
@@ -50,7 +50,7 @@ test "a new instance waits for the one that started it, others hand over" {
         // Windows are only found on the desktop of the thread that looks
         assert User.SetThreadDesktop(desktop) != 0
         let name = "relaunch-test"
-        let mark = wide("sanguine:$name")
+        let mark = wide("spectrin:$name")
         let old = open_hidden(desktop, .{})?
         let mutex = Desk.CreateMutexW(0, 0, mark)
         let _ = Desk.SetPropW(old.handle(), mark, 1)

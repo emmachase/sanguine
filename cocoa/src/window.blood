@@ -2,17 +2,17 @@
 /// works on, except [[Waker.wake]].
 ///
 /// ```blood
-/// let win = sg.cocoa.open(.{ title: "Counter", w: 420.0, h: 280.0 })?
-/// let gpu = sg.metal.open_window(win.layer(), ..)?
+/// let win = sp.cocoa.open(.{ title: "Counter", w: 420.0, h: 280.0 })?
+/// let gpu = sp.metal.open_window(win.layer(), ..)?
 /// loop {
-///     let _ = sg.cocoa.wait([win], if awake { 0.0 } else { FOREVER })
+///     let _ = sp.cocoa.wait([win], if awake { 0.0 } else { FOREVER })
 ///     for e in win.events() { .. }
 ///     gpu.with_window = win.is_resizing()
 ///     let _ = gpu.render(scene)?
 ///     win.presented(gpu.w, gpu.h)
 /// }
 /// ```
-namespace sg.cocoa
+namespace sp.cocoa
 
 /// Sizes are of the inside, in points. 0 is no limit.
 pub struct Options {
@@ -149,10 +149,10 @@ fn listen(mem: u64, window: u64, view: u64) needs { Native, std.Unsafe } {
     drop_object(mut area)
     set(view, c"registerForDraggedTypes:", array_of(string_of("public.file-url")))
     let workspace = get(get(class(c"NSWorkspace"), c"sharedWorkspace"), c"notificationCenter")
-    let _ = Msg.p4(msg(), workspace, sel(c"addObserver:selector:name:object:"), view, sel(c"sanguineOptions:"),
+    let _ = Msg.p4(msg(), workspace, sel(c"addObserver:selector:name:object:"), view, sel(c"spectrinOptions:"),
         string_of("NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification"), 0)
     if !has(view, c"displayLinkWithTarget:selector:") { return }
-    let link = get(call2(view, c"displayLinkWithTarget:selector:", view, sel(c"sanguineTick:")), c"retain")
+    let link = get(call2(view, c"displayLinkWithTarget:selector:", view, sel(c"spectrinTick:")), c"retain")
     turn(link, c"setPaused:", true)
     let _ = call2(link, c"addToRunLoop:forMode:", get(class(c"NSRunLoop"), c"currentRunLoop"), string_of("kCFRunLoopCommonModes"))
     with(mem) { mut s => s.link = link }
@@ -228,8 +228,8 @@ pub fn Window.is_open(w: Window) -> bool { w.mem != 0 }
 pub fn Window.layer(w: Window) -> u64 needs { std.Unsafe } { if w.mem == 0 { 0 } else { state(w.mem).layer } }
 
 /// Everything that happened since the last time, oldest first.
-pub fn Window.events(w: Window) -> Vec<sg.Event> needs { Native, std.Unsafe } {
-    let out: Vec<sg.Event> = []
+pub fn Window.events(w: Window) -> Vec<sp.Event> needs { Native, std.Unsafe } {
+    let out: Vec<sp.Event> = []
     if w.mem == 0 { return out }
     let _ = pump(0.0)
     settle(w.mem, seconds())
@@ -331,14 +331,14 @@ pub fn Window.title(w: Window, text: str) needs { Native, std.Unsafe } {
     if w.mem != 0 { set(state(w.mem).window, c"setTitle:", string_of(text)) }
 }
 
-pub fn Window.cursor(w: Window, cursor: sg.Cursor) needs { Native, std.Unsafe } {
+pub fn Window.cursor(w: Window, cursor: sp.Cursor) needs { Native, std.Unsafe } {
     if w.mem == 0 { return }
     with(w.mem) { mut s => s.cursor = cursor_place(cursor) }
     show_cursor(w.mem)
 }
 
 /// Where the caret is, in points. `.None` turns input methods off.
-pub fn Window.ime(w: Window, caret: Option<sg.Rect>) needs { Native, std.Unsafe } {
+pub fn Window.ime(w: Window, caret: Option<sp.Rect>) needs { Native, std.Unsafe } {
     if w.mem == 0 { return }
     let input = get(state(w.mem).view, c"inputContext")
     if caret is .Some(r) {
@@ -364,7 +364,7 @@ pub fn Window.to_clipboard(w: Window, text: str) needs { Native, std.Unsafe } {
     let _ = call2(clipboard(), c"setString:forType:", string_of(text), string_of("public.utf8-plain-text"))
 }
 
-/// The answer is an [[sg.Event.Paste]], also when there's no text.
+/// The answer is an [[sp.Event.Paste]], also when there's no text.
 pub fn Window.ask_clipboard(w: Window) needs { Native, std.Unsafe } {
     if w.mem == 0 { return }
     let text = call(clipboard(), c"stringForType:", string_of("public.utf8-plain-text"))
@@ -373,7 +373,7 @@ pub fn Window.ask_clipboard(w: Window) needs { Native, std.Unsafe } {
 
 /// Opens web and mail addresses. Anything else could start a program, so it's ignored.
 pub fn Window.open_url(w: Window, url: str) needs { Native, std.Unsafe } {
-    if w.mem == 0 || !sg.is_web_address(url) { return }
+    if w.mem == 0 || !sp.is_web_address(url) { return }
     let address = call(class(c"NSURL"), c"URLWithString:", string_of(url))
     if address != 0 { set(get(class(c"NSWorkspace"), c"sharedWorkspace"), c"openURL:", address) }
 }

@@ -5,7 +5,7 @@
 /// ```
 /// let _ = ui.combo("Language", mut app.language, ["Deutsch", "English"])
 /// ```
-namespace sg
+namespace sp
 
 pub struct ComboOptions {
     /// Seen while nothing is chosen, that is when the choice is past the end

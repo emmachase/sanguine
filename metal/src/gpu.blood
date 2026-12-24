@@ -1,5 +1,5 @@
 /// The device and what lives as long as it: frames in flight, the table of textures, the window's layer.
-namespace sg.metal
+namespace sp.metal
 
 /// Which graphics card to use. A Mac with Apple's chip has only one.
 @derive(Copy, Eq)
@@ -116,7 +116,7 @@ pub struct Gpu {
 
     priv gray: Vec<Texture> = []
     priv color: Vec<Texture> = []
-    /// By [[sg.ImageId]]
+    /// By [[sp.ImageId]]
     priv images: Vec<Texture> = []
     priv pool: Vec<Pooled> = []
     /// Everything a frame may read through the table

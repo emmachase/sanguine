@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 priv fn focus_key(ui: Ui) -> str {
     let n = ui.find_node(ui.focus)

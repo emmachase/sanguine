@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 @derive(Copy)
 struct SplitApp { size: f32 = 100.0, after: bool = false, lying: bool = false, changes: u64 = 0 }

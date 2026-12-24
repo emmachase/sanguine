@@ -1,4 +1,4 @@
-namespace sg.bus
+namespace sp.bus
 
 /// The same bytes again, to read.
 priv fn reader_of(mut w: Writer) -> Reader { Reader { bytes: std.mem.take(mut w.bytes) } }
@@ -9,7 +9,7 @@ test "the bus is told who we are" {
 }
 
 test "a dialog is asked for with all it needs" {
-    let q: sg.Question = .OpenFile {
+    let q: sp.Question = .OpenFile {
         title: "Open", kinds: [.{ name: "Pictures", endings: ["png", "7z"] }, .{ name: "All", endings: [] }], many: true, folder: "/a",
     }
     let w = file_call(q, "wayland:x", "t1")
@@ -118,8 +118,8 @@ test "a notification is no HTML" {
 }
 
 test "any name of an app is a name on the bus" {
-    assert single_name("my-app") == "sanguine.Single._my-app"
-    assert single_name("7 \u{fc}") == "sanguine.Single._7_32_195_188"
+    assert single_name("my-app") == "spectrin.Single._my-app"
+    assert single_name("7 \u{fc}") == "spectrin.Single._7_32_195_188"
     let long = ""
     for i in 0..400 { long.push("a") }
     assert single_name(long).len() == 255

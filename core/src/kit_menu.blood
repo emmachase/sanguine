@@ -12,7 +12,7 @@
 /// The keys of an item work while its menu is closed too: those in a bar everywhere, others while the focus is in the
 /// node the menu belongs to. For that the body runs then as well, so nothing but menu things should be in it, and
 /// what's expensive to find out should wait for [[Ui.menu_is_open]].
-namespace sg
+namespace sp
 
 /// What a menu remembers while it's open.
 struct MenuLevel {

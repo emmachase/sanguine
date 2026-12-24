@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 struct PopApp { open: bool = false, inner: bool = false, place: Place = .Below, log: str = "", top: f32 = 100.0, close: bool = false }
 

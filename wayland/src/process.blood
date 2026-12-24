@@ -1,5 +1,5 @@
 /// The program itself: what it was started with, its input and output, and its end.
-namespace sg.wayland
+namespace sp.wayland
 
 /// The program's file and its arguments.
 priv fn command_line() -> Vec<str> needs { Sys } { words_in("/proc/self/cmdline") }
@@ -53,7 +53,7 @@ pub fn arguments() -> Vec<str> needs { Sys } {
 /// The name of the program's file, which its `.desktop` file should have too.
 pub fn program_name() -> str needs { Sys } {
     let words = command_line()
-    if words.is_empty() { return "sanguine" }
+    if words.is_empty() { return "spectrin" }
     let start = (words[0].rfind("/") ?? u64.MAX).wrapping_add(1)
     words[0][start..].clone()
 }

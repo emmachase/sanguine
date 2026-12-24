@@ -1,5 +1,5 @@
 /// Blurring. An app that wants it calls [[Gpu.use_blur]] once. Only that names the shader, so others don't contain it.
-namespace sg.d3d12
+namespace sp.d3d12
 
 /// Turns on layers with a blur and backdrops.
 pub fn Gpu.use_blur(mut gpu: Gpu) {
@@ -60,12 +60,12 @@ fn blur_plan(sigma: f32) -> BlurPlan {
 /// Blurs `w` by `h` pixels of `from`, whose top left is at `x`, `y` in it. Only what's inside of `there`, relative to
 /// that, exists. `from` can be read, and afterwards targets, pipeline and constants have to be set again.
 fn Gpu.blur(mut gpu: Gpu, from: Texture, x: i32, y: i32, there: IntRect, w: i32, h: i32, sigma: f32) -> Blurred
-needs { Native, std.Unsafe } fails { sg.com.Failed } {
+needs { Native, std.Unsafe } fails { sp.com.Failed } {
     if gpu.blur_pipeline == 0 {
         gpu.blur_pipeline = gpu.make_pipeline(gpu.pass_vs, gpu.blur_ps, FMT_RGBA16F, REPLACE)?
     }
     gpu.set_pipeline(gpu.blur_pipeline)
-    Calls.set_u32(sg.com.slot(gpu.list, 20), gpu.list, 4)
+    Calls.set_u32(sp.com.slot(gpu.list, 20), gpu.list, 4)
     let plan = blur_plan(sigma)
     let c = Constants {
         origin_x: x.to_f32(), origin_y: y.to_f32(), scale_x: 1.0 / from.w.to_f32(), scale_y: 1.0 / from.h.to_f32(),
@@ -105,12 +105,12 @@ priv fn Gpu.blurred_constants(gpu: Gpu, b: Blurred, offset: f32) -> Constants {
 
 /// One pass into a texture of `w` by `h`, which can be read afterwards.
 priv fn Gpu.blur_pass(mut gpu: Gpu, c: Constants, mode: u32, w: i32, h: i32) -> Blurred
-needs { Native, std.Unsafe } fails { sg.com.Failed } {
+needs { Native, std.Unsafe } fails { sp.com.Failed } {
     let i = gpu.take_pooled(w.to_u32(), h.to_u32(), FMT_RGBA16F)?
     gpu.pool_state(i, STATE_TARGET)
     gpu.set_target(gpu.pool[i].texture.view, w.to_u32(), h.to_u32())
     gpu.set_constants(Constants { numbers: mode, ..c })
-    Calls.draw(sg.com.slot(gpu.list, 12), gpu.list, 3, 1, 0, 0)
+    Calls.draw(sp.com.slot(gpu.list, 12), gpu.list, 3, 1, 0, 0)
     gpu.frame.drawn.draws += 1
     gpu.pool_state(i, STATE_READ)
     Blurred { pool: i, w, h, size: 1.0 }

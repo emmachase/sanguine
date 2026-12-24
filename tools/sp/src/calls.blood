@@ -1,5 +1,5 @@
-/// The side of a single `sg` command: finds the keeper and asks it.
-namespace sg.tool
+/// The side of a single `sp` command: finds the keeper and asks it.
+namespace sp.tool
 
 /// `None` when nobody answers there any more.
 pub fn call(s: Session, line: str) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Trouble } {
@@ -23,21 +23,21 @@ priv fn talk(fd: std.os.Fd, token: str, line: str) -> Option<str>
 
 /// Whether its keeper is there. Another program may have got the port since, so only connecting isn't enough.
 pub fn is_alive(s: Session) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    let got = try call(s, sg.drive.ask_line(1, ["help"], ""))
+    let got = try call(s, sp.drive.ask_line(1, ["help"], ""))
     got is .Ok { value: .Some(_) }
 }
 
 /// The session that's meant: the named one, or the only one.
 pub fn choose(folder: str, name: str) -> Session needs { std.sys.Fs } fails { Trouble } {
     if !name.is_empty() {
-        return load_session(folder, name) ?? fail Trouble { why: "no app runs as '$name', sg list shows what does" }
+        return load_session(folder, name) ?? fail Trouble { why: "no app runs as '$name', sp list shows what does" }
     }
     let all = all_sessions(folder)
-    if all.len() == 0 { fail Trouble { why: "no app runs. Start one: sg start path/to/app.exe" } }
+    if all.len() == 0 { fail Trouble { why: "no app runs. Start one: sp start path/to/app.exe" } }
     if all.len() > 1 {
         let names: Vec<str> = []
         for s in all { names.push(s.name.clone()) }
-        fail Trouble { why: "several apps run: ${std.text.join(names, ", ")}. Say which: sg -s ${names[0]} snap" }
+        fail Trouble { why: "several apps run: ${std.text.join(names, ", ")}. Say which: sp -s ${names[0]} snap" }
     }
     all[0].clone()
 }
@@ -56,7 +56,7 @@ pub fn start(folder: str, wanted: str, program: str, args: Vec<str>) -> str
     let path = std.sys.Fs.resolve(found)?
     let name = if wanted.is_empty() { name_of(path) } else { wanted.clone() }
     if load_session(folder, name) is .Some(old) {
-        if is_alive(old) { fail Trouble { why: "'$name' runs already. sg -s $name stop ends it, or give this one a name: sg -s other start .." } }
+        if is_alive(old) { fail Trouble { why: "'$name' runs already. sp -s $name stop ends it, or give this one a name: sp -s other start .." } }
         forget_session(folder, name)
     }
     std.sys.Fs.make_dir_all(folder)?
@@ -93,8 +93,8 @@ pub fn start(folder: str, wanted: str, program: str, args: Vec<str>) -> str
     }
     // The keeper still has it open, on Windows it stays until the next start
     let _ = try std.sys.Fs.remove(trouble)
-    let line = call(s, sg.drive.ask_line(1, ["snap"], ""))? ?? fail Trouble { why: "'$name' ended at once" }
-    let a = sg.drive.Answered.parse(line) catch { sg.drive.Refused { why } => fail Trouble { why } }
+    let line = call(s, sp.drive.ask_line(1, ["snap"], ""))? ?? fail Trouble { why: "'$name' ended at once" }
+    let a = sp.drive.Answered.parse(line) catch { sp.drive.Refused { why } => fail Trouble { why } }
     if !a.ok { fail Trouble { why: a.text } }
-    "'$name' runs. sg stop ends it\n${a.text}"
+    "'$name' runs. sp stop ends it\n${a.text}"
 }

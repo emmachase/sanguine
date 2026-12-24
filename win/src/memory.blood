@@ -4,7 +4,7 @@
 ///
 /// Rule: never call a function that can send a window message while holding the lock or between reading and writing
 /// [[Own]]. The closures of [[with]] and [[with_own]] can't call the system, so they keep it by themselves.
-namespace sg.win
+namespace sp.win
 
 // Where things are in the block
 const AT_LOCK: u64 = 0

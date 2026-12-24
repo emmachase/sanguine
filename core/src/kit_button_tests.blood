@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 const LONG_LABEL: str = "A label that goes on and on and never seems to end, whatever anybody does about it"
 

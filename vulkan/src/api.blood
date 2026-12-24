@@ -1,6 +1,6 @@
 /// Vulkan as it is called here. Structs have the layout of vulkan_core.h, where `kind` is `sType` and `next` is `pNext`.
 /// Objects and addresses are `u64`, 0 for none.
-namespace sg.vulkan
+namespace sp.vulkan
 
 const FMT_R8: u32 = 9
 const FMT_RGBA8: u32 = 37
@@ -569,7 +569,7 @@ struct Area { x: i32 = 0, y: i32 = 0, w: u32, h: u32 }
 /// VkClearAttachment and VkClearRect
 @derive(Copy)
 @repr(C)
-struct ClearWhat { aspect: u32 = 1, target: u32 = 0, color: sg.Color }
+struct ClearWhat { aspect: u32 = 1, target: u32 = 0, color: sp.Color }
 
 @derive(Copy)
 @repr(C)
@@ -664,13 +664,13 @@ pub shareable extern service Sys {
     fn malloc(size: u64) -> u64 = "malloc"
     fn calloc(count: u64, size: u64) -> u64 = "calloc"
     fn free(at: u64) = "free"
-    fn copy_quads(to: u64, @ptr from: [sg.Quad], bytes: u64) -> u64 = "memmove"
-    fn copy_clips(to: u64, @ptr from: [sg.Clip], bytes: u64) -> u64 = "memmove"
-    fn copy_affines(to: u64, @ptr from: [sg.Affine], bytes: u64) -> u64 = "memmove"
+    fn copy_quads(to: u64, @ptr from: [sp.Quad], bytes: u64) -> u64 = "memmove"
+    fn copy_clips(to: u64, @ptr from: [sp.Clip], bytes: u64) -> u64 = "memmove"
+    fn copy_affines(to: u64, @ptr from: [sp.Affine], bytes: u64) -> u64 = "memmove"
     fn copy_data(to: u64, @ptr from: [[f32; 4]], bytes: u64) -> u64 = "memmove"
     fn copy_bytes(to: u64, @ptr from: [u8], bytes: u64) -> u64 = "memmove"
     fn copy_out(@ptr mut to: [u8], from: u64, bytes: u64) -> u64 = "memmove"
-    @c_symbol("sg_vulkan_message") fn message_address() -> std.ffi.CFn<fn(u32, u32, u64, u64) -> u32>
+    @c_symbol("sp_vulkan_message") fn message_address() -> std.ffi.CFn<fn(u32, u32, u64, u64) -> u32>
 }
 
 /// Vulkan's functions by their shape. `f` is the address from [[Vk]], structs are addresses from [[Scratch]].

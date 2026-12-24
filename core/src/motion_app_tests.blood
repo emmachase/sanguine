@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 /// Runs `body` as a frame `dt` after the last one, inside a box "a".
 fn app_frame(mut ui: Ui, dt: f32, body: (mut Ui) -> ()) {

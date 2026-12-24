@@ -1,6 +1,6 @@
 /// Text between the platform's shaping and painting: which style a text has, and the cache of shaped and wrapped texts.
 /// Breaking lines is in `text_wrap.blood`, positions of glyphs and carets in `text_lines.blood`.
-namespace sg
+namespace sp
 
 /// Shaped and wrapped texts, kept from frame to frame, and the buffers of [[layout]].
 pub struct Texts {

@@ -1,5 +1,5 @@
 /// Pictures with their smaller versions, and the pages of the glyph atlas.
-namespace sg.d3d12
+namespace sp.d3d12
 
 /// Turns on smaller versions of pictures, so that they look good when they're shown smaller than they are. An app that
 /// shows pictures calls this once. Only this names the shader, so others don't contain it.
@@ -11,7 +11,7 @@ pub fn Gpu.use_images(mut gpu: Gpu) {
 /// The biggest side Direct3D can do
 const MOST_PIXELS: u32 = 16384
 
-fn Gpu.change_image(mut gpu: Gpu, change: sg.ImageChange) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+fn Gpu.change_image(mut gpu: Gpu, change: sp.ImageChange) needs { Native, std.Unsafe } fails { sp.com.Failed } {
     match change {
         .Add { id, w, h, rgba } => {
             let fits = w > 0 && h > 0 && w <= MOST_PIXELS && h <= MOST_PIXELS
@@ -30,7 +30,7 @@ fn Gpu.change_image(mut gpu: Gpu, change: sg.ImageChange) needs { Native, std.Un
 }
 
 /// An empty texture for a picture, or the one it has if that fits.
-priv fn Gpu.place_image(mut gpu: Gpu, n: u32, w: u32, h: u32) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+priv fn Gpu.place_image(mut gpu: Gpu, n: u32, w: u32, h: u32) needs { Native, std.Unsafe } fails { sp.com.Failed } {
     while gpu.images.len() <= n.to_u64() { gpu.images.push(.{}) }
     if gpu.images[n].object != 0 && gpu.images[n].w == w && gpu.images[n].h == h { return }
     // An app that changes a picture drops it and gets the same id again, so its texture often fits
@@ -61,7 +61,7 @@ priv fn Gpu.place_image(mut gpu: Gpu, n: u32, w: u32, h: u32) needs { Native, st
 }
 
 /// Copies pixels into a picture, premultiplied, and makes its smaller versions.
-priv fn Gpu.upload_image(mut gpu: Gpu, n: u32, rgba: [u8]) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+priv fn Gpu.upload_image(mut gpu: Gpu, n: u32, rgba: [u8]) needs { Native, std.Unsafe } fails { sp.com.Failed } {
     let t = gpu.images[n]
     let row = t.w.to_u64() * 4
     let pitch = round_up(row, 256)
@@ -75,7 +75,7 @@ priv fn Gpu.upload_image(mut gpu: Gpu, n: u32, rgba: [u8]) needs { Native, std.U
     }
     gpu.barrier(t.object, t.state, STATE_COPY_DEST)
     let from = CopyPlace { resource: buffer, kind: 1, format: FMT_RGBA8, w: t.w, h: t.h, depth: 1, pitch: pitch.to_u32() }
-    Calls.copy_texture(sg.com.slot(gpu.list, 16), gpu.list, CopyPlace { resource: t.object, kind: 0 }, 0, 0, 0, from,
+    Calls.copy_texture(sp.com.slot(gpu.list, 16), gpu.list, CopyPlace { resource: t.object, kind: 0 }, 0, 0, 0, from,
         Box3 { l: 0, t: 0, r: t.w, b: t.h })
     gpu.barrier(t.object, STATE_COPY_DEST, STATE_READ)
     gpu.images[n].state = STATE_READ
@@ -111,13 +111,13 @@ priv fn Gpu.is_short(gpu: Gpu) -> bool {
 }
 
 /// Fills every level from the one above it. All levels can be read before and after.
-priv fn Gpu.make_mips(mut gpu: Gpu, t: Texture) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+priv fn Gpu.make_mips(mut gpu: Gpu, t: Texture) needs { Native, std.Unsafe } fails { sp.com.Failed } {
     if gpu.is_short() { gpu.send_part()? }
     if gpu.mips_pipeline == 0 {
         gpu.mips_pipeline = gpu.make_pipeline(gpu.pass_vs, gpu.mips_ps, FMT_RGBA8, REPLACE)?
     }
     gpu.set_pipeline(gpu.mips_pipeline)
-    Calls.set_u32(sg.com.slot(gpu.list, 20), gpu.list, 4)
+    Calls.set_u32(sp.com.slot(gpu.list, 20), gpu.list, 4)
     for level in 1..t.mips {
         let from = gpu.take_slot()?
         let to = gpu.take_view()?
@@ -134,13 +134,13 @@ priv fn Gpu.make_mips(mut gpu: Gpu, t: Texture) needs { Native, std.Unsafe } fai
             first: from,
             gamma: [sw.to_f32(), sh.to_f32(), sw.to_f32() / w.to_f32(), sh.to_f32() / h.to_f32()],
         })
-        Calls.draw(sg.com.slot(gpu.list, 12), gpu.list, 3, 1, 0, 0)
+        Calls.draw(sp.com.slot(gpu.list, 12), gpu.list, 3, 1, 0, 0)
         gpu.level_barrier(t.object, level, STATE_TARGET, STATE_READ)
     }
 }
 
 priv fn Gpu.level_barrier(gpu: Gpu, object: u64, level: u32, before: u32, after: u32) needs { Native, std.Unsafe } {
-    Calls.barriers(sg.com.slot(gpu.list, 26), gpu.list, 1, [Barrier { resource: object, sub: level, before, after }])
+    Calls.barriers(sp.com.slot(gpu.list, 26), gpu.list, 1, [Barrier { resource: object, sub: level, before, after }])
 }
 
 // ---- The glyph atlas ----
@@ -148,20 +148,20 @@ priv fn Gpu.level_barrier(gpu: Gpu, object: u64, level: u32, before: u32, after:
 const PAGE: u32 = 2048
 
 /// In a buffer a row of texels begins at a multiple of 256 bytes, and the first one at one of 512
-priv fn patch_size(p: sg.AtlasPatch) -> u64 {
+priv fn patch_size(p: sp.AtlasPatch) -> u64 {
     let texel: u64 = if p.color { 4 } else { 1 }
     round_up(round_up(p.w.to_u64() * texel, 256) * p.h.to_u64(), 512)
 }
 
-fn patch_bytes(patches: Vec<sg.AtlasPatch>) -> u64 {
+fn patch_bytes(patches: Vec<sp.AtlasPatch>) -> u64 {
     let sum: u64 = 0
     for p in patches { sum += patch_size(p) }
     sum
 }
 
 /// Copies new glyphs into their pages. `base` is where the CPU sees `buffer`, and `at` where in it is room.
-fn Gpu.put_glyphs(mut gpu: Gpu, patches: Vec<sg.AtlasPatch>, buffer: u64, base: u64, at: u64)
-needs { Native, std.Unsafe } fails { sg.com.Failed } {
+fn Gpu.put_glyphs(mut gpu: Gpu, patches: Vec<sp.AtlasPatch>, buffer: u64, base: u64, at: u64)
+needs { Native, std.Unsafe } fails { sp.com.Failed } {
     if patches.is_empty() { return }
     for p in patches { gpu.need_page(p.color, p.page)? }
     gpu.pages_state(STATE_COPY_DEST)
@@ -178,7 +178,7 @@ needs { Native, std.Unsafe } fails { sg.com.Failed } {
         let from = CopyPlace {
             resource: buffer, kind: 1, offset: place, format: t.format, w: p.w, h: p.h, depth: 1, pitch: pitch.to_u32(),
         }
-        Calls.copy_texture(sg.com.slot(gpu.list, 16), gpu.list, CopyPlace { resource: t.object, kind: 0 }, p.x, p.y, 0,
+        Calls.copy_texture(sp.com.slot(gpu.list, 16), gpu.list, CopyPlace { resource: t.object, kind: 0 }, p.x, p.y, 0,
             from, Box3 { l: 0, t: 0, r: p.w, b: p.h })
         place += patch_size(p)
     }
@@ -186,7 +186,7 @@ needs { Native, std.Unsafe } fails { sg.com.Failed } {
 }
 
 /// New pages are empty, because new textures are.
-priv fn Gpu.need_page(mut gpu: Gpu, color: bool, page: u32) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+priv fn Gpu.need_page(mut gpu: Gpu, color: bool, page: u32) needs { Native, std.Unsafe } fails { sp.com.Failed } {
     if page >= MAX_PAGES { return }
     while (if color { gpu.color.len() } else { gpu.gray.len() }) <= page.to_u64() {
         let format = if color { FMT_BGRA8 } else { FMT_R8 }

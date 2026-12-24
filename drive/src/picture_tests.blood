@@ -1,4 +1,4 @@
-namespace sg.drive
+namespace sp.drive
 
 /// Every pixel different, so mistakes in rows and columns show.
 priv fn pattern(w: u64, h: u64) -> Picture {

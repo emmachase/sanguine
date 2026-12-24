@@ -1,6 +1,6 @@
 /// Nodes out of the flow. They come after everything else, in the order they were declared, except that what one is
 /// declared in or next to comes before it.
-namespace sg
+namespace sp
 
 /// How close to the window's edges a floating node may get.
 pub const WINDOW_MARGIN: f32 = 8.0

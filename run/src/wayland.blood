@@ -1,8 +1,8 @@
 /// A window on Wayland, as the loop wants one.
-namespace sg
+namespace sp
 
 pub struct WaylandHost {
-    win: sg.wayland.Window
+    win: sp.wayland.Window
     /// What came in and wasn't asked for yet
     got: Vec<Event> = []
     /// The parts of the app's own title bar
@@ -16,11 +16,11 @@ pub struct WaylandHost {
     large: bool = false
     /// The compositor is gone
     gone: bool = false
-    /// The connection to the desktop, see [[sg.bus.open]]. 0 once it's closed.
+    /// The connection to the desktop, see [[sp.bus.open]]. 0 once it's closed.
     desk: u64 = 0
     /// It had its moment to say which theme it is
     settled: bool = false
-    /// Lets the window come to the front once, see [[sg.wayland.Window.activate]]
+    /// Lets the window come to the front once, see [[sp.wayland.Window.activate]]
     token: str = ""
     /// The open [[Question.Menu]], if there's one: its key and its items
     menu: Vec<str> = []
@@ -36,24 +36,24 @@ fn way_open(o: WindowOptions) -> WaylandHost needs { Native, std.Unsafe } fails 
         h = p.h.to_f32()
     }
     // First, so that it answers while the window opens
-    let desk = sg.bus.open()
+    let desk = sp.bus.open()
     try {
-        let win = sg.wayland.open(sg.wayland.Options {
-            title: o.title.clone(), app_id: sg.wayland.program_name(), w, h,
+        let win = sp.wayland.open(sp.wayland.Options {
+            title: o.title.clone(), app_id: sp.wayland.program_name(), w, h,
             min_w: if o.fixed { o.w } else { o.min_w }, min_h: if o.fixed { o.h } else { o.min_h },
             max_w: if o.fixed { o.w } else { o.max_w }, max_h: if o.fixed { o.h } else { o.max_h },
             own_title_bar: o.own_bar, see_through: o.backdrop != .None,
         })?
-        WaylandHost { win: move win, desk, token: sg.bus.start_token(), large: o.placement is .Some(p) && p.maximized }
-    } catch { sg.wayland.Failed { why } => {
-        sg.bus.close(desk)
+        WaylandHost { win: move win, desk, token: sp.bus.start_token(), large: o.placement is .Some(p) && p.maximized }
+    } catch { sp.wayland.Failed { why } => {
+        sp.bus.close(desk)
         fail CantOpen { why: why.clone() }
     } }
 }
 
 fn WaylandHost.close(mut w: WaylandHost) needs { Native, std.Unsafe } {
     w.win.close()
-    sg.bus.close(w.desk)
+    sp.bus.close(w.desk)
     w.desk = 0
 }
 
@@ -66,28 +66,28 @@ priv fn WaylandHost.lose(mut w: WaylandHost, why: str) needs { Native, std.Unsaf
 /// Collects what's there. True when that's worth a frame.
 priv fn WaylandHost.look(mut w: WaylandHost) -> bool needs { Native, std.Unsafe } {
     if w.gone { return true }
-    try { w.win.collect()? } catch { sg.wayland.Failed { why } => w.lose(why) }
-    sg.bus.turn(w.desk)
+    try { w.win.collect()? } catch { sp.wayland.Failed { why } => w.lose(why) }
+    sp.bus.turn(w.desk)
     // Usually nothing has to be done when the compositor is ready for the next frame, but a covered window is seen again
     w.gone || w.win.has_events() || !w.got.is_empty() || w.win.take_wake() || (w.covered && w.win.frame_due)
-        || sg.bus.has_events(w.desk) || (!w.menu.is_empty() && w.menu_at is .None)
+        || sp.bus.has_events(w.desk) || (!w.menu.is_empty() && w.menu_at is .None)
 }
 
 fn way_wait(mut hosts: Vec<Host>, secs: f64) needs { Native, std.Unsafe } {
-    let end = sg.wayland.seconds() + secs
+    let end = sp.wayland.seconds() + secs
     loop {
         let due = end
         let found = false
         for h in mut hosts {
             for w in mut h.way {
                 if w.look() { found = true }
-                due = due.min(w.win.next_due()).min(sg.bus.next_due(w.desk))
+                due = due.min(w.win.next_due()).min(sp.bus.next_due(w.desk))
             }
         }
-        let now = sg.wayland.seconds()
+        let now = sp.wayland.seconds()
         if found || now >= end { return }
         // Those of the first window end where those of the second start
-        let fds: Vec<sg.wayland.PollFd> = []
+        let fds: Vec<sp.wayland.PollFd> = []
         let ends: Vec<u64> = []
         let ready = true
         for h in mut hosts {
@@ -98,14 +98,14 @@ fn way_wait(mut hosts: Vec<Host>, secs: f64) needs { Native, std.Unsafe } {
         }
         // What comes from the desktop is read by the next look
         for h in hosts {
-            for w in h.way { if sg.bus.wait_entry(w.desk) is .Some(entry) { fds.push(entry) } }
+            for w in h.way { if sp.bus.wait_entry(w.desk) is .Some(entry) { fds.push(entry) } }
         }
-        if ready { sg.wayland.sleep_on(mut fds, due - now) }
+        if ready { sp.wayland.sleep_on(mut fds, due - now) }
         let (i, start): (u64, u64) = (0, 0)
         for h in mut hosts {
             for w in mut h.way {
                 if ends[i] > start {
-                    try { w.win.after_sleep(fds[start..ends[i]])? } catch { sg.wayland.Failed { why } => w.lose(why) }
+                    try { w.win.after_sleep(fds[start..ends[i]])? } catch { sp.wayland.Failed { why } => w.lose(why) }
                 }
                 start = ends[i]
                 i += 1
@@ -118,32 +118,32 @@ fn way_wait(mut hosts: Vec<Host>, secs: f64) needs { Native, std.Unsafe } {
 const PACE: f64 = 0.1
 
 fn WaylandHost.pace(mut w: WaylandHost) needs { Native, std.Unsafe } {
-    let end = sg.wayland.seconds() + PACE
+    let end = sp.wayland.seconds() + PACE
     while !w.win.frame_due && !w.gone {
-        let left = end - sg.wayland.seconds()
+        let left = end - sp.wayland.seconds()
         if left <= 0.0 { return }
-        try { for e in w.win.wait(left)? { w.got.push(e.clone()) } } catch { sg.wayland.Failed { why } => w.lose(why) }
+        try { for e in w.win.wait(left)? { w.got.push(e.clone()) } } catch { sp.wayland.Failed { why } => w.lose(why) }
     }
 }
 
 fn WaylandHost.begin_frame(mut w: WaylandHost) needs { Native, std.Unsafe } {
     if w.large { w.win.toggle_maximized() }
     w.large = false
-    w.painted = sg.wayland.seconds()
-    try { w.win.begin_frame()? } catch { sg.wayland.Failed { why } => w.lose(why) }
+    w.painted = sp.wayland.seconds()
+    try { w.win.begin_frame()? } catch { sp.wayland.Failed { why } => w.lose(why) }
 }
 
 /// Without a wish for this long the window can't be seen, in seconds.
 const UNSEEN: f64 = 0.5
 
 fn WaylandHost.is_covered(mut w: WaylandHost) -> bool needs { Native } {
-    w.covered = !w.win.frame_due && sg.wayland.seconds() - w.painted > UNSEEN
+    w.covered = !w.win.frame_due && sp.wayland.seconds() - w.painted > UNSEEN
     w.covered
 }
 
 fn WaylandHost.events(mut w: WaylandHost) -> Vec<Event> needs { Native, std.Unsafe } {
     if !w.gone {
-        try { for e in w.win.wait(0.0)? { w.got.push(e.clone()) } } catch { sg.wayland.Failed { why } => w.lose(why) }
+        try { for e in w.win.wait(0.0)? { w.got.push(e.clone()) } } catch { sp.wayland.Failed { why } => w.lose(why) }
     }
     w.hear_desk()
     let out: Vec<Event> = []
@@ -155,9 +155,9 @@ fn WaylandHost.events(mut w: WaylandHost) -> Vec<Event> needs { Native, std.Unsa
 const SETTLE: f64 = 0.1
 
 priv fn WaylandHost.hear_desk(mut w: WaylandHost) needs { Native, std.Unsafe } {
-    if w.settled { sg.bus.turn(w.desk) } else { sg.bus.settle(w.desk, SETTLE) }
+    if w.settled { sp.bus.turn(w.desk) } else { sp.bus.settle(w.desk, SETTLE) }
     w.settled = true
-    for e in sg.bus.take(w.desk) {
+    for e in sp.bus.take(w.desk) {
         match e {
             .Of(event) => w.got.push(event.clone()),
             .Token { token, now } => {
@@ -204,7 +204,7 @@ priv fn WaylandHost.bar_takes(mut w: WaylandHost, e: Event) -> bool needs { Nati
 }
 
 fn WaylandHost.request(mut w: WaylandHost, request: Request) needs { Native, std.Unsafe } {
-    try { w.win.apply([request.clone()])? } catch { sg.wayland.Failed { why } => w.lose(why) }
+    try { w.win.apply([request.clone()])? } catch { sp.wayland.Failed { why } => w.lose(why) }
 }
 
 /// Without a place, which nobody can know. The size is in points, and that of a maximized one is what it goes back to.
@@ -220,7 +220,7 @@ fn WaylandHost.come_forward(mut w: WaylandHost, quiet: bool) needs { Native, std
 
 /// Only reached by apps with [[Dialogs]], like all below.
 fn WaylandHost.ask(mut w: WaylandHost, key: str, question: Question) -> bool
-needs { sg.wayland.Native, sg.bus.Libc, std.Unsafe } {
+needs { sp.wayland.Native, sp.bus.Libc, std.Unsafe } {
     if question is .Menu { items } {
         if !w.menu.is_empty() { w.got.push(.Answer { key: w.menu[0].clone(), answer: .Cancelled }) }
         w.menu = [key.clone()]
@@ -228,12 +228,12 @@ needs { sg.wayland.Native, sg.bus.Libc, std.Unsafe } {
         w.menu_at = .None
         return true
     }
-    let name = try { w.win.name_for_others()? } catch { sg.wayland.Failed { why } => {
+    let name = try { w.win.name_for_others()? } catch { sp.wayland.Failed { why } => {
         // The next look at the compositor finds it out too
-        let _ = sg.wayland.complain(why)
+        let _ = sp.wayland.complain(why)
         ""
     } }
-    sg.bus.ask_file(w.desk, key, question, name)
+    sp.bus.ask_file(w.desk, key, question, name)
 }
 
 fn WaylandHost.declare_menu(mut w: WaylandHost, mut ui: Ui) {

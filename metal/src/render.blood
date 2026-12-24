@@ -1,7 +1,7 @@
-/// Turns a [[sg.Scene]] into one list of commands. The arrays are copied as they are, then the steps are walked in order.
+/// Turns a [[sp.Scene]] into one list of commands. The arrays are copied as they are, then the steps are walked in order.
 /// The twin of d3d12/src/render.blood. Metal tracks what is written and read itself, so there are no barriers. But
 /// everything that is drawn into one texture without a break is one pass, and a pass ends before its texture is read.
-namespace sg.metal
+namespace sp.metal
 
 /// What came of a frame.
 @derive(Copy)
@@ -77,7 +77,7 @@ const STEP_DATA: u64 = 6
 
 /// Draws a scene and shows it. A scene of another size than the window's resizes first. After a failure that isn't a
 /// lost device nothing was drawn, and trying again with the same scene is fine.
-pub fn Gpu.render(mut gpu: Gpu, scene: sg.Scene) -> Drawn
+pub fn Gpu.render(mut gpu: Gpu, scene: sp.Scene) -> Drawn
 needs { Native, std.Unsafe } fails { Failed } {
     if gpu.device == 0 {
         let again = try gpu.build()
@@ -110,7 +110,7 @@ priv fn Gpu.lose(mut gpu: Gpu, why: str) needs { Native, std.Unsafe } fails { Fa
     if again { fail Failed { what: why.clone() } }
 }
 
-priv fn Gpu.draw_frame(mut gpu: Gpu, scene: sg.Scene) -> Drawn needs { Native, std.Unsafe } fails { Failed } {
+priv fn Gpu.draw_frame(mut gpu: Gpu, scene: sp.Scene) -> Drawn needs { Native, std.Unsafe } fails { Failed } {
     let empty = scene.w == 0 || scene.h == 0
     if empty && scene.images.is_empty() && scene.atlas.is_empty() { return .{} }
     gpu.resize(scene.w, scene.h)?
@@ -134,7 +134,7 @@ priv fn Gpu.draw_frame(mut gpu: Gpu, scene: sg.Scene) -> Drawn needs { Native, s
     gpu.frame.scale = scene.scale
     gpu.frame.layers.clear()
     gpu.frame.layers.push(Layer { w: gpu.w.to_i32(), h: gpu.h.to_i32() })
-    gpu.bind_layer(.Some(sg.Color { r: c.r * c.a, g: c.g * c.a, b: c.b * c.a, a: c.a }))
+    gpu.bind_layer(.Some(sp.Color { r: c.r * c.a, g: c.g * c.a, b: c.b * c.a, a: c.a }))
     for step in scene.steps { gpu.draw_step(scene, step)? }
     // Layers that were never ended still show
     while gpu.frame.layers.len() > 1 { gpu.end_layer()? }
@@ -205,7 +205,7 @@ pub fn Gpu.finish(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } { 
 fn round_up(x: u64, to: u64) -> u64 { (x + to - 1) / to * to }
 
 /// Copies the scene's arrays into the frame's memory, and the new glyphs into the atlas.
-priv fn Gpu.fill_buffer(mut gpu: Gpu, scene: sg.Scene) needs { Native, std.Unsafe } fails { Failed } {
+priv fn Gpu.fill_buffer(mut gpu: Gpu, scene: sp.Scene) needs { Native, std.Unsafe } fails { Failed } {
     let added: u64 = 0
     for step in scene.steps { if step is .Begin { .. } | .Backdrop { .. } { added += 1 } }
     let quads = scene.quads.len() * 48
@@ -252,9 +252,9 @@ priv fn Gpu.reserve(mut gpu: Gpu, size: u64) needs { Native, std.Unsafe } fails 
 }
 
 /// Adds a quad of the renderer's own and returns its index.
-fn Gpu.add_quad(mut gpu: Gpu, q: sg.Quad) -> u32 needs { std.Unsafe } {
+fn Gpu.add_quad(mut gpu: Gpu, q: sp.Quad) -> u32 needs { std.Unsafe } {
     let i = gpu.frame.next_quad
-    std.ffi.MutPtr.from_raw<sg.Quad>(gpu.frame.cpu_quads).write_at(i.to_u64(), q)
+    std.ffi.MutPtr.from_raw<sp.Quad>(gpu.frame.cpu_quads).write_at(i.to_u64(), q)
     gpu.frame.next_quad += 1
     i
 }
@@ -278,7 +278,7 @@ fn Gpu.stop_encoding(mut gpu: Gpu) needs { Native, std.Unsafe } {
 
 /// Draws into `w` by `h` pixels of a texture from now on. What's in it stays with `load` LOAD_KEEP, and all of it is
 /// `clear` with LOAD_CLEAR.
-fn Gpu.begin_pass(mut gpu: Gpu, texture: u64, level: u32, w: u32, h: u32, load: u64, clear: sg.Color)
+fn Gpu.begin_pass(mut gpu: Gpu, texture: u64, level: u32, w: u32, h: u32, load: u64, clear: sp.Color)
 needs { Native, std.Unsafe } {
     gpu.stop_encoding()
     let m = gpu.ways
@@ -299,7 +299,7 @@ needs { Native, std.Unsafe } {
 
 /// Fills a new texture with nothing. Metal doesn't promise that it's empty.
 fn Gpu.clear_texture(mut gpu: Gpu, t: Texture) needs { Native, std.Unsafe } {
-    gpu.begin_pass(t.object, 0, t.w, t.h, LOAD_CLEAR, sg.CLEAR)
+    gpu.begin_pass(t.object, 0, t.w, t.h, LOAD_CLEAR, sp.CLEAR)
     gpu.stop_encoding()
 }
 
@@ -350,11 +350,11 @@ fn Gpu.layer_texture(gpu: Gpu) -> Texture {
 }
 
 /// Goes on painting into the innermost layer with the main pipeline, after clearing it if there's a color.
-fn Gpu.bind_layer(mut gpu: Gpu, clear: Option<sg.Color>) needs { Native, std.Unsafe } {
+fn Gpu.bind_layer(mut gpu: Gpu, clear: Option<sp.Color>) needs { Native, std.Unsafe } {
     if gpu.is_unseen() { return }
     let l = gpu.top_layer()
     let load = if clear is .Some(_) { LOAD_CLEAR } else { LOAD_KEEP }
-    gpu.begin_pass(gpu.layer_texture().object, 0, l.w.to_u32(), l.h.to_u32(), load, clear ?? sg.CLEAR)
+    gpu.begin_pass(gpu.layer_texture().object, 0, l.w.to_u32(), l.h.to_u32(), load, clear ?? sp.CLEAR)
     gpu.set_pipeline(gpu.main)
     let w = gpu.ways
     let buffer = gpu.flights[gpu.flight].buffer
@@ -404,7 +404,7 @@ fn Gpu.draw_quads(mut gpu: Gpu, first: u32, count: u32) needs { Native, std.Unsa
     gpu.draw_vertices(TRIANGLE_STRIP, 4, count)
 }
 
-priv fn Gpu.draw_step(mut gpu: Gpu, scene: sg.Scene, step: sg.Step) needs { Native, std.Unsafe } fails { Failed } {
+priv fn Gpu.draw_step(mut gpu: Gpu, scene: sp.Scene, step: sp.Step) needs { Native, std.Unsafe } fails { Failed } {
     match step {
         .Quads { first, count } => gpu.draw_quads(first, count),
         .Custom { quad, shader, data } => gpu.draw_custom(quad, shader, data)?,

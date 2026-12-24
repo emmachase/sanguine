@@ -1,4 +1,4 @@
-// What every shader of Sanguine shares, the port of shaders/common.hlsl. The functions have its order, names and
+// What every shader of spectrin shares, the port of shaders/common.hlsl. The functions have its order, names and
 // formulas, so the two can be compared line by line. Change both together. metal/embed.sh puts the files of
 // this folder into metal/src/shaders.blood.
 //
@@ -141,8 +141,8 @@ Corner corner_of(float2 p, float2 h, float4 radii) {
     // A radius over half the box reaches into other quadrants
     if (any(radii > float4(min(h.x, h.y)))) {
         for (uint k = 0; k < 4; k++) {
-            float2 sg = float2(k == 1 || k == 2 ? 1.0 : -1.0, k >= 2 ? 1.0 : -1.0);
-            if (all(sg * p - h + radii[k] > float2(0.0))) i = k;
+            float2 sp = float2(k == 1 || k == 2 ? 1.0 : -1.0, k >= 2 ? 1.0 : -1.0);
+            if (all(sp * p - h + radii[k] > float2(0.0))) i = k;
         }
     }
     c.side = float2(i == 1 || i == 2 ? 1.0 : -1.0, i >= 2 ? 1.0 : -1.0);

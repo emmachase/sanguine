@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 struct MenuApp { log: str = "", grid: bool = false }
 

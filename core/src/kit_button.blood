@@ -1,6 +1,6 @@
 /// Things to press: buttons, buttons that stay down, groups of them, and links. All of them say `true` once when they're
 /// pressed with the pointer, or with Enter or Space.
-namespace sg
+namespace sp
 
 /// `if ui.button("Save", tone: .Accent) { .. }`
 pub fn Ui.button(mut ui: Ui, label: str, move style: Style = .{}) -> bool {

@@ -7,8 +7,8 @@
 /// "! M2 2h20v20H2zM8 8h8v8H8z"        holes are where it overlaps itself
 /// "#d11f3a M4 4h8v8H4z|M12 12h8v8z"   the first in its own color
 /// ```
-/// Icon sets give SVG files. `sg svg file.svg` prints the text for one, and [[svg]] makes it while the app runs.
-namespace sg
+/// Icon sets give SVG files. `sp svg file.svg` prints the text for one, and [[svg]] makes it while the app runs.
+namespace sp
 
 /// One of the parts, all in the same view.
 struct IconPart {

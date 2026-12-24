@@ -1,5 +1,5 @@
 /// The usual font of a window, with fonts whose width says which one was asked for.
-namespace sg
+namespace sp
 
 /// Every character is 6 wide at size 10, and 1 more for each letter in the font's name.
 priv layer Fonts.Telling: Fonts {

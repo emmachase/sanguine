@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 // These don't use Ui.finish: layout is by hand here. A node's `left`, `top`, `w` and `h` say where it is in the window
 // before scrolling.

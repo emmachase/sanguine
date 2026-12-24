@@ -9,7 +9,7 @@
 ///         ... draw win.px_w x win.px_h and present
 ///         win.apply(move ui.requests)
 ///     }
-namespace sg.wayland
+namespace sp.wayland
 
 /// For [[Window.wait]]: until something happens.
 pub const FOREVER: f64 = 1e18
@@ -17,7 +17,7 @@ pub const FOREVER: f64 = 1e18
 pub struct Options {
     pub title: str = ""
     /// The name of the program's `.desktop` file, for its icon and for grouping windows
-    pub app_id: str = "sanguine"
+    pub app_id: str = "spectrin"
     /// Points, a maximized window gets what the compositor says
     pub w: f32 = 800.0
     pub h: f32 = 600.0
@@ -43,9 +43,9 @@ pub struct Window {
     pub surface: u64 = 0
 
     /// Points
-    pub size: sg.Vec2
+    pub size: sp.Vec2
     /// The size it goes back to from being maximized
-    pub usual: sg.Vec2
+    pub usual: sp.Vec2
     /// The compositor chose the size it has
     large: bool = false
     /// Pixels per point
@@ -93,7 +93,7 @@ pub struct Window {
     /// To answer with the next frame, 0 for none
     serial: u32 = 0
     configured: bool = false
-    /// Said with [[sg.Event.Visible]]
+    /// Said with [[sp.Event.Visible]]
     hidden: bool = false
     /// Tiled or otherwise not free to be resized at the edges
     stuck: bool = false
@@ -102,7 +102,7 @@ pub struct Window {
     options: Options = .{}
 
     /// For the next [[Window.wait]]
-    events: Vec<sg.Event> = []
+    events: Vec<sp.Event> = []
     /// Another thread writes here to wake this one
     wake_fd: i32 = -1
     /// Buffers the compositor is done with, for [[Canvas]]
@@ -221,7 +221,7 @@ pub fn Window.close(mut w: Window) needs { Native, std.Unsafe } {
 
 /// Sleeps until something happens, `most` seconds passed (0.0 only looks, [[FOREVER]]), the compositor wants a frame or
 /// another thread woke it, and returns what happened. Fails when the compositor is gone.
-pub fn Window.wait(mut w: Window, most: f64) -> Vec<sg.Event> needs { Native, std.Unsafe } fails { Failed } {
+pub fn Window.wait(mut w: Window, most: f64) -> Vec<sp.Event> needs { Native, std.Unsafe } fails { Failed } {
     let end = seconds() + most
     let due_before = w.frame_due
     // What waits in the socket counts as there already
@@ -255,7 +255,7 @@ pub fn Window.collect(mut w: Window) needs { Native, std.Unsafe } fails { Failed
 /// Whether [[Window.take_events]] has something.
 pub fn Window.has_events(w: Window) -> bool { w.events.len() > 0 }
 
-pub fn Window.take_events(mut w: Window) -> Vec<sg.Event> { join_moves(std.mem.take(mut w.events)) }
+pub fn Window.take_events(mut w: Window) -> Vec<sp.Event> { join_moves(std.mem.take(mut w.events)) }
 
 /// Whether another thread woke it since this was asked last.
 pub fn Window.take_wake(mut w: Window) -> bool {
@@ -297,8 +297,8 @@ pub fn Window.after_sleep(mut w: Window, fds: [PollFd]) needs { Native, std.Unsa
 }
 
 /// Moves that nobody saw in between become one.
-fn join_moves(move events: Vec<sg.Event>) -> Vec<sg.Event> {
-    let out: Vec<sg.Event> = []
+fn join_moves(move events: Vec<sp.Event>) -> Vec<sp.Event> {
+    let out: Vec<sp.Event> = []
     for e in move events {
         if e is .Move(_) && out.len() > 0 && out[out.len() - 1] is .Move(_) { out.truncate(out.len() - 1) }
         out.push(move e)
@@ -348,16 +348,16 @@ pub fn Window.begin_frame(mut w: Window) needs { Native, std.Unsafe } fails { Fa
 }
 
 /// Does what the tree asked for.
-pub fn Window.apply(mut w: Window, move requests: Vec<sg.Request>) needs { Native, std.Unsafe } fails { Failed } {
+pub fn Window.apply(mut w: Window, move requests: Vec<sp.Request>) needs { Native, std.Unsafe } fails { Failed } {
     for r in move requests {
         match move r {
             .Copy(text) => w.put_on_clipboard(move text)?,
             .Paste => w.paste(),
             .Cursor(c) => w.set_cursor(c)?,
             .Ime(caret) => w.set_caret(caret),
-            .OpenUrl(url) => if sg.is_web_address(url) { open_url(url) },
+            .OpenUrl(url) => if sp.is_web_address(url) { open_url(url) },
             .Title(title) => w.set_title(title),
-            // That's for sanguine.bus
+            // That's for spectrin.bus
             .Ask { key, .. } => w.events.push(.Answer { key: move key, answer: .Cancelled }),
         }
     }
@@ -408,14 +408,14 @@ pub fn Window.drag_edge(w: Window, edge: u32) needs { Native, std.Unsafe } {
 }
 
 /// The compositor's menu for windows.
-pub fn Window.show_menu(w: Window, at: sg.Vec2) needs { Native, std.Unsafe } {
+pub fn Window.show_menu(w: Window, at: sp.Vec2) needs { Native, std.Unsafe } {
     if w.seat != 0 {
         w.wire.send(w.toplevel, 4, [w.seat, w.mouse.press_serial.to_u64(), at.x.to_i32().to_u64(), at.y.to_i32().to_u64()])
     }
 }
 
 /// Gives it another size, in points, with the next frame. A maximized or tiled one keeps the compositor's.
-pub fn Window.resize(mut w: Window, size: sg.Vec2) {
+pub fn Window.resize(mut w: Window, size: sp.Vec2) {
     if w.maximized || w.fullscreen || w.stuck { return }
     w.size = whole(size.x, size.y)
     w.usual = w.size
@@ -435,8 +435,8 @@ pub fn Window.toggle_fullscreen(w: Window) needs { Native, std.Unsafe } {
     if w.fullscreen { w.wire.send(w.toplevel, 12, []) } else { w.wire.send(w.toplevel, 11, [0]) }
 }
 
-fn whole(x: f32, y: f32) -> sg.Vec2 {
-    sg.vec2(std.f32.max((x + 0.5).floor(), 1.0), std.f32.max((y + 0.5).floor(), 1.0))
+fn whole(x: f32, y: f32) -> sp.Vec2 {
+    sp.vec2(std.f32.max((x + 0.5).floor(), 1.0), std.f32.max((y + 0.5).floor(), 1.0))
 }
 
 /// Halves are rounded up, as `wp_fractional_scale_v1` wants it.

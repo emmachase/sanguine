@@ -1,5 +1,5 @@
 /// The pointer on plain text: links in it, and what's for them and for selecting, which is in `input_text_select`.
-namespace sg
+namespace sp
 
 /// The [[Para]] with the lines of a node's text, or [[NIL]] when it has no text or no layout yet.
 fn para_of(ui: Ui, n: u32) -> u32 {

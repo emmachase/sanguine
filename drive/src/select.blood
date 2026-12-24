@@ -1,5 +1,5 @@
 /// Finding nodes: `#save`, `ek3f`, `button "Save"`, `text /\d+ left/`, `#account button`, `button nth=2`.
-namespace sg.drive
+namespace sp.drive
 
 @derive(Copy, Eq)
 priv enum How { Any, Exact, Pattern, PatternAnyCase }
@@ -10,7 +10,7 @@ priv struct Part {
     ref: str = ""
     /// Neither a role nor a ref: a key, or else a name, for who forgets the quotes
     word: str = ""
-    role: Option<sg.Role> = .None
+    role: Option<sp.Role> = .None
     how: How = .Any
     name: str = ""
 }
@@ -31,10 +31,10 @@ priv const ROLE_ALIASES: [(str, str); 8] = [
     ("progressbar", "progress"), ("spinbutton", "slider"), ("label", "text"),
 ]
 
-pub fn role_named(word: str) -> Option<sg.Role> {
+pub fn role_named(word: str) -> Option<sp.Role> {
     let want = std.text.ascii_lower_str(word)
     for i in 0..ROLE_ALIASES.len() { if ROLE_ALIASES[i].0 == want { want = ROLE_ALIASES[i].1.clone() } }
-    for i in 0..sg.ROLES.len() { if sg.ROLES[i].name() == want { return .Some(sg.ROLES[i]) } }
+    for i in 0..sp.ROLES.len() { if sp.ROLES[i].name() == want { return .Some(sp.ROLES[i]) } }
     .None
 }
 
@@ -121,7 +121,7 @@ pub fn Selector.parse(s: str, refs: Refs) -> Selector fails { Refused } {
     out
 }
 
-priv fn part_fits(ui: sg.Ui, s: sg.Sem, p: Part, refs: Refs) -> bool {
+priv fn part_fits(ui: sp.Ui, s: sp.Sem, p: Part, refs: Refs) -> bool {
     if !p.ref.is_empty() { return refs.id(p.ref) is .Some(id) && id == s.id }
     let key: view str = ui.nodes[s.node].style.key
     if !p.word.is_empty() { return key == p.word || s.name == p.word }
@@ -136,7 +136,7 @@ priv fn part_fits(ui: sg.Ui, s: sg.Sem, p: Part, refs: Refs) -> bool {
 }
 
 /// Indices of all that fit, in the order of the tree.
-pub fn Selector.all(sel: Selector, ui: sg.Ui, sems: Vec<sg.Sem>, refs: Refs) -> Vec<u64> {
+pub fn Selector.all(sel: Selector, ui: sp.Ui, sems: Vec<sp.Sem>, refs: Refs) -> Vec<u64> {
     let found: Vec<u64> = []
     for i in 0..sems.len() {
         let last = sel.parts.len() - 1
@@ -144,7 +144,7 @@ pub fn Selector.all(sel: Selector, ui: sg.Ui, sems: Vec<sg.Sem>, refs: Refs) -> 
         // Each part before has to fit something further out
         let left = last
         let up = sems[i].parent
-        while left > 0 && up != sg.NIL {
+        while left > 0 && up != sp.NIL {
             if part_fits(ui, sems[up], sel.parts[left - 1], refs) { left -= 1 }
             up = sems[up].parent
         }
@@ -161,17 +161,17 @@ pub fn Selector.all(sel: Selector, ui: sg.Ui, sems: Vec<sg.Sem>, refs: Refs) -> 
     if sel.nth <= best.len() { [best[sel.nth - 1]] } else { [] }
 }
 
-priv fn title_of(ui: sg.Ui, s: sg.Sem) -> str {
+priv fn title_of(ui: sp.Ui, s: sp.Sem) -> str {
     Entry { id: s.id, parent: 0, depth: 0, role: s.role.name(), name: s.name.clone(), key: ui.nodes[s.node].style.key.clone() }.title()
 }
 
 /// A node in one line, as errors and lists write it.
-pub fn describe_sem(ui: sg.Ui, s: sg.Sem, mut refs: Refs) -> str {
+pub fn describe_sem(ui: sp.Ui, s: sp.Sem, mut refs: Refs) -> str {
     "${refs.name(s.id)} ${title_of(ui, s)}"
 }
 
 /// The one node that `text` selects.
-pub fn pick(ui: sg.Ui, sems: Vec<sg.Sem>, mut refs: Refs, text: str) -> u64 fails { Refused } {
+pub fn pick(ui: sp.Ui, sems: Vec<sp.Sem>, mut refs: Refs, text: str) -> u64 fails { Refused } {
     let sel = Selector.parse(text, refs)?
     let found = sel.all(ui, sems, refs)
     if found.len() == 1 { return found[0] }
@@ -181,7 +181,7 @@ pub fn pick(ui: sg.Ui, sems: Vec<sg.Sem>, mut refs: Refs, text: str) -> u64 fail
             let s = found[k]
             why.push("\n  ${describe_sem(ui, sems[s], mut refs)}")
             // What tells it from the others is what's around it
-            if sems[s].parent != sg.NIL && sems[s].depth > 1 { why.push(" in ${describe_sem(ui, sems[sems[s].parent], mut refs)}") }
+            if sems[s].parent != sp.NIL && sems[s].depth > 1 { why.push(" in ${describe_sem(ui, sems[sems[s].parent], mut refs)}") }
         }
         if found.len() > 6 { why.push("\n  …") }
         fail Refused { why }
@@ -189,7 +189,7 @@ pub fn pick(ui: sg.Ui, sems: Vec<sg.Sem>, mut refs: Refs, text: str) -> u64 fail
     fail Refused { why: nothing_fits(ui, sems, mut refs, sel, text) }
 }
 
-priv fn nothing_fits(ui: sg.Ui, sems: Vec<sg.Sem>, mut refs: Refs, sel: Selector, text: str) -> str {
+priv fn nothing_fits(ui: sp.Ui, sems: Vec<sp.Sem>, mut refs: Refs, sel: Selector, text: str) -> str {
     let last = sel.parts.len() - 1
     let out = "nothing matches $text."
     let want = if !sel.parts[last].key.is_empty() { sel.parts[last].key.clone() } else if !sel.parts[last].word.is_empty() {

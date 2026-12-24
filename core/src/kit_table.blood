@@ -1,7 +1,7 @@
 /// Tables: a header that stays, columns that can be made wider, and rows as in a list, so of any number.
 ///
 /// ```
-/// let cols = [sg.column("Name", 200.0, grow: 1.0), sg.column("Size", 80.0, align: .End)]
+/// let cols = [sp.column("Name", 200.0, grow: 1.0), sp.column("Size", 80.0, align: .End)]
 /// ui.table("files", cols, app.files.len(), 26.0) { ui, i =>
 ///     let _ = ui.pick(mut app.picked, i, many: true)
 ///     ui.cell { ui => ui.checkbox(app.files[i].name, mut app.files[i].on) }
@@ -12,7 +12,7 @@
 ///
 /// Everything asked by key works as for lists: [[Ui.reordered]], [[Ui.activated]] and [[Ui.show_row]]. The table doesn't
 /// know what's in the cells, so sorting is up to the app.
-namespace sg
+namespace sp
 
 /// Column widths are in points. Once the user has made one wider or narrower, that counts instead.
 pub struct Column {

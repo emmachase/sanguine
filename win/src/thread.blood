@@ -1,6 +1,6 @@
 /// The thread behind a window. It pumps messages, writes events down and carries out commands, nothing else, so
 /// moving, resizing and menus, which keep Windows in loops of its own, never stop the app. It uses no heap of Blood's.
-namespace sg.win
+namespace sp.win
 
 /// What only the window's thread knows.
 @derive(Copy)
@@ -67,8 +67,8 @@ fn with_own(mem: u64, f: (mut Own) -> ()) needs { std.Unsafe } {
 }
 
 @target(os: "windows")
-@c_fn("sg_win_thread")
-pub fn sg_win_thread(mem: u64) -> u32 {
+@c_fn("sp_win_thread")
+pub fn sp_win_thread(mem: u64) -> u32 {
     provide { std.Unsafe } { provide { Sys } {
         let window = make(mem)
         with(mem) { mut s => s.window = window }
@@ -79,8 +79,8 @@ pub fn sg_win_thread(mem: u64) -> u32 {
 }
 
 @target(os: "windows")
-@c_fn("sg_win_proc")
-pub fn sg_win_proc(window: u64, msg: u32, a: u64, b: i64) -> i64 {
+@c_fn("sp_win_proc")
+pub fn sp_win_proc(window: u64, msg: u32, a: u64, b: i64) -> i64 {
     let result: i64 = 0
     provide { std.Unsafe } { provide { Sys } {
         // The address of the shared block comes with the first messages and stays with the window
@@ -108,7 +108,7 @@ fn make(mem: u64) -> u64 needs { Sys, std.Unsafe } {
     let class_name: [u16; 9] = ['S', 'a', 'n', 'g', 'u', 'i', 'n', 'e', 0]
     write_units(name, class_name)
     let module = Kernel.GetModuleHandleW(0)
-    // The program's own icon has the number 1 when it comes from `sg pack`
+    // The program's own icon has the number 1 when it comes from `sp pack`
     let class = WindowClass {
         proc_at: User.proc_address().raw(), module, name, cursor: User.LoadCursorW(0, 32512), icon: Desk.LoadIconW(module, 1),
     }

@@ -16,7 +16,7 @@ struct Floating {
 const KINDS: [str; 8] = ["O negative", "O positive", "A negative", "A positive", "B negative", "B positive", "AB negative", "AB positive"]
 const CITIES: [str; 9] = ["Berlin", "Bern", "Bergen", "Bistrița", "Brașov", "București", "Budapest", "Whitby", "London"]
 
-fn overlays_page(mut f: Floating, mut ui: sg.Ui) {
+fn overlays_page(mut f: Floating, mut ui: sp.Ui) {
     let t = ui.theme
     panel(mut ui, "Menus") { ui =>
         ui.row(gap: 10.0, align: .Center, wrap: true) { ui =>

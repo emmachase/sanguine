@@ -1,9 +1,9 @@
 /// A Metal in C++ that runs the renderer and its shaders on a PC, for tests. It's a package of its own because apps get all
 /// C++ of the packages they use, also what they never call.
 Package {
-    name: "sanguine.metal.pretend"
+    name: "spectrin.metal.pretend"
     src: "src"
-    deps: [Dep { name: "sanguine" }, Dep { name: "sanguine.metal", allow_ffi: true }]
+    deps: [Dep { name: "spectrin" }, Dep { name: "spectrin.metal", allow_ffi: true }]
     ffi: Ffi {
         symbols: ["pretend_*"]
         windows: Link {

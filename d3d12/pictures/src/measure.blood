@@ -1,12 +1,12 @@
 /// How long frames take, on the CPU and on the card.
-namespace sg.d3d12.pictures
+namespace sp.d3d12.pictures
 
 @derive(Copy)
 struct Times { cpu: f32, least: f32, card: f32 }
 
 /// The middle of many frames
-fn frames(mut gpu: sg.d3d12.Gpu, mut s: sg.Scene, n: u64) -> Times
-needs { sg.d3d12.Native, std.Unsafe } fails { sg.com.Failed } {
+fn frames(mut gpu: sp.d3d12.Gpu, mut s: sp.Scene, n: u64) -> Times
+needs { sp.d3d12.Native, std.Unsafe } fails { sp.com.Failed } {
     let cpu: Vec<f32> = []
     let card: Vec<f32> = []
     for i in 0..n + 4 {
@@ -27,17 +27,17 @@ needs { sg.d3d12.Native, std.Unsafe } fails { sg.com.Failed } {
     Times { cpu: cpu[n / 2], least: cpu[0], card: card[n / 2] }
 }
 
-fn measure(warp: bool) needs { sg.d3d12.Native, std.Unsafe, sg.Fonts, std.sys.Stdio } fails { sg.com.Failed } {
-    let card: sg.d3d12.Card = if warp { .Warp } else { .Display }
-    let gpu = sg.d3d12.open_headless(3840, 2160, .{ card, timing: true })?
+fn measure(warp: bool) needs { sp.d3d12.Native, std.Unsafe, sp.Fonts, std.sys.Stdio } fails { sp.com.Failed } {
+    let card: sp.d3d12.Card = if warp { .Warp } else { .Display }
+    let gpu = sp.d3d12.open_headless(3840, 2160, .{ card, timing: true })?
     gpu.use_blur()
     for count in [1000u32, 10000, 100000] {
-        let s = sg.pictures.busy(3840, 2160, count)
+        let s = sp.pictures.busy(3840, 2160, count)
         let t = frames(mut gpu, mut s, if warp { 20 } else { 200 })?
         std.sys.Stdio.eprintln("$count quads: CPU ${t.cpu} ms (least ${t.least}), card ${t.card} ms")
     }
     for sigma in [2.0f32, 8.0, 20.0, 60.0] {
-        let s = sg.pictures.busy(3840, 2160, 1000, sigma)
+        let s = sp.pictures.busy(3840, 2160, 1000, sigma)
         let t = frames(mut gpu, mut s, if warp { 5 } else { 100 })?
         std.sys.Stdio.eprintln("blur of $sigma behind everything: CPU ${t.cpu} ms, card ${t.card} ms")
     }

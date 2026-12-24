@@ -11,7 +11,7 @@
 /// A list, table or grid of tiles always is a selection of its own, also in a selectable container. It's told by the
 /// numbers of rows ([[Rows.first]] plus index), so it stays when rows leave the view, are added at the end or dropped from
 /// the start. Rows that aren't declared have no text to copy, so the app gives it, see [[Ui.copy_rows]].
-namespace sg
+namespace sp
 
 /// A place in a selectable text.
 @derive(Copy)

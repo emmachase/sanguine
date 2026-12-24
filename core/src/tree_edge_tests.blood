@@ -1,5 +1,5 @@
 /// Edges of the tree, layout, motion and input: things that vanish, get huge or change while they are used.
-namespace sg
+namespace sp
 
 /// One pass after the other until it's painted, `dt` seconds later.
 fn edge_frame(mut ui: Ui, move events: Vec<Event>, dt: f64, view: (mut Ui) -> ()) {

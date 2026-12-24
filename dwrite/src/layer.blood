@@ -1,11 +1,11 @@
-/// `sg.Fonts` with DirectWrite. A program provides it like this, a test too:
+/// `sp.Fonts` with DirectWrite. A program provides it like this, a test too:
 ///
 /// ```blood
-/// provide { std.Unsafe } { provide { sg.dwrite.Native } { .. } }
+/// provide { std.Unsafe } { provide { sp.dwrite.Native } { provide { sp.dwrite.DWrite } { .. } } }
 /// ```
-namespace sg.dwrite
+namespace sp.dwrite
 
-/// The numbers the user has chosen for text in Windows, for the shader that corrects [[sg.Fonts.raster]]'s coverage.
+/// The numbers the user has chosen for text in Windows, for the shader that corrects [[sp.Fonts.raster]]'s coverage.
 @derive(Copy)
 pub struct TextContrast {
     /// Usually 1.8
@@ -18,27 +18,28 @@ pub struct TextContrast {
 
 /// What only this layer can do.
 pub service WindowsFonts {
-    /// The call that failed last in [[sg.Fonts]], which has no way to say so, with its HRESULT. Empty if none did.
+    /// The call that failed last in [[sp.Fonts]], which has no way to say so, with its HRESULT. Empty if none did.
     fn failure() -> str;
-    fn contrast() -> TextContrast fails { sg.com.Failed };
+    fn contrast() -> TextContrast fails { sp.com.Failed };
     /// Makes the fonts in a file known and returns the name of the first family, for `TextSpec.font`.
-    fn add_file(path: str) -> str fails { sg.com.Failed };
+    fn add_file(path: str) -> str fails { sp.com.Failed };
     /// The same for the bytes of a file, which are copied.
-    fn add_bytes(bytes: [u8]) -> str fails { sg.com.Failed };
+    fn add_bytes(bytes: [u8]) -> str fails { sp.com.Failed };
 }
 
-pub bundle Native = { Dw, Kernel, sg.com.Unknown, DWrite }
+/// Without [[DWrite]], which has to be inside of it: in one `provide`, Blood 0.0.19 sorts them by their names.
+pub bundle Native = { Dw, Kernel, sp.com.Unknown }
 
 /// Keeps one [[Engine]], which every call takes in turn, so it works from any thread.
-pub layer DWrite: sg.Fonts, WindowsFonts needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } {
+pub layer DWrite: sp.Fonts, WindowsFonts needs { Dw, Kernel, sp.com.Unknown, std.Unsafe } {
     let state: std.sync.Shared<std.sync.Mutex<Engine>> = share_engine()
     defer unshare_engine(move state)
 
     /// Text that can't be shaped comes out empty, see [[WindowsFonts.failure]].
-    fn shape(text: str, spec: sg.TextSpec, mut out: sg.Shaped) {
+    fn shape(text: str, spec: sp.TextSpec, mut out: sp.Shaped) {
         std.sync.Shared.with_mutex(state) { mut e =>
             try { shape_text(mut e, text, spec, mut out)? } catch {
-                sg.com.Failed { code, what } => {
+                sp.com.Failed { code, what } => {
                     out = .{}
                     e.failure = "$what: $code"
                 }
@@ -47,10 +48,10 @@ pub layer DWrite: sg.Fonts, WindowsFonts needs { Dw, Kernel, sg.com.Unknown, std
     }
 
     /// Colored layers that should have the text's color are black.
-    fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage) {
+    fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: sp.GlyphImage) {
         std.sync.Shared.with_mutex(state) { mut e =>
             try { raster_glyph(mut e, font, glyph, px, sub, mut out)? } catch {
-                sg.com.Failed { code, what } => {
+                sp.com.Failed { code, what } => {
                     out = .{}
                     e.failure = "$what: $code"
                 }
@@ -62,9 +63,9 @@ pub layer DWrite: sg.Fonts, WindowsFonts needs { Dw, Kernel, sg.com.Unknown, std
         std.sync.Shared.with_mutex(state) { mut e =>
             try {
                 let opened = open_bytes(mut e, file)?
-                add_fonts(mut e, opened, sg.font_families(file))?
+                add_fonts(mut e, opened, sp.font_families(file))?
             } catch {
-                sg.com.Failed { code, what } => {
+                sp.com.Failed { code, what } => {
                     e.failure = "$what: $code"
                     []
                 }
@@ -74,18 +75,18 @@ pub layer DWrite: sg.Fonts, WindowsFonts needs { Dw, Kernel, sg.com.Unknown, std
 
     fn failure() -> str { std.sync.Shared.with_mutex(state) { mut e => e.failure.clone() } }
 
-    fn contrast() -> TextContrast fails { sg.com.Failed } {
+    fn contrast() -> TextContrast fails { sp.com.Failed } {
         std.sync.Shared.with_mutex(state) { mut e => read_contrast(e)? }
     }
 
-    fn add_file(path: str) -> str fails { sg.com.Failed } {
+    fn add_file(path: str) -> str fails { sp.com.Failed } {
         std.sync.Shared.with_mutex(state) { mut e =>
             let file = open_file(e, path)?
             add_fonts(mut e, file, [])?[0].clone()
         }
     }
 
-    fn add_bytes(bytes: [u8]) -> str fails { sg.com.Failed } {
+    fn add_bytes(bytes: [u8]) -> str fails { sp.com.Failed } {
         std.sync.Shared.with_mutex(state) { mut e =>
             let file = open_bytes(mut e, bytes)?
             add_fonts(mut e, file, [])?[0].clone()
@@ -94,8 +95,8 @@ pub layer DWrite: sg.Fonts, WindowsFonts needs { Dw, Kernel, sg.com.Unknown, std
 }
 
 fn share_engine() -> std.sync.Shared<std.sync.Mutex<Engine>>
-    needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } {
-    let opened = try { Result<Engine, sg.com.Failed>.Ok(open_engine()?) } catch { failed => .Err(failed) }
+    needs { Dw, Kernel, sp.com.Unknown, std.Unsafe } {
+    let opened = try { Result<Engine, sp.com.Failed>.Ok(open_engine()?) } catch { failed => .Err(failed) }
     match move opened {
         .Ok(e) => std.sync.Shared.new_mutex<Engine>(move e),
         .Err(_) => {
@@ -107,18 +108,18 @@ fn share_engine() -> std.sync.Shared<std.sync.Mutex<Engine>>
 }
 
 fn unshare_engine(move state: std.sync.Shared<std.sync.Mutex<Engine>>)
-    needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } {
+    needs { Dw, Kernel, sp.com.Unknown, std.Unsafe } {
     std.sync.Shared.release_mutex_with(move state) { move e => close_engine(move e) }
 }
 
-pub fn read_contrast(e: Engine) -> TextContrast needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+pub fn read_contrast(e: Engine) -> TextContrast needs { Dw, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     let plain: u64 = 0
-    sg.com.check(Dw.create_object(sg.com.slot(e.factory, 10), e.factory, mut plain), "CreateRenderingParams")?
-    defer sg.com.release(mut plain)
-    let p = sg.com.query(plain, IID_PARAMS1, "IDWriteRenderingParams1")?
-    defer sg.com.release(mut p)
+    sp.com.check(Dw.create_object(sp.com.slot(e.factory, 10), e.factory, mut plain), "CreateRenderingParams")?
+    defer sp.com.release(mut plain)
+    let p = sp.com.query(plain, IID_PARAMS1, "IDWriteRenderingParams1")?
+    defer sp.com.release(mut p)
     .{
-        gamma: Dw.real(sg.com.slot(p, 3), p), grayscale: Dw.real(sg.com.slot(p, 8), p),
-        cleartype: Dw.real(sg.com.slot(p, 4), p), cleartype_level: Dw.real(sg.com.slot(p, 5), p),
+        gamma: Dw.real(sp.com.slot(p, 3), p), grayscale: Dw.real(sp.com.slot(p, 8), p),
+        cleartype: Dw.real(sp.com.slot(p, 4), p), cleartype_level: Dw.real(sp.com.slot(p, 5), p),
     }
 }

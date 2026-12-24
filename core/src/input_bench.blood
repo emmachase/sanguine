@@ -1,5 +1,5 @@
 /// `blood bench -k input`: Tab, focus and hit testing among 5000 nodes that can have the focus.
-namespace sg
+namespace sp
 
 priv fn bench_tiles(mut ui: Ui, count: u64, salt: u64) {
     ui.begin([], ui.now + 0.008)

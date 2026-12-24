@@ -106,7 +106,7 @@ float shadow_box(float2 p, float2 h, float4 radii, float s) {                   
   float k = 0.70710678 / s; float2 ax = Phi(float2(p.x + h.x, p.x - h.x), k), ay = Phi(float2(p.y + h.y, p.y - h.y), k);
   float v = (ax.x - ax.y) * (ay.x - ay.y);
   [loop] for (int c = 0; c < 4; c++) {
-    float r = radii[c]; float2 sg = float2(c == 1 || c == 2 ? 1 : -1, c >= 2 ? 1 : -1), q = sg*p - h;
+    float r = radii[c]; float2 sp = float2(c == 1 || c == 2 ? 1 : -1, c >= 2 ? 1 : -1), q = sp*p - h;
     if (r <= 0 || any(abs(q + 0.5*r) > 0.5*r + 3*s)) continue;
     float2 t = asin(saturate((q.y + float2(-3, 3)*s + r) / r)); float m = 0.5*(t.x + t.y), d = 0.5*(t.y - t.x), a = 0;
     [unroll] for (int i = 0; i < 4; i++) {

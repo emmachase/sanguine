@@ -1,5 +1,5 @@
 /// Shapes for boxes that aren't rounded rectangles: `style.outline`, made of [[SdfOp]]s that follow the box's size.
-namespace sg
+namespace sp
 
 /// From `ui.outline`, valid until the end of the frame. 0 is the rounded box.
 @derive(Copy, Eq)

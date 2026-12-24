@@ -1,5 +1,5 @@
 /// The desktop's theme and whether things may move, from the portal that every desktop has for its settings.
-namespace sg.bus
+namespace sp.bus
 
 const PORTAL: str = "org.freedesktop.portal.Desktop"
 /// What all calls to it start with
@@ -9,7 +9,7 @@ const PORTAL_AT: str = "org.freedesktop.portal.Desktop /org/freedesktop/portal/d
 /// setting for until 2025.
 const WANTED: str = "org.freedesktop.appearance color-scheme,org.freedesktop.appearance reduced-motion,org.gnome.desktop.interface enable-animations"
 
-/// `sg_bus_settings` remembers the number of its first call, whether that's answered, and what reduces motion: a bit for
+/// `sp_bus_settings` remembers the number of its first call, whether that's answered, and what reduces motion: a bit for
 /// each of [[WANTED]].
 fn ask_settings(desk: u64) needs { Native, std.Unsafe } {
     let first: u32 = 0
@@ -36,23 +36,23 @@ priv fn remember_settings(desk: u64, first: u32, answered: bool, reduced: u32) n
 
 /// Waits a moment for the theme, so that the first frame has it.
 pub fn settle(desk: u64, secs: f64) needs { Native, std.Unsafe } {
-    let end = sg.wayland.seconds() + secs
+    let end = sp.wayland.seconds() + secs
     loop {
         turn(desk)
         let entry = wait_entry(desk) ?? return
         let r = Reader { bytes: memory(desk, SETTINGS) }
         let _ = r.uint()
-        let left = end - sg.wayland.seconds()
+        let left = end - sp.wayland.seconds()
         if r.flag() || left <= 0.0 { return }
-        let fds: Vec<sg.wayland.PollFd> = [entry]
-        sg.wayland.sleep_on(mut fds, left)
+        let fds: Vec<sp.wayland.PollFd> = [entry]
+        sp.wayland.sleep_on(mut fds, left)
     }
 }
 
-@c_fn("sg_bus_settings")
-pub fn sg_bus_settings(desk: u64, what: u32, at: u64, len: u64) -> u32 {
+@c_fn("sp_bus_settings")
+pub fn sp_bus_settings(desk: u64, what: u32, at: u64, len: u64) -> u32 {
     provide { std.Unsafe } { provide { Native } {
-        if what == M_MESSAGE && hear_settings(desk, read_message(sg.wayland.bytes_at(at, len).view_of())) { 1 } else { 0 }
+        if what == M_MESSAGE && hear_settings(desk, read_message(sp.wayland.bytes_at(at, len).view_of())) { 1 } else { 0 }
     } }
 }
 

@@ -1,5 +1,5 @@
 /// Turns [[Mark]]s into the records of a [[Scene]].
-namespace sg
+namespace sp
 
 /// How far curves may be off, in pixels
 const CURVE_OFF: f32 = 0.05

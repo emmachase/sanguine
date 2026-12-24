@@ -1,15 +1,15 @@
 /// Pixel shaders of the app, made with tools/shaders.
-namespace sg.d3d12
+namespace sp.d3d12
 
 /// Takes the bytes of a compiled shader. Its pipeline is made when it's drawn first.
-pub fn Gpu.add_shader(mut gpu: Gpu, move code: Vec<u8>) -> sg.ShaderId {
+pub fn Gpu.add_shader(mut gpu: Gpu, move code: Vec<u8>) -> sp.ShaderId {
     gpu.shaders.push(Shader { code: move code })
-    sg.ShaderId { n: gpu.shaders.len().to_u32() }
+    sp.ShaderId { n: gpu.shaders.len().to_u32() }
 }
 
 /// Changes a shader that is in use, while developing. The old one stays if the new one doesn't work.
-pub fn Gpu.replace_shader(mut gpu: Gpu, id: sg.ShaderId, move code: Vec<u8>)
-needs { Native, std.Unsafe } fails { sg.com.Failed } {
+pub fn Gpu.replace_shader(mut gpu: Gpu, id: sp.ShaderId, move code: Vec<u8>)
+needs { Native, std.Unsafe } fails { sp.com.Failed } {
     if id.n == 0 || id.n.to_u64() > gpu.shaders.len() { return }
     let pipeline = gpu.make_pipeline(MAIN_VS, code, FMT_BGRA8, OVER)?
     let old = gpu.shaders[id.n - 1].pipeline
@@ -17,8 +17,8 @@ needs { Native, std.Unsafe } fails { sg.com.Failed } {
     gpu.shaders[id.n - 1] = Shader { code: move code, pipeline }
 }
 
-fn Gpu.draw_custom(mut gpu: Gpu, quad: u32, shader: sg.ShaderId, data: u32)
-needs { Native, std.Unsafe } fails { sg.com.Failed } {
+fn Gpu.draw_custom(mut gpu: Gpu, quad: u32, shader: sp.ShaderId, data: u32)
+needs { Native, std.Unsafe } fails { sp.com.Failed } {
     if gpu.is_unseen() { return }
     if shader.n == 0 || shader.n.to_u64() > gpu.shaders.len() {
         gpu.frame.drawn.needs_shader += 1
@@ -31,7 +31,7 @@ needs { Native, std.Unsafe } fails { sg.com.Failed } {
     }
     gpu.set_pipeline(gpu.shaders[i].pipeline)
     gpu.set_constants(gpu.constants(quad, data))
-    Calls.draw(sg.com.slot(gpu.list, 12), gpu.list, 4, 1, 0, 0)
+    Calls.draw(sp.com.slot(gpu.list, 12), gpu.list, 4, 1, 0, 0)
     gpu.frame.drawn.draws += 1
     gpu.set_pipeline(gpu.main)
 }

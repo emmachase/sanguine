@@ -1,5 +1,5 @@
 /// How long painting takes when nothing changed, which is what a window at rest or with one small animation costs.
-namespace sg
+namespace sp
 
 /// 1000 list rows of 5 nodes: a rounded box with a border, an icon-sized dot, two texts and a button-like box, about 20
 /// letters each row. A fifth of them fits into the window when it's `short`.

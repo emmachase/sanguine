@@ -1,5 +1,5 @@
 /// What the layer keeps between calls: DirectWrite's objects, the fonts in use and memory for one line of text.
-namespace sg.dwrite
+namespace sp.dwrite
 
 /// Memory DirectWrite reads and writes, `room` units of text.
 @derive(Copy)
@@ -38,7 +38,7 @@ struct Look {
     id: u64
 }
 
-/// Everything a [[sg.TextSpec]] leads to, found once.
+/// Everything a [[sp.TextSpec]] leads to, found once.
 struct FontChoice {
     // Which texts it is for. Sizes from `low` to `high` look the same, see [[optical_steps]].
     family: str
@@ -96,32 +96,32 @@ pub struct Engine {
     failure: str = ""
 }
 
-pub fn open_engine() -> Engine needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+pub fn open_engine() -> Engine needs { Dw, Kernel, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     let e = Engine { known: Map.new<KnownFace, u32>() }
-    sg.com.check(Dw.create_factory(0, IID_FACTORY5, mut e.factory), "DWriteCreateFactory")?
+    sp.com.check(Dw.create_factory(0, IID_FACTORY5, mut e.factory), "DWriteCreateFactory")?
     let f = e.factory
-    sg.com.check(Dw.create_object(sg.com.slot(f, 21), f, mut e.analyzer), "CreateTextAnalyzer")?
-    sg.com.check(Dw.create_object(sg.com.slot(f, 26), f, mut e.fallback), "GetSystemFontFallback")?
-    sg.com.check(Dw.system_collection(sg.com.slot(f, 3), f, mut e.system, 0), "GetSystemFontCollection")?
+    sp.com.check(Dw.create_object(sp.com.slot(f, 21), f, mut e.analyzer), "CreateTextAnalyzer")?
+    sp.com.check(Dw.create_object(sp.com.slot(f, 26), f, mut e.fallback), "GetSystemFontFallback")?
+    sp.com.check(Dw.system_collection(sp.com.slot(f, 3), f, mut e.system, 0), "GetSystemFontCollection")?
     e.page = make_objects()
     e
 }
 
-pub fn close_engine(move e: Engine) needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } {
+pub fn close_engine(move e: Engine) needs { Dw, Kernel, sp.com.Unknown, std.Unsafe } {
     e.known.for_each { key, _ =>
         let face = key.face
-        sg.com.release(mut face)
+        sp.com.release(mut face)
     }
-    for f in mut e.faces { sg.com.release(mut f.face) }
+    for f in mut e.faces { sp.com.release(mut f.face) }
     forget_parts(mut e)
-    sg.com.release(mut e.own)
-    for file in mut e.files { sg.com.release(mut file) }
-    if e.loader != 0 { let _ = Dw.use_object(sg.com.slot(e.factory, 14), e.factory, e.loader) }
-    sg.com.release(mut e.loader)
-    sg.com.release(mut e.system)
-    sg.com.release(mut e.fallback)
-    sg.com.release(mut e.analyzer)
-    sg.com.release(mut e.factory)
+    sp.com.release(mut e.own)
+    for file in mut e.files { sp.com.release(mut file) }
+    if e.loader != 0 { let _ = Dw.use_object(sp.com.slot(e.factory, 14), e.factory, e.loader) }
+    sp.com.release(mut e.loader)
+    sp.com.release(mut e.system)
+    sp.com.release(mut e.fallback)
+    sp.com.release(mut e.analyzer)
+    sp.com.release(mut e.factory)
     unreserve(mut e.text.base)
     unreserve(mut e.glyphs.base)
     unreserve(mut e.page)

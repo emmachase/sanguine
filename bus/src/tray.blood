@@ -1,7 +1,7 @@
 /// The icon next to the clock and its menu. The app only offers them, by the rules that KDE made (StatusNotifierItem and
 /// dbusmenu): the desktop asks for the picture and the items, draws both and says what was pressed. Only in the program
 /// when the app calls [[tray]]. GNOME needs an extension for it.
-namespace sg.bus
+namespace sp.bus
 
 const WATCHER: str = "org.kde.StatusNotifierWatcher"
 const ITEM_PATH: str = "/StatusNotifierItem"
@@ -15,7 +15,7 @@ pub struct Icon { pub w: u32 = 0, pub h: u32 = 0, pub rgba: Vec<u8> = [] }
 struct Tray {
     key: str
     /// The program's name. Desktops remember by it which icons the user wants to see.
-    id: str = "sanguine"
+    id: str = "spectrin"
     tip: str
     /// Those of the menu, where an empty one is a line
     items: Vec<str>
@@ -28,11 +28,11 @@ struct Tray {
 
 /// Puts an icon next to the clock, or changes it. `items` are its menu, an empty one is a line and a `&` before a letter
 /// makes it the key for the item. A click counts as the first of them, so that should be what people want most, like
-/// opening the window. The answers are [[sg.Answer.Item]] to `key`.
+/// opening the window. The answers are [[sp.Answer.Item]] to `key`.
 pub fn tray(desk: u64, key: str, tip: str, items: [str], icon: Icon) needs { Native, std.Unsafe } {
     if !is_open(desk) { return }
     let t = Tray {
-        key: key.clone(), id: sg.wayland.program_name(), tip: tip.clone(), items: items.to_vec(), w: icon.w, h: icon.h,
+        key: key.clone(), id: sp.wayland.program_name(), tip: tip.clone(), items: items.to_vec(), w: icon.w, h: icon.h,
         rgba: icon.rgba.clone(),
     }
     if own(desk).parts[TRAY].call == 0 {
@@ -89,14 +89,14 @@ priv fn keep_tray(desk: u64, t: Tray) needs { Native, std.Unsafe } {
     remember(desk, TRAY, Libc.tray_address().raw(), packed(t).view_of())
 }
 
-@c_fn("sg_bus_tray")
-pub fn sg_bus_tray(desk: u64, what: u32, at: u64, len: u64) -> u32 {
+@c_fn("sp_bus_tray")
+pub fn sp_bus_tray(desk: u64, what: u32, at: u64, len: u64) -> u32 {
     provide { std.Unsafe } { provide { Native } {
         if what == M_STRANGE {
             refuse(desk, at, len)
             return 1
         }
-        if what == M_MESSAGE && hear_tray(desk, read_message(sg.wayland.bytes_at(at, len).view_of())) { 1 } else { 0 }
+        if what == M_MESSAGE && hear_tray(desk, read_message(sp.wayland.bytes_at(at, len).view_of())) { 1 } else { 0 }
     } }
 }
 

@@ -1,5 +1,5 @@
 /// The card's memory. Vulkan only promises 4096 allocations, so textures share big blocks.
-namespace sg.vulkan
+namespace sp.vulkan
 
 /// Free bytes of a block.
 @derive(Copy, Eq)

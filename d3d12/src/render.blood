@@ -1,5 +1,5 @@
-/// Turns a [[sg.Scene]] into one list of commands. The arrays are copied as they are, then the steps are walked in order.
-namespace sg.d3d12
+/// Turns a [[sp.Scene]] into one list of commands. The arrays are copied as they are, then the steps are walked in order.
+namespace sp.d3d12
 
 /// What came of a frame.
 @derive(Copy)
@@ -73,15 +73,15 @@ const STEP_DATA: u64 = 6
 
 /// Draws a scene and shows it. A scene of another size than the window's resizes first. After a failure that isn't a
 /// lost device nothing was drawn, and trying again with the same scene is fine.
-pub fn Gpu.render(mut gpu: Gpu, scene: sg.Scene) -> Drawn
-needs { Native, std.Unsafe } fails { sg.com.Failed } {
+pub fn Gpu.render(mut gpu: Gpu, scene: sp.Scene) -> Drawn
+needs { Native, std.Unsafe } fails { sp.com.Failed } {
     if gpu.device == 0 && !gpu.come_back()? { return Drawn { lost: true } }
     let result = try gpu.draw_frame(scene)
     if result is .Ok(d) { return d }
     let .Err(e) = result else { return .{} }
     // What was recorded still runs, so that every texture is in the state it's noted to be in
     let sent = if gpu.recording { (try gpu.submit()).is_ok() } else { true }
-    if sent && !gpu.is_lost(e.code) { fail sg.com.Failed { code: e.code, what: e.what.clone() } }
+    if sent && !gpu.is_lost(e.code) { fail sp.com.Failed { code: e.code, what: e.what.clone() } }
     gpu.lose()
     Drawn { lost: true }
 }
@@ -92,7 +92,7 @@ priv fn Gpu.is_lost(gpu: Gpu, code: u32) -> bool needs { Native, std.Unsafe } {
 
 /// The device says that it doesn't work anymore.
 priv fn Gpu.is_gone(gpu: Gpu) -> bool needs { Native, std.Unsafe } {
-    gpu.device != 0 && Calls.call_code(sg.com.slot(gpu.device, 37), gpu.device) != 0
+    gpu.device != 0 && Calls.call_code(sp.com.slot(gpu.device, 37), gpu.device) != 0
 }
 
 /// Lets go of a lost device. The next frame makes a new one. The second loss within ten seconds goes on without the card.
@@ -106,7 +106,7 @@ priv fn Gpu.lose(mut gpu: Gpu) needs { Native, std.Unsafe } {
 
 /// Makes the device again after a loss. False when Windows still hands out the lost one, because a program only has one
 /// for each card, and another window hasn't let go of it yet.
-priv fn Gpu.come_back(mut gpu: Gpu) -> bool needs { Native, std.Unsafe } fails { sg.com.Failed } {
+priv fn Gpu.come_back(mut gpu: Gpu) -> bool needs { Native, std.Unsafe } fails { sp.com.Failed } {
     let again = try gpu.build()
     if again is .Ok(_) { return true }
     let gone = gpu.is_gone()
@@ -121,8 +121,8 @@ priv fn Gpu.come_back(mut gpu: Gpu) -> bool needs { Native, std.Unsafe } fails {
     true
 }
 
-priv fn Gpu.draw_frame(mut gpu: Gpu, scene: sg.Scene) -> Drawn
-needs { Native, std.Unsafe } fails { sg.com.Failed } {
+priv fn Gpu.draw_frame(mut gpu: Gpu, scene: sp.Scene) -> Drawn
+needs { Native, std.Unsafe } fails { sp.com.Failed } {
     let empty = scene.w == 0 || scene.h == 0
     if empty && scene.images.is_empty() && scene.atlas.is_empty() { return .{} }
     gpu.resize(scene.w, scene.h)?
@@ -137,7 +137,7 @@ needs { Native, std.Unsafe } fails { sg.com.Failed } {
     }
 
     let target: u64 = if gpu.swapchain == 0 { 0 } else {
-        Calls.get_u32(sg.com.slot(gpu.swapchain, 36), gpu.swapchain).to_u64()
+        Calls.get_u32(sp.com.slot(gpu.swapchain, 36), gpu.swapchain).to_u64()
     }
     gpu.drawn = target
     if gpu.swapchain != 0 { gpu.show_behind(scene.clear) }
@@ -145,8 +145,8 @@ needs { Native, std.Unsafe } fails { sg.com.Failed } {
     gpu.targets[target].state = STATE_TARGET
     let c = scene.clear
     let area = IntRect { l: 0, t: 0, r: gpu.w.to_i32(), b: gpu.h.to_i32() }
-    Calls.clear_target(sg.com.slot(gpu.list, 48), gpu.list, gpu.view_at(gpu.targets[target].view),
-        sg.Color { r: c.r * c.a, g: c.g * c.a, b: c.b * c.a, a: c.a }, 1, area)
+    Calls.clear_target(sp.com.slot(gpu.list, 48), gpu.list, gpu.view_at(gpu.targets[target].view),
+        sp.Color { r: c.r * c.a, g: c.g * c.a, b: c.b * c.a, a: c.a }, 1, area)
 
     gpu.frame.scale = scene.scale
     gpu.frame.layers.clear()
@@ -161,8 +161,8 @@ needs { Native, std.Unsafe } fails { sg.com.Failed } {
     gpu.targets[target].state = rest
     gpu.submit()?
     if gpu.swapchain != 0 {
-        let shown = Calls.present(sg.com.slot(gpu.swapchain, 8), gpu.swapchain, 1, 0)
-        sg.com.check(shown, "Present")?
+        let shown = Calls.present(sp.com.slot(gpu.swapchain, 8), gpu.swapchain, 1, 0)
+        sp.com.check(shown, "Present")?
         gpu.presented = true
         gpu.frame.drawn.hidden = shown == DXGI_OCCLUDED
     }
@@ -170,30 +170,30 @@ needs { Native, std.Unsafe } fails { sg.com.Failed } {
 }
 
 /// Waits for the memory of the oldest frame and starts recording into it.
-fn Gpu.begin_commands(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+fn Gpu.begin_commands(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sp.com.Failed } {
     gpu.flight = (gpu.flight + 1) % IN_FLIGHT
     let f = gpu.flights[gpu.flight]
     gpu.wait_for(f.fence)?
     if f.timed { gpu.gpu_ms = gpu.read_times(f.times)? }
     gpu.collect()
     gpu.start_list()?
-    if gpu.queries != 0 { Calls.end_query(sg.com.slot(gpu.list, 53), gpu.list, gpu.queries, 2, gpu.flight.to_u32() * 2) }
+    if gpu.queries != 0 { Calls.end_query(sp.com.slot(gpu.list, 53), gpu.list, gpu.queries, 2, gpu.flight.to_u32() * 2) }
     gpu.frame.drawn = .{}
 }
 
 /// Empties the list of the frame, which the card has to be done with.
-priv fn Gpu.start_list(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+priv fn Gpu.start_list(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sp.com.Failed } {
     let allocator = gpu.flights[gpu.flight].allocator
-    sg.com.check(Calls.call_code(sg.com.slot(allocator, 8), allocator), "Reset")?
-    sg.com.check(Calls.reset_list(sg.com.slot(gpu.list, 10), gpu.list, allocator, 0), "Reset")?
+    sp.com.check(Calls.call_code(sp.com.slot(allocator, 8), allocator), "Reset")?
+    sp.com.check(Calls.reset_list(sp.com.slot(gpu.list, 10), gpu.list, allocator, 0), "Reset")?
     gpu.recording = true
-    Calls.set_heaps(sg.com.slot(gpu.list, 28), gpu.list, 1, [gpu.table])
-    Calls.set_object(sg.com.slot(gpu.list, 30), gpu.list, gpu.root)
-    Calls.set_root_u64(sg.com.slot(gpu.list, 32), gpu.list, 5, gpu.table_gpu)
+    Calls.set_heaps(sp.com.slot(gpu.list, 28), gpu.list, 1, [gpu.table])
+    Calls.set_object(sp.com.slot(gpu.list, 30), gpu.list, gpu.root)
+    Calls.set_root_u64(sp.com.slot(gpu.list, 32), gpu.list, 5, gpu.table_gpu)
 }
 
 /// Sends what was recorded so far, waits for it and goes on with the same frame. That frees what was retired in it.
-fn Gpu.send_part(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+fn Gpu.send_part(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sp.com.Failed } {
     gpu.send_list()?
     gpu.wait_for(gpu.fence_value)?
     gpu.collect()
@@ -201,38 +201,38 @@ fn Gpu.send_part(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Faile
 }
 
 /// Sends what was recorded to the card.
-fn Gpu.submit(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+fn Gpu.submit(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sp.com.Failed } {
     if gpu.queries != 0 {
         let first = gpu.flight.to_u32() * 2
-        Calls.end_query(sg.com.slot(gpu.list, 53), gpu.list, gpu.queries, 2, first + 1)
-        Calls.resolve_queries(sg.com.slot(gpu.list, 54), gpu.list, gpu.queries, 2, first, 2, gpu.flights[gpu.flight].times, 0)
+        Calls.end_query(sp.com.slot(gpu.list, 53), gpu.list, gpu.queries, 2, first + 1)
+        Calls.resolve_queries(sp.com.slot(gpu.list, 54), gpu.list, gpu.queries, 2, first, 2, gpu.flights[gpu.flight].times, 0)
         gpu.flights[gpu.flight].timed = true
     }
     gpu.send_list()?
 }
 
-priv fn Gpu.send_list(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+priv fn Gpu.send_list(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sp.com.Failed } {
     gpu.recording = false
-    sg.com.check(Calls.call_code(sg.com.slot(gpu.list, 9), gpu.list), "Close")?
-    Calls.execute(sg.com.slot(gpu.queue, 10), gpu.queue, 1, [gpu.list])
+    sp.com.check(Calls.call_code(sp.com.slot(gpu.list, 9), gpu.list), "Close")?
+    Calls.execute(sp.com.slot(gpu.queue, 10), gpu.queue, 1, [gpu.list])
     gpu.signal()?
     gpu.flights[gpu.flight].fence = gpu.fence_value
 }
 
-priv fn Gpu.read_times(gpu: Gpu, buffer: u64) -> f32 needs { Native, std.Unsafe } fails { sg.com.Failed } {
+priv fn Gpu.read_times(gpu: Gpu, buffer: u64) -> f32 needs { Native, std.Unsafe } fails { sp.com.Failed } {
     let at = map_buffer(buffer)?
     let ticks = std.ffi.Ptr.from_raw<u64>(at)
     let took = ticks.read_at(1).wrapping_sub(ticks.read_at(0))
-    Calls.unmap(sg.com.slot(buffer, 9), buffer, 0, 0)
+    Calls.unmap(sp.com.slot(buffer, 9), buffer, 0, 0)
     (took.to_f64() / gpu.ticks_per_ms).to_f32()
 }
 
 /// The strip that shows for a moment while a window grows has the scene's background.
-priv fn Gpu.show_behind(mut gpu: Gpu, c: sg.Color) needs { Native, std.Unsafe } {
+priv fn Gpu.show_behind(mut gpu: Gpu, c: sp.Color) needs { Native, std.Unsafe } {
     let same = gpu.background.r == c.r && gpu.background.g == c.g && gpu.background.b == c.b && gpu.background.a == c.a
     if same { return }
     gpu.background = c
-    let _ = Calls.set_background(sg.com.slot(gpu.swapchain, 25), gpu.swapchain, c)
+    let _ = Calls.set_background(sp.com.slot(gpu.swapchain, 25), gpu.swapchain, c)
 }
 
 // ---- The records ----
@@ -240,7 +240,7 @@ priv fn Gpu.show_behind(mut gpu: Gpu, c: sg.Color) needs { Native, std.Unsafe } 
 fn round_up(x: u64, to: u64) -> u64 { (x + to - 1) / to * to }
 
 /// Copies the scene's arrays into the frame's memory, and the new glyphs into the atlas.
-priv fn Gpu.fill_buffer(mut gpu: Gpu, scene: sg.Scene) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+priv fn Gpu.fill_buffer(mut gpu: Gpu, scene: sp.Scene) needs { Native, std.Unsafe } fails { sp.com.Failed } {
     let added: u64 = 0
     for step in scene.steps { if step is .Begin { .. } | .Backdrop { .. } { added += 1 } }
     let quads = scene.quads.len() * 48
@@ -261,7 +261,7 @@ priv fn Gpu.fill_buffer(mut gpu: Gpu, scene: sg.Scene) needs { Native, std.Unsaf
     if data > 0 { Sys.copy_data(base + data_at, scene.data, data) }
     gpu.put_glyphs(scene.atlas, f.buffer, base, glyphs_at)?
 
-    let card = Calls.get_u64(sg.com.slot(f.buffer, 11), f.buffer)
+    let card = Calls.get_u64(sp.com.slot(f.buffer, 11), f.buffer)
     gpu.frame.clips = card
     gpu.frame.xforms = card + xforms_at
     gpu.frame.quads = card + quads_at
@@ -273,12 +273,12 @@ priv fn Gpu.fill_buffer(mut gpu: Gpu, scene: sg.Scene) needs { Native, std.Unsaf
 }
 
 /// Makes the frame's memory big enough.
-priv fn Gpu.reserve(mut gpu: Gpu, size: u64) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+priv fn Gpu.reserve(mut gpu: Gpu, size: u64) needs { Native, std.Unsafe } fails { sp.com.Failed } {
     let i = gpu.flight
     if gpu.flights[i].size >= size { return }
     let room = round_up(std.num.max(size * 3 / 2, 1u64 << 18), 1u64 << 16)
     // The card is done with this frame's old memory
-    sg.com.release(mut gpu.flights[i].buffer)
+    sp.com.release(mut gpu.flights[i].buffer)
     gpu.flights[i].size = 0
     gpu.flights[i].buffer = gpu.make_buffer(room, HEAP_UPLOAD, STATE_GENERIC_READ)?
     gpu.flights[i].mapped = map_buffer(gpu.flights[i].buffer)?
@@ -286,9 +286,9 @@ priv fn Gpu.reserve(mut gpu: Gpu, size: u64) needs { Native, std.Unsafe } fails 
 }
 
 /// Adds a quad of the renderer's own and returns its index.
-fn Gpu.add_quad(mut gpu: Gpu, q: sg.Quad) -> u32 needs { std.Unsafe } {
+fn Gpu.add_quad(mut gpu: Gpu, q: sp.Quad) -> u32 needs { std.Unsafe } {
     let i = gpu.frame.next_quad
-    std.ffi.MutPtr.from_raw<sg.Quad>(gpu.frame.cpu_quads).write_at(i.to_u64(), q)
+    std.ffi.MutPtr.from_raw<sp.Quad>(gpu.frame.cpu_quads).write_at(i.to_u64(), q)
     gpu.frame.next_quad += 1
     i
 }
@@ -304,22 +304,22 @@ fn Gpu.add_data(mut gpu: Gpu, x: [f32; 4]) -> u32 needs { std.Unsafe } {
 
 fn Gpu.barrier(gpu: Gpu, object: u64, before: u32, after: u32) needs { Native, std.Unsafe } {
     if before == after { return }
-    Calls.barriers(sg.com.slot(gpu.list, 26), gpu.list, 1, [Barrier { resource: object, before, after }])
+    Calls.barriers(sp.com.slot(gpu.list, 26), gpu.list, 1, [Barrier { resource: object, before, after }])
 }
 
 /// Draws into `w` by `h` pixels of a texture from now on.
 fn Gpu.set_target(gpu: Gpu, view: u32, w: u32, h: u32) needs { Native, std.Unsafe } {
-    Calls.set_targets(sg.com.slot(gpu.list, 46), gpu.list, 1, [gpu.view_at(view)], 0, 0)
-    Calls.set_viewport(sg.com.slot(gpu.list, 21), gpu.list, 1, Viewport { w: w.to_f32(), h: h.to_f32() })
-    Calls.set_scissor(sg.com.slot(gpu.list, 22), gpu.list, 1, IntRect { l: 0, t: 0, r: w.to_i32(), b: h.to_i32() })
+    Calls.set_targets(sp.com.slot(gpu.list, 46), gpu.list, 1, [gpu.view_at(view)], 0, 0)
+    Calls.set_viewport(sp.com.slot(gpu.list, 21), gpu.list, 1, Viewport { w: w.to_f32(), h: h.to_f32() })
+    Calls.set_scissor(sp.com.slot(gpu.list, 22), gpu.list, 1, IntRect { l: 0, t: 0, r: w.to_i32(), b: h.to_i32() })
 }
 
 fn Gpu.set_constants(gpu: Gpu, c: Constants) needs { Native, std.Unsafe } {
-    Calls.set_constants(sg.com.slot(gpu.list, 36), gpu.list, 0, 16, c, 0)
+    Calls.set_constants(sp.com.slot(gpu.list, 36), gpu.list, 0, 16, c, 0)
 }
 
 fn Gpu.set_pipeline(gpu: Gpu, pipeline: u64) needs { Native, std.Unsafe } {
-    Calls.set_object(sg.com.slot(gpu.list, 25), gpu.list, pipeline)
+    Calls.set_object(sp.com.slot(gpu.list, 25), gpu.list, pipeline)
 }
 
 fn Gpu.top_layer(gpu: Gpu) -> Layer { gpu.frame.layers[gpu.frame.layers.len() - 1] }
@@ -343,12 +343,12 @@ fn Gpu.bind_layer(gpu: Gpu) needs { Native, std.Unsafe } {
     gpu.set_target(gpu.layer_texture().view, l.w.to_u32(), l.h.to_u32())
     gpu.set_pipeline(gpu.main)
     let list = gpu.list
-    let set = sg.com.slot(list, 40)
+    let set = sp.com.slot(list, 40)
     Calls.set_root_u64(set, list, 1, gpu.frame.quads)
     Calls.set_root_u64(set, list, 2, gpu.frame.data)
     Calls.set_root_u64(set, list, 3, gpu.frame.clips)
     Calls.set_root_u64(set, list, 4, gpu.frame.xforms)
-    Calls.set_u32(sg.com.slot(list, 20), list, 5)
+    Calls.set_u32(sp.com.slot(list, 20), list, 5)
     gpu.set_constants(gpu.constants(0, 0))
 }
 
@@ -363,12 +363,12 @@ fn Gpu.constants(gpu: Gpu, first: u32, numbers: u32) -> Constants {
 fn Gpu.draw_quads(mut gpu: Gpu, first: u32, count: u32) needs { Native, std.Unsafe } {
     if count == 0 || gpu.is_unseen() { return }
     // Only `first`, the fifth number, changes
-    Calls.set_u32_at(sg.com.slot(gpu.list, 34), gpu.list, 0, first, 4)
-    Calls.draw(sg.com.slot(gpu.list, 12), gpu.list, 4, count, 0, 0)
+    Calls.set_u32_at(sp.com.slot(gpu.list, 34), gpu.list, 0, first, 4)
+    Calls.draw(sp.com.slot(gpu.list, 12), gpu.list, 4, count, 0, 0)
     gpu.frame.drawn.draws += 1
 }
 
-priv fn Gpu.draw_step(mut gpu: Gpu, scene: sg.Scene, step: sg.Step) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+priv fn Gpu.draw_step(mut gpu: Gpu, scene: sp.Scene, step: sp.Step) needs { Native, std.Unsafe } fails { sp.com.Failed } {
     match step {
         .Quads { first, count } => gpu.draw_quads(first, count),
         .Custom { quad, shader, data } => gpu.draw_custom(quad, shader, data)?,
@@ -379,19 +379,19 @@ priv fn Gpu.draw_step(mut gpu: Gpu, scene: sg.Scene, step: sg.Step) needs { Nati
 }
 
 /// Waits until the card has drawn everything.
-pub fn Gpu.finish(gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } { gpu.wait_for(gpu.fence_value)? }
+pub fn Gpu.finish(gpu: Gpu) needs { Native, std.Unsafe } fails { sp.com.Failed } { gpu.wait_for(gpu.fence_value)? }
 
 // ---- Reading back ----
 
 /// The last frame drawn as RGBA, 4 bytes a pixel from the top left, premultiplied. Waits for the card.
-pub fn Gpu.read_back(mut gpu: Gpu) -> Vec<u8> needs { Native, std.Unsafe } fails { sg.com.Failed } {
+pub fn Gpu.read_back(mut gpu: Gpu) -> Vec<u8> needs { Native, std.Unsafe } fails { sp.com.Failed } {
     let pitch = round_up(gpu.w.to_u64() * 4, 256)
     let buffer = gpu.make_buffer(pitch * gpu.h.to_u64(), HEAP_READBACK, STATE_COPY_DEST)?
     gpu.begin_commands()?
     let t = gpu.targets[gpu.drawn]
     gpu.barrier(t.object, t.state, STATE_COPY_SOURCE)
     let to = CopyPlace { resource: buffer, kind: 1, format: t.format, w: t.w, h: t.h, depth: 1, pitch: pitch.to_u32() }
-    Calls.copy_texture(sg.com.slot(gpu.list, 16), gpu.list, to, 0, 0, 0, CopyPlace { resource: t.object, kind: 0 },
+    Calls.copy_texture(sp.com.slot(gpu.list, 16), gpu.list, to, 0, 0, 0, CopyPlace { resource: t.object, kind: 0 },
         Box3 { l: 0, t: 0, r: t.w, b: t.h })
     gpu.barrier(t.object, STATE_COPY_SOURCE, t.state)
     gpu.submit()?
@@ -400,8 +400,8 @@ pub fn Gpu.read_back(mut gpu: Gpu) -> Vec<u8> needs { Native, std.Unsafe } fails
     let row = t.w.to_u64() * 4
     let out: Vec<u8> = Vec.filled(row * t.h.to_u64(), 0)
     for y in 0..t.h.to_u64() { Sys.copy_out(mut out.slice_mut(y * row, (y + 1) * row), at + y * pitch, row) }
-    Calls.unmap(sg.com.slot(buffer, 9), buffer, 0, 0)
-    sg.com.release(mut buffer)
+    Calls.unmap(sp.com.slot(buffer, 9), buffer, 0, 0)
+    sp.com.release(mut buffer)
     let i: u64 = 0
     while i + 3 < out.len() {
         let b = out[i]
@@ -415,7 +415,7 @@ pub fn Gpu.read_back(mut gpu: Gpu) -> Vec<u8> needs { Native, std.Unsafe } fails
 // ---- Text ----
 
 /// DirectWrite's correction for gray text: `gamma` from 1 to 2.2 and `contrast` from 0 to 1. The system's numbers come
-/// from `sg.dwrite.WindowsFonts.contrast()`. Until then it's 1.8 and 1, the usual ones.
+/// from `sp.dwrite.WindowsFonts.contrast()`. Until then it's 1.8 and 1, the usual ones.
 pub fn Gpu.set_text(mut gpu: Gpu, gamma: f32, contrast: f32) {
     gpu.gamma = gamma_numbers(gamma)
     gpu.contrast = contrast

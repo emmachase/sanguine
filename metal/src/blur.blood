@@ -1,5 +1,5 @@
 /// Blurring. An app that wants it calls [[Gpu.use_blur]] once. Only that names the shader, so others don't contain it.
-namespace sg.metal
+namespace sp.metal
 
 /// Turns on layers with a blur and backdrops.
 pub fn Gpu.use_blur(mut gpu: Gpu) { if gpu.blur_code.is_empty() { gpu.blur_code = shader_text([COMMON, BLUR]) } }
@@ -102,7 +102,7 @@ priv fn Gpu.blurred_constants(gpu: Gpu, b: Blurred, offset: f32) -> Constants {
 priv fn Gpu.blur_pass(mut gpu: Gpu, from: Texture, c: Constants, mode: u32, w: i32, h: i32) -> Blurred
 needs { Native, std.Unsafe } fails { Failed } {
     let i = gpu.take_pooled(w.to_u32(), h.to_u32(), FMT_RGBA16F)?
-    gpu.begin_pass(gpu.pool[i].texture.object, 0, w.to_u32(), h.to_u32(), LOAD_WHATEVER, sg.CLEAR)
+    gpu.begin_pass(gpu.pool[i].texture.object, 0, w.to_u32(), h.to_u32(), LOAD_WHATEVER, sp.CLEAR)
     gpu.set_pipeline(gpu.blur_pipeline)
     gpu.bind_source(from)
     gpu.set_constants(Constants { numbers: mode, ..c })

@@ -1,5 +1,5 @@
 /// Keys: who gets them, and shortcuts written as text.
-namespace sg
+namespace sp
 
 /// A key with modifiers, like `Ctrl+Shift+S`.
 @derive(Copy, Eq)

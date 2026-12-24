@@ -6,7 +6,7 @@
 /// let s = ui.dress(Style { h: .Px(t.height(ui.text_size(style.size))), bg: c.bg, focus: t.ring_look() }, move style)
 /// let _ = ui.start(move s)
 /// ```
-namespace sg
+namespace sp
 
 /// The opacity of what's disabled
 pub const OFF: f32 = 0.45

@@ -1,5 +1,5 @@
 /// With `Fonts.Mono` at size 10: characters are 6 wide, the field is 224 x 32 and its buttons 24 x 24.
-namespace sg
+namespace sp
 
 struct NumberTest { value: f32 = 5.0, log: str = "" }
 

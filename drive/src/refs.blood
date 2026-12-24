@@ -1,6 +1,6 @@
 /// Short names for nodes, like `ek3f`, made from their ids. A node has the same one as long as it lives, and usually
 /// after the app was built and started again too.
-namespace sg.drive
+namespace sp.drive
 
 pub struct Refs {
     priv names: Map<u64, str>

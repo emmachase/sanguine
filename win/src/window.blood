@@ -1,5 +1,5 @@
 /// A window from the app's side. Everything here is called by the thread that opened it, except [[Waker.wake]].
-namespace sg.win
+namespace sp.win
 
 /// Sizes are of the inside, in points. 0 is no limit.
 pub struct Options {
@@ -135,8 +135,8 @@ pub fn Window.is_open(w: Window) -> bool { w.mem != 0 }
 pub fn Window.handle(w: Window) -> u64 needs { Kernel, std.Unsafe } { if w.mem == 0 { 0 } else { shared(w.mem).window } }
 
 /// Everything that happened since the last time, oldest first.
-pub fn Window.events(w: Window) -> Vec<sg.Event> needs { Kernel, std.Unsafe } {
-    let out: Vec<sg.Event> = []
+pub fn Window.events(w: Window) -> Vec<sp.Event> needs { Kernel, std.Unsafe } {
+    let out: Vec<sp.Event> = []
     if w.mem == 0 { return out }
     while next_event(w.mem) is .Some(rec) {
         let units = if rec.text == 0 { Vec.new<u16>() } else { read_units(rec.text, rec.len) }
@@ -267,7 +267,7 @@ pub fn Window.title(w: Window, text: str) needs { Kernel, User, std.Unsafe } { w
 
 const ARROW: u32 = 32512
 
-pub fn Window.cursor(w: Window, cursor: sg.Cursor) needs { Kernel, User, std.Unsafe } {
+pub fn Window.cursor(w: Window, cursor: sp.Cursor) needs { Kernel, User, std.Unsafe } {
     let id: u32 = match cursor {
         .Default => ARROW,
         // Windows has no hand that grabs
@@ -280,7 +280,7 @@ pub fn Window.cursor(w: Window, cursor: sg.Cursor) needs { Kernel, User, std.Uns
 }
 
 /// Where the caret is, in points. `.None` turns input methods off.
-pub fn Window.ime(w: Window, caret: Option<sg.Rect>) needs { Kernel, User, std.Unsafe } {
+pub fn Window.ime(w: Window, caret: Option<sp.Rect>) needs { Kernel, User, std.Unsafe } {
     w.command(match caret {
         .Some(r) => Rec { kind: C_IME, n: 1, x: r.x, y: r.y, w: r.w, h: r.h },
         .None => Rec { kind: C_IME },
@@ -291,12 +291,12 @@ pub fn Window.to_clipboard(w: Window, text: str) needs { Kernel, User, std.Unsaf
     w.command(rec_with(Rec { kind: C_COPY }, clipboard_text(text)))
 }
 
-/// The answer is an [[sg.Event.Paste]], also when there's no text.
+/// The answer is an [[sp.Event.Paste]], also when there's no text.
 pub fn Window.ask_clipboard(w: Window) needs { Kernel, User, std.Unsafe } { w.command(Rec { kind: C_PASTE }) }
 
 /// Opens web and mail addresses. Anything else could start a program, so it's ignored.
 pub fn Window.open_url(w: Window, url: str) needs { Kernel, User, std.Unsafe } {
-    if sg.is_web_address(url) { w.command(rec_with(Rec { kind: C_URL }, url)) }
+    if sp.is_web_address(url) { w.command(rec_with(Rec { kind: C_URL }, url)) }
 }
 
 /// Moves the window's top left corner, in pixels of the desktop.
@@ -336,7 +336,7 @@ pub enum Part {
     Inside
 }
 
-pub fn area(part: Part, r: sg.Rect) -> Area {
+pub fn area(part: Part, r: sp.Rect) -> Area {
     let kind = match part { .Bar => HTCAPTION, .Minimize => HTMINBUTTON, .Maximize => HTMAXBUTTON, .Close => HTCLOSE, .Inside => HTCLIENT }
     Area { x: r.x, y: r.y, w: r.w, h: r.h, kind: kind.to_u32() }
 }

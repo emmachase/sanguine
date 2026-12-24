@@ -1,7 +1,0 @@
-/// A task list without a window, to try `sg` on. It has a host's loop and does its own small layout and hit testing.
-Package {
-    name: "sg.sample"
-    src: "src"
-    entry: "sg.sample.main"
-    deps: [Dep { name: "sanguine" }, Dep { name: "sanguine.drive" }]
-}

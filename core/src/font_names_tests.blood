@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 priv fn push16(mut b: Vec<u8>, n: u64) {
     b.push((n >> 8).to_u8())

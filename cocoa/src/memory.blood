@@ -3,7 +3,7 @@
 ///
 /// Everything happens on the first thread, but AppKit can call back while we call it. Rule: never call the system between
 /// reading [[State]] and writing it. The closures of [[with]] can't, so they keep it by themselves.
-namespace sg.cocoa
+namespace sp.cocoa
 
 // Where things are in the block
 const AT_STATE: u64 = 0
@@ -98,7 +98,7 @@ struct State {
     bar_pressed: u32 = 0
     /// The left button went down with Control, which makes it the right one
     as_right: bool = false
-    /// The place of an [[sg.Cursor]] in [[CURSORS]]
+    /// The place of an [[sp.Cursor]] in [[CURSORS]]
     cursor: u32 = 0
     cursor_hidden: bool = false
     pointer_inside: bool = false
@@ -201,8 +201,8 @@ fn newest(mem: u64) -> u64 needs { std.Unsafe } {
 fn take_back(at: u64) needs { std.Unsafe } { if at != 0 { poke(at, Rec {}) } }
 
 /// What a record means, with the text it came with.
-fn event_of(rec: Rec, text: str) -> Option<sg.Event> {
-    let at = sg.vec2(rec.x, rec.y)
+fn event_of(rec: Rec, text: str) -> Option<sp.Event> {
+    let at = sp.vec2(rec.x, rec.y)
     let mods = mods_of(rec.mods)
     let on = rec.n != 0
     match rec.kind {
@@ -232,7 +232,7 @@ fn event_of(rec: Rec, text: str) -> Option<sg.Event> {
     }
 }
 
-const BUTTONS: [sg.MouseButton; 5] = [.Left, .Right, .Middle, .Back, .Forward]
+const BUTTONS: [sp.MouseButton; 5] = [.Left, .Right, .Middle, .Back, .Forward]
 
 /// How many bytes the first `units` of UTF-16 are.
 fn bytes_before(text: str, units: u64) -> u32 {
@@ -252,11 +252,11 @@ fn split_paths(text: str) -> Vec<str> {
     out
 }
 
-fn answer_of(rec: Rec, text: str) -> sg.Event {
+fn answer_of(rec: Rec, text: str) -> sp.Event {
     let all = split_paths(text)
     // A key can be empty, and then the text begins with a 0.
     let key = if text.starts_with("\0") || all.len() == 0 { "" } else { all.remove(0) ?? "" }
-    let answer: sg.Answer = match rec.n {
+    let answer: sp.Answer = match rec.n {
         1 => .Paths(move all),
         2 => .Item(rec.m),
         _ => .Cancelled,

@@ -1,18 +1,18 @@
-/// `shaders build [sanguine's folder]` compiles Sanguine's own shaders.
-/// `shaders custom file.hlsl [namespace] [sanguine's folder]` makes `file.blood` for a shader of an app: DXIL for Windows,
-/// SPIR-V for Linux, and for macOS the text itself, which `sanguine.metal` compiles when the app runs.
-/// `shaders bytes file.hlsl to.dxil [sanguine's folder]` writes only the bytes, for changing a shader of a running app.
-/// The environment variable SANGUINE_DXC names another dxc.exe.
-namespace sg.shaders
+/// `shaders build [spectrin's folder]` compiles spectrin's own shaders.
+/// `shaders custom file.hlsl [namespace] [spectrin's folder]` makes `file.blood` for a shader of an app: DXIL for Windows,
+/// SPIR-V for Linux, and for macOS the text itself, which `spectrin.metal` compiles when the app runs.
+/// `shaders bytes file.hlsl to.dxil [spectrin's folder]` writes only the bytes, for changing a shader of a running app.
+/// The environment variable SPECTRIN_DXC names another dxc.exe.
+namespace sp.shaders
 
 const OWN: [str; 3] = ["main", "blur", "mips"]
 const GENERATED: str = "// Made by tools/shaders, don't edit.\n"
 
-/// Sanguine's shaders, DXIL for `sanguine.d3d12` and SPIR-V for `sanguine.vulkan`.
+/// spectrin's shaders, DXIL for `spectrin.d3d12` and SPIR-V for `spectrin.vulkan`.
 pub fn build(root: str)
 needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { DxcFailed, std.sys.IoError } {
-    write_all(root, .Dxil, "sg.d3d12", "$root/d3d12/src/shaders.blood")?
-    write_all(root, .Spirv, "sg.vulkan", "$root/vulkan/src/shaders.blood")?
+    write_all(root, .Dxil, "sp.d3d12", "$root/d3d12/src/shaders.blood")?
+    write_all(root, .Spirv, "sp.vulkan", "$root/vulkan/src/shaders.blood")?
 }
 
 priv fn write_all(root: str, target: Target, space: str, to: str)
@@ -47,11 +47,11 @@ needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { DxcFailed, BadParams,
         out.push(blood_params(name, "$leaf.hlsl", params))
         out.push("\n")
     }
-    out.push("/// Hand this to the renderer once for a [[sg.ShaderId]].\npub fn ${upper.lower()}_shader() -> Vec<u8> {\n")
+    out.push("/// Hand this to the renderer once for a [[sp.ShaderId]].\npub fn ${upper.lower()}_shader() -> Vec<u8> {\n")
     out.push("    let out: Vec<u8> = []\n    match std.os.target() {\n")
     out.push("        .Windows => out.push_bytes(${upper}_DXIL),\n        .MacOs => out.push_bytes(${upper}_HLSL),\n")
     out.push("        _ => out.push_bytes(${upper}_SPIRV),\n    }\n    out\n}\n\n")
-    for (kind, whose) in [("SPIRV", "sanguine.vulkan"), ("HLSL", "sanguine.metal")] {
+    for (kind, whose) in [("SPIRV", "spectrin.vulkan"), ("HLSL", "spectrin.metal")] {
         out.push("/// For `$whose`, also on Windows.\npub fn ${upper.lower()}_${kind.lower()}() -> Vec<u8> {\n")
         out.push("    let out: Vec<u8> = []\n    out.push_bytes(${upper}_$kind)\n    out\n}\n\n")
     }
@@ -128,8 +128,8 @@ pub fn main() needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } 
         } else if verb == "bytes" && std.sys.Env.arg(1) is .Some(file) && std.sys.Env.arg(2) is .Some(to) {
             std.sys.Fs.write_atomic(to, custom_dxil(file, std.sys.Env.arg(3) ?? ".")?.view_of())?
         } else {
-            std.sys.Stdio.eprintln("usage: shaders build [sanguine]\n       shaders custom file.hlsl [namespace] [sanguine]")
-            std.sys.Stdio.eprintln("       shaders bytes file.hlsl to.dxil [sanguine]")
+            std.sys.Stdio.eprintln("usage: shaders build [spectrin]\n       shaders custom file.hlsl [namespace] [spectrin]")
+            std.sys.Stdio.eprintln("       shaders bytes file.hlsl to.dxil [spectrin]")
         }
     } catch {
         DxcFailed { message } => {

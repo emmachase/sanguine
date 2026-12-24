@@ -1,5 +1,5 @@
 /// What's where: which node is on top, and which of the nodes around it wants something.
-namespace sg
+namespace sp
 
 // What a node wants, in [[Node.asks]]. Reading a signal says so.
 pub const ASK_PRESS: u32 = 1

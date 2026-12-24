@@ -1,5 +1,5 @@
 /// Starting the program again.
-namespace sg.wayland
+namespace sp.wayland
 
 /// Where the program's file was when it started. Once there's another in its place, Linux says that the old one is deleted.
 fn program_file() -> str needs { Sys } {

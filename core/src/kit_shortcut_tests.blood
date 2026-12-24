@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 struct ShortcutTest { keys: Option<Shortcut> = .None, log: str = "" }
 

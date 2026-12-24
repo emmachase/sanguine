@@ -1,6 +1,6 @@
 /// `blood bench -k kit_`: what a frame of a long list or table costs while it scrolls, in a window of 1200 by
 /// 800. `declare` is what the app and the widget do, `frame` everything but the graphics card.
-namespace sg
+namespace sp
 
 priv fn bench_list(mut ui: Ui, count: u64, vary: bool) {
     ui.list("rows", count, 20.0, vary: vary, style: .{ w: .Fill, h: .Fill }) { ui, i => ui.text("Row number $i") }

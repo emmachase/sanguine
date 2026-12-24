@@ -1,5 +1,5 @@
 /// The way into and out of Core Text's lines, without Core Text.
-namespace sg.coretext
+namespace sp.coretext
 
 /// The glyph Core Text puts where nothing is to be seen
 const NO_GLYPH: u32 = 0xffff
@@ -96,7 +96,7 @@ fn levels_of(seen: [u64], rtl: [bool], line_rtl: bool) -> Vec<u8> {
 }
 
 /// Makes the clusters from `first` on go only one way, so that glyphs that changed places are in one.
-fn order_clusters(mut glyphs: Vec<sg.Glyph>, first: u64, rtl: bool) {
+fn order_clusters(mut glyphs: Vec<sp.Glyph>, first: u64, rtl: bool) {
     let n = glyphs.len()
     if n == first { return }
     let least = if rtl { glyphs[first].cluster } else { glyphs[n - 1].cluster }
@@ -108,7 +108,7 @@ fn order_clusters(mut glyphs: Vec<sg.Glyph>, first: u64, rtl: bool) {
 }
 
 /// Fills `out` with runs in the order of the text. Their heights aren't set.
-fn give_runs(line: Line, units: Units, length: u64, mut out: sg.Shaped) {
+fn give_runs(line: Line, units: Units, length: u64, mut out: sp.Shaped) {
     // Where the pen is at the start of each piece
     let pens: Vec<f64> = []
     let pen: f64 = 0.0
@@ -131,14 +131,14 @@ fn give_runs(line: Line, units: Units, length: u64, mut out: sg.Shaped) {
         pen = pens[seen[i]]
         for k in p.first..p.first + p.count {
             let unit = std.num.min(std.num.max(line.units[k], 0).to_u64(), units.clusters.len() - 1)
-            out.glyphs.push(sg.Glyph {
+            out.glyphs.push(sp.Glyph {
                 id: line.ids[k].to_u32(), advance: line.advances[k].x.to_f32(), dx: offset(line.places[k].x - pen),
                 dy: offset(0.0 - line.places[k].y), cluster: std.num.max(units.clusters[unit], start),
             })
             pen += line.advances[k].x
         }
         order_clusters(mut out.glyphs, first, p.rtl)
-        out.runs.push(sg.TextRun {
+        out.runs.push(sp.TextRun {
             font: p.font, first: first.to_u32(), count: p.count.to_u32(), start, end, ascent: 0.0, descent: 0.0,
             line_gap: 0.0, level: levels[i],
         })

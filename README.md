@@ -1,27 +1,29 @@
-# Sanguine
+<p align="center"><img src="docs/logo.svg" width="112" alt=""></p>
+<h1 align="center">spectrin</h1>
 
 A native GUI library for [Blood](https://blood-lang.org): code that reads like immediate mode, a retained tree that
 remembers and animates, and drawing straight on Direct3D 12, Vulkan and Metal.
 
-*Sanguine* is the blood-red chalk that artists have drawn with since the Renaissance.
+*Spectrin* is the protein under the skin of every red blood cell: pairs of strands twisted together, knotted into a
+six-sided mesh. It gives the cell its shape, and lets it bend and spring back.
 
 ![The gallery's page about drawing: gradients, shadows, a shape made of distances, stars, glass over a picture and a shader](docs/pictures/drawing.png)
 
 ```blood
 struct App { count: i64 = 0 }
 
-fn view(mut app: App, mut ui: sg.Ui) {
+fn view(mut app: App, mut ui: sp.Ui) {
     ui.col(w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 16.0, bg: ui.theme.bg) { ui =>
         ui.text("${app.count}", size: 48.0, weight: .Bold)
         if ui.button("More", tone: .Accent) { app.count += 1 }
     }
 }
 
-pub fn main() { provide { std.Unsafe } { provide { sg.Native } { run() } } }
+pub fn main() { provide { std.Unsafe } { provide { sp.Native } { run() } } }
 
-fn run() needs { sg.Native, std.Unsafe } {
+fn run() needs { sp.Native, std.Unsafe } {
     let app = App {}
-    let win = sg.open(title: "Counter", w: 420.0, h: 280.0)
+    let win = sp.open(title: "Counter", w: 420.0, h: 280.0)
     while win.frame() { view(mut app, mut win.ui) }
 }
 ```
@@ -30,7 +32,7 @@ fn run() needs { sg.Native, std.Unsafe } {
   off or steer it wherever you like.
 - **Only what's used is in the app.** The counter is one file of about 1 MB, without a runtime to install.
 - **Nothing to do, nothing used.** An app at rest takes no CPU time.
-- **Made to be worked on by agents.** `sg` clicks, types, reads and photographs a running app without a window, and says
+- **Made to be worked on by agents.** `sp` clicks, types, reads and photographs a running app without a window, and says
   what's wrong with it: [docs/agents.md](docs/agents.md).
 
 | | |
@@ -42,17 +44,17 @@ A card is added in the middle, and the others make room. The app only says which
 
 ![Five moments of the cards gliding aside while a new one grows between them](docs/pictures/motion.png)
 
-`sg` took all of these from the gallery without opening a window, the last one with
-`sg strip motion.png --every 60 --count 5 --of '#cards' click 'button "Add"'`.
+`sp` took all of these from the gallery without opening a window, the last one with
+`sp strip motion.png --every 60 --count 5 --of '#cards' click 'button "Add"'`.
 
 ## Try it
 
 ```
 blood build gallery.main -o gallery.exe      # everything there is, to look at
-blood build sg.tool.main -o sg.exe           # the tool, `sg new my-app` makes an app to start from
+blood build sp.tool.main -o sp.exe           # the tool, `sp new my-app` makes an app to start from
 ```
 
-`sg pack app.exe --icon app.ico` makes a finished Windows program that opens no console and has an icon.
+`sp pack app.exe --icon app.ico` makes a finished Windows program that opens no console and has an icon.
 
 ## Where things are
 

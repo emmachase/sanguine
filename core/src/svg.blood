@@ -1,5 +1,5 @@
 /// Turns SVG files into the text that [[Ui.icon]] and `icon:` take. Only apps that call [[svg]] carry this.
-namespace sg
+namespace sp
 
 /// What's inherited from the elements around.
 @derive(Copy)

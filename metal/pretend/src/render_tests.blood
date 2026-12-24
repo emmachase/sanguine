@@ -1,47 +1,47 @@
 /// The renderer on the Metal of pretend.cpp, which draws with the shaders and complains about what Metal wouldn't
 /// allow. Whether the pictures are right is tested against Direct3D in metal/pictures.
-namespace sg.metal.pretend
+namespace sp.metal.pretend
 
 /// What went wrong, for the message of a failed test
-priv fn why(r: Result<(), sg.metal.Failed>) -> str { if r is .Err(e) { e.what.clone() } else { "" } }
+priv fn why(r: Result<(), sp.metal.Failed>) -> str { if r is .Err(e) { e.what.clone() } else { "" } }
 
 /// Fails with the numbers when `a` isn't within `by` of `b`.
-priv fn close_to(what: str, a: f32, b: f32, by: f32) fails { sg.metal.Failed } {
-    if (a - b).abs() > by { fail sg.metal.Failed { what: "$what: $a, not $b" } }
+priv fn close_to(what: str, a: f32, b: f32, by: f32) fails { sp.metal.Failed } {
+    if (a - b).abs() > by { fail sp.metal.Failed { what: "$what: $a, not $b" } }
 }
 
 /// Nothing was complained about, and nothing is left.
-priv fn all_well(before: u32) needs { Pretend } fails { sg.metal.Failed } {
+priv fn all_well(before: u32) needs { Pretend } fails { sp.metal.Failed } {
     let trouble = trouble_so_far()
-    if trouble != "" { fail sg.metal.Failed { what: trouble } }
+    if trouble != "" { fail sp.metal.Failed { what: trouble } }
     close_to("objects left", Pretend.living().to_f32(), before.to_f32(), 0.0)?
 }
 
-priv fn page(w: u32, h: u32, clear: u32) -> sg.Scene {
-    let s = sg.Scene { w, h, clear: sg.rgb(clear) }
+priv fn page(w: u32, h: u32, clear: u32) -> sp.Scene {
+    let s = sp.Scene { w, h, clear: sp.rgb(clear) }
     s.data.push([0.0, 0.0, 0.0, 0.0])
-    s.clips.push(sg.Clip { rect: sg.rect(0.0, 0.0, 0.0, 0.0) })
+    s.clips.push(sp.Clip { rect: sp.rect(0.0, 0.0, 0.0, 0.0) })
     s.xforms.push(.{})
     s
 }
 
-priv fn just(mut s: sg.Scene, q: sg.Quad) {
+priv fn just(mut s: sp.Scene, q: sp.Quad) {
     s.steps.push(.Quads { first: s.quads.len().to_u32(), count: 1 })
     s.quads.push(q)
 }
 
-priv fn plain(x: f32, y: f32, w: f32, h: f32, color: u32) -> sg.Quad {
-    sg.Quad { rect: sg.rect(x, y, w, h), color: sg.rgb(color).pack() }
+priv fn plain(x: f32, y: f32, w: f32, h: f32, color: u32) -> sp.Quad {
+    sp.Quad { rect: sp.rect(x, y, w, h), color: sp.rgb(color).pack() }
 }
 
 /// Red of one pixel
 priv fn red_at(pixels: Vec<u8>, w: u32, x: u32, y: u32) -> i32 { pixels[((y * w + x) * 4).to_u64()].to_i32() }
 
-priv fn check_opacity_once() needs { sg.metal.Native, Pretend, std.Unsafe } fails { sg.metal.Failed } {
+priv fn check_opacity_once() needs { sp.metal.Native, Pretend, std.Unsafe } fails { sp.metal.Failed } {
     let before = Pretend.living()
-    let gpu = sg.metal.open_with(ways(), 0, 32, 16)?
+    let gpu = sp.metal.open_with(ways(), 0, 32, 16)?
     let s = page(32, 16, 0x000000)
-    s.steps.push(.Begin { bounds: sg.rect(0.0, 0.0, 32.0, 16.0), opacity: 0.5, blur: 0.0 })
+    s.steps.push(.Begin { bounds: sp.rect(0.0, 0.0, 32.0, 16.0), opacity: 0.5, blur: 0.0 })
     just(mut s, plain(0.0, 0.0, 20.0, 16.0, 0xffffff))
     just(mut s, plain(10.0, 0.0, 10.0, 16.0, 0xffffff))
     s.steps.push(.End)
@@ -56,12 +56,12 @@ priv fn check_opacity_once() needs { sg.metal.Native, Pretend, std.Unsafe } fail
 
 @target(os: "windows")
 test "a layer's opacity counts once where its content overlaps" {
-    provide { std.Unsafe } { provide { sg.metal.Native, Pretend } { assert why(try check_opacity_once()) == "" } }
+    provide { std.Unsafe } { provide { sp.metal.Native, Pretend } { assert why(try check_opacity_once()) == "" } }
 }
 
-priv fn check_keeping() needs { sg.metal.Native, Pretend, std.Unsafe } fails { sg.metal.Failed } {
+priv fn check_keeping() needs { sp.metal.Native, Pretend, std.Unsafe } fails { sp.metal.Failed } {
     let before = Pretend.living()
-    let gpu = sg.metal.open_with(ways(), 0, 64, 64)?
+    let gpu = sp.metal.open_with(ways(), 0, 64, 64)?
     gpu.use_blur()
     let expected: [(f32, f32, u64, u32, i32)] = [
         (0.5, 0.0, 7, 0, 128), (1.0, 0.0, 7, 1, 255), (1.0, 2.0, 7, 1, 255), (0.5, 2.0, 7, 1, 128), (1.0, 0.0, 8, 0, 255),
@@ -69,7 +69,7 @@ priv fn check_keeping() needs { sg.metal.Native, Pretend, std.Unsafe } fails { s
     ]
     for (opacity, blur, keep, reused, red) in expected {
         let s = page(64, 64, 0x000000)
-        s.steps.push(.Begin { bounds: sg.rect(-8.0, -8.0, 80.0, 80.0), opacity, blur, keep })
+        s.steps.push(.Begin { bounds: sp.rect(-8.0, -8.0, 80.0, 80.0), opacity, blur, keep })
         just(mut s, plain(-8.0, -8.0, 80.0, 80.0, 0xffffff))
         s.steps.push(.End)
         let d = gpu.render(s)?
@@ -83,18 +83,18 @@ priv fn check_keeping() needs { sg.metal.Native, Pretend, std.Unsafe } fails { s
 
 @target(os: "windows")
 test "a kept layer is used again, also with another opacity" {
-    provide { std.Unsafe } { provide { sg.metal.Native, Pretend } { assert why(try check_keeping()) == "" } }
+    provide { std.Unsafe } { provide { sp.metal.Native, Pretend } { assert why(try check_keeping()) == "" } }
 }
 
-priv fn check_not_turned_on() needs { sg.metal.Native, Pretend, std.Unsafe } fails { sg.metal.Failed } {
+priv fn check_not_turned_on() needs { sp.metal.Native, Pretend, std.Unsafe } fails { sp.metal.Failed } {
     let before = Pretend.living()
-    let gpu = sg.metal.open_with(ways(), 0, 16, 16)?
+    let gpu = sp.metal.open_with(ways(), 0, 16, 16)?
     let s = page(16, 16, 0x000000)
-    s.steps.push(.Begin { bounds: sg.rect(0.0, 0.0, 16.0, 16.0), opacity: 1.0, blur: 4.0 })
+    s.steps.push(.Begin { bounds: sp.rect(0.0, 0.0, 16.0, 16.0), opacity: 1.0, blur: 4.0 })
     just(mut s, plain(0.0, 0.0, 8.0, 16.0, 0xffffff))
     s.steps.push(.End)
     s.steps.push(.Backdrop { quad: 0, blur: 4.0 })
-    s.steps.push(.Custom { quad: 0, shader: sg.ShaderId { n: 1 }, data: 0 })
+    s.steps.push(.Custom { quad: 0, shader: sp.ShaderId { n: 1 }, data: 0 })
     let d = gpu.render(s)?
     assert d.needs_blur == 2
     assert d.needs_shader == 1
@@ -107,14 +107,14 @@ priv fn check_not_turned_on() needs { sg.metal.Native, Pretend, std.Unsafe } fai
 
 @target(os: "windows")
 test "what an app didn't turn on is reported and drawn without" {
-    provide { std.Unsafe } { provide { sg.metal.Native, Pretend } { assert why(try check_not_turned_on()) == "" } }
+    provide { std.Unsafe } { provide { sp.metal.Native, Pretend } { assert why(try check_not_turned_on()) == "" } }
 }
 
-priv fn check_picture_changes() needs { sg.metal.Native, Pretend, std.Unsafe } fails { sg.metal.Failed } {
+priv fn check_picture_changes() needs { sp.metal.Native, Pretend, std.Unsafe } fails { sp.metal.Failed } {
     let before = Pretend.living()
-    let gpu = sg.metal.open_with(ways(), 0, 16, 16)?
+    let gpu = sp.metal.open_with(ways(), 0, 16, 16)?
     gpu.use_images()
-    let id = sg.ImageId { n: 3 }
+    let id = sp.ImageId { n: 3 }
     // Color, or 256 to leave it alone and 257 to drop it, and what should be seen.
     // One that was dropped goes with the frame.
     for (value, w, expected) in [(200u32, 4u32, 200i32), (256, 4, 200), (100, 4, 100), (50, 8, 50), (257, 8, 50), (256, 8, 0), (70, 8, 70)] {
@@ -125,7 +125,7 @@ priv fn check_picture_changes() needs { sg.metal.Native, Pretend, std.Unsafe } f
             for i in 0..(w * w).to_u64() { pixels[i * 4 + 3] = 255 }
             s.images.push(.Add { id, w, h: w, rgba: move pixels })
         }
-        just(mut s, sg.Quad { rect: sg.rect(0.0, 0.0, 16.0, 16.0), color: 0xffffffff, shape: .Image, b: 3, flags: 1 })
+        just(mut s, sp.Quad { rect: sp.rect(0.0, 0.0, 16.0, 16.0), color: 0xffffffff, shape: .Image, b: 3, flags: 1 })
         let _ = gpu.render(s)?
         let got = gpu.read_back()?
         close_to("picture of $value", red_at(got, 16, 8, 8).to_f32(), expected.to_f32(), 0.0)?
@@ -136,24 +136,24 @@ priv fn check_picture_changes() needs { sg.metal.Native, Pretend, std.Unsafe } f
 
 @target(os: "windows")
 test "pictures come, change under the same id, and go" {
-    provide { std.Unsafe } { provide { sg.metal.Native, Pretend } { assert why(try check_picture_changes()) == "" } }
+    provide { std.Unsafe } { provide { sp.metal.Native, Pretend } { assert why(try check_picture_changes()) == "" } }
 }
 
 /// Without reading back in between, so that two frames are on their way at once
-priv fn check_in_flight() needs { sg.metal.Native, Pretend, std.Unsafe } fails { sg.metal.Failed } {
+priv fn check_in_flight() needs { sp.metal.Native, Pretend, std.Unsafe } fails { sp.metal.Failed } {
     let before = Pretend.living()
-    let gpu = sg.metal.open_with(ways(), 0, 16, 16)?
+    let gpu = sp.metal.open_with(ways(), 0, 16, 16)?
     gpu.use_images()
-    let id = sg.ImageId { n: 1 }
+    let id = sp.ImageId { n: 1 }
     for i in 0u32..9 {
         let s = page(16, 16, 0x000000)
         s.images.push(.Drop(id))
         let w = 4 + i % 3
         s.images.push(.Add { id, w, h: 4, rgba: Vec.filled((w * 16).to_u64(), 255) })
         let pixels: Vec<u8> = Vec.filled(64, 255)
-        s.atlas.push(sg.AtlasPatch { color: false, page: i / 4, x: 0, y: 0, w: 8, h: 8, pixels: move pixels })
-        just(mut s, sg.Quad { rect: sg.rect(0.0, 0.0, 8.0, 16.0), color: 0xffffffff, shape: .Image, b: 1, flags: 1 })
-        just(mut s, sg.Quad { rect: sg.rect(8.0, 0.0, 8.0, 8.0), color: 0xffffffff, shape: .Glyph, b: i / 4, c: 8 | (8 << 16) })
+        s.atlas.push(sp.AtlasPatch { color: false, page: i / 4, x: 0, y: 0, w: 8, h: 8, pixels: move pixels })
+        just(mut s, sp.Quad { rect: sp.rect(0.0, 0.0, 8.0, 16.0), color: 0xffffffff, shape: .Image, b: 1, flags: 1 })
+        just(mut s, sp.Quad { rect: sp.rect(8.0, 0.0, 8.0, 8.0), color: 0xffffffff, shape: .Glyph, b: i / 4, c: 8 | (8 << 16) })
         let _ = gpu.render(s)?
         assert gpu.wait_for_frame()
     }
@@ -167,12 +167,12 @@ priv fn check_in_flight() needs { sg.metal.Native, Pretend, std.Unsafe } fails {
 
 @target(os: "windows")
 test "frames on their way don't get in each other's way" {
-    provide { std.Unsafe } { provide { sg.metal.Native, Pretend } { assert why(try check_in_flight()) == "" } }
+    provide { std.Unsafe } { provide { sp.metal.Native, Pretend } { assert why(try check_in_flight()) == "" } }
 }
 
-priv fn check_replacing() needs { sg.metal.Native, Pretend, std.Unsafe } fails { sg.metal.Failed } {
+priv fn check_replacing() needs { sp.metal.Native, Pretend, std.Unsafe } fails { sp.metal.Failed } {
     let before = Pretend.living()
-    let gpu = sg.metal.open_with(ways(), 0, 16, 16)?
+    let gpu = sp.metal.open_with(ways(), 0, 16, 16)?
     // Something that can't work
     let id = gpu.add_shader(b"nonsense".to_vec())
     let s = page(16, 16, 0x000000)
@@ -192,12 +192,12 @@ priv fn check_replacing() needs { sg.metal.Native, Pretend, std.Unsafe } fails {
 
 @target(os: "windows")
 test "a shader that doesn't compile is refused, and the renderer goes on" {
-    provide { std.Unsafe } { provide { sg.metal.Native, Pretend } { assert why(try check_replacing()) == "" } }
+    provide { std.Unsafe } { provide { sp.metal.Native, Pretend } { assert why(try check_replacing()) == "" } }
 }
 
-priv fn check_sizes() needs { sg.metal.Native, Pretend, std.Unsafe } fails { sg.metal.Failed } {
+priv fn check_sizes() needs { sp.metal.Native, Pretend, std.Unsafe } fails { sp.metal.Failed } {
     let before = Pretend.living()
-    let gpu = sg.metal.open_with(ways(), 0, 16, 16)?
+    let gpu = sp.metal.open_with(ways(), 0, 16, 16)?
     for (w, h) in [(40u32, 20u32), (8, 60), (300, 200)] {
         let s = page(w, h, 0x000000)
         just(mut s, plain(w.to_f32() - 2.0, h.to_f32() - 2.0, 2.0, 2.0, 0xffffff))
@@ -213,13 +213,13 @@ priv fn check_sizes() needs { sg.metal.Native, Pretend, std.Unsafe } fails { sg.
 
 @target(os: "windows")
 test "a scene of another size changes the renderer's" {
-    provide { std.Unsafe } { provide { sg.metal.Native, Pretend } { assert why(try check_sizes()) == "" } }
+    provide { std.Unsafe } { provide { sp.metal.Native, Pretend } { assert why(try check_sizes()) == "" } }
 }
 
-priv fn check_layer() needs { sg.metal.Native, Pretend, std.Unsafe } fails { sg.metal.Failed } {
+priv fn check_layer() needs { sp.metal.Native, Pretend, std.Unsafe } fails { sp.metal.Failed } {
     let before = Pretend.living()
     let layer = Pretend.layer()
-    let gpu = sg.metal.open_with(ways(), layer, 16, 16)?
+    let gpu = sp.metal.open_with(ways(), layer, 16, 16)?
     for (w, with_window, empty) in [(16u32, false, false), (16, false, false), (24, true, false), (24, false, true), (24, false, false)] {
         Pretend.layer_empty(layer, if empty { 1 } else { 0 })
         gpu.with_window = with_window
@@ -241,18 +241,18 @@ priv fn check_layer() needs { sg.metal.Native, Pretend, std.Unsafe } fails { sg.
 
 @target(os: "windows")
 test "frames go to a layer, also while its size changes or it has no room" {
-    provide { std.Unsafe } { provide { sg.metal.Native, Pretend } { assert why(try check_layer()) == "" } }
+    provide { std.Unsafe } { provide { sp.metal.Native, Pretend } { assert why(try check_layer()) == "" } }
 }
 
-priv fn check_no_size() needs { sg.metal.Native, Pretend, std.Unsafe } fails { sg.metal.Failed } {
+priv fn check_no_size() needs { sp.metal.Native, Pretend, std.Unsafe } fails { sp.metal.Failed } {
     let before = Pretend.living()
-    let gpu = sg.metal.open_with(ways(), 0, 16, 16)?
+    let gpu = sp.metal.open_with(ways(), 0, 16, 16)?
     gpu.use_images()
     let none = page(16, 0, 0x000000)
-    none.images.push(.Add { id: sg.ImageId { n: 1 }, w: 1, h: 1, rgba: [90, 90, 90, 255] })
+    none.images.push(.Add { id: sp.ImageId { n: 1 }, w: 1, h: 1, rgba: [90, 90, 90, 255] })
     let _ = gpu.render(none)?
     let s = page(16, 16, 0x000000)
-    just(mut s, sg.Quad { rect: sg.rect(0.0, 0.0, 16.0, 16.0), color: 0xffffffff, shape: .Image, b: 1, flags: 1 })
+    just(mut s, sp.Quad { rect: sp.rect(0.0, 0.0, 16.0, 16.0), color: 0xffffffff, shape: .Image, b: 1, flags: 1 })
     let _ = gpu.render(s)?
     close_to("the picture", red_at(gpu.read_back()?, 16, 8, 8).to_f32(), 90.0, 0.0)?
     gpu.close()
@@ -261,5 +261,5 @@ priv fn check_no_size() needs { sg.metal.Native, Pretend, std.Unsafe } fails { s
 
 @target(os: "windows")
 test "a window without a height still takes its pictures" {
-    provide { std.Unsafe } { provide { sg.metal.Native, Pretend } { assert why(try check_no_size()) == "" } }
+    provide { std.Unsafe } { provide { sp.metal.Native, Pretend } { assert why(try check_no_size()) == "" } }
 }

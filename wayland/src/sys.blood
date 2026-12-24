@@ -1,5 +1,5 @@
 /// What's needed of libc, and calling functions that were looked up by name. Addresses are `u64`, 0 for none.
-namespace sg.wayland
+namespace sp.wayland
 
 @derive(Copy)
 @repr(C)
@@ -36,7 +36,7 @@ pub shareable extern service Sys {
     @target(os: "linux") fn readlink(@ptr path: [u8], mut into: [u8]) -> i64 = "readlink"
     @target(os: "linux") fn geteuid() -> u32 = "geteuid"
     @target(os: "linux") fn waitpid(pid: i32, mut status: i32, options: i32) -> i32 = "waitpid"
-    @c_symbol("sg_wayland_event") fn event_addr() -> std.ffi.CFn<fn(u64, u64, u32, u64, u64) -> i32>
+    @c_symbol("sp_wayland_event") fn event_addr() -> std.ffi.CFn<fn(u64, u64, u32, u64, u64) -> i32>
 }
 
 /// Calls the function at `f`. Everything the libraries take is an integer or an address, which all go into 64-bit

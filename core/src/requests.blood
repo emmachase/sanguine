@@ -1,5 +1,5 @@
 /// What an app asks the system for without an answer. With one it's [[Ui.ask]].
-namespace sg
+namespace sp
 
 /// Opens a web or mail address with the user's browser or mail program: `if ui.button("Help") { ui.open_url(HELP) }`.
 /// Anything else could start a program, so nothing happens and it's false.

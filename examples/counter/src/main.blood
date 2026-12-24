@@ -2,7 +2,7 @@ namespace counter
 
 struct App { count: i64 = 0 }
 
-fn view(mut app: App, mut ui: sg.Ui) {
+fn view(mut app: App, mut ui: sp.Ui) {
     let t = ui.theme
     ui.col(w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 16.0, bg: t.bg) { ui =>
         ui.text("${app.count}", size: 48.0, weight: .Bold)
@@ -13,10 +13,10 @@ fn view(mut app: App, mut ui: sg.Ui) {
     }
 }
 
-pub fn main() { provide { std.Unsafe } { provide { sg.Native } { run() } } }
+pub fn main() { provide { std.Unsafe } { provide { sp.Native } { run() } } }
 
-pub fn run() needs { sg.Native, std.Unsafe } {
+pub fn run() needs { sp.Native, std.Unsafe } {
     let app = App {}
-    let win = sg.open(title: "Counter", w: 420.0, h: 280.0)
+    let win = sp.open(title: "Counter", w: 420.0, h: 280.0)
     while win.frame() { view(mut app, mut win.ui) }
 }

@@ -1,5 +1,5 @@
 /// Pictures in memory as a window's contents, without a graphics device. For tests and for when there's no Vulkan.
-namespace sg.wayland
+namespace sp.wayland
 
 @derive(Copy)
 struct Page { buffer: u64 = 0, at: u64 = 0, size: u64 = 0, w: u32 = 0, h: u32 = 0, free: bool = true }
@@ -44,7 +44,7 @@ priv fn make_page(w: Window) -> Page needs { Native, std.Unsafe } fails { Failed
     let stride = w.px_w.to_u64() * 4
     let size = stride * w.px_h.to_u64()
     if !(std.os.target() is .Linux) { fail Failed { why: "Wayland is only on Linux" } }
-    let fd = Sys.memfd_create(c_text("sanguine").view_of(), 1)
+    let fd = Sys.memfd_create(c_text("spectrin").view_of(), 1)
     if fd < 0 || Sys.ftruncate(fd, size.to_i64()) < 0 { fail Failed { why: "There's no memory for the window's picture" } }
     // Read and write, shared
     let at = Sys.mmap(0, size, 3, 1, fd, 0)

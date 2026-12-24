@@ -1,21 +1,21 @@
-namespace sg.bus.sample
+namespace sp.bus.sample
 
 pub fn main() {
-    provide { std.Unsafe } { provide { sg.bus.Native } {
-        let desk = sg.bus.open()
-        sg.bus.settle(desk, 1.0)
-        say("open ${sg.bus.is_open(desk)}")
+    provide { std.Unsafe } { provide { sp.bus.Native } {
+        let desk = sp.bus.open()
+        sp.bus.settle(desk, 1.0)
+        say("open ${sp.bus.is_open(desk)}")
         while listen_once(desk) {}
-        sg.bus.close(desk)
+        sp.bus.close(desk)
         say("closed")
     } }
 }
 
-fn say(text: str) needs { sg.bus.Native } { let _ = sg.wayland.write_output("$text\n") }
+fn say(text: str) needs { sp.bus.Native } { let _ = sp.wayland.write_output("$text\n") }
 
 /// False when the input ended.
-fn listen_once(desk: u64) -> bool needs { sg.bus.Native, std.Unsafe } {
-    for e in sg.bus.take(desk) {
+fn listen_once(desk: u64) -> bool needs { sp.bus.Native, std.Unsafe } {
+    for e in sp.bus.take(desk) {
         match e {
             .Of(.Dark(on)) => say("dark $on"),
             .Of(.ReducedMotion(on)) => say("reduced $on"),
@@ -28,37 +28,37 @@ fn listen_once(desk: u64) -> bool needs { sg.bus.Native, std.Unsafe } {
             _ => {},
         }
     }
-    let fds: Vec<sg.wayland.PollFd> = [sg.wayland.PollFd { fd: 0, events: 1 }]
-    if sg.bus.wait_entry(desk) is .Some(entry) { fds.push(entry) }
-    sg.wayland.sleep_on(mut fds, sg.bus.next_due(desk) - sg.wayland.seconds())
-    sg.bus.turn(desk)
+    let fds: Vec<sp.wayland.PollFd> = [sp.wayland.PollFd { fd: 0, events: 1 }]
+    if sp.bus.wait_entry(desk) is .Some(entry) { fds.push(entry) }
+    sp.wayland.sleep_on(mut fds, sp.bus.next_due(desk) - sp.wayland.seconds())
+    sp.bus.turn(desk)
     if fds[0].revents == 0 { return true }
     let line: Vec<u8> = []
-    if !sg.wayland.read_input(mut line) { return false }
+    if !sp.wayland.read_input(mut line) { return false }
     for one in std.text.lines(std.text.from_utf8_lossy(line.view_of())) { obey(desk, std.text.split(one, " ")) }
     true
 }
 
-fn obey(desk: u64, words: Vec<str>) needs { sg.bus.Native, std.Unsafe } {
-    let kinds: Vec<sg.FileKind> = [.{ name: "Pictures", endings: ["png", "jpg"] }]
+fn obey(desk: u64, words: Vec<str>) needs { sp.bus.Native, std.Unsafe } {
+    let kinds: Vec<sp.FileKind> = [.{ name: "Pictures", endings: ["png", "jpg"] }]
     match words[0] {
         "open" => ask(desk, words[1], .OpenFile { title: "Open some", kinds: move kinds, many: true, folder: "/tmp" }),
         "save" => ask(desk, words[1], .SaveFile { title: "Save", kinds: move kinds, name: "data.json" }),
         "folder" => ask(desk, words[1], .PickFolder { title: "Where" }),
-        "notify" => sg.bus.notify(desk, words[1], "Done & dusted", "It took <1 s", words.view_of()[2..]),
-        "reveal" => sg.bus.reveal(desk, words[1]),
+        "notify" => sp.bus.notify(desk, words[1], "Done & dusted", "It took <1 s", words.view_of()[2..]),
+        "reveal" => sp.bus.reveal(desk, words[1]),
         "tray" => {
             // 1 by 1 pixel, half see-through
-            let icon = sg.bus.Icon { w: 1, h: 1, rgba: [1, 2, 3, 128] }
-            sg.bus.tray(desk, "tray", words[1], ["&Show", "", "Quit"], icon)
+            let icon = sp.bus.Icon { w: 1, h: 1, rgba: [1, 2, 3, 128] }
+            sp.bus.tray(desk, "tray", words[1], ["&Show", "", "Quit"], icon)
         },
-        "no-tray" => sg.bus.no_tray(desk),
-        "single" => say("single ${sg.bus.single(desk, words[1])}"),
-        "login" => say("login ${sg.bus.start_at_login(words[1], words[2] == "on", "--hidden")} ${sg.bus.starts_at_login(words[1])}"),
+        "no-tray" => sp.bus.no_tray(desk),
+        "single" => say("single ${sp.bus.single(desk, words[1])}"),
+        "login" => say("login ${sp.bus.start_at_login(words[1], words[2] == "on", "--hidden")} ${sp.bus.starts_at_login(words[1])}"),
         _ => say("what is ${words[0]}?"),
     }
 }
 
-fn ask(desk: u64, key: str, question: sg.Question) needs { sg.bus.Native, std.Unsafe } {
-    if !sg.bus.ask_file(desk, key, question, "wayland:abc") { say("$key: nobody to ask") }
+fn ask(desk: u64, key: str, question: sp.Question) needs { sp.bus.Native, std.Unsafe } {
+    if !sp.bus.ask_file(desk, key, question, "wayland:abc") { say("$key: nobody to ask") }
 }

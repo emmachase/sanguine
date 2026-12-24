@@ -4,12 +4,12 @@
 /// ```
 /// app.more = ui.section("Advanced", app.more) { ui => .. }
 ///
-/// fn show(mut ui: sg.Ui, mut d: Folder) {
+/// fn show(mut ui: sp.Ui, mut d: Folder) {
 ///     d.open = ui.branch(d.name, d.open) { ui => for i in 0..d.folders.len() { show(mut ui, mut d.folders[i]) } }
 /// }
 /// ui.tree("files", lines: true) { ui => show(mut ui, mut app.root) }
 /// ```
-namespace sg
+namespace sp
 
 /// Shows what's inside while `open`, and grows and shrinks between. What's below moves along, and while it's closed the
 /// body isn't called. The style is for a box around what's inside.

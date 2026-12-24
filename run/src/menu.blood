@@ -1,6 +1,6 @@
 /// A menu for [[Question.Menu]] on systems that have none of their own, like Wayland: the core's, at the pointer. It can't
 /// be bigger than the window. Only in the program when the app provides [[Dialogs]].
-namespace sg
+namespace sp
 
 /// Declares it at `at`, after everything else in the window. The answer comes when it closes.
 fn drawn_menu(mut ui: Ui, items: [str], at: Vec2) -> Option<Answer> {

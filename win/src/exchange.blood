@@ -1,5 +1,5 @@
 /// What goes through other parts of Windows on the window's thread: commands, input methods, the clipboard and dropped files.
-namespace sg.win
+namespace sp.win
 
 fn run_commands(mem: u64, window: u64) needs { Sys, std.Unsafe } {
     while next_command(mem) is .Some(rec) {

@@ -1,5 +1,5 @@
 /// Reading lines from a socket without ever waiting longer than asked.
-namespace sg.tool
+namespace sp.tool
 
 pub const SECOND: u64 = 1_000_000_000
 

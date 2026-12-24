@@ -1,6 +1,6 @@
-/// Compiles Sanguine's shaders and those of apps with dxc, to DXIL and SPIR-V inside of `.blood` files.
+/// Compiles spectrin's shaders and those of apps with dxc, to DXIL and SPIR-V inside of `.blood` files.
 Package {
-    name: "sanguine.shaders"
+    name: "spectrin.shaders"
     src: "src"
-    entry: "sg.shaders.main"
+    entry: "sp.shaders.main"
 }

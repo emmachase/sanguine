@@ -1,5 +1,5 @@
 /// Text of a [[Para]] as glyphs from the atlas, with what lies under it and the lines through it.
-namespace sg
+namespace sp
 
 /// Glyphs larger than this many pixels don't get a copy for each quarter pixel, which nobody would see
 const BIG_GLYPH: f32 = 96.0

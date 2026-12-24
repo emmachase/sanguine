@@ -1,5 +1,5 @@
-/// Turns a [[sg.Scene]] into one list of commands. The arrays are copied as they are, then the steps are walked in order.
-namespace sg.vulkan
+/// Turns a [[sp.Scene]] into one list of commands. The arrays are copied as they are, then the steps are walked in order.
+namespace sp.vulkan
 
 /// What came of a frame.
 @derive(Copy)
@@ -73,7 +73,7 @@ const STEP_DATA: u64 = 6
 
 /// Draws a scene and shows it. A scene of another size than the window's resizes first. After a failure that isn't a
 /// lost device nothing was drawn, and trying again with the same scene is fine.
-pub fn Gpu.render(mut gpu: Gpu, scene: sg.Scene) -> Drawn needs { Native, std.Unsafe } fails { Failed } {
+pub fn Gpu.render(mut gpu: Gpu, scene: sp.Scene) -> Drawn needs { Native, std.Unsafe } fails { Failed } {
     if gpu.device == 0 { gpu.come_back()? }
     let result = try gpu.draw_frame(scene)
     if result is .Ok(d) { return d }
@@ -108,7 +108,7 @@ priv fn Gpu.come_back(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed 
     }
 }
 
-priv fn Gpu.draw_frame(mut gpu: Gpu, scene: sg.Scene) -> Drawn needs { Native, std.Unsafe } fails { Failed } {
+priv fn Gpu.draw_frame(mut gpu: Gpu, scene: sp.Scene) -> Drawn needs { Native, std.Unsafe } fails { Failed } {
     let empty = scene.w == 0 || scene.h == 0
     if empty && scene.images.is_empty() && scene.atlas.is_empty() { return .{} }
     gpu.resize(scene.w, scene.h)?
@@ -137,7 +137,7 @@ priv fn Gpu.draw_frame(mut gpu: Gpu, scene: sg.Scene) -> Drawn needs { Native, s
     gpu.frame.layers.push(Layer { w: gpu.w.to_i32(), h: gpu.h.to_i32() })
     gpu.bind_layer()
     let c = scene.clear
-    gpu.clear_target(sg.Color { r: c.r * c.a, g: c.g * c.a, b: c.b * c.a, a: c.a }, gpu.w, gpu.h)
+    gpu.clear_target(sp.Color { r: c.r * c.a, g: c.g * c.a, b: c.b * c.a, a: c.a }, gpu.w, gpu.h)
     for step in scene.steps { gpu.draw_step(scene, step)? }
     // Layers that were never ended still show
     while gpu.frame.layers.len() > 1 { gpu.end_layer()? }
@@ -267,7 +267,7 @@ priv fn Gpu.read_times(gpu: Gpu) -> f32 needs { Native, std.Unsafe } {
 const PLACE: u64 = 256
 
 /// Copies the scene's arrays into the frame's memory, and the new glyphs into the atlas.
-priv fn Gpu.fill_buffer(mut gpu: Gpu, scene: sg.Scene) needs { Native, std.Unsafe } fails { Failed } {
+priv fn Gpu.fill_buffer(mut gpu: Gpu, scene: sp.Scene) needs { Native, std.Unsafe } fails { Failed } {
     let added: u64 = 0
     for step in scene.steps { if step is .Begin { .. } | .Backdrop { .. } { added += 1 } }
     let quads = scene.quads.len() * 48
@@ -324,9 +324,9 @@ priv fn Gpu.reserve(mut gpu: Gpu, size: u64) needs { Native, std.Unsafe } fails 
 }
 
 /// Adds a quad of the renderer's own and returns its index.
-fn Gpu.add_quad(mut gpu: Gpu, q: sg.Quad) -> u32 needs { std.Unsafe } {
+fn Gpu.add_quad(mut gpu: Gpu, q: sp.Quad) -> u32 needs { std.Unsafe } {
     let i = gpu.frame.next_quad
-    std.ffi.MutPtr.from_raw<sg.Quad>(gpu.frame.cpu_quads).write_at(i.to_u64(), q)
+    std.ffi.MutPtr.from_raw<sp.Quad>(gpu.frame.cpu_quads).write_at(i.to_u64(), q)
     gpu.frame.next_quad += 1
     i
 }
@@ -399,7 +399,7 @@ fn Gpu.set_target(mut gpu: Gpu, framebuffer: u64, format: u32, w: u32, h: u32) n
 }
 
 /// Fills the first `w` by `h` pixels of the target.
-fn Gpu.clear_target(mut gpu: Gpu, color: sg.Color, w: u32, h: u32) needs { Native, std.Unsafe } {
+fn Gpu.clear_target(mut gpu: Gpu, color: sp.Color, w: u32, h: u32) needs { Native, std.Unsafe } {
     gpu.scratch.clear()
     let what = gpu.scratch.put(ClearWhat { color })
     let at = gpu.scratch.put(ClearWhere { area: Area { w, h } })
@@ -463,7 +463,7 @@ fn Gpu.draw_quads(mut gpu: Gpu, first: u32, count: u32) needs { Native, std.Unsa
     gpu.draw(4, count)
 }
 
-priv fn Gpu.draw_step(mut gpu: Gpu, scene: sg.Scene, step: sg.Step) needs { Native, std.Unsafe } fails { Failed } {
+priv fn Gpu.draw_step(mut gpu: Gpu, scene: sp.Scene, step: sp.Step) needs { Native, std.Unsafe } fails { Failed } {
     match step {
         .Quads { first, count } => gpu.draw_quads(first, count),
         .Custom { quad, shader, data } => gpu.draw_custom(quad, shader, data)?,

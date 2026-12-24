@@ -1,4 +1,4 @@
-namespace sg.wayland
+namespace sp.wayland
 
 test "where the program is, also with a new file in its place" {
     assert without_deleted("/opt/an app (deleted)") == "/opt/an app" && without_deleted("/opt/app") == "/opt/app"

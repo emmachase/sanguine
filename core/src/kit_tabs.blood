@@ -8,7 +8,7 @@
 /// ```
 ///
 /// Tabs only tell that one should close or move, the app does it.
-namespace sg
+namespace sp
 
 /// How tabs work, after their labels.
 pub struct TabsLook {

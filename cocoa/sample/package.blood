@@ -1,13 +1,13 @@
 /// A window with everything in it that needs a person to try it, and what arrived as text. For a Mac.
 Package {
-    name: "sanguine.cocoa.sample"
+    name: "spectrin.cocoa.sample"
     src: "src"
-    entry: "sg.cocoa.sample.main"
+    entry: "sp.cocoa.sample.main"
     deps: [
-        Dep { name: "sanguine", source: .Path { path: "../../core" } },
-        Dep { name: "sanguine.cocoa", source: .Path { path: ".." }, allow_ffi: true },
-        Dep { name: "sanguine.coretext", source: .Path { path: "../../coretext" }, allow_ffi: true },
-        Dep { name: "sanguine.metal", source: .Path { path: "../../metal" }, allow_ffi: true },
+        Dep { name: "spectrin", source: .Path { path: "../../core" } },
+        Dep { name: "spectrin.cocoa", source: .Path { path: ".." }, allow_ffi: true },
+        Dep { name: "spectrin.coretext", source: .Path { path: "../../coretext" }, allow_ffi: true },
+        Dep { name: "spectrin.metal", source: .Path { path: "../../metal" }, allow_ffi: true },
     ]
     ffi: Ffi {}
 }

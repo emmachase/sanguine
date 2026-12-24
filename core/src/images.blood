@@ -1,7 +1,7 @@
 /// Pictures, from pixels to the graphics card. Decoding files is the business of others.
 ///
 /// `let id = ui.images.add(w, h, move rgba)` once, then `ui.block(image: id, w: 200.0, h: 120.0)` in every frame.
-namespace sg
+namespace sp
 
 pub enum ImageChange {
     /// Straight alpha, 4 bytes a pixel, rows without gaps. The renderer makes the smaller versions it needs.

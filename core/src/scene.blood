@@ -1,7 +1,7 @@
 /// What a frame looks like, as the GPU reads it. The core writes it, a renderer uploads these arrays unchanged and
 /// draws the steps in order. Everything ordinary is one kind of instance read by one shader, so a whole window is
 /// usually one draw call and painting order needs no sorting.
-namespace sg
+namespace sp
 
 // Gradient in Scene.data: [0] kind (1 linear, 2 radial, 3 conic), stops (up to 8), 1 to mix in Oklab, -,
 // [1] linear: from, to. Radial: middle, radii. Conic: middle, start in turns, -.
@@ -148,7 +148,7 @@ pub struct Affine {
     pub id: f32 = 1.0
 }
 
-/// A pixel shader of the app's own, made by `sg shader`. 0 is none.
+/// A pixel shader of the app's own, made by `sp shader`. 0 is none.
 @derive(Copy, Eq)
 pub struct ShaderId { pub n: u32 }
 

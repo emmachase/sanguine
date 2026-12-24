@@ -1,6 +1,6 @@
 /// The images of a window on Wayland. The window decides when to draw, by the compositor's frame callbacks, so nothing
 /// here may block: a window nobody sees gets its images back late or never.
-namespace sg.vulkan
+namespace sp.vulkan
 
 struct Swap {
     surface: u64 = 0
@@ -13,7 +13,7 @@ struct Swap {
     fresh: bool = false
     /// By image: signaled when it's painted
     painted: Vec<u64> = []
-    /// Shaders can read the images, for [[sg.Step.Backdrop]]
+    /// Shaders can read the images, for [[sp.Step.Backdrop]]
     readable: bool = true
 }
 

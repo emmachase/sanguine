@@ -1,5 +1,5 @@
 /// What the layer keeps between calls: fonts in use and memory for one line of text.
-namespace sg.coretext
+namespace sp.coretext
 
 struct Failed { what: str }
 
@@ -20,7 +20,7 @@ struct Face {
     line_gap: f32
 }
 
-/// The font for a [[sg.TextSpec]], with everything a line needs to know.
+/// The font for a [[sp.TextSpec]], with everything a line needs to know.
 struct Choice {
     family: str
     weight: u32

@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 test "a long text that changes has the same parts as if it was new" {
     for seed in 0u64..60 {

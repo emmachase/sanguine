@@ -1,8 +1,8 @@
 /// Windows on macOS with AppKit: their input, clipboard, input methods and dialogs.
 Package {
-    name: "sanguine.cocoa"
+    name: "spectrin.cocoa"
     src: "src"
-    deps: [Dep { name: "sanguine", source: .Path { path: "../core" } }]
+    deps: [Dep { name: "spectrin", source: .Path { path: "../core" } }]
     ffi: Ffi {
         symbols: ["*", "@indirect"]
         macos: Link { frameworks: ["AppKit", "Foundation", "QuartzCore"], libs: ["objc"] }

@@ -1,5 +1,5 @@
 /// Nodes that aren't declared any more: they're forgotten, or come back as ghosts until their `exit` is over.
-namespace sg
+namespace sp
 
 /// More nodes than this don't play their exit at the same time.
 const MOST_GHOSTS: u64 = 64

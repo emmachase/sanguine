@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 struct ToastApp { log: str = "", open: bool = false }
 

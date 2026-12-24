@@ -2,7 +2,7 @@
 ///
 /// Every tile has its own place in the content, so when the width changes or one is dragged they move to where they
 /// belong now.
-namespace sg
+namespace sp
 
 /// `count` tiles at least `tile.x` wide, which get wider to fill the row, and `tile.y` high, with the `gap` of the style
 /// between them. [[Rows.vary]] and [[Rows.first]] don't count here. Selecting, dragging and [[Ui.show_row]] are as in a list.

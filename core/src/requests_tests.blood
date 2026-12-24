@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 test "only web and mail addresses are opened" {
     let ui = Ui.new()

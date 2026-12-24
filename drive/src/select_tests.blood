@@ -1,6 +1,6 @@
-namespace sg.drive
+namespace sp.drive
 
-priv fn selected(ui: sg.Ui, text: str) -> str {
+priv fn selected(ui: sp.Ui, text: str) -> str {
     let refs = Refs.new()
     page_of(ui, false).learn(mut refs)
     let sems = ui.semantics()
@@ -10,8 +10,8 @@ priv fn selected(ui: sg.Ui, text: str) -> str {
     } catch { Refused { why } => why }
 }
 
-priv fn some_rows() -> sg.Ui {
-    let ui = sg.Ui.new()
+priv fn some_rows() -> sp.Ui {
+    let ui = sp.Ui.new()
     hand_made(mut ui) { ui =>
         ui.col(key: "tasks", role: .List, label: "Tasks") { ui =>
             for i in 0u64..2 {
@@ -103,16 +103,16 @@ test "a ref stays with its node and says what it was when the node is gone" {
 }
 
 test "a name means the field and not the title above it" {
-    let ui = sg.Ui.new()
+    let ui = sp.Ui.new()
     ui.begin([], 0.0)
     ui.text("City")
     ui.row(role: .TextField, label: "City", focusable: true) { _ => }
-    let _ = provide { sg.Fonts.Mono } { ui.finish() }
+    let _ = provide { sp.Fonts.Mono } { ui.finish() }
     assert selected(ui, "City").starts_with("textfield") && selected(ui, "text \"City\"").starts_with("text ")
 }
 
 test "a key that isn't one word is printed so that it can be used" {
-    let ui = sg.Ui.new()
+    let ui = sp.Ui.new()
     let keys: Vec<str> = ["Soft mirror", "a\"b", "c#d", "plain", "e/f g\\h"]
     hand_made(mut ui) { ui => for k in keys { ui.row(key: k.clone(), role: .Button, label: "x") { _ => } } }
     for i in 0..keys.len() {

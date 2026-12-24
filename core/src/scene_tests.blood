@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 test "GPU records have the size the shaders expect" {
     assert std.mem.size_of<Quad>() == 48

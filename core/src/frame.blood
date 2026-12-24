@@ -1,6 +1,6 @@
 /// One frame, from input to a [[Scene]]. A host calls [[Ui.begin]], lets the app declare, then [[Ui.finish]]:
 /// while that says `.Again` the app declares once more, so what's painted always includes what the input changed.
-namespace sg
+namespace sp
 
 @derive(Copy, Eq)
 pub enum Outcome { Painted, Again }

@@ -1,5 +1,5 @@
 /// Which font of a family fits best.
-namespace sg.coretext
+namespace sp.coretext
 
 /// A font of a family. `width` is 0 for the usual one, less for narrow and more for wide ones.
 @derive(Copy)

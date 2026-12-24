@@ -1,5 +1,5 @@
 /// From a glyph to pixels.
-namespace sg.coretext
+namespace sp.coretext
 
 // CGImageAlphaInfo and CGBitmapInfo
 const ALPHA_ONLY: u32 = 7
@@ -9,7 +9,7 @@ const BGRA: u32 = 0x2002
 /// Larger glyphs come as a smaller picture. Core Graphics could do more, but nobody has room for it.
 const MOST_PIXELS: f32 = 4000000.0
 
-fn raster_glyph(mut e: Engine, font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage)
+fn raster_glyph(mut e: Engine, font: u32, glyph: u32, px: f32, sub: u32, mut out: sp.GlyphImage)
     needs { Native, std.Unsafe } fails { Failed } {
     if !(std.os.target() is .MacOs) { fail Failed { what: NOT_HERE } }
     // `out` may be used again from another glyph.
@@ -54,7 +54,7 @@ fn font_for(mut e: Engine, face: u32, px: f32) -> (u64, f64) needs { Native, std
     (e.sized, 1.0)
 }
 
-fn draw(n: Names, font: u64, ids: [u16], zoom: f64, x: f64, a: Area, color: bool, mut out: sg.GlyphImage)
+fn draw(n: Names, font: u64, ids: [u16], zoom: f64, x: f64, a: Area, color: bool, mut out: sp.GlyphImage)
     needs { Native, std.Unsafe } fails { Failed } {
     if !(std.os.target() is .MacOs) { fail Failed { what: NOT_HERE } }
     let each: u64 = if color { 4 } else { 1 }

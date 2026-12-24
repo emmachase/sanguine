@@ -1,5 +1,5 @@
 /// The parts of the contract that hosts and widgets lean on.
-namespace sg
+namespace sp
 
 priv fn new_ui() -> Ui {
     let ui = Ui.new()

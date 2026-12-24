@@ -1,4 +1,4 @@
-namespace sg.drive
+namespace sp.drive
 
 priv fn refused(line: str) -> str {
     try { let _ = Command.parse(split_words(line))?; "" } catch { Refused { why } => why }
@@ -29,7 +29,7 @@ test "words survive being joined and split" {
 
 test "keys know their modifiers and what they type" {
     let s = Stroke.parse("ctrl+Shift+s")?
-    assert s.key == .S && s.mods == sg.Mods { ctrl: true, shift: true } && s.text == ""
+    assert s.key == .S && s.mods == sp.Mods { ctrl: true, shift: true } && s.text == ""
     assert Stroke.parse("shift+a")?.text == "A" && Stroke.parse("7")?.key == .D7 && Stroke.parse("space")?.text == " "
     let why = try { let _ = Stroke.parse("hello")?; "" } catch { Refused { why } => why }
     assert why.starts_with("there's no key 'hello'.")

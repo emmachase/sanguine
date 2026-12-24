@@ -1,5 +1,5 @@
 /// `blood bench -k edit`: an area with 10,000 lines of text (530 KB) in `Fonts.Mono`.
-namespace sg
+namespace sp
 
 priv fn bench_edit_text() -> str {
     let out: str = ""

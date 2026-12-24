@@ -1,6 +1,6 @@
 /// Notifications, from the desktop's own service, or its portal for an app in a sandbox. Only in the program when the app
 /// calls [[notify]].
-namespace sg.bus
+namespace sp.bus
 
 const NOTES_NAME: str = "org.freedesktop.Notifications"
 const NOTES_PORTAL: str = "org.freedesktop.portal.Notification"
@@ -27,7 +27,7 @@ struct Notes { list: Vec<Note> = [] }
 const MOST_NOTES: u64 = 20
 
 /// A message in the corner of the screen. A click on it brings the window to the front. With `actions` it has buttons,
-/// and the one that's pressed is an [[sg.Answer.Item]] to `key`. The click is the first of them then.
+/// and the one that's pressed is an [[sp.Answer.Item]] to `key`. The click is the first of them then.
 pub fn notify(desk: u64, key: str, title: str, text: str, actions: [str]) needs { Native, std.Unsafe } {
     if !is_open(desk) { return }
     let notes = Notes {}
@@ -37,7 +37,7 @@ pub fn notify(desk: u64, key: str, title: str, text: str, actions: [str]) needs 
             listen(desk, "type='signal',sender='$from',interface='$interface'")
         }
     }
-    let serial = call(desk, "$NOTES_NAME /org/freedesktop/Notifications $NOTES_NAME Notify", "susssasa{sv}i", note_call(sg.wayland.program_name(), title, text, actions,
+    let serial = call(desk, "$NOTES_NAME /org/freedesktop/Notifications $NOTES_NAME Notify", "susssasa{sv}i", note_call(sp.wayland.program_name(), title, text, actions,
     ))
     notes.list.push(Note { key: key.clone(), title: title.clone(), text: text.clone(), actions: actions.to_vec(), serial })
     if notes.list.len() > MOST_NOTES { notes.list.drop_front(1) }
@@ -104,10 +104,10 @@ priv fn keep_notes(desk: u64, notes: Notes) needs { Native, std.Unsafe } {
     remember(desk, NOTES, Libc.notes_address().raw(), packed(notes).view_of())
 }
 
-@c_fn("sg_bus_notes")
-pub fn sg_bus_notes(desk: u64, what: u32, at: u64, len: u64) -> u32 {
+@c_fn("sp_bus_notes")
+pub fn sp_bus_notes(desk: u64, what: u32, at: u64, len: u64) -> u32 {
     provide { std.Unsafe } { provide { Native } {
-        if what == M_MESSAGE && hear_notes(desk, read_message(sg.wayland.bytes_at(at, len).view_of())) { 1 } else { 0 }
+        if what == M_MESSAGE && hear_notes(desk, read_message(sp.wayland.bytes_at(at, len).view_of())) { 1 } else { 0 }
     } }
 }
 
@@ -122,7 +122,7 @@ priv fn hear_notes(desk: u64, m: Message) -> bool needs { Native, std.Unsafe } {
             // The portal has no number, and it's known by the name we gave it
             if m.field(F_SIGNATURE) == "u" { notes.list[i].id = "${r.uint()}" }
         } else if notes.list[i].id.is_empty() {
-            let id = "sanguine${next_count(desk)}"
+            let id = "spectrin${next_count(desk)}"
             let n = notes.list[i].clone()
             let given = portal_note(id, n.title, n.text, n.actions.view_of())
             notes.list[i].serial = call(desk, "$PORTAL_AT.Notification AddNotification", "sa{sv}", given)

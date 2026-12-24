@@ -8,7 +8,7 @@
 /// Nothing waits here except [[single]]. Each thing an app can use is a part: a function that hears every message and a
 /// few bytes it remembers. Its address is only taken by what starts it, so an app that has no tray icon doesn't have the
 /// code for one. That's why a desk is an address and not a struct: a callback can't get at one.
-namespace sg.bus
+namespace sp.bus
 
 /// The parts, by their place in [[Own]].
 const SETTINGS: u64 = 0
@@ -50,7 +50,7 @@ struct Own {
     /// Counts what needs a name of its own
     count: u32 = 0
     /// When the files part wants to hear [[M_TIME]]
-    due: f64 = sg.wayland.FOREVER
+    due: f64 = sp.wayland.FOREVER
     out: Blob = .{}
     came: Blob = .{}
     /// Events for the app, see [[tell]]
@@ -65,11 +65,11 @@ fn put_own(desk: u64, o: Own) needs { std.Unsafe } { poke(desk, o) }
 
 /// Connects to the session's bus, if there's one, and asks for the theme.
 pub fn open() -> u64 needs { Native, std.Unsafe } {
-    let desk = sg.wayland.Sys.malloc(OWN_SIZE)
+    let desk = sp.wayland.Sys.malloc(OWN_SIZE)
     assert std.mem.size_of<Own>() <= OWN_SIZE
     let o = Own {}
-    let address = sg.wayland.variable("DBUS_SESSION_BUS_ADDRESS")
-    if address.is_empty() { address = "unix:path=${sg.wayland.variable("XDG_RUNTIME_DIR")}/bus" }
+    let address = sp.wayland.variable("DBUS_SESSION_BUS_ADDRESS")
+    if address.is_empty() { address = "unix:path=${sp.wayland.variable("XDG_RUNTIME_DIR")}/bus" }
     for name in socket_names(address) {
         o.fd = connect_to(name)
         if o.fd >= 0 { break }
@@ -117,7 +117,7 @@ priv fn connect_to(name: str) -> i32 needs { Native } {
         len += 1
     }
     if Libc.connect(fd, address.view_of(), len.to_u32()) == 0 { return fd }
-    let _ = sg.wayland.Sys.close(fd)
+    let _ = sp.wayland.Sys.close(fd)
     -1
 }
 
@@ -126,27 +126,27 @@ pub fn close(desk: u64) needs { Native, std.Unsafe } {
     let o = own(desk)
     if o.fd >= 0 {
         write_out(desk)
-        let _ = sg.wayland.Sys.close(o.fd)
+        let _ = sp.wayland.Sys.close(o.fd)
     }
     o.out.free()
     o.came.free()
     o.told.free()
     for i in 0..PARTS { o.parts[i].memory.free() }
-    sg.wayland.Sys.free(desk)
+    sp.wayland.Sys.free(desk)
 }
 
 /// There's a bus to talk to.
 pub fn is_open(desk: u64) -> bool needs { std.Unsafe } { desk != 0 && own(desk).stage != .Closed }
 
 /// What to sleep on, or nothing.
-pub fn wait_entry(desk: u64) -> Option<sg.wayland.PollFd> needs { std.Unsafe } {
+pub fn wait_entry(desk: u64) -> Option<sp.wayland.PollFd> needs { std.Unsafe } {
     if !is_open(desk) { return .None }
     let o = own(desk)
-    .Some(sg.wayland.PollFd { fd: o.fd, events: if o.out.used > 0 { 5 } else { 1 } })
+    .Some(sp.wayland.PollFd { fd: o.fd, events: if o.out.used > 0 { 5 } else { 1 } })
 }
 
-/// When [[turn]] has to be called at the latest, in the time of [[sg.wayland.seconds]].
-pub fn next_due(desk: u64) -> f64 needs { std.Unsafe } { if is_open(desk) { own(desk).due } else { sg.wayland.FOREVER } }
+/// When [[turn]] has to be called at the latest, in the time of [[sp.wayland.seconds]].
+pub fn next_due(desk: u64) -> f64 needs { std.Unsafe } { if is_open(desk) { own(desk).due } else { sp.wayland.FOREVER } }
 
 /// Whether [[take]] has something.
 pub fn has_events(desk: u64) -> bool needs { std.Unsafe } { desk != 0 && own(desk).told.used > 0 }
@@ -160,7 +160,7 @@ pub fn turn(desk: u64) needs { Native, std.Unsafe } {
         let bytes = next_message(desk) ?? break
         spread(desk, bytes.view_of())
     }
-    if sg.wayland.seconds() >= next_due(desk) { let _ = hear_all(desk, M_TIME, 0, 0) }
+    if sp.wayland.seconds() >= next_due(desk) { let _ = hear_all(desk, M_TIME, 0, 0) }
 }
 
 priv fn write_out(desk: u64) needs { Native, std.Unsafe } {
@@ -198,8 +198,8 @@ priv fn read_in(desk: u64) needs { Native, std.Unsafe } {
 
 /// Whether the connection is gone, without `errno`: then it's ready, but there's nothing to read.
 priv fn broke(desk: u64) -> bool needs { Native, std.Unsafe } {
-    let fds: Vec<sg.wayland.PollFd> = [sg.wayland.PollFd { fd: own(desk).fd, events: 0 }]
-    sg.wayland.sleep_on(mut fds, 0.0)
+    let fds: Vec<sp.wayland.PollFd> = [sp.wayland.PollFd { fd: own(desk).fd, events: 0 }]
+    sp.wayland.sleep_on(mut fds, 0.0)
     fds[0].revents != 0
 }
 
@@ -207,7 +207,7 @@ priv fn broke(desk: u64) -> bool needs { Native, std.Unsafe } {
 priv fn lose(desk: u64) needs { Native, std.Unsafe } {
     let o = own(desk)
     if o.stage == .Closed { return }
-    let _ = sg.wayland.Sys.close(o.fd)
+    let _ = sp.wayland.Sys.close(o.fd)
     o.fd = -1
     o.stage = .Closed
     o.out.used = 0
@@ -232,13 +232,13 @@ fn next_message(desk: u64) -> Option<Vec<u8>> needs { Native, std.Unsafe } {
         put_own(desk, o)
     }
     if o.stage != .Open || o.came.used < 16 { return .None }
-    let size = message_size(sg.wayland.bytes_at(o.came.at, 16).view_of())
+    let size = message_size(sp.wayland.bytes_at(o.came.at, 16).view_of())
     if size == 0 {
         lose(desk)
         return .None
     }
     if o.came.used < size { return .None }
-    let bytes = sg.wayland.bytes_at(o.came.at, size)
+    let bytes = sp.wayland.bytes_at(o.came.at, size)
     o.came.drop_front(size)
     put_own(desk, o)
     .Some(move bytes)
@@ -264,7 +264,7 @@ priv fn hear_all(desk: u64, what: u32, at: u64, len: u64) -> bool needs { Native
 
 /// Waits for the answer to a call, at most for `secs`.
 fn wait_for(desk: u64, serial: u32, secs: f64) -> Option<Message> needs { Native, std.Unsafe } {
-    let end = sg.wayland.seconds() + secs
+    let end = sp.wayland.seconds() + secs
     loop {
         write_out(desk)
         read_in(desk)
@@ -274,11 +274,11 @@ fn wait_for(desk: u64, serial: u32, secs: f64) -> Option<Message> needs { Native
             if m.reply_to == serial { return .Some(move m) }
             spread(desk, bytes.view_of())
         }
-        let left = end - sg.wayland.seconds()
+        let left = end - sp.wayland.seconds()
         let entry = wait_entry(desk) ?? return .None
         if left <= 0.0 { return .None }
-        let fds: Vec<sg.wayland.PollFd> = [entry]
-        sg.wayland.sleep_on(mut fds, left)
+        let fds: Vec<sp.wayland.PollFd> = [entry]
+        sp.wayland.sleep_on(mut fds, left)
     }
 }
 
@@ -372,7 +372,7 @@ fn answer(desk: u64, to: Message, signature: str = "", body: Writer = .{}) needs
 
 /// Says that there's nothing to call. For [[M_STRANGE]].
 fn refuse(desk: u64, at: u64, len: u64) needs { Native, std.Unsafe } {
-    let m = read_message(sg.wayland.bytes_at(at, len).view_of())
+    let m = read_message(sp.wayland.bytes_at(at, len).view_of())
     if m.is_silent() { return }
     let w = Writer {}
     w.text("There's no ${m.field(F_MEMBER)} here")
@@ -405,7 +405,7 @@ fn tell(desk: u64, told: Told) needs { Native, std.Unsafe } {
 
 pub enum Event {
     /// For the tree
-    Of(sg.Event)
+    Of(sp.Event)
     /// What the compositor wants to see before it brings the window to the front, and whether that's to be done now
     Token { token: str, now: bool }
 }

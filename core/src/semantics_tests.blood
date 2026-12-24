@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 /// Declares one frame with `body` inside.
 priv fn declare(mut ui: Ui, body: (mut Ui) -> ()) {

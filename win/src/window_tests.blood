@@ -1,6 +1,6 @@
 /// Real windows. They open on a desktop of their own that's never shown, so nobody sees them or loses the focus, and
 /// their input is posted to them.
-namespace sg.win
+namespace sp.win
 
 @target(os: "windows")
 shareable extern service TestSys {
@@ -23,7 +23,7 @@ bundle TestAll = { Sys, TestSys }
 
 /// The desktop is made once and shared, the last window on it takes it along.
 priv fn hidden_desktop() -> u64 needs { TestSys } {
-    TestSys.CreateDesktopW(wide("sanguine-tests"), 0, 0, 0, 0x1000_0000, 0)
+    TestSys.CreateDesktopW(wide("spectrin-tests"), 0, 0, 0, 0x1000_0000, 0)
 }
 
 priv fn open_hidden(desktop: u64, move options: Options) -> Window needs { Sys, std.Unsafe } fails { NotOpened } {
@@ -34,8 +34,8 @@ priv fn open_hidden(desktop: u64, move options: Options) -> Window needs { Sys, 
 }
 
 /// Events until one is `last` or 3 seconds are over.
-priv fn events_until(w: Window, last: (sg.Event) -> bool) -> Vec<sg.Event> needs { Kernel, std.Unsafe } {
-    let all: Vec<sg.Event> = []
+priv fn events_until(w: Window, last: (sp.Event) -> bool) -> Vec<sp.Event> needs { Kernel, std.Unsafe } {
+    let all: Vec<sp.Event> = []
     let until = seconds() + 3.0
     while seconds() < until {
         for e in w.events() {
@@ -171,7 +171,7 @@ test "a press that another window takes over ends outside" {
         let _ = User.PostMessageW(h, WM_CAPTURECHANGED, 0, 0)
         let _ = User.PostMessageW(h, WM_LBUTTONUP, 0, 0x0014_000a)
         let _ = User.PostMessageW(h, WM_CLOSE, 0, 0)
-        let ups: Vec<sg.Vec2> = []
+        let ups: Vec<sp.Vec2> = []
         for e in events_until(w, { e => e is .Close }) { if e is .Up { at, .. } { ups.push(at) } }
         assert ups.len() == 1 && ups[0].x == -1.0
         w.close()
@@ -280,7 +280,7 @@ test "a window without a title bar is as high as its inside" {
         // The inside starts at the window's top and leaves a border on the other sides
         assert 0 - top.y == outer.t && 0 - top.x > outer.l
         assert outer.b - outer.t - inner.b > 0
-        w.areas([area(.Bar, sg.rect(0.0, 0.0, 400.0, 32.0)), area(.Maximize, sg.rect(300.0, 0.0, 50.0, 32.0))])
+        w.areas([area(.Bar, sp.rect(0.0, 0.0, 400.0, 32.0)), area(.Maximize, sp.rect(300.0, 0.0, 50.0, 32.0))])
         let at_bar = lparam_at(0 - top.x + pixels(100.0, dpi), 0 - top.y + pixels(20.0, dpi))
         let at_max = lparam_at(0 - top.x + pixels(320.0, dpi), 0 - top.y + pixels(20.0, dpi))
         let at_body = lparam_at(0 - top.x + pixels(100.0, dpi), 0 - top.y + pixels(200.0, dpi))
@@ -545,7 +545,7 @@ test "what another instance hands over is an answer" {
 test "the list of programs that start at login" {
     provide { std.Unsafe } { provide { TestAll } {
         // The real list stays alone
-        let key = "Software\\sanguine-tests"
+        let key = "Software\\spectrin-tests"
         assert !has_login(key, "app")
         assert set_login(key, "app", true, "--hidden")
         assert has_login(key, "app")
@@ -619,13 +619,13 @@ test "odd buttons and characters from other programs do nothing" {
 
 @target(os: "windows")
 shareable extern service TestLoop {
-    @c_symbol("sg_win_test_loop") fn address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
+    @c_symbol("sp_win_test_loop") fn address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
 }
 
 /// Runs a loop for half a second, as an open menu does, and then answers.
 @target(os: "windows")
-@c_fn("sg_win_test_loop")
-pub fn sg_win_test_loop(mem: u64, window: u64, text: u64, len: u64, data: u64) {
+@c_fn("sp_win_test_loop")
+pub fn sp_win_test_loop(mem: u64, window: u64, text: u64, len: u64, data: u64) {
     provide { std.Unsafe } { provide { Sys } {
         let until = seconds() + 0.5
         while seconds() < until {

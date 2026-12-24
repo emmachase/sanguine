@@ -1,5 +1,5 @@
 /// Starting with the session, by a file in `~/.config/autostart`. That's no matter of the bus, but of the desktop.
-namespace sg.bus
+namespace sp.bus
 
 /// Starts this program with `arguments` when the user signs in, or no longer. `name` is what the user sees in the list of
 /// such programs. `arguments` are written as in a shell. False when the file couldn't be written.
@@ -9,7 +9,7 @@ pub fn start_at_login(name: str, on: bool, arguments: str = "") -> bool needs { 
     let file = "$folder/autostart/${file_name(name)}"
     if !on { return remove_file(file) || !has_file(file) }
     // An AppImage's program is only there while it runs, but it says where it lies itself
-    let program = sg.wayland.variable("APPIMAGE")
+    let program = sp.wayland.variable("APPIMAGE")
     if program.is_empty() { program = link_at("/proc/self/exe") }
     if program.is_empty() { return false }
     make_folder(folder)
@@ -22,10 +22,10 @@ pub fn starts_at_login(name: str) -> bool needs { Native } {
     !folder.is_empty() && entry_counts(read_file("$folder/autostart/${file_name(name)}"))
 }
 
-priv fn config_folder() -> str needs { sg.wayland.Sys } {
-    let set = sg.wayland.variable("XDG_CONFIG_HOME")
+priv fn config_folder() -> str needs { sp.wayland.Sys } {
+    let set = sp.wayland.variable("XDG_CONFIG_HOME")
     if set.starts_with("/") { return set }
-    let home = sg.wayland.variable("HOME")
+    let home = sp.wayland.variable("HOME")
     if home.is_empty() { "" } else { "$home/.config" }
 }
 
@@ -57,38 +57,38 @@ fn quoted(word: str) -> str {
 fn in_entry(value: str) -> str { value.replace("\\", "\\\\").replace("\n", "\\n") }
 
 priv fn make_folder(path: str) needs { Libc } {
-    if std.os.target() is .Linux { let _ = Libc.mkdir(sg.wayland.c_text(path).view_of(), 0x1c0) }
+    if std.os.target() is .Linux { let _ = Libc.mkdir(sp.wayland.c_text(path).view_of(), 0x1c0) }
 }
 
 priv fn remove_file(path: str) -> bool needs { Libc } {
-    if std.os.target() is .Linux { Libc.unlink(sg.wayland.c_text(path).view_of()) == 0 } else { false }
+    if std.os.target() is .Linux { Libc.unlink(sp.wayland.c_text(path).view_of()) == 0 } else { false }
 }
 
-priv fn has_file(path: str) -> bool needs { sg.wayland.Sys } {
+priv fn has_file(path: str) -> bool needs { sp.wayland.Sys } {
     if !(std.os.target() is .Linux) { return false }
-    let fd = sg.wayland.Sys.open(sg.wayland.c_text(path).view_of(), 0x80000, 0)
+    let fd = sp.wayland.Sys.open(sp.wayland.c_text(path).view_of(), 0x80000, 0)
     if fd < 0 { return false }
-    let _ = sg.wayland.Sys.close(fd)
+    let _ = sp.wayland.Sys.close(fd)
     true
 }
 
 /// The start of a small file, empty when it's not there.
-priv fn read_file(path: str) -> str needs { sg.wayland.Sys } {
+priv fn read_file(path: str) -> str needs { sp.wayland.Sys } {
     if !(std.os.target() is .Linux) { return "" }
-    let fd = sg.wayland.Sys.open(sg.wayland.c_text(path).view_of(), 0x80000, 0)
+    let fd = sp.wayland.Sys.open(sp.wayland.c_text(path).view_of(), 0x80000, 0)
     if fd < 0 { return "" }
     let room: [u8; 8192] = [0; 8192]
-    let n = sg.wayland.Sys.read(fd, mut room)
-    let _ = sg.wayland.Sys.close(fd)
+    let n = sp.wayland.Sys.read(fd, mut room)
+    let _ = sp.wayland.Sys.close(fd)
     if n <= 0 { "" } else { std.text.from_utf8_lossy(room[0..n.to_u64()]) }
 }
 
-priv fn write_file(path: str, text: str) -> bool needs { sg.wayland.Sys } {
+priv fn write_file(path: str, text: str) -> bool needs { sp.wayland.Sys } {
     if !(std.os.target() is .Linux) { return false }
     // To write only, make it or empty it
-    let fd = sg.wayland.Sys.open(sg.wayland.c_text(path).view_of(), 0x80241, 0x1a4)
+    let fd = sp.wayland.Sys.open(sp.wayland.c_text(path).view_of(), 0x80241, 0x1a4)
     if fd < 0 { return false }
-    let n = sg.wayland.Sys.write(fd, text)
-    let _ = sg.wayland.Sys.close(fd)
+    let n = sp.wayland.Sys.write(fd, text)
+    let _ = sp.wayland.Sys.close(fd)
     n == text.len().to_i64()
 }

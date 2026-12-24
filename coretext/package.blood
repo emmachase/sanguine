@@ -1,8 +1,8 @@
 /// Shapes and rasterizes text on macOS with Core Text.
 Package {
-    name: "sanguine.coretext"
+    name: "spectrin.coretext"
     src: "src"
-    deps: [Dep { name: "sanguine", source: .Path { path: "../core" } }]
+    deps: [Dep { name: "spectrin", source: .Path { path: "../core" } }]
     ffi: Ffi {
         symbols: ["CF*", "CT*", "CG*", "dlsym", "memmove", "@indirect"]
         macos: Link { frameworks: ["CoreText", "CoreGraphics", "CoreFoundation"], libs: ["objc"] }

@@ -1,5 +1,5 @@
 /// Writes the arrays of a [[Scene]] over those of the last frame, and notices on the way whether anything differs.
-namespace sg
+namespace sp
 
 /// Where painting is: how points become pixels, what cuts, and what's inherited.
 @derive(Copy)

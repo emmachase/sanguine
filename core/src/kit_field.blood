@@ -1,5 +1,5 @@
 /// Fields for one line of text: names, passwords, searches.
-namespace sg
+namespace sp
 
 pub struct FieldOptions {
     /// Seen while the field is empty

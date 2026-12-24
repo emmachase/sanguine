@@ -1,5 +1,5 @@
 /// The device and what lives as long as it: frames in flight, descriptors, textures.
-namespace sg.vulkan
+namespace sp.vulkan
 
 /// Which graphics card to use.
 @derive(Copy, Eq)
@@ -88,7 +88,7 @@ pub struct Gpu {
     scratch: Scratch = .{}
     instance: u64 = 0
     messenger: u64 = 0
-    /// What the checks said, see [[sg_vulkan_message]]
+    /// What the checks said, see [[sp_vulkan_message]]
     log: u64 = 0
     card: u64 = 0
     family: u32 = 0
@@ -144,7 +144,7 @@ pub struct Gpu {
 
     gray: Vec<Texture> = []
     color: Vec<Texture> = []
-    /// By [[sg.ImageId]]
+    /// By [[sp.ImageId]]
     images: Vec<Texture> = []
     layers: Vec<Pooled> = []
 
@@ -274,7 +274,7 @@ priv fn Gpu.make_instance(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Fai
         extensions.push(gpu.scratch.text("VK_KHR_wayland_surface"))
     }
     if checked { extensions.push(gpu.scratch.text("VK_EXT_debug_utils")) }
-    let name = gpu.scratch.text("Sanguine")
+    let name = gpu.scratch.text("spectrin")
     let app = gpu.scratch.put(AppInfo { engine: name })
     let layer = gpu.scratch.text(CHECKS)
     let layers = gpu.scratch.put(layer)

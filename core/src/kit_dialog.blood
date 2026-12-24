@@ -15,7 +15,7 @@
 /// }
 /// if ui.confirm("Delete it?", "It can't be brought back.", mut app.asking, yes: "Delete", tone: .Danger) is .Some(true) { .. }
 /// ```
-namespace sg
+namespace sp
 
 pub struct DialogOptions {
     /// Escape closes it

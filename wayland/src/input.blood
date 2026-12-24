@@ -1,5 +1,5 @@
 /// The seat: pointer, wheel and keyboard.
-namespace sg.wayland
+namespace sp.wayland
 
 /// Points for a notch of a wheel, about three lines
 pub const NOTCH: f32 = 48.0
@@ -12,7 +12,7 @@ struct Mouse {
     /// zwp_pointer_gesture_pinch_v1, and how far apart the fingers were the last time
     pinch: u64 = 0
     pinched: f32 = 1.0
-    pos: sg.Vec2 = .{}
+    pos: sp.Vec2 = .{}
     /// The serial of the last `enter`, for cursors, and of the last press, for dragging windows
     enter_serial: u32 = 0
     press_serial: u32 = 0
@@ -25,16 +25,16 @@ struct Mouse {
     clicks: u32 = 0
     click_code: u32 = 0
     click_time: f64 = 0.0
-    click_at: sg.Vec2 = .{}
+    click_at: sp.Vec2 = .{}
 
     // The wheel, until the pointer's `frame`
-    scroll: sg.Vec2 = .{}
-    notches: sg.Vec2 = .{}
+    scroll: sp.Vec2 = .{}
+    notches: sp.Vec2 = .{}
     finger: bool = false
     stopped: bool = false
 
     // A touchpad goes on by itself after the fingers left. Compositors leave that to programs.
-    speed: sg.Vec2 = .{}
+    speed: sp.Vec2 = .{}
     scroll_time: f64 = 0.0
     glide_from: f64 = 0.0
     /// When it moves next, [[FOREVER]] when it doesn't
@@ -57,7 +57,7 @@ struct Keyboard {
     f_repeats: u64 = 0
     f_mod: u64 = 0
 
-    mods: sg.Mods = .{}
+    mods: sp.Mods = .{}
     /// Seconds between repeats, 0 for never, and before the first
     rate: f64 = 0.04
     delay: f64 = 0.6
@@ -104,10 +104,10 @@ fn Window.mouse_event(mut w: Window, e: Incoming) needs { Native, std.Unsafe } f
         0 => {
             w.mouse.enter_serial = e.uint(0)
             w.cursor.shown = .None
-            w.moved(sg.vec2(e.fixed(2), e.fixed(3)))?
+            w.moved(sp.vec2(e.fixed(2), e.fixed(3)))?
         },
         1 => w.pointer_left(),
-        2 => w.moved(sg.vec2(e.fixed(1), e.fixed(2)))?,
+        2 => w.moved(sp.vec2(e.fixed(1), e.fixed(2)))?,
         3 => w.button(e.uint(0), e.uint(2), e.uint(3) == 1),
         4 => {
             let by = e.fixed(2)
@@ -128,7 +128,7 @@ priv fn Window.notch(mut w: Window, axis: u32, by: f32) {
     if axis == 0 { w.mouse.notches.y += by } else { w.mouse.notches.x += by }
 }
 
-priv fn Window.moved(mut w: Window, to: sg.Vec2) needs { Native, std.Unsafe } fails { Failed } {
+priv fn Window.moved(mut w: Window, to: sp.Vec2) needs { Native, std.Unsafe } fails { Failed } {
     w.mouse.pos = to
     if w.mouse.held.len() == 0 {
         let edge = if w.own_title_bar && !w.maximized && !w.fullscreen && !w.stuck { edge_at(to, w.size) } else { 0 }
@@ -141,7 +141,7 @@ priv fn Window.moved(mut w: Window, to: sg.Vec2) needs { Native, std.Unsafe } fa
 }
 
 /// Top 1, bottom 2, left 4, right 8.
-pub fn edge_at(p: sg.Vec2, size: sg.Vec2) -> u32 {
+pub fn edge_at(p: sp.Vec2, size: sp.Vec2) -> u32 {
     let across: u32 = if p.x < GRIP { 4 } else if p.x >= size.x - GRIP { 8 } else { 0 }
     let down: u32 = if p.y < GRIP { 1 } else if p.y >= size.y - GRIP { 2 } else { 0 }
     across | down
@@ -153,12 +153,12 @@ fn Window.pointer_left(mut w: Window) {
     // Moving or resizing the window takes the release away from us, and so does whatever covers it in the middle of a
     // press. That's a release that hits nothing.
     for code in std.mem.take(mut w.mouse.held) {
-        w.events.push(.Up { at: sg.vec2(-1.0, -1.0), button: button_of(code), mods: w.keys.mods })
+        w.events.push(.Up { at: sp.vec2(-1.0, -1.0), button: button_of(code), mods: w.keys.mods })
     }
 }
 
 /// BTN_LEFT and the ones after it
-priv fn button_of(code: u32) -> sg.MouseButton {
+priv fn button_of(code: u32) -> sp.MouseButton {
     match code {
         0x111 => .Right,
         0x112 => .Middle,
@@ -224,7 +224,7 @@ priv fn Window.scrolled(mut w: Window) needs { Sys } {
 }
 
 /// With Ctrl it zooms, a notch by a tenth.
-priv fn Window.wheel(mut w: Window, by: sg.Vec2, precise: bool, phase: sg.Phase) {
+priv fn Window.wheel(mut w: Window, by: sp.Vec2, precise: bool, phase: sp.Phase) {
     let (at, mods) = (w.mouse.pos, w.keys.mods)
     if mods.ctrl {
         w.events.push(.Pinch { at, scale: zoom_of(by.y), phase })
@@ -263,14 +263,14 @@ const GLIDE_LEAST: f32 = 20.0
 const GLIDE_TIME: f32 = 0.325
 
 /// The speed in points a second after scrolling `by` in `secs`, smoothed over a few events. A pause starts over.
-pub fn speed_after(speed: sg.Vec2, by: sg.Vec2, secs: f64) -> sg.Vec2 {
+pub fn speed_after(speed: sp.Vec2, by: sp.Vec2, secs: f64) -> sp.Vec2 {
     if secs > 0.1 { return .{} }
     let now = by.scale(1.0 / std.f32.max(secs.to_f32(), 0.001))
     speed.scale(0.6).add(now.scale(0.4))
 }
 
 /// How far it goes from one time to another after the fingers left at 0, and the speed at the end.
-pub fn glide_step(speed: sg.Vec2, secs: f32) -> (sg.Vec2, sg.Vec2) {
+pub fn glide_step(speed: sp.Vec2, secs: f32) -> (sp.Vec2, sp.Vec2) {
     let left = std.f32.exp(0.0 - secs / GLIDE_TIME)
     (speed.scale(GLIDE_TIME * (1.0 - left)), speed.scale(left))
 }
@@ -377,7 +377,7 @@ priv fn Keyboard.take_keymap(mut k: Keyboard, format: u32, fd: i32, size: u64) n
 priv fn Keyboard.take_mods(mut k: Keyboard, e: Incoming) needs { Native, std.Unsafe } {
     if k.state == 0 { return }
     let _ = Call.i7(k.f_update, k.state, e.args[1], e.args[2], e.args[3], 0, 0, e.args[4])
-    k.mods = sg.Mods {
+    k.mods = sp.Mods {
         shift: k.has("Shift"),
         ctrl: k.has("Control"),
         alt: k.has("Mod1"),

@@ -1,5 +1,5 @@
 /// The numbers of an app's shader: from `struct Params` in HLSL to a struct in Blood and the code that hands them over.
-namespace sg.shaders
+namespace sp.shaders
 
 @derive(Copy, Eq)
 pub enum Kind { Float, Float2, Float3, Float4, Color }
@@ -77,10 +77,10 @@ pub fn blood_params(name: str, file: str, params: Vec<Param>) -> str {
     for p in params {
         let (ty, zero) = match p.kind {
             .Float => ("f32", "0.0"),
-            .Float2 => ("sg.Vec2", ".{}"),
+            .Float2 => ("sp.Vec2", ".{}"),
             .Float3 => ("[f32; 3]", "[0.0, 0.0, 0.0]"),
             .Float4 => ("[f32; 4]", "[0.0, 0.0, 0.0, 0.0]"),
-            .Color => ("sg.Color", "sg.CLEAR"),
+            .Color => ("sp.Color", "sp.CLEAR"),
         }
         fields.push("    pub ${p.name}: $ty = $zero\n")
         let parts: Vec<str> = match p.kind {

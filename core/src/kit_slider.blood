@@ -1,6 +1,6 @@
 /// Numbers chosen by moving something: sliders, ranges, steppers. All of them say `true` when the user changed the value,
 /// take arrow keys, Page Up and Down, Home and End, and the wheel while they have the focus. See [[range]] for steps.
-namespace sg
+namespace sp
 
 /// How many strides Page Up and Page Down go
 const PAGE_STRIDES: f32 = 10.0

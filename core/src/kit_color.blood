@@ -1,6 +1,6 @@
 /// Choosing colors: `ui.color_picker("Accent", mut app.accent)` with everything in view, or the same behind a button
 /// with `ui.color_field`.
-namespace sg
+namespace sp
 
 /// How a color picker works, after its label and color.
 pub struct Coloring {

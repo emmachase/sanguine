@@ -1,5 +1,5 @@
 /// Pictures in boxes: where they go, which part of them, and what's outside their edges.
-namespace sg
+namespace sp
 
 /// A picture and how it's shown.
 @derive(Copy)

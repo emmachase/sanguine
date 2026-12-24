@@ -1,8 +1,8 @@
-/// Everything Sanguine has, to look at and to try.
+/// Everything spectrin has, to look at and to try.
 Package {
     name: "gallery"
     entry: "gallery.main"
     src: "src"
-    deps: [Dep { name: "sanguine" }, Dep { name: "sanguine.run", allow_ffi: true }]
+    deps: [Dep { name: "spectrin" }, Dep { name: "spectrin.run", allow_ffi: true }]
     ffi: Ffi {}
 }

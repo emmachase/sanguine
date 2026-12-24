@@ -1,5 +1,5 @@
 /// Columns, rows and stacks, and what grids share with them, for one direction at a time: `a` is 0 for x and 1 for y.
-namespace sg
+namespace sp
 
 /// Something that gets a part of a line: a child, or a column or row of a grid.
 @derive(Copy)

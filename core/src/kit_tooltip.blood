@@ -4,7 +4,7 @@
 /// ui.tip("Saves the file", anchor: ui.last_id())
 /// ui.row { ui => ui.tip("About the whole row") }
 /// ```
-namespace sg
+namespace sp
 
 pub struct TipOptions {
     pub place: Place = .Above

@@ -1,5 +1,5 @@
 /// What the platform tells the tree. Hosts, tests and the agent driver all speak this and nothing else.
-namespace sg
+namespace sp
 
 /// Keys by where they are and what they do, not by the letter they type: that comes as [[Event.Text]].
 @derive(Copy, Eq)

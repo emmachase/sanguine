@@ -1,5 +1,5 @@
 /// Windows and the loop: `while win.frame() { view(mut app, mut win.ui) }`.
-namespace sg
+namespace sp
 
 /// Sizes are of the inside, in points. 0 is no limit.
 pub struct WindowOptions {
@@ -148,7 +148,7 @@ pub fn Window.frame(mut win: Window) -> bool needs { Native, std.Unsafe } {
 }
 
 /// The same for several windows, at most 30. Those that are closed leave the list, and it's false when none is left:
-/// `while sg.frames(mut windows) { for win in mut windows { .. } }`
+/// `while sp.frames(mut windows) { for win in mut windows { .. } }`
 pub fn frames(mut windows: Vec<Window>) -> bool needs { Native, std.Unsafe } {
     let again = false
     let rest = true
@@ -382,8 +382,8 @@ fn Window.do_requests(mut win: Window) needs { Native, std.Unsafe } {
             match request {
                 .Ask { key, question } => if !Asking.ask(mut win.host, key, question) {
                     if std.os.target() is .Linux {
-                        host_complain("Nobody can answer \"$key\": it takes provide { sg.Dialogs } around the loop and a session bus")
-                    } else { host_complain("Nobody can answer \"$key\": provide { sg.Dialogs } around the loop") }
+                        host_complain("Nobody can answer \"$key\": it takes provide { sp.Dialogs } around the loop and a session bus")
+                    } else { host_complain("Nobody can answer \"$key\": provide { sp.Dialogs } around the loop") }
                     win.queue.push(.Answer { key: key.clone(), answer: .Cancelled })
                 },
                 _ => host_request(mut win.host, request),

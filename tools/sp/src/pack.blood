@@ -1,5 +1,5 @@
-/// `sg pack`: the last step before giving a program to people.
-namespace sg.tool
+/// `sp pack`: the last step before giving a program to people.
+namespace sp.tool
 
 /// Where the kind of a Windows program is written, or why there's none.
 pub fn kind_at(exe: [u8]) -> u64 fails { Trouble } {
@@ -11,7 +11,7 @@ pub fn kind_at(exe: [u8]) -> u64 fails { Trouble } {
     pe + 92
 }
 
-const HOW_TO_PACK: str = "say which program: sg pack my-app.exe, or sg pack my-app.exe --icon my-app.ico"
+const HOW_TO_PACK: str = "say which program: sp pack my-app.exe, or sp pack my-app.exe --icon my-app.ico"
 
 /// Blood only builds console programs, for which Windows opens a console window next to the app's own.
 pub fn pack(words: Vec<str>) -> str needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {

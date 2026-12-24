@@ -1,4 +1,4 @@
-namespace sg.win
+namespace sp.win
 
 test "the icon that's scaled down least is taken, and the largest when all are too small" {
     let icons = [Icon { w: 32, h: 32 }, Icon { w: 256, h: 256 }, Icon { w: 16, h: 16 }, Icon { w: 48, h: 48 }]

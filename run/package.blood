@@ -1,14 +1,14 @@
 /// What apps use: opening windows, the loop around them, and which platform is under it.
 Package {
-    name: "sanguine.run"
+    name: "spectrin.run"
     src: "src"
-    deps: [Dep { name: "sanguine" }, Dep { name: "sanguine.win", allow_ffi: true },
-        Dep { name: "sanguine.com", allow_ffi: true }, Dep { name: "sanguine.dwrite", allow_ffi: true },
-        Dep { name: "sanguine.d3d12", allow_ffi: true }, Dep { name: "sanguine.wayland", allow_ffi: true },
-        Dep { name: "sanguine.bus", allow_ffi: true },
-        Dep { name: "sanguine.freetype", allow_ffi: true }, Dep { name: "sanguine.vulkan", allow_ffi: true },
-        Dep { name: "sanguine.cocoa", allow_ffi: true }, Dep { name: "sanguine.coretext", allow_ffi: true },
-        Dep { name: "sanguine.metal", allow_ffi: true }, Dep { name: "sanguine.drive" }]
+    deps: [Dep { name: "spectrin" }, Dep { name: "spectrin.win", allow_ffi: true },
+        Dep { name: "spectrin.com", allow_ffi: true }, Dep { name: "spectrin.dwrite", allow_ffi: true },
+        Dep { name: "spectrin.d3d12", allow_ffi: true }, Dep { name: "spectrin.wayland", allow_ffi: true },
+        Dep { name: "spectrin.bus", allow_ffi: true },
+        Dep { name: "spectrin.freetype", allow_ffi: true }, Dep { name: "spectrin.vulkan", allow_ffi: true },
+        Dep { name: "spectrin.cocoa", allow_ffi: true }, Dep { name: "spectrin.coretext", allow_ffi: true },
+        Dep { name: "spectrin.metal", allow_ffi: true }, Dep { name: "spectrin.drive" }]
     ffi: Ffi {
         // For tests, which open their windows on a desktop nobody sees
         symbols: ["CreateDesktopW", "CloseDesktop", "DwmGetWindowAttribute"]

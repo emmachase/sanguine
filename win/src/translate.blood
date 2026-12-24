@@ -1,5 +1,5 @@
 /// From what Windows says to what the tree understands. Nothing here calls the system.
-namespace sg.win
+namespace sp.win
 
 /// Pixels a notch of an ordinary wheel scrolls per line, as browsers have it: 3 lines are 100 points.
 const LINE: f32 = 33.333332
@@ -16,8 +16,8 @@ fn high_word(a: u64) -> u32 { (a >> 16).to_u16().to_u32() }
 fn points(px: i32, dpi: u32) -> f32 { px.to_f32() * 96.0 / dpi.to_f32() }
 fn pixels(pt: f32, dpi: u32) -> i32 { (pt * dpi.to_f32() / 96.0).round().to_i32() }
 
-fn mods_of(bits: u32) -> sg.Mods {
-    sg.Mods { shift: bits & 1 != 0, ctrl: bits & 2 != 0, alt: bits & 4 != 0, super_key: bits & 8 != 0 }
+fn mods_of(bits: u32) -> sp.Mods {
+    sp.Mods { shift: bits & 1 != 0, ctrl: bits & 2 != 0, alt: bits & 4 != 0, super_key: bits & 8 != 0 }
 }
 
 /// AltGr arrives as the right Alt and a left Ctrl that nobody pressed, and types letters: it's neither here.
@@ -28,14 +28,14 @@ fn mod_bits(shift: bool, left_ctrl: bool, right_ctrl: bool, left_alt: bool, righ
     (if shift { 1u32 } else { 0 }) | (if ctrl { 2 } else { 0 }) | (if alt { 4 } else { 0 }) | (if super_key { 8 } else { 0 })
 }
 
-const LETTERS: [sg.Key; 26] = [.A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V,
+const LETTERS: [sp.Key; 26] = [.A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V,
     .W, .X, .Y, .Z]
-const DIGITS: [sg.Key; 10] = [.D0, .D1, .D2, .D3, .D4, .D5, .D6, .D7, .D8, .D9]
-const F_KEYS: [sg.Key; 12] = [.F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12]
+const DIGITS: [sp.Key; 10] = [.D0, .D1, .D2, .D3, .D4, .D5, .D6, .D7, .D8, .D9]
+const F_KEYS: [sp.Key; 12] = [.F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12]
 
 /// Letters, digits and named keys are what the layout says, so Ctrl+Z is where Z is printed. The rest of the
 /// punctuation differs too much between layouts and goes by its place on the keyboard.
-fn key_of(vk: u32, scan: u32) -> sg.Key {
+fn key_of(vk: u32, scan: u32) -> sp.Key {
     if vk >= 0x41 && vk <= 0x5a { return LETTERS[vk - 0x41] }
     if vk >= 0x30 && vk <= 0x39 { return DIGITS[vk - 0x30] }
     if vk >= 0x60 && vk <= 0x69 { return DIGITS[vk - 0x60] }
@@ -52,7 +52,7 @@ fn key_of(vk: u32, scan: u32) -> sg.Key {
 }
 
 /// Punctuation by the key's place, named after what's there on a US keyboard.
-fn punctuation_at(scan: u32) -> sg.Key {
+fn punctuation_at(scan: u32) -> sp.Key {
     match scan {
         0x0c => .Minus, 0x0d => .Equal, 0x1a => .BracketLeft, 0x1b => .BracketRight, 0x27 => .Semicolon, 0x28 => .Quote,
         0x29 => .Backquote, 0x2b | 0x56 => .Backslash, 0x33 => .Comma, 0x34 => .Period, 0x35 => .Slash,
@@ -98,7 +98,7 @@ fn count_click(mut last: Clicks, now: Clicks, limit: u32, slack: i32) -> u32 {
     last.count
 }
 
-const BUTTONS: [sg.MouseButton; 5] = [.Left, .Right, .Middle, .Back, .Forward]
+const BUTTONS: [sp.MouseButton; 5] = [.Left, .Right, .Middle, .Back, .Forward]
 
 /// UTF-16 with a 0 behind it.
 pub fn wide(text: str) -> Vec<u16> {
@@ -133,8 +133,8 @@ fn split_paths(units: [u16]) -> Vec<str> {
 }
 
 /// What a record from the window means, with the text it came with.
-fn event_of(rec: Rec, units: [u16]) -> Option<sg.Event> {
-    let at = sg.vec2(rec.x, rec.y)
+fn event_of(rec: Rec, units: [u16]) -> Option<sp.Event> {
+    let at = sp.vec2(rec.x, rec.y)
     let mods = mods_of(rec.mods)
     let on = rec.n != 0
     match rec.kind {
@@ -162,19 +162,19 @@ fn event_of(rec: Rec, units: [u16]) -> Option<sg.Event> {
 }
 
 /// Wheel messages don't say when the fingers leave a touchpad, so nothing ever ends here.
-fn phase_of(fine: bool) -> sg.Phase { if fine { .Moving } else { .Notch } }
+fn phase_of(fine: bool) -> sp.Phase { if fine { .Moving } else { .Notch } }
 
 /// A notch away from the hand makes things a tenth larger.
 fn pinch_scale(turn: i32) -> f32 { std.f32.pow(1.1, turn.to_f32() / 120.0) }
 
-fn answer_of(rec: Rec, units: [u16]) -> sg.Event {
+fn answer_of(rec: Rec, units: [u16]) -> sp.Event {
     let end = units.len()
     for i in 0..units.len() { if units[i] == 0 {
         end = i
         break
     } }
     let rest = units[std.num.min(end + 1, units.len())..]
-    let answer: sg.Answer = match rec.n {
+    let answer: sp.Answer = match rec.n {
         1 => .Paths(split_paths(rest)),
         2 => .Item(rec.m),
         _ => .Cancelled,

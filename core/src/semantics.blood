@@ -14,7 +14,7 @@
 /// | [[Meaning.selected]] | SelectionItem | selected | SELECTED |
 /// | [[Meaning.pos]] | PositionInSet, SizeOfSet | index | posinset, setsize |
 /// | [[Meaning.live]] | LiveSetting | announcement | live |
-namespace sg
+namespace sp
 
 @derive(Copy, Eq)
 pub enum Checked { None, Off, On, Mixed }

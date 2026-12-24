@@ -6,7 +6,7 @@
 /// if ui.edit_line(mut app.name, hint: "Ada").changed { .. }
 /// ui.shut()
 /// ```
-namespace sg
+namespace sp
 
 /// How [[Ui.edit_line]] and [[Ui.edit_area]] behave.
 pub struct Editing {

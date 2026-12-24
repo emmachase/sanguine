@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 /// Presses these keys while a menu is open, and returns what it answered and how many frames it was there.
 priv fn choose_with(keys: [Key]) -> (Option<Answer>, u64) needs { Native, std.Unsafe } {

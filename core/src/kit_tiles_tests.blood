@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 /// Tiles of at least 90 by 50 with 10 between them in 310 by 120: 3 in a row.
 priv fn tiles_view(mut ui: Ui, mut app: PickApp, w: f32 = 310.0) {

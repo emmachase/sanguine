@@ -1,8 +1,8 @@
-/// The gallery for agents and scripts, who drive it with `sg`: `blood build gallery.dev.main`
+/// The gallery for agents and scripts, who drive it with `sp`: `blood build gallery.dev.main`
 Package {
     name: "gallery.dev"
     entry: "gallery.dev.main"
     src: "src"
-    deps: [Dep { name: "gallery", allow_ffi: true }, Dep { name: "sanguine.run", allow_ffi: true }]
+    deps: [Dep { name: "gallery", allow_ffi: true }, Dep { name: "spectrin.run", allow_ffi: true }]
     ffi: Ffi {}
 }

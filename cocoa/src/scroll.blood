@@ -1,5 +1,5 @@
 /// Wheels and touchpads.
-namespace sg.cocoa
+namespace sp.cocoa
 
 /// Points for a line of a wheel, as browsers have it: 3 lines are 100
 const LINE: f32 = 33.333332
@@ -15,13 +15,13 @@ const CHANGED: u64 = 4
 const ENDED: u64 = 8
 const CANCELLED: u64 = 16
 
-// How [[Rec.n]] says [[sg.Phase]]
+// How [[Rec.n]] says [[sp.Phase]]
 const P_NOTCH: u32 = 0
 const P_MOVING: u32 = 1
 const P_COASTING: u32 = 2
 const P_ENDED: u32 = 3
 
-const PHASES: [sg.Phase; 4] = [.Notch, .Moving, .Coasting, .Ended]
+const PHASES: [sp.Phase; 4] = [.Notch, .Moving, .Coasting, .Ended]
 
 @derive(Copy, Eq)
 enum Turned {

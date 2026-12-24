@@ -1,13 +1,13 @@
 /// What happens next in a window without a screen. In tests that's what they sent. Started with `--drive` it's whoever
-/// uses the program through its input and output, see `sg.drive`.
-namespace sg
+/// uses the program through its input and output, see `sp.drive`.
+namespace sp
 
 /// What happens before the next frame.
 struct Turn { events: Vec<Event> = [], secs: f64 = 0.0, stop: bool = false }
 
 struct Driver {
     /// Started with `--drive`
-    drive: Option<sg.drive.Drive> = .None
+    drive: Option<sp.drive.Drive> = .None
     /// What came in and isn't a whole line yet
     input: Vec<u8> = []
     /// How far a test moved the time
@@ -29,13 +29,13 @@ pub service Driving {
 }
 
 pub layer NotDriven: Driving needs { Systems, std.Unsafe } {
-    fn start(mut d: Driver) { host_give_up("Can't be driven", "This program was built without the driver. Build it with provide { sg.Dev } instead of sg.Native, usually: blood build app.dev") }
+    fn start(mut d: Driver) { host_give_up("Can't be driven", "This program was built without the driver. Build it with provide { sp.Dev } instead of sp.Native, usually: blood build app.dev") }
     fn next(mut d: Driver, mut ui: Ui) -> Wish { .Go(Turn { stop: true }) }
     fn see(mut d: Driver, w: u32, h: u32, move rgba: Vec<u8>) {}
 }
 
 pub layer Driven: Driving needs { Systems, std.Unsafe } {
-    fn start(mut d: Driver) { d.drive = .Some(sg.drive.Drive.new()) }
+    fn start(mut d: Driver) { d.drive = .Some(sp.drive.Drive.new()) }
 
     fn next(mut d: Driver, mut ui: Ui) -> Wish {
         let drive = std.mem.take(mut d.drive) ?? return .Go(Turn { stop: true })

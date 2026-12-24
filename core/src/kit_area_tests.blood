@@ -1,6 +1,6 @@
 /// With `Fonts.Mono` at size 10: characters are 6 wide and lines 12 high. An area has 10 left and right and 6 above
 /// and below, so one 81.5 wide has lines of 10 characters.
-namespace sg
+namespace sp
 
 priv fn test_area(mut ui: Ui, mut app: FieldTest, move options: AreaOptions = .{}) {
     options.style.w = .Px(81.5)

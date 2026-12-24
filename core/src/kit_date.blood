@@ -1,6 +1,6 @@
 /// Choosing a day: `ui.calendar("Due", mut app.due)` with the month in view, or the same behind a button with
 /// `ui.date_field`.
-namespace sg
+namespace sp
 
 /// A day of the calendar everybody uses, also for the time before it was.
 @derive(Copy, Eq, Ord, Hash, bind.Pack)

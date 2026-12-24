@@ -1,22 +1,22 @@
 /// What the platforms do for a program as a whole, like host.blood does for its windows.
-namespace sg
+namespace sp
 
 fn host_relaunch(arguments: [str], elevated: bool) -> Relaunch needs { Native, std.Unsafe } {
     match std.os.target() {
-        .Windows => match sg.win.relaunch(arguments, elevated) { .Started => .Started, .Refused => .Refused, .Failed => .Failed },
+        .Windows => match sp.win.relaunch(arguments, elevated) { .Started => .Started, .Refused => .Refused, .Failed => .Failed },
         // A Wayland session doesn't let programs of other users in, root's too
-        .Linux => if !elevated && sg.wayland.relaunch(arguments) { .Started } else { .Failed },
+        .Linux => if !elevated && sp.wayland.relaunch(arguments) { .Started } else { .Failed },
         _ => .Failed,
     }
 }
 
 fn host_is_elevated() -> bool needs { Native } {
-    match std.os.target() { .Windows => sg.win.is_elevated(), .Linux => sg.wayland.is_root(), _ => false }
+    match std.os.target() { .Windows => sp.win.is_elevated(), .Linux => sp.wayland.is_root(), _ => false }
 }
 
 fn host_icon(h: Host, icons: [TrayIcon]) needs { Native, std.Unsafe } {
     if std.os.target() is .Windows {
-        let all = [sg.win.Icon { w: i.w, h: i.h, rgba: i.rgba.clone() } for i in icons]
+        let all = [sp.win.Icon { w: i.w, h: i.h, rgba: i.rgba.clone() } for i in icons]
         h.win.icon(all)
     }
 }

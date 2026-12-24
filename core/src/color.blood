@@ -1,5 +1,5 @@
 /// Colors and gradients. Colors are sRGB, not premultiplied, and blended as sRGB like browsers do.
-namespace sg
+namespace sp
 
 @derive(Copy)
 @repr(C)

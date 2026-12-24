@@ -1,6 +1,6 @@
 /// Talking to the compositor through libwayland. Every event of every object goes through one callback, which only
 /// writes it down. The window reads them afterwards as plain values, so nothing here is called back into.
-namespace sg.wayland
+namespace sp.wayland
 
 /// An event as it came. `from` is the object's address.
 pub struct Incoming {
@@ -222,8 +222,8 @@ pub fn bytes_at(at: u64, n: u64) -> Vec<u8> needs { std.Unsafe } {
 }
 
 /// Called by libwayland for every event. `log` is the address of the log's head.
-@c_fn("sg_wayland_event")
-pub fn sg_wayland_event(log: u64, from: u64, op: u32, message: u64, args: u64) -> i32 {
+@c_fn("sp_wayland_event")
+pub fn sp_wayland_event(log: u64, from: u64, op: u32, message: u64, args: u64) -> i32 {
     provide { std.Unsafe } { provide { Sys, Call } { write_down(log, from, op, message, args) } }
     0
 }

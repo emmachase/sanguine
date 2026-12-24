@@ -1,6 +1,6 @@
 /// Drawing by hand: `ui.canvas(w: .Fill, h: .Px(120.0)) { p => p.line(a, b, color: t.accent, width: 2.0) }`.
 /// Also icons and images, which are nodes with one thing drawn in them.
-namespace sg
+namespace sp
 
 /// The ends of a line.
 @derive(Copy, Eq)
@@ -170,7 +170,7 @@ pub fn Ui.canvas(mut ui: Ui, move style: Style = .{}, body: (mut Painter) -> ())
 }
 
 /// Draws an icon in the text color or `fg`: the text of an SVG path, its `d`, made for a `viewBox` of 24 x 24. It can
-/// have several parts, lines and colors too, see `icon.blood`. `sg svg file.svg` prints the text for a file. A little larger than the text around it when neither `w` nor `h` is set.
+/// have several parts, lines and colors too, see `icon.blood`. `sp svg file.svg` prints the text for a file. A little larger than the text around it when neither `w` nor `h` is set.
 pub fn Ui.icon(mut ui: Ui, svg: str, move style: Style = .{}) { ui.icon_in(svg, ICON_VIEW, move style) }
 
 /// The same for another `viewBox`.

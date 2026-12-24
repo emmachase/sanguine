@@ -1,5 +1,5 @@
 /// The tree while the app declares it. Everything an app calls is a method on [[Ui]].
-namespace sg
+namespace sp
 
 pub struct Ui {
     // This frame

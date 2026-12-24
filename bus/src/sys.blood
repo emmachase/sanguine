@@ -1,5 +1,5 @@
-/// What's needed of libc beside what sanguine.wayland has, and memory that a callback can find.
-namespace sg.bus
+/// What's needed of libc beside what spectrin.wayland has, and memory that a callback can find.
+namespace sp.bus
 
 pub shareable extern service Libc {
     @target(os: "linux") fn socket(family: i32, kind: i32, protocol: i32) -> i32 = "socket"
@@ -11,16 +11,16 @@ pub shareable extern service Libc {
     @target(os: "linux") fn readlink(@ptr path: [u8], mut into: [u8]) -> i64 = "readlink"
     @target(os: "linux") fn mkdir(@ptr path: [u8], mode: u32) -> i32 = "mkdir"
     @target(os: "linux") fn unlink(@ptr path: [u8]) -> i32 = "unlink"
-    @c_symbol("sg_bus_settings") fn settings_address() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u32>
-    @c_symbol("sg_bus_files") fn files_address() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u32>
-    @c_symbol("sg_bus_notes") fn notes_address() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u32>
-    @c_symbol("sg_bus_tray") fn tray_address() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u32>
-    @c_symbol("sg_bus_single") fn single_address() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u32>
-    @c_symbol("sg_bus_reveal") fn reveal_address() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u32>
+    @c_symbol("sp_bus_settings") fn settings_address() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u32>
+    @c_symbol("sp_bus_files") fn files_address() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u32>
+    @c_symbol("sp_bus_notes") fn notes_address() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u32>
+    @c_symbol("sp_bus_tray") fn tray_address() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u32>
+    @c_symbol("sp_bus_single") fn single_address() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u32>
+    @c_symbol("sp_bus_reveal") fn reveal_address() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u32>
     @indirect fn hear(f: u64, desk: u64, what: u32, at: u64, len: u64) -> u32
 }
 
-pub bundle Native = { Libc, sg.wayland.Native }
+pub bundle Native = { Libc, sp.wayland.Native }
 
 fn peek<T: std.Copy>(at: u64) -> T needs { std.Unsafe } { std.ffi.Ptr.from_raw<T>(at).read() }
 fn poke<T: std.Copy>(at: u64, move value: T) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<T>(at).write(value) }
@@ -30,17 +30,17 @@ fn poke<T: std.Copy>(at: u64, move value: T) needs { std.Unsafe } { std.ffi.MutP
 @repr(C)
 struct Blob { at: u64 = 0, used: u64 = 0, room: u64 = 0 }
 
-fn Blob.add(mut b: Blob, bytes: [u8]) needs { sg.wayland.Sys, std.Unsafe } {
+fn Blob.add(mut b: Blob, bytes: [u8]) needs { sp.wayland.Sys, std.Unsafe } {
     if b.used + bytes.len > b.room {
         b.room = std.num.max((b.used + bytes.len) * 2, 256)
-        b.at = sg.wayland.Sys.realloc(b.at, b.room)
+        b.at = sp.wayland.Sys.realloc(b.at, b.room)
     }
     let to = std.ffi.MutPtr.from_raw<u8>(b.at + b.used)
     for i in 0..bytes.len { to.write_at(i, bytes[i]) }
     b.used += bytes.len
 }
 
-fn Blob.bytes(b: Blob) -> Vec<u8> needs { std.Unsafe } { sg.wayland.bytes_at(b.at, b.used) }
+fn Blob.bytes(b: Blob) -> Vec<u8> needs { std.Unsafe } { sp.wayland.bytes_at(b.at, b.used) }
 
 /// Forgets the first `n` bytes.
 fn Blob.drop_front(mut b: Blob, n: u64) needs { std.Unsafe } {
@@ -49,8 +49,8 @@ fn Blob.drop_front(mut b: Blob, n: u64) needs { std.Unsafe } {
     b.used -= n
 }
 
-fn Blob.free(mut b: Blob) needs { sg.wayland.Sys } {
-    if b.at != 0 { sg.wayland.Sys.free(b.at) }
+fn Blob.free(mut b: Blob) needs { sp.wayland.Sys } {
+    if b.at != 0 { sp.wayland.Sys.free(b.at) }
     b = .{}
 }
 
@@ -58,6 +58,6 @@ fn Blob.free(mut b: Blob) needs { sg.wayland.Sys } {
 fn link_at(path: str) -> str needs { Libc } {
     let room: [u8; 4096] = [0; 4096]
     let n: i64 = 0
-    if std.os.target() is .Linux { n = Libc.readlink(sg.wayland.c_text(path).view_of(), mut room) }
+    if std.os.target() is .Linux { n = Libc.readlink(sp.wayland.c_text(path).view_of(), mut room) }
     if n <= 0 { "" } else { std.text.from_utf8_lossy(room[0..n.to_u64()]) }
 }

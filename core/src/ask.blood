@@ -1,5 +1,5 @@
 /// What an app asks its node, the tree and the system, apart from input: sizes, time and answers.
-namespace sg
+namespace sp
 
 /// Never, as a time in [[Ui.wake_at]].
 pub const NEVER: f64 = 1.0e18

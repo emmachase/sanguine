@@ -1,4 +1,4 @@
-namespace sg.cocoa
+namespace sp.cocoa
 
 test "scrolling is told apart by its phases" {
     // An ordinary wheel
@@ -44,13 +44,13 @@ test "limits are about the inside, and the edge stops there" {
 }
 
 test "the last area at a point counts" {
-    let areas = [area(.Bar, sg.rect(0.0, 0.0, 300.0, 32.0)), area(.Inside, sg.rect(100.0, 4.0, 50.0, 24.0)), area(.Close, sg.rect(270.0, 0.0, 30.0, 32.0))]
+    let areas = [area(.Bar, sp.rect(0.0, 0.0, 300.0, 32.0)), area(.Inside, sp.rect(100.0, 4.0, 50.0, 24.0)), area(.Close, sp.rect(270.0, 0.0, 30.0, 32.0))]
     assert area_at(areas, 50.0, 10.0) == A_BAR && area_at(areas, 120.0, 10.0) == A_INSIDE
     assert area_at(areas, 280.0, 31.0) == A_CLOSE && area_at(areas, 280.0, 32.0) == A_INSIDE
 }
 
 test "one kind for any file allows all of them" {
-    let pictures = sg.FileKind { name: "Pictures", endings: ["png", "jpg"] }
+    let pictures = sp.FileKind { name: "Pictures", endings: ["png", "jpg"] }
     assert endings_of([pictures.clone(), .{ name: "More", endings: ["jpg", "gif"] }]) == ["png", "jpg", "gif"]
     assert endings_of([pictures.clone(), .{ name: "All", endings: ["*"] }]).len() == 0
     assert endings_of([pictures.clone(), .{ name: "All", endings: [] }]).len() == 0

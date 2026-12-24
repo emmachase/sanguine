@@ -1,5 +1,5 @@
 /// With `Fonts.Mono` at size 10, so every character is 6 wide and a line is 12 high.
-namespace sg
+namespace sp
 
 test "a Fit column is as wide as its widest cell in any row, and Fill gets the rest" {
     provide { Fonts.Mono } {

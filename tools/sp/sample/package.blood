@@ -1,0 +1,7 @@
+/// A task list without a window, to try `sp` on. It has a host's loop and does its own small layout and hit testing.
+Package {
+    name: "sp.sample"
+    src: "src"
+    entry: "sp.sample.main"
+    deps: [Dep { name: "spectrin" }, Dep { name: "spectrin.drive" }]
+}

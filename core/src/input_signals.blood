@@ -1,6 +1,6 @@
 /// What apps and widgets ask while they declare a node. All of it is about the open node, and asking is enough to get
 /// events: `ui.clicked()` in a row makes the row react to presses.
-namespace sg
+namespace sp
 
 /// Says that the open node wants something, see [[Node.asks]].
 fn Ui.wants_input(mut ui: Ui, what: u32) { ui.nodes[ui.here()].asks |= what }

@@ -1,6 +1,6 @@
 /// The protocols that libwayland doesn't bring itself, as text that [[interfaces]] turns into its tables.
 /// Checked against the tables inside GTK 4 with `tools/linux/protocols.py`.
-namespace sg.wayland
+namespace sp.wayland
 
 // An interface and its version, then the requests after `>` and the events after `<`, each with its signature:
 // i int, u uint, f fixed, s string, o object, n new object, a array, h file, ? may be null. The order is the opcode.

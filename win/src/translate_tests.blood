@@ -1,4 +1,4 @@
-namespace sg.win
+namespace sp.win
 
 test "a wheel notch is 100 points and a touchpad's small turns keep their fractions" {
     assert wheel_points(120, 3, 800.0).round() == 100.0
@@ -40,7 +40,7 @@ test "AltGr is neither Ctrl nor Alt" {
     assert mod_bits(true, true, false, false, false, false) == 3
     assert mod_bits(false, false, false, false, true, false) == 4
     assert mod_bits(false, false, true, true, false, true) == 14
-    assert mods_of(14) == sg.Mods { ctrl: true, alt: true, super_key: true }
+    assert mods_of(14) == sp.Mods { ctrl: true, alt: true, super_key: true }
 }
 
 test "two halves make one character" {
@@ -102,7 +102,7 @@ test "dropped paths come apart" {
 test "events carry what they should" {
     let rec = Rec { kind: E_DOWN, n: 1, m: 2, x: 5.0, y: 6.0, mods: 1 }
     assert event_of(rec, []) is .Some(.Down { at, button, clicks, mods })
-        && at == sg.vec2(5.0, 6.0) && button == .Right && clicks == 2 && mods.shift
+        && at == sp.vec2(5.0, 6.0) && button == .Right && clicks == 2 && mods.shift
     let key = event_of(Rec { kind: E_KEY_DOWN, n: 0x41, m: 0x11e }, [])
     assert key is .Some(.KeyDown { key, repeat, .. }) && key == .A && repeat
     let size = event_of(Rec { kind: E_RESIZE, w: 400.0, h: 300.0, x: 1.5 }, [])
@@ -111,8 +111,8 @@ test "events carry what they should" {
 }
 
 test "the parts of an own title bar" {
-    let areas = [area(.Bar, sg.rect(0.0, 0.0, 400.0, 32.0)), area(.Maximize, sg.rect(300.0, 0.0, 50.0, 32.0)),
-        area(.Inside, sg.rect(20.0, 4.0, 60.0, 24.0))]
+    let areas = [area(.Bar, sp.rect(0.0, 0.0, 400.0, 32.0)), area(.Maximize, sp.rect(300.0, 0.0, 50.0, 32.0)),
+        area(.Inside, sp.rect(20.0, 4.0, 60.0, 24.0))]
     assert hit_area(areas, 200.0, 20.0, 400.0, 8.0) == HTCAPTION
     assert hit_area(areas, 320.0, 20.0, 400.0, 8.0) == HTMAXBUTTON
     assert hit_area(areas, 40.0, 20.0, 400.0, 8.0) == HTCLIENT

@@ -1,7 +1,7 @@
 #!/bin/bash
 # BLOOD_CC for a WSL without clang: compiles with the Windows clang and links with gcc. Blood passes relative paths for
-# what it compiles, which work on both sides. The Windows clang is at $SG_CLANG.
-clang=${SG_CLANG:-/mnt/c/tools/llvm-21.1.8/bin/clang.exe}
+# what it compiles, which work on both sides. The Windows clang is at $SP_CLANG.
+clang=${SP_CLANG:-/mnt/c/tools/llvm-21.1.8/bin/clang.exe}
 compile=
 for a in "$@"; do
     case "$a" in
@@ -25,7 +25,7 @@ without_table() {
     local list=$1 lib kept
     lib=$(grep -o '[^" ]*/libblood_std-[^" ]*\.a' "$list" | head -1)
     [ -z "$lib" ] && return
-    kept=$HOME/.cache/sanguine/$(basename "$lib")
+    kept=$HOME/.cache/spectrin/$(basename "$lib")
     if [ ! -f "$kept" ]; then
         objcopy --remove-section=.llvm_addrsig --strip-unneeded "$lib" "$kept.$$" && mv "$kept.$$" "$kept"
     fi
@@ -39,5 +39,5 @@ for a in "$@"; do
         *) args+=("$a") ;;
     esac
 done
-[ -n "$SG_CC_LOG" ] && { printf '%q ' "${args[@]}"; echo; } >> "$SG_CC_LOG"
+[ -n "$SP_CC_LOG" ] && { printf '%q ' "${args[@]}"; echo; } >> "$SP_CC_LOG"
 exec gcc "${args[@]}"

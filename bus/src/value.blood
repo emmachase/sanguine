@@ -1,6 +1,6 @@
 /// Values as D-Bus sends them: one after the other, each at a multiple of its size. A signature says what they are, one
 /// letter each: `u` a number, `s` a text, `as` a list of texts, `a{sv}` names with values of any kind.
-namespace sg.bus
+namespace sp.bus
 
 pub struct Writer { pub bytes: Vec<u8> = [] }
 

@@ -1,13 +1,13 @@
 // Made by tools/shaders, don't edit.
 /// The shader in rings.hlsl.
-namespace sg.pictures
+namespace sp.pictures
 
 /// The numbers of `struct Params` in rings.hlsl.
 @derive(Copy)
 pub struct Rings {
     pub inner: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
     pub outer: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
-    pub middle: sg.Vec2 = .{}
+    pub middle: sp.Vec2 = .{}
     pub width: f32 = 0.0
     pub time: f32 = 0.0
 }
@@ -29,7 +29,7 @@ pub fn Rings.numbers(p: Rings) -> [f32; 16] {
     n
 }
 
-/// Hand this to the renderer once for a [[sg.ShaderId]].
+/// Hand this to the renderer once for a [[sp.ShaderId]].
 pub fn rings_shader() -> Vec<u8> {
     let out: Vec<u8> = []
     match std.os.target() {
@@ -40,14 +40,14 @@ pub fn rings_shader() -> Vec<u8> {
     out
 }
 
-/// For `sanguine.vulkan`, also on Windows.
+/// For `spectrin.vulkan`, also on Windows.
 pub fn rings_spirv() -> Vec<u8> {
     let out: Vec<u8> = []
     out.push_bytes(RINGS_SPIRV)
     out
 }
 
-/// For `sanguine.metal`, also on Windows.
+/// For `spectrin.metal`, also on Windows.
 pub fn rings_hlsl() -> Vec<u8> {
     let out: Vec<u8> = []
     out.push_bytes(RINGS_HLSL)

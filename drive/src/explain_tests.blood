@@ -1,8 +1,8 @@
-namespace sg.drive
+namespace sp.drive
 
 test "a grid says its columns and what a cell covers" {
-    let grid = sg.Style { flow: .Grid, columns: [.Px(80.0), .Fill], span: 2, row_span: 3 }
+    let grid = sp.Style { flow: .Grid, columns: [.Px(80.0), .Fill], span: 2, row_span: 3 }
     let text = style_text(grid)
     assert text.contains(", columns: [") && text.contains(", span: 2, row_span: 3")
-    assert !style_text(sg.Style {}).contains("span")
+    assert !style_text(sp.Style {}).contains("span")
 }

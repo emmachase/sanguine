@@ -1,7 +1,7 @@
-namespace sg.drive
+namespace sp.drive
 
 /// What the lint finds in a hand-made tree, without refs.
-priv fn linted(body: (mut sg.Ui) -> ()) -> str {
+priv fn linted(body: (mut sp.Ui) -> ()) -> str {
     let ui = small_window()
     let refs = Refs.new()
     hand_made(mut ui, body)
@@ -10,11 +10,11 @@ priv fn linted(body: (mut sg.Ui) -> ()) -> str {
     text
 }
 
-priv fn press(mut ui: sg.Ui, key: str, x: f32, y: f32, w: f32, h: f32) {
+priv fn press(mut ui: sp.Ui, key: str, x: f32, y: f32, w: f32, h: f32) {
     ui.row(key: key.clone(), label: "Go", role: .Button, pressable: true) { ui => put_open(mut ui, x, y, w, h) }
 }
 
-priv fn hint(mut ui: sg.Ui, move bg: sg.Color, move fg: sg.Color, size: f32, opacity: f32) {
+priv fn hint(mut ui: sp.Ui, move bg: sp.Color, move fg: sp.Color, size: f32, opacity: f32) {
     ui.col(key: "card", bg: bg, size: size) { ui =>
         put_open(mut ui, 0.0, 0.0, 200.0, 40.0)
         ui.text("Hint", key: "hint", fg: fg, opacity: opacity)
@@ -55,14 +55,14 @@ test "what's cut off, scrolls or is off by half a pixel doesn't stick out" {
     } }) == "nothing found\n"
 }
 
-priv fn cut_text(mut ui: sg.Ui, lines: u32) {
+priv fn cut_text(mut ui: sp.Ui, lines: u32) {
     ui.text("Longer than this", key: "t", lines: lines)
     put(mut ui, 0.0, 0.0, 50.0, 18.0)
     let n = ui.nodes.len() - 1
     let k = ui.nodes[n].kept
     ui.kept[k].cut = true
     ui.nodes[n].para = 0
-    ui.texts.paras = [sg.Para { shaped: .{}, w: 120.0, h: 18.0 }]
+    ui.texts.paras = [sp.Para { shaped: .{}, w: 120.0, h: 18.0 }]
 }
 
 test "text without enough room is found, unless an ellipsis was asked for" {
@@ -78,7 +78,7 @@ test "text without enough room is found, unless an ellipsis was asked for" {
 
 test "faint text is found with a color that would do" {
     // 0x777777 on white has 4.478, one step of 20 to black is 0x717171 with 4.876
-    assert linted({ ui => hint(mut ui, sg.WHITE, sg.rgb(0x777777), 14.0, 1.0) }) == """
+    assert linted({ ui => hint(mut ui, sp.WHITE, sp.rgb(0x777777), 14.0, 1.0) }) == """
         contrast: text "Hint" #hint
           4.48 of 4.5: rgb(0x777777) on rgb(0xffffff)
           fix: fg: rgb(0x717171) has 4.88
@@ -86,21 +86,21 @@ test "faint text is found with a color that would do" {
 
         """
     // Large text needs only 3
-    assert linted({ ui => hint(mut ui, sg.WHITE, sg.rgb(0x777777), 24.0, 1.0) }) == "nothing found\n"
+    assert linted({ ui => hint(mut ui, sp.WHITE, sp.rgb(0x777777), 24.0, 1.0) }) == "nothing found\n"
 }
 
 test "opacity counts for contrast" {
     // White on black at 0.5 is 0x808080 with 5.28, at 0.4 it's 0x666666 with 3.66
-    assert linted({ ui => hint(mut ui, sg.BLACK, sg.WHITE, 14.0, 0.5) }) == "nothing found\n"
-    assert linted({ ui => hint(mut ui, sg.BLACK, sg.WHITE, 14.0, 0.4) })
+    assert linted({ ui => hint(mut ui, sp.BLACK, sp.WHITE, 14.0, 0.5) }) == "nothing found\n"
+    assert linted({ ui => hint(mut ui, sp.BLACK, sp.WHITE, 14.0, 0.4) })
         .contains("3.66 of 4.5: rgb(0xffffff) at opacity 0.4 on rgb(0x000000)")
 }
 
 test "one faint part of a rich text is enough" {
-    let text = linted { ui => ui.col(key: "card", bg: sg.WHITE) { ui =>
+    let text = linted { ui => ui.col(key: "card", bg: sp.WHITE) { ui =>
         put_open(mut ui, 0.0, 0.0, 200.0, 40.0)
-        ui.rich(key: "r", fg: sg.BLACK) { mut p =>
-            p.text("12:40 ", fg: sg.rgb(0x777777))
+        ui.rich(key: "r", fg: sp.BLACK) { mut p =>
+            p.text("12:40 ", fg: sp.rgb(0x777777))
             p.text("hello")
         }
         put(mut ui, 0.0, 0.0, 100.0, 18.0)
@@ -181,9 +181,9 @@ test "names and roles are asked for" {
 
 test "pictures need a description" {
     let text = linted { ui =>
-        ui.block(key: "logo", image: sg.ImageId { n: 1 })
+        ui.block(key: "logo", image: sp.ImageId { n: 1 })
         put(mut ui, 0.0, 0.0, 40.0, 40.0)
-        ui.block(key: "face", image: sg.ImageId { n: 1 }, label: "Ann")
+        ui.block(key: "face", image: sp.ImageId { n: 1 }, label: "Ann")
         put(mut ui, 50.0, 0.0, 40.0, 40.0)
     }
     assert text.starts_with("no-alt: image #logo\n") && text.ends_with("1 finding\n")
@@ -277,7 +277,7 @@ test "a matrix says where something is wrong and puts the window back" {
     let d = Drive.new()
     let _ = app.says(mut d, mut ui, "resize 200 300")
     let text = app.says(mut d, mut ui, "lint --matrix --rule overflow")
-    assert ui.size == sg.vec2(200.0, 300.0) && ui.scale == 1.0 && ui.dark
+    assert ui.size == sp.vec2(200.0, 300.0) && ui.scale == 1.0 && ui.dark
     // The bar goes from 20 to 320, the name and the list from 20 to 220
     assert text == """
         overflow: e7rm box #bar
@@ -293,22 +293,22 @@ test "a matrix says where something is wrong and puts the window back" {
 }
 
 /// Has every font but "Intre"
-priv layer sg.Fonts.Few: sg.Fonts {
-    fn shape(text: str, spec: sg.TextSpec, mut out: sg.Shaped) {
-        for i in 0..text.len() { out.glyphs.push(sg.Glyph { id: 65, advance: 8.0, cluster: i.to_u32() }) }
-        out.runs.push(sg.TextRun {
+priv layer sp.Fonts.Few: sp.Fonts {
+    fn shape(text: str, spec: sp.TextSpec, mut out: sp.Shaped) {
+        for i in 0..text.len() { out.glyphs.push(sp.Glyph { id: 65, advance: 8.0, cluster: i.to_u32() }) }
+        out.runs.push(sp.TextRun {
             font: 0, first: 0, count: text.len().to_u32(), start: 0, end: text.len().to_u32(), ascent: 10.0, descent: 3.0, line_gap: 1.0,
         })
         out.missing = spec.font == "Intre"
     }
-    fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage) {}
+    fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: sp.GlyphImage) {}
     fn add(file: [u8]) -> Vec<str> { [] }
 }
 
 test "a font nobody has is found, once for all text in it" {
-    let ui = sg.Ui.new()
+    let ui = sp.Ui.new()
     let d = Drive.new()
-    let text = provide { sg.Fonts.Few } { d.tell(mut ui, "lint") { ui =>
+    let text = provide { sp.Fonts.Few } { d.tell(mut ui, "lint") { ui =>
         ui.col(font: "Intre") { ui =>
             ui.text("One")
             ui.text("Two")

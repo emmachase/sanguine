@@ -1,6 +1,6 @@
-# Sanguine's design
+# spectrin's design
 
-Sanguine is a native GUI library written in Blood, with no C of its own. App code reads like immediate mode: a function
+spectrin is a native GUI library written in Blood, with no C of its own. App code reads like immediate mode: a function
 declares the whole window every frame. Behind it is a retained tree, so nodes keep state, move smoothly and can be
 inspected. It draws with D3D12, Vulkan or Metal directly.
 
@@ -13,7 +13,7 @@ namespace counter
 
 struct App { count: i64 = 0 }
 
-fn view(mut app: App, mut ui: sg.Ui) {
+fn view(mut app: App, mut ui: sp.Ui) {
     let t = ui.theme
     ui.col(w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 16.0) { ui =>
         ui.text("${app.count}", size: 48.0, weight: .Bold)
@@ -25,9 +25,9 @@ fn view(mut app: App, mut ui: sg.Ui) {
 }
 
 pub fn main() {
-    provide { std.Unsafe } { provide { sg.Native } {
+    provide { std.Unsafe } { provide { sp.Native } {
         let app = App {}
-        let win = sg.open(title: "Counter", w: 420.0, h: 280.0)
+        let win = sp.open(title: "Counter", w: 420.0, h: 280.0)
         while win.frame() { view(mut app, mut win.ui) }
     } }
 }
@@ -120,7 +120,7 @@ in the core, so text behaves the same everywhere. `ui.rich` makes one paragraph 
 Fonts of the app's own come from files, whose bytes the app reads. A family can be one file for each weight:
 
 ```blood
-for file in ["Inter-Regular.ttf", "Inter-SemiBold.ttf"] { let names = sg.Fonts.add(std.sys.Fs.read(file)?) }
+for file in ["Inter-Regular.ttf", "Inter-SemiBold.ttf"] { let names = sp.Fonts.add(std.sys.Fs.read(file)?) }
 win.ui.font = "Inter"
 ```
 
@@ -132,27 +132,27 @@ toasts, menus and canvases. A name nobody has falls back to the system's font, a
 
 | Package | Folder | What it has | FFI |
 |---|---|---|---|
-| `sanguine` | `core` | Tree, layout, motion, input, painting, widgets, semantics | no |
-| `sanguine.com` | `com` | Calling COM objects | yes |
-| `sanguine.win` | `win` | Win32 window, input, clipboard, IME | yes |
-| `sanguine.d3d12` | `d3d12` | The renderer for Windows, also without a window | yes |
-| `sanguine.dwrite` | `dwrite` | `Fonts` with DirectWrite | yes |
-| `sanguine.wayland` | `wayland` | Wayland window, input, clipboard | yes |
-| `sanguine.bus` | `bus` | What a Linux desktop offers: theme, dialogs, tray, notifications, one instance | yes |
-| `sanguine.freetype` | `freetype` | `Fonts` with fontconfig, HarfBuzz and FreeType | yes |
-| `sanguine.vulkan` | `vulkan` | The renderer for Linux, on Windows only without a window | yes |
-| `sanguine.pictures` | `pictures` | Scenes that every renderer has to draw alike, compared by `vulkan/pictures` | no |
-| `sanguine.mac` | `mac` | AppKit, Metal, Core Text | yes |
-| `sanguine.drive` | `drive` | Agent protocol, snapshots, lint, record and replay | no |
-| `sanguine.run` | `run` | `sg.open`, the loop, choosing the platform | no |
-| `sg` | `tools/sg` | The command line tool | no |
+| `spectrin` | `core` | Tree, layout, motion, input, painting, widgets, semantics | no |
+| `spectrin.com` | `com` | Calling COM objects | yes |
+| `spectrin.win` | `win` | Win32 window, input, clipboard, IME | yes |
+| `spectrin.d3d12` | `d3d12` | The renderer for Windows, also without a window | yes |
+| `spectrin.dwrite` | `dwrite` | `Fonts` with DirectWrite | yes |
+| `spectrin.wayland` | `wayland` | Wayland window, input, clipboard | yes |
+| `spectrin.bus` | `bus` | What a Linux desktop offers: theme, dialogs, tray, notifications, one instance | yes |
+| `spectrin.freetype` | `freetype` | `Fonts` with fontconfig, HarfBuzz and FreeType | yes |
+| `spectrin.vulkan` | `vulkan` | The renderer for Linux, on Windows only without a window | yes |
+| `spectrin.pictures` | `pictures` | Scenes that every renderer has to draw alike, compared by `vulkan/pictures` | no |
+| `spectrin.mac` | `mac` | AppKit, Metal, Core Text | yes |
+| `spectrin.drive` | `drive` | Agent protocol, snapshots, lint, record and replay | no |
+| `spectrin.run` | `run` | `sp.open`, the loop, choosing the platform | no |
+| `sp` | `tools/sp` | The command line tool | no |
 
-All of them use `namespace sg` or one below it (`sg.win`, `sg.d3d12`, ..).
+All of them use `namespace sp` or one below it (`sp.win`, `sp.d3d12`, ..).
 
 ## Platforms
 
 An app has the same source everywhere. `run/src/{host,host_app,wayland,mac,fonts,screen}.blood` know the systems, nothing else in `run`
-does. Blood has no files or bundles for one system only, so `sg.Native` names the services of all of them, and a function
+does. Blood has no files or bundles for one system only, so `sp.Native` names the services of all of them, and a function
 that calls one branches on `std.os.target()` directly. Blood cuts the other branches out of each function, but still
 compiles every function that any system's code calls. So:
 
@@ -166,7 +166,7 @@ compiles every function that any system's code calls. So:
 
 What a platform has to provide:
 
-- A window for `Host`: open, close, events as `sg.Event`, sleeping on several windows until something happens or a time,
+- A window for `Host`: open, close, events as `sp.Event`, sleeping on several windows until something happens or a time,
   a waker for other threads, and when the next frame may be painted (`host_ready`, `host_pace`), or a renderer that waits
   (`screen_wait`). It says when nobody sees the window (`host_covered` or `screen_covered`).
 - `Fonts` for `SystemFonts`: opening, shaping, rasterizing and adding a font.
@@ -185,7 +185,7 @@ costs every app 36 KB. An app without a session bus does without.
 
 - Dialogs come from the desktop's portal (`xdg-desktop-portal`). Without one they are cancelled, and why is written to the
   standard error output.
-- Wayland has no menus for apps to open. `sg.Dialogs` draws `Question.Menu` with the core's menu, inside of the window.
+- Wayland has no menus for apps to open. `sp.Dialogs` draws `Question.Menu` with the core's menu, inside of the window.
 - Dark mode and less motion follow the desktop's settings while the app runs. Light is what no wish means there.
 - The tray icon needs a desktop that shows them (KDE, or GNOME with an extension), and nobody tells whether there's one.
 - A window comes to the front only with a token from what the user pressed. The tray, a notification and a second instance
@@ -203,10 +203,10 @@ What an app can ask for while it declares is in `ui`: `copy_text`, `paste`, `ope
 and menus, whose answer comes later. The rest belongs to the window or the program:
 
 - `win.set_dark(.Some(true))` for a setting with "System", "Dark" and "Light": title bar and theme. `.None` is the system's.
-- `win.set_icon([..])`, or the same icon for the program and all its windows with `sg pack app.exe --icon app.ico`.
-- `win.tray`, `win.notify`, `win.reveal`, `win.single`, `win.placement`, `sg.start_at_login`: see `run/src/desktop.blood`.
-- `sg.relaunch(["--updated"])` starts the program again, for example after it put a new version in its place, and
-  `sg.relaunch(["--fix"], elevated: true)` with an administrator's rights, for which Windows asks. After `.Started` the app
+- `win.set_icon([..])`, or the same icon for the program and all its windows with `sp pack app.exe --icon app.ico`.
+- `win.tray`, `win.notify`, `win.reveal`, `win.single`, `win.placement`, `sp.start_at_login`: see `run/src/desktop.blood`.
+- `sp.relaunch(["--updated"])` starts the program again, for example after it put a new version in its place, and
+  `sp.relaunch(["--fix"], elevated: true)` with an administrator's rights, for which Windows asks. After `.Started` the app
   closes. With `win.single` the new one waits for that instead of handing over.
 
 macOS needs version 15 on Apple silicon, as Blood does. There's no tray, notifications, single instance, start at login or
@@ -224,4 +224,4 @@ The linker drops what isn't reached, so that's the feature system:
 ## Using it from another project
 
 Blood lets only packages on your own disk use raw memory (`ffi: Ffi {}` in their `package.blood`), never ones fetched by
-URL, and COM needs raw memory. So Sanguine is added as a Git submodule or a folder in the app's workspace.
+URL, and COM needs raw memory. So spectrin is added as a Git submodule or a folder in the app's workspace.

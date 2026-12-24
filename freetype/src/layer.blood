@@ -1,26 +1,26 @@
-/// `sg.Fonts` for Linux. A program provides it like this, a test too. It fails with [[Failed]] when a library is
+/// `sp.Fonts` for Linux. A program provides it like this, a test too. It fails with [[Failed]] when a library is
 /// missing or there are no fonts at all.
 ///
 /// ```blood
-/// provide { std.Unsafe } { provide { sg.freetype.Native } { provide { sg.freetype.FreeType } { .. } } }
+/// provide { std.Unsafe } { provide { sp.freetype.Native } { provide { sp.freetype.FreeType } { .. } } }
 /// ```
-namespace sg.freetype
+namespace sp.freetype
 
 /// What only this layer can do.
 pub service LinuxFonts {
-    /// What went wrong last in [[sg.Fonts]], which has no way to say so. Empty if nothing did.
+    /// What went wrong last in [[sp.Fonts]], which has no way to say so. Empty if nothing did.
     fn failure() -> str;
 }
 
 pub bundle Native = { Sys, Call }
 
 /// Keeps one [[Engine]], which every call takes in turn, so it works from any thread.
-pub layer FreeType: sg.Fonts, LinuxFonts needs { Native, std.Unsafe } fails { Failed } {
+pub layer FreeType: sp.Fonts, LinuxFonts needs { Native, std.Unsafe } fails { Failed } {
     let state: std.sync.Shared<std.sync.Mutex<Engine>> = share_engine()?
     defer unshare_engine(move state)
 
     /// Text that can't be shaped comes out empty, see [[LinuxFonts.failure]].
-    fn shape(text: str, spec: sg.TextSpec, mut out: sg.Shaped) {
+    fn shape(text: str, spec: sp.TextSpec, mut out: sp.Shaped) {
         std.sync.Shared.with_mutex(state) { mut e =>
             try { shape_text(mut e, text, spec, mut out)? } catch {
                 Failed { why } => {
@@ -31,7 +31,7 @@ pub layer FreeType: sg.Fonts, LinuxFonts needs { Native, std.Unsafe } fails { Fa
         }
     }
 
-    fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage) {
+    fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: sp.GlyphImage) {
         std.sync.Shared.with_mutex(state) { mut e =>
             try { raster_glyph(mut e, font, glyph, px, sub, mut out)? } catch {
                 Failed { why } => {

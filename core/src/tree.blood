@@ -1,5 +1,5 @@
 /// The two halves of the tree: what the app declared this frame ([[Node]]), and what outlives a frame ([[Kept]]).
-namespace sg
+namespace sp
 
 /// No node, in links between nodes.
 pub const NIL: u32 = 0xffff_ffff

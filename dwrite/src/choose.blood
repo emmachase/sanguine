@@ -1,12 +1,12 @@
 /// Which face draws what: families by name, fallback, weights of variable fonts and the app's own fonts.
-namespace sg.dwrite
+namespace sp.dwrite
 
 /// The names to look for before the system's font, best first. In the list of families Segoe UI Variable is three, for small,
 /// usual and large text, but each has the `opsz` axis and so all of them.
 fn families(font: str) -> Vec<str> {
     if font == "" { [] }
-        else if font == sg.MONO { ["Cascadia Mono", "Consolas", "Courier New"] }
-        else if font == sg.SERIF { ["Georgia", "Times New Roman"] }
+        else if font == sp.MONO { ["Cascadia Mono", "Consolas", "Courier New"] }
+        else if font == sp.SERIF { ["Georgia", "Times New Roman"] }
         else { [font.clone(), "$font Text"] }
 }
 
@@ -34,14 +34,14 @@ fn wide(text: str) -> Vec<u16> {
     out
 }
 
-fn is_for(c: FontChoice, spec: sg.TextSpec, steps: u32) -> bool {
+fn is_for(c: FontChoice, spec: sp.TextSpec, steps: u32) -> bool {
     c.weight == spec.weight && c.italic == spec.italic && steps >= c.low && steps <= c.high
         && c.family == spec.font && c.features == spec.features
 }
 
 /// The place in `choices` for everything in `spec`. They are the engine's, see [[shape_text]].
-fn choose(mut e: Engine, mut choices: Vec<FontChoice>, spec: sg.TextSpec) -> u64
-    needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+fn choose(mut e: Engine, mut choices: Vec<FontChoice>, spec: sp.TextSpec) -> u64
+    needs { Dw, Kernel, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     let steps = optical_steps(spec.size)
     if e.last < choices.len() && is_for(choices[e.last], spec, steps) { return e.last }
     for i in 0..choices.len() {
@@ -59,8 +59,8 @@ fn choose(mut e: Engine, mut choices: Vec<FontChoice>, spec: sg.TextSpec) -> u64
         for from in [e.own, e.system] {
             let (collection, index, exists): (u64, u32, i32) = (from, 0, 0)
             if from == 0 { continue }
-            let code = Dw.find_family(sg.com.slot(from, 5), from, name.view_of(), mut index, mut exists)
-            sg.com.check(code, "FindFamilyName")?
+            let code = Dw.find_family(sp.com.slot(from, 5), from, name.view_of(), mut index, mut exists)
+            sp.com.check(code, "FindFamilyName")?
             if exists == 0 {
                 if from == e.system { continue }
                 let at = e.parts.find_index({ p => p.name == names[i] }) ?? continue
@@ -75,7 +75,7 @@ fn choose(mut e: Engine, mut choices: Vec<FontChoice>, spec: sg.TextSpec) -> u64
             return e.last
         }
     }
-    fail sg.com.Failed { code: 0x80070002, what: "no interface font" }
+    fail sp.com.Failed { code: 0x80070002, what: "no interface font" }
 }
 
 /// The fonts of the app's own whose family has another name in DirectWrite, which sorts fonts into families by weight, width
@@ -84,24 +84,24 @@ fn choose(mut e: Engine, mut choices: Vec<FontChoice>, spec: sg.TextSpec) -> u64
 struct Part { name: str, collection: u64, family: str }
 
 /// Finds the fonts for a name DirectWrite doesn't know as a family.
-fn add_part(mut e: Engine, name: str) needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+fn add_part(mut e: Engine, name: str) needs { Dw, Kernel, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     let (index, exists): (u32, i32) = (0, 0)
-    let code = Dw.find_family(sg.com.slot(e.own, 5), e.own, wide(name).view_of(), mut index, mut exists)
-    sg.com.check(code, "FindFamilyName")?
+    let code = Dw.find_family(sp.com.slot(e.own, 5), e.own, wide(name).view_of(), mut index, mut exists)
+    sp.com.check(code, "FindFamilyName")?
     if exists != 0 { return }
-    let own = sg.com.query(e.own, IID_COLLECTION1, "IDWriteFontCollection1")?
-    defer sg.com.release(mut own)
+    let own = sp.com.query(e.own, IID_COLLECTION1, "IDWriteFontCollection1")?
+    defer sp.com.release(mut own)
     let set: u64 = 0
-    sg.com.check(Dw.create_object(sg.com.slot(own, 7), own, mut set), "GetFontSet")?
-    defer sg.com.release(mut set)
+    sp.com.check(Dw.create_object(sp.com.slot(own, 7), own, mut set), "GetFontSet")?
+    defer sp.com.release(mut set)
     // The typographic name and the one for Windows
     for property in [2u32, 5] {
         let some = fonts_named(set, property, name)?
-        defer sg.com.release(mut some)
-        if Dw.number(sg.com.slot(some, 3), some) == 0 { continue }
+        defer sp.com.release(mut some)
+        if Dw.number(sp.com.slot(some, 3), some) == 0 { continue }
         let collection: u64 = 0
-        let code = Dw.create_from(sg.com.slot(e.factory, 37), e.factory, some, mut collection)
-        sg.com.check(code, "CreateFontCollectionFromFontSet")?
+        let code = Dw.create_from(sp.com.slot(e.factory, 37), e.factory, some, mut collection)
+        sp.com.check(code, "CreateFontCollectionFromFontSet")?
         e.parts.push(Part { name: name.clone(), collection, family: first_family(collection)? })
         return
     }
@@ -114,24 +114,24 @@ struct Property { id: u32, value: u64, locale: u64 }
 
 /// The fonts of a set with this name.
 fn fonts_named(set: u64, property: u32, name: str) -> u64
-    needs { Dw, Kernel, std.Unsafe } fails { sg.com.Failed } {
+    needs { Dw, Kernel, std.Unsafe } fails { sp.com.Failed } {
     let units = wide(name)
     let at = reserve(24 + units.len() * 2)
     defer unreserve(mut at)
     std.ffi.MutPtr.from_raw<Property>(at).write(.{ id: property, value: at + 24, locale: 0 })
     for i in 0..units.len() { std.ffi.MutPtr.from_raw<u16>(at + 24).write_at(i, units[i]) }
     let out: u64 = 0
-    sg.com.check(Dw.matching_fonts(sg.com.slot(set, 12), set, at, 1, mut out), "GetMatchingFonts")?
+    sp.com.check(Dw.matching_fonts(sp.com.slot(set, 12), set, at, 1, mut out), "GetMatchingFonts")?
     out
 }
 
-fn make_choice(mut e: Engine, collection: u64, index: u32, move name: Vec<u16>, spec: sg.TextSpec, steps: u32) -> FontChoice
-    needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+fn make_choice(mut e: Engine, collection: u64, index: u32, move name: Vec<u16>, spec: sp.TextSpec, steps: u32) -> FontChoice
+    needs { Dw, Kernel, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     let settings = parse_settings(spec.features)
     let weight = spec.weight
     for s in settings { if s.tag == WEIGHT_AXIS && s.value >= 1.0 && s.value <= 999.0 { weight = s.value.to_u32() } }
     let font = family_font(collection, index, weight, spec.italic)?
-    defer sg.com.release(mut font)
+    defer sp.com.release(mut font)
     let ranges = font_ranges(font)?
     let given: Vec<Feature> = []
     for s in settings {
@@ -160,30 +160,30 @@ fn make_choice(mut e: Engine, collection: u64, index: u32, move name: Vec<u16>, 
 }
 
 fn family_font(collection: u64, index: u32, weight: u32, italic: bool) -> u64
-    needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    needs { Dw, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     let family: u64 = 0
-    sg.com.check(Dw.item(sg.com.slot(collection, 4), collection, index, mut family), "GetFontFamily")?
-    defer sg.com.release(mut family)
+    sp.com.check(Dw.item(sp.com.slot(collection, 4), collection, index, mut family), "GetFontFamily")?
+    defer sp.com.release(mut family)
     let font: u64 = 0
-    let code = Dw.first_font(sg.com.slot(family, 7), family, weight, NORMAL_STRETCH, style_number(italic), mut font)
-    sg.com.check(code, "GetFirstMatchingFont")?
+    let code = Dw.first_font(sp.com.slot(family, 7), family, weight, NORMAL_STRETCH, style_number(italic), mut font)
+    sp.com.check(code, "GetFirstMatchingFont")?
     font
 }
 
 /// The axes of a font and how far they go, none if it isn't variable.
-fn font_ranges(font: u64) -> Vec<AxisRange> needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+fn font_ranges(font: u64) -> Vec<AxisRange> needs { Dw, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     let named: u64 = 0
-    sg.com.check(Dw.create_object(sg.com.slot(font, 13), font, mut named), "CreateFontFace")?
-    defer sg.com.release(mut named)
-    let face = sg.com.query(named, IID_FACE5, "IDWriteFontFace5")?
-    defer sg.com.release(mut face)
-    if Dw.number(sg.com.slot(face, 55), face) & 0xff == 0 { return [] }
+    sp.com.check(Dw.create_object(sp.com.slot(font, 13), font, mut named), "CreateFontFace")?
+    defer sp.com.release(mut named)
+    let face = sp.com.query(named, IID_FACE5, "IDWriteFontFace5")?
+    defer sp.com.release(mut face)
+    if Dw.number(sp.com.slot(face, 55), face) & 0xff == 0 { return [] }
     let resource: u64 = 0
-    sg.com.check(Dw.create_object(sg.com.slot(face, 56), face, mut resource), "GetFontResource")?
-    defer sg.com.release(mut resource)
-    let count = Dw.number(sg.com.slot(resource, 5), resource)
+    sp.com.check(Dw.create_object(sp.com.slot(face, 56), face, mut resource), "GetFontResource")?
+    defer sp.com.release(mut resource)
+    let count = Dw.number(sp.com.slot(resource, 5), resource)
     let out = Vec.filled<AxisRange>(count.to_u64(), .{})
-    sg.com.check(Dw.axis_ranges(sg.com.slot(resource, 7), resource, mut out.view_of_mut(), count), "GetFontAxisRanges")?
+    sp.com.check(Dw.axis_ranges(sp.com.slot(resource, 7), resource, mut out.view_of_mut(), count), "GetFontAxisRanges")?
     // Some are listed with a single value.
     out.retain({ r => r.low < r.high })
     out
@@ -191,7 +191,7 @@ fn font_ranges(font: u64) -> Vec<AxisRange> needs { Dw, sg.com.Unknown, std.Unsa
 
 /// Whether every printable character of ASCII comes from the family itself.
 fn has_ascii(mut e: Engine, collection: u64, name: [u16], look: Look, base: u32) -> bool
-    needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    needs { Dw, Kernel, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     // This runs before the text to shape is loaded.
     let _ = load_text(mut e, ASCII)
     let (length, face) = map_font(mut e, 0, collection, name, look, base)?
@@ -200,31 +200,31 @@ fn has_ascii(mut e: Engine, collection: u64, name: [u16], look: Look, base: u32)
 
 /// The face for the text from `start` and how far it goes.
 fn map_font(mut e: Engine, start: u64, collection: u64, name: [u16], look: Look, base: u32) -> (u64, u32)
-    needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    needs { Dw, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     let length: u32 = 0
     let font: u64 = 0
     let scale: f32 = 1.0
     let code = Dw.map_characters(
-        sg.com.slot(e.fallback, 3), e.fallback, e.page + SOURCE_AT, start.to_u32(), (e.length - start).to_u32(),
+        sp.com.slot(e.fallback, 3), e.fallback, e.page + SOURCE_AT, start.to_u32(), (e.length - start).to_u32(),
         collection, name, look.weight, style_number(look.italic), NORMAL_STRETCH, mut length, mut font, mut scale,
     )
-    sg.com.check(code, "MapCharacters")?
+    sp.com.check(code, "MapCharacters")?
     let count = if length == 0 { 1u64 } else { length.to_u64() }
     // No font has it: the family's own box for missing characters
     if font == 0 { return (count, base) }
-    defer sg.com.release(mut font)
+    defer sp.com.release(mut font)
     (count, face_number(mut e, font, look, scale)?)
 }
 
 /// The number of a font with a look at a scale.
 fn face_number(mut e: Engine, font: u64, look: Look, scale: f32) -> u32
-    needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    needs { Dw, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     // DirectWrite makes a font object for every answer, but gives the same face again while somebody holds it.
     let named: u64 = 0
-    sg.com.check(Dw.create_object(sg.com.slot(font, 13), font, mut named), "CreateFontFace")?
+    sp.com.check(Dw.create_object(sp.com.slot(font, 13), font, mut named), "CreateFontFace")?
     let key = KnownFace { face: named, look: look.id, scale: scale.to_bits() }
     if e.known.get_view(key) is .Some(number) {
-        sg.com.release(mut named)
+        sp.com.release(mut named)
         return number.to_owned()
     }
     let face = with_axes(named, look)?
@@ -233,20 +233,20 @@ fn face_number(mut e: Engine, font: u64, look: Look, scale: f32) -> u32
     let number = same ?? e.faces.len()
     e.known.insert(key, number.to_u32())
     if same is .Some(_) {
-        sg.com.release(mut face)
+        sp.com.release(mut face)
     } else {
         e.faces.push(describe_face(face, scale)?)
     }
     number.to_u32()
 }
 
-fn describe_face(face: u64, scale: f32) -> Face needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+fn describe_face(face: u64, scale: f32) -> Face needs { Dw, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     let m = Metrics {}
-    Dw.face_metrics(sg.com.slot(face, 8), face, mut m)
+    Dw.face_metrics(sp.com.slot(face, 8), face, mut m)
     let em = scale / m.em.to_f32()
-    let color: u64 = sg.com.query(face, IID_FACE2, "IDWriteFontFace2")?
-    let is_color = Dw.number(sg.com.slot(color, 30), color) & 0xff != 0
-    sg.com.release(mut color)
+    let color: u64 = sp.com.query(face, IID_FACE2, "IDWriteFontFace2")?
+    let is_color = Dw.number(sp.com.slot(color, 30), color) & 0xff != 0
+    sp.com.release(mut color)
     .{
         face, scale, color: is_color, ascent: m.ascent.to_f32() * em, descent: m.descent.to_f32() * em,
         line_gap: m.line_gap.to_f32() * em, em: m.em.to_f32(),
@@ -254,13 +254,13 @@ fn describe_face(face: u64, scale: f32) -> Face needs { Dw, sg.com.Unknown, std.
 }
 
 /// A variable font with the axes set, another reference to `face` if there is nothing to set.
-fn with_axes(face: u64, look: Look) -> u64 needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
-    let old = sg.com.query(face, IID_FACE5, "IDWriteFontFace5")?
-    defer sg.com.release(mut old)
-    let count = Dw.number(sg.com.slot(old, 53), old)
+fn with_axes(face: u64, look: Look) -> u64 needs { Dw, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
+    let old = sp.com.query(face, IID_FACE5, "IDWriteFontFace5")?
+    defer sp.com.release(mut old)
+    let count = Dw.number(sp.com.slot(old, 53), old)
     let axes = Vec.filled<AxisValue>(count.to_u64(), .{})
-    if count > 0 && Dw.number(sg.com.slot(old, 55), old) & 0xff != 0 {
-        sg.com.check(Dw.axis_values(sg.com.slot(old, 54), old, mut axes.view_of_mut(), count), "GetFontAxisValues")?
+    if count > 0 && Dw.number(sp.com.slot(old, 55), old) & 0xff != 0 {
+        sp.com.check(Dw.axis_values(sp.com.slot(old, 54), old, mut axes.view_of_mut(), count), "GetFontAxisValues")?
     }
     let changed = false
     let bold: u32 = 0
@@ -276,34 +276,34 @@ fn with_axes(face: u64, look: Look) -> u64 needs { Dw, sg.com.Unknown, std.Unsaf
         a.value = value
     }
     if !changed {
-        let _ = sg.com.Unknown.call_add_ref(sg.com.slot(face, 1), face)
+        let _ = sp.com.Unknown.call_add_ref(sp.com.slot(face, 1), face)
         return face
     }
     let resource: u64 = 0
-    sg.com.check(Dw.create_object(sg.com.slot(old, 56), old, mut resource), "GetFontResource")?
-    defer sg.com.release(mut resource)
+    sp.com.check(Dw.create_object(sp.com.slot(old, 56), old, mut resource), "GetFontResource")?
+    defer sp.com.release(mut resource)
     // No need to fake what the axis does
-    let simulations = Dw.number(sg.com.slot(old, 6), old) & ~bold
+    let simulations = Dw.number(sp.com.slot(old, 6), old) & ~bold
     let new: u64 = 0
-    let code = Dw.face_with_axes(sg.com.slot(resource, 13), resource, simulations, axes.view_of(), count, mut new)
-    sg.com.check(code, "CreateFontFace")?
+    let code = Dw.face_with_axes(sp.com.slot(resource, 13), resource, simulations, axes.view_of(), count, mut new)
+    sp.com.check(code, "CreateFontFace")?
     new
 }
 
 /// Makes a font file known and returns the names of its families.
 pub fn add_fonts(mut e: Engine, move file: u64, names: Vec<str>) -> Vec<str>
-    needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    needs { Dw, Kernel, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     // By itself first, so that one that can't be read changes nothing
-    let alone = try { collect_files(e.factory, [file])? } catch { sg.com.Failed { code, what } => {
-        sg.com.release(mut file)
-        fail sg.com.Failed { code, what: what.clone() }
+    let alone = try { collect_files(e.factory, [file])? } catch { sp.com.Failed { code, what } => {
+        sp.com.release(mut file)
+        fail sp.com.Failed { code, what: what.clone() }
     } }
-    defer sg.com.release(mut alone)
+    defer sp.com.release(mut alone)
     e.files.push(file)
     // One collection of all, as a family can come as a file for each weight
     let all = collect_files(e.factory, e.files)?
     std.mem.swap(mut e.own, mut all)
-    sg.com.release(mut all)
+    sp.com.release(mut all)
     // Families that were missing until now may be in it.
     e.choices.clear()
     if names.len() == 0 { return [first_family(alone)?] }
@@ -314,61 +314,61 @@ pub fn add_fonts(mut e: Engine, move file: u64, names: Vec<str>) -> Vec<str>
     names.clone()
 }
 
-fn forget_parts(mut e: Engine) needs { sg.com.Unknown, std.Unsafe } {
-    for p in mut e.parts { sg.com.release(mut p.collection) }
+fn forget_parts(mut e: Engine) needs { sp.com.Unknown, std.Unsafe } {
+    for p in mut e.parts { sp.com.release(mut p.collection) }
     e.parts.clear()
 }
 
 /// A collection of what's in the files, the last first, because the first of two that are alike counts.
-fn collect_files(f: u64, files: [u64]) -> u64 needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+fn collect_files(f: u64, files: [u64]) -> u64 needs { Dw, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     let builder: u64 = 0
-    sg.com.check(Dw.create_object(sg.com.slot(f, 43), f, mut builder), "CreateFontSetBuilder")?
-    defer sg.com.release(mut builder)
+    sp.com.check(Dw.create_object(sp.com.slot(f, 43), f, mut builder), "CreateFontSetBuilder")?
+    defer sp.com.release(mut builder)
     for i in 0..files.len() {
-        sg.com.check(Dw.use_object(sg.com.slot(builder, 7), builder, files[files.len() - 1 - i]), "AddFontFile")?
+        sp.com.check(Dw.use_object(sp.com.slot(builder, 7), builder, files[files.len() - 1 - i]), "AddFontFile")?
     }
     let set: u64 = 0
-    sg.com.check(Dw.create_object(sg.com.slot(builder, 6), builder, mut set), "CreateFontSet")?
-    defer sg.com.release(mut set)
+    sp.com.check(Dw.create_object(sp.com.slot(builder, 6), builder, mut set), "CreateFontSet")?
+    defer sp.com.release(mut set)
     let collection: u64 = 0
-    sg.com.check(Dw.create_from(sg.com.slot(f, 37), f, set, mut collection), "CreateFontCollectionFromFontSet")?
+    sp.com.check(Dw.create_from(sp.com.slot(f, 37), f, set, mut collection), "CreateFontCollectionFromFontSet")?
     collection
 }
 
-fn first_family(collection: u64) -> str needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+fn first_family(collection: u64) -> str needs { Dw, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     let family: u64 = 0
-    sg.com.check(Dw.item(sg.com.slot(collection, 4), collection, 0, mut family), "GetFontFamily")?
-    defer sg.com.release(mut family)
+    sp.com.check(Dw.item(sp.com.slot(collection, 4), collection, 0, mut family), "GetFontFamily")?
+    defer sp.com.release(mut family)
     let names: u64 = 0
-    sg.com.check(Dw.create_object(sg.com.slot(family, 6), family, mut names), "GetFamilyNames")?
-    defer sg.com.release(mut names)
+    sp.com.check(Dw.create_object(sp.com.slot(family, 6), family, mut names), "GetFamilyNames")?
+    defer sp.com.release(mut names)
     let length: u32 = 0
-    sg.com.check(Dw.string_length(sg.com.slot(names, 7), names, 0, mut length), "GetStringLength")?
+    sp.com.check(Dw.string_length(sp.com.slot(names, 7), names, 0, mut length), "GetStringLength")?
     let name = Vec.filled<u16>(length.to_u64() + 1, 0)
-    sg.com.check(Dw.string(sg.com.slot(names, 8), names, 0, mut name.view_of_mut(), length + 1), "GetString")?
+    sp.com.check(Dw.string(sp.com.slot(names, 8), names, 0, mut name.view_of_mut(), length + 1), "GetString")?
     name.truncate(length.to_u64())
     std.utf16.utf16_to_utf8_lossy(name.view_of())
 }
 
-fn open_file(e: Engine, path: str) -> u64 needs { Dw, std.Unsafe } fails { sg.com.Failed } {
+fn open_file(e: Engine, path: str) -> u64 needs { Dw, std.Unsafe } fails { sp.com.Failed } {
     let file: u64 = 0
     let name = wide(path)
-    let code = Dw.file_reference(sg.com.slot(e.factory, 7), e.factory, name.view_of(), 0, mut file)
-    sg.com.check(code, "CreateFontFileReference")?
+    let code = Dw.file_reference(sp.com.slot(e.factory, 7), e.factory, name.view_of(), 0, mut file)
+    sp.com.check(code, "CreateFontFileReference")?
     file
 }
 
 /// DirectWrite copies the bytes, because nothing is named that owns them.
-pub fn open_bytes(mut e: Engine, bytes: [u8]) -> u64 needs { Dw, std.Unsafe } fails { sg.com.Failed } {
+pub fn open_bytes(mut e: Engine, bytes: [u8]) -> u64 needs { Dw, std.Unsafe } fails { sp.com.Failed } {
     let f = e.factory
     if e.loader == 0 {
-        sg.com.check(Dw.create_object(sg.com.slot(f, 44), f, mut e.loader), "CreateInMemoryFontFileLoader")?
-        sg.com.check(Dw.use_object(sg.com.slot(f, 13), f, e.loader), "RegisterFontFileLoader")?
+        sp.com.check(Dw.create_object(sp.com.slot(f, 44), f, mut e.loader), "CreateInMemoryFontFileLoader")?
+        sp.com.check(Dw.use_object(sp.com.slot(f, 13), f, e.loader), "RegisterFontFileLoader")?
     }
     let file: u64 = 0
     let code = Dw.memory_reference(
-        sg.com.slot(e.loader, 4), e.loader, f, bytes, bytes.len.to_u32(), 0, mut file,
+        sp.com.slot(e.loader, 4), e.loader, f, bytes, bytes.len.to_u32(), 0, mut file,
     )
-    sg.com.check(code, "CreateInMemoryFontFileReference")?
+    sp.com.check(code, "CreateInMemoryFontFileReference")?
     file
 }

@@ -1,4 +1,4 @@
-# Blood, for people working on Sanguine
+# Blood, for people working on spectrin
 
 Blood is 0.0.19 here. Where it isn't on `PATH`, `C:/tools/blood-0.0.19` below stands for wherever it was unpacked:
 `. /c/tools/blood-0.0.19/env.sh` in Git Bash, in every command that runs it.
@@ -12,7 +12,7 @@ Blood is newer than any model's training data, so look things up instead of gues
 | D3D12 COM calls, threads and callbacks without C | below |
 
 **Never open or copy from Blood's own `ui` package** (`pkg/ui`, `pkg/gpu`, `blood guide ui`),
-and skip lines about it elsewhere. Sanguine is designed from scratch.
+and skip lines about it elsewhere. spectrin is designed from scratch.
 
 ## Inner loop
 
@@ -109,7 +109,7 @@ Speed
 - Small functions, plain data, no cleverness. Line width about 120.
 - Tests in `*_tests.blood` next to the code, named after what should happen.
 
-## Found while building Sanguine
+## Found while building spectrin
 
 - Passing `ui.nodes[n]` next to `mut ui.kept[k]` copies the whole node (1400 bytes). Take the `Vec` out with
   `std.mem.take` first and put it back after.

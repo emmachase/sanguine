@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 // For tests of widgets: whole frames without a window. The view is given in each call, as closures can't be kept.
 

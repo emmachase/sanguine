@@ -5,7 +5,7 @@ struct Controls {
     bold: bool = true
     italic: bool = false
     news: bool = true
-    all: sg.Checked = .Mixed
+    all: sp.Checked = .Mixed
     plan: u64 = 1
     wifi: bool = true
     align: u64 = 0
@@ -21,7 +21,7 @@ struct Controls {
 
 const PLUS: str = "M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"
 
-fn controls_page(mut c: Controls, mut ui: sg.Ui) {
+fn controls_page(mut c: Controls, mut ui: sp.Ui) {
     let t = ui.theme
     panel(mut ui, "Buttons") { ui =>
         ui.row(gap: 10.0, wrap: true, align: .Center) { ui =>
@@ -50,11 +50,11 @@ fn controls_page(mut c: Controls, mut ui: sg.Ui) {
             let _ = ui.segmented("Align", mut c.align, ["Left", "Center", "Right"])
         }
         panel(mut ui, "Amounts") { ui =>
-            let _ = ui.slider("Volume", mut c.volume, sg.range(0.0, 1.0))
-            let _ = ui.range_slider("Price", mut c.low, mut c.high, sg.range(0.0, 100.0, step: 5.0))
+            let _ = ui.slider("Volume", mut c.volume, sp.range(0.0, 1.0))
+            let _ = ui.range_slider("Price", mut c.low, mut c.high, sp.range(0.0, 100.0, step: 5.0))
             ui.row(gap: 24.0, wrap: true, align: .Center) { ui =>
-                let _ = ui.stepper("Guests", mut c.guests, sg.range(1.0, 9.0, step: 1.0))
-                let _ = ui.knob("Gain", mut c.gain, sg.range(0.0, 1.0))
+                let _ = ui.stepper("Guests", mut c.guests, sp.range(1.0, 9.0, step: 1.0))
+                let _ = ui.knob("Gain", mut c.gain, sp.range(0.0, 1.0))
                 let _ = ui.rating("Rating", mut c.stars, 5)
             }
         }

@@ -1,4 +1,4 @@
-namespace sg.bus
+namespace sp.bus
 
 test "a call is written as the specification says" {
     let bus = "org.freedesktop.DBus"

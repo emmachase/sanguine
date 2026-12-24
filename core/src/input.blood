@@ -4,7 +4,7 @@
 /// What a widget reads while it's declared (`ui.clicked()`, `ui.drag()`) also says that its node wants this, so the next
 /// event of the kind finds it. The rest is in `input_hit` (what's where), `input_signals` (what apps call), `focus`,
 /// `input_shortcuts`, `input_carry` (drag and drop), `input_text` (links and selecting plain text) and `scroll`.
-namespace sg
+namespace sp
 
 /// Passes per frame. Events are only delivered in all but the last, so what's painted never misses what they changed.
 const PASSES: u32 = 3

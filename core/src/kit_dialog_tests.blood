@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 struct DialogApp { open: bool = false, asking: bool = false, name: str = "", log: str = "", danger: bool = false }
 

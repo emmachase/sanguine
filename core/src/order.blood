@@ -1,5 +1,5 @@
 /// What's painted over what. Painting goes through [[Ui.order]] forward and the pointer backward, so they always agree.
-namespace sg
+namespace sp
 
 /// Above everything that isn't, wherever it's declared.
 pub fn Place.floats(p: Place) -> bool { !(p is .Inline | .Absolute) }

@@ -1,6 +1,6 @@
 /// How a node is laid out, looks and moves. One flat struct, so any element takes any of it as labeled arguments:
 /// `ui.row(gap: 8.0, pad: 12.0, bg: t.panel, radius: 8.0, hover: .{ bg: t.panel_hot }) { ui => .. }`
-namespace sg
+namespace sp
 
 /// A width or height.
 @derive(Copy)

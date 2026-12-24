@@ -1,6 +1,6 @@
 # Platform research: Windows, Wayland, macOS
 
-Research for Sanguine, 2026-12-23. Order of work: Windows, Wayland, macOS. No X11.
+Research for spectrin, 2026-12-23. Order of work: Windows, Wayland, macOS. No X11.
 
 **How the Windows numbers were obtained.** Headers: `C:\Program Files (x86)\Windows Kits\10\Include\10.0.26100.0`, compiled for x64 with MSVC 14.44.
 - Vtable slots come from the compiler's own layout dump (`cl /d1reportAllClassLayout`), compared with the C `Vtbl` structs where the header has them (DXGI, D3D12, UIA, TSF, OLE). They agree. `dcomp.h` and `dwrite*.h` have no C `Vtbl` structs, so the compiler is the only authority there.
@@ -333,7 +333,7 @@ Needed from libwayland: `wl_display_connect`, `_disconnect`, `_get_fd`, `_dispat
 - **Clipboard** transfers go through pipes and must not block the loop; `set_selection` needs a recent input serial.
 
 ### Decorations
-Mutter does not implement xdg-decoration, nor does Weston ([support table](https://wayland.app/protocols/xdg-decoration-unstable-v1)); its [start-up code](https://gitlab.gnome.org/GNOME/mutter/-/blob/main/src/wayland/meta-wayland.c) registers no such global. So on GNOME we draw everything: title bar, buttons, shadow, resize edges. Sanguine draws its own title bar on Windows too; use the same widget.
+Mutter does not implement xdg-decoration, nor does Weston ([support table](https://wayland.app/protocols/xdg-decoration-unstable-v1)); its [start-up code](https://gitlab.gnome.org/GNOME/mutter/-/blob/main/src/wayland/meta-wayland.c) registers no such global. So on GNOME we draw everything: title bar, buttons, shadow, resize edges. spectrin draws its own title bar on Windows too; use the same widget.
 - Draw the shadow inside a larger surface; `set_window_geometry` = the visible window; `set_input_region` = window plus about 10 px of resize edge; drop shadow and rounding on tiled or maximized sides.
 - Drag: `xdg_toplevel.move(seat, serial)`; edges: `resize` with top 1, bottom 2, left 4, right 8 (corners are sums); right click: `show_window_menu`. Hide buttons missing from `wm_capabilities`. Double-click to maximize is ours to do.
 - KWin, Sway, and Hyprland support server decorations; follow the `configure` mode they answer with. Do not use libdecor: it brings GTK and its own look.
@@ -341,7 +341,7 @@ Mutter does not implement xdg-decoration, nor does Weston ([support table](https
 ### Testing
 - **WSLg** (Weston 9, WSLg 1.0.73 here) offers, listed **[run]**: `wl_compositor` 4, `wl_subcompositor`, `wl_shm`, `wl_seat` 7, `wl_data_device_manager` 3, `wl_output` 3, `xdg_wm_base` **1**, `wp_viewporter`, `wp_presentation`, relative pointer, pointer constraints, `zwp_text_input_manager_v1` (not v3). **Missing:** fractional scale, decoration, cursor shape, text-input v3, dmabuf, `axis_value120`, popup reposition. Good for testing the fallbacks and for a real window on this desktop.
 - **Vulkan on WSLg works in software [run]:** Ubuntu 24.04 with Mesa 25.2 gives only `llvmpipe`. `vkCreateWaylandSurfaceKHR` succeeded and reported present support, at least 4 images, premultiplied alpha, MAILBOX and FIFO. No window was shown. So the renderer must request `max(minImageCount, n)` images.
-- **Headless Weston** (not installed in the Ubuntu here; 13.0 is in apt; not run): `weston --backend=headless --renderer=pixman --width=1280 --height=800 --scale=2 --socket=sg-test --no-config --idle-time=0 --fake-seat --debug`, then `WAYLAND_DISPLAY=sg-test`. [Options](https://manpages.debian.org/unstable/weston/weston.1.en.html): `--refresh-rate` is in mHz; `--debug` allows output capture. `--fake-seat` is not on the manual page but is in the source; it sends no input.
+- **Headless Weston** (not installed in the Ubuntu here; 13.0 is in apt; not run): `weston --backend=headless --renderer=pixman --width=1280 --height=800 --scale=2 --socket=sp-test --no-config --idle-time=0 --fake-seat --debug`, then `WAYLAND_DISPLAY=sp-test`. [Options](https://manpages.debian.org/unstable/weston/weston.1.en.html): `--refresh-rate` is in mHz; `--debug` allows output capture. `--fake-seat` is not on the manual page but is in the source; it sends no input.
 - For input and newer protocols, headless Sway (`WLR_BACKENDS=headless`, virtual pointer and keyboard protocols, `grim` for screenshots) and `mutter --headless --virtual-monitor 1280x800` for GNOME behaviour. Known tools, not tried here.
 
 ## 8. macOS
@@ -354,7 +354,7 @@ No Mac was available: nothing here was run. Constants are from the [macOS 11.3 S
 - Wrap each loop pass in `objc_autoreleasePoolPush` / `Pop`. All AppKit calls on the main thread.
 
 ### Classes at run time
-`objc_allocateClassPair(NSView, "SanguineView", 0)`, `class_addIvar` for one pointer to our state, `class_addMethod(cls, sel, imp, types)`, `class_addProtocol(objc_getProtocol("NSTextInputClient"))`, `objc_registerClassPair`. An implementation is a static C function `(id self, SEL _cmd, ...)`. Call super with `objc_msgSendSuper(&{self, superclass}, sel, ...)`. Add ivars before registering.
+`objc_allocateClassPair(NSView, "SpectrinView", 0)`, `class_addIvar` for one pointer to our state, `class_addMethod(cls, sel, imp, types)`, `class_addProtocol(objc_getProtocol("NSTextInputClient"))`, `objc_registerClassPair`. An implementation is a static C function `(id self, SEL _cmd, ...)`. Call super with `objc_msgSendSuper(&{self, superclass}, sel, ...)`. Add ivars before registering.
 
 Type strings: `v@:` no arguments; `v@:@` one object; `c@:` returns BOOL (x86_64; `B@:` on arm64); NSRect `{CGRect={CGPoint=dd}{CGSize=dd}}`; NSRange `{_NSRange=QQ}`.
 

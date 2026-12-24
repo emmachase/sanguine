@@ -1,5 +1,5 @@
 /// What can be asked, and how it's written: words like in a shell, `click '#save' --double`.
-namespace sg.drive
+namespace sp.drive
 
 priv struct Verb {
     name: str
@@ -137,10 +137,10 @@ pub fn to_number(text: str, what: str) -> f32 fails { Refused } {
 }
 
 /// `12,-8`
-pub fn pair(text: str, what: str) -> sg.Vec2 fails { Refused } {
+pub fn pair(text: str, what: str) -> sp.Vec2 fails { Refused } {
     let parts: Vec<str> = text.split(",")
     if parts.len() != 2 { fail Refused { why: "$what has to be two numbers like 12,-8, not '$text'" } }
-    sg.vec2(to_number(parts[0].trim(), what)?, to_number(parts[1].trim(), what)?)
+    sp.vec2(to_number(parts[0].trim(), what)?, to_number(parts[1].trim(), what)?)
 }
 
 /// Splits a line like a shell. Quotes of one kind keep the other kind.
@@ -184,7 +184,7 @@ pub fn join_words(words: Vec<str>) -> str {
     out
 }
 
-priv const KEY_NAMES: [(str, sg.Key); 42] = [
+priv const KEY_NAMES: [(str, sp.Key); 42] = [
     ("enter", .Enter), ("return", .Enter), ("escape", .Escape), ("esc", .Escape), ("tab", .Tab), ("space", .Space),
     ("backspace", .Backspace), ("delete", .Delete), ("del", .Delete), ("insert", .Insert), ("home", .Home), ("end", .End),
     ("pageup", .PageUp), ("pagedown", .PageDown), ("left", .Left), ("right", .Right), ("up", .Up), ("down", .Down),
@@ -193,17 +193,17 @@ priv const KEY_NAMES: [(str, sg.Key); 42] = [
     ("]", .BracketRight), ("\\", .Backslash), (";", .Semicolon), ("'", .Quote), (",", .Comma), (".", .Period), ("/", .Slash),
     ("`", .Backquote),
 ]
-priv const LETTER_KEYS: [sg.Key; 26] = [
+priv const LETTER_KEYS: [sp.Key; 26] = [
     .A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V, .W, .X, .Y, .Z,
 ]
-priv const DIGIT_KEYS: [sg.Key; 10] = [.D0, .D1, .D2, .D3, .D4, .D5, .D6, .D7, .D8, .D9]
+priv const DIGIT_KEYS: [sp.Key; 10] = [.D0, .D1, .D2, .D3, .D4, .D5, .D6, .D7, .D8, .D9]
 
 /// A key as it's pressed, with the text it types.
-pub struct Stroke { pub key: sg.Key, pub mods: sg.Mods, pub text: str = "" }
+pub struct Stroke { pub key: sp.Key, pub mods: sp.Mods, pub text: str = "" }
 
 /// `ctrl+shift+s`, `Enter`, `a`
 pub fn Stroke.parse(name: str) -> Stroke fails { Refused } {
-    let mods = sg.Mods {}
+    let mods = sp.Mods {}
     let rest = std.text.ascii_lower_str(name)
     loop {
         if rest.starts_with("ctrl+") { mods.ctrl = true } else if rest.starts_with("shift+") { mods.shift = true } else if

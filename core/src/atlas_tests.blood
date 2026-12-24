@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 priv fn put(mut a: Atlas, glyph: u32, px: u32) -> u32 needs { Fonts } { a.glyph(1, glyph, px * 16, 0) }
 

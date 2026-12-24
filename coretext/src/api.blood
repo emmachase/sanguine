@@ -3,7 +3,7 @@
 ///
 /// What calls one asks for the system first, although nothing here runs elsewhere: a program for several systems has all of
 /// it inside, and the linker on Windows wants every function that's named anywhere. What's behind the question is left out.
-namespace sg.coretext
+namespace sp.coretext
 
 const NOT_HERE: str = "Core Text is only on macOS"
 

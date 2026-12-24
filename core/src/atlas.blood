@@ -1,6 +1,6 @@
 /// Where rasterized glyphs are on the GPU: pages of shelves, each shelf a row of glyphs of about the same height.
 /// What wasn't used for longest makes room.
-namespace sg
+namespace sp
 
 const ATLAS_PAGE: u32 = 2048
 /// For each of the two kinds, coverage and color

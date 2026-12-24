@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 /// What a host does for one frame.
 priv fn kit_frame(mut ui: Ui, move events: Vec<Event>, now: f64, view: (mut Ui) -> ()) -> u32 needs { Fonts } {

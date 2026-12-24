@@ -1,5 +1,5 @@
 /// `TextSpec.features`: names of features and axes with an optional number, as in CSS.
-namespace sg.coretext
+namespace sp.coretext
 
 /// Reads `"tnum, ss01, liga 0, wdth 90"`. Quotes around names, `on` and `off` work too, as copied from CSS.
 /// What makes no sense is left out. Of the same name twice the last counts.

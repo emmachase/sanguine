@@ -1,5 +1,5 @@
 /// With `Fonts.Mono` at size 10, so every character is 6 wide and a line is 12 high.
-namespace sg
+namespace sp
 
 /// Declares a window of 400 x 300 with `body` inside and lays it out.
 fn test_layout(mut ui: Ui, body: (mut Ui) -> ()) needs { Fonts } {

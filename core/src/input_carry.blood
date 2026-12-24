@@ -1,5 +1,5 @@
 /// Dragging something onto something else. What's carried is only named, the app knows what it is.
-namespace sg
+namespace sp
 
 /// What is being carried.
 @derive(Eq)

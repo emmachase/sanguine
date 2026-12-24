@@ -1,5 +1,5 @@
 /// Pictures as RGBA bytes: cutting, enlarging, putting on one sheet, comparing.
-namespace sg.drive
+namespace sp.drive
 
 /// Rows from the top, four bytes a pixel, not premultiplied.
 pub struct Picture { pub w: u64 = 0, pub h: u64 = 0, pub rgba: Vec<u8> = [] }

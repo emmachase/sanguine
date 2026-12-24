@@ -16,7 +16,7 @@ blood build counter.dev.main -o counter-dev
 blood build counter.main -o counter
 blood build gallery.dev.main -o gallery-dev
 blood build gallery.main -o gallery
-blood build sg.tool.main -o sg
+blood build sp.tool.main -o sp
 ```
 
 **2. Without a window (3 minutes).** Text and drawing alone, into pictures.
@@ -28,25 +28,25 @@ printf 'snap\nclick More\nshot x\nquit\n' | ./counter-dev --drive | cut -c1-300
 | What comes | It means |
 |---|---|
 | four lines with `"ok":true`, the second says `"1" (was "0")` | go on |
-| `The graphics card can't be used: ..` or `the renderer doesn't work here` | Metal refused something, most likely a shader: doubt 1. `blood build sg.metal.pictures.main -o pictures`, then `METAL_DEVICE_WRAPPER_TYPE=1 ./pictures .` prints Metal's own message |
+| `The graphics card can't be used: ..` or `the renderer doesn't work here` | Metal refused something, most likely a shader: doubt 1. `blood build sp.metal.pictures.main -o pictures`, then `METAL_DEVICE_WRAPPER_TYPE=1 ./pictures .` prints Metal's own message |
 | buttons, but a crash or strange sizes | Core Text: `blood test coretext` |
 
 ```
-./sg start ./counter-dev
-./sg shot counter.png
-./sg stop
-./sg start ./gallery-dev
-./sg shot 1.png
-./sg click Drawing
-./sg scroll 'group "Its own shader"'
-./sg shot 2.png
-./sg shot 3.png --of 'group "Its own shader"'
-./sg stop
+./sp start ./counter-dev
+./sp shot counter.png
+./sp stop
+./sp start ./gallery-dev
+./sp shot 1.png
+./sp click Drawing
+./sp scroll 'group "Its own shader"'
+./sp shot 2.png
+./sp shot 3.png --of 'group "Its own shader"'
+./sp stop
 ```
 
 `3.png` is the app's own shader, compiled from HLSL text: slow warm currents in a box. An empty box is a shader that didn't
 compile. The same commands on Windows give pictures to compare with, where only the letters differ. Letters should stand on their
-lines and not be cut off. If `sg` itself fails, the line with `printf` is enough to go on.
+lines and not be cut off. If `sp` itself fails, the line with `printf` is enough to go on.
 
 **3. A window (3 minutes).** `./counter`. The window comes to the front, both buttons count, by mouse and with Tab and
 Space. Pull all edges and corners: window and contents should stay together (doubt 4). Then leave it alone and look at Activity
@@ -59,7 +59,7 @@ Monitor: 0% CPU, also when it's covered. Close it with the red button, and once 
 - something that moves: as many frames as the display has, 120 on a MacBook Pro
 - another display with another scale, full screen, dark mode in the system's settings while it runs, sleep and waking up
 
-**5. What the gallery doesn't show (1 minute).** `blood build sg.cocoa.sample.main -o sample`, then `./sample` and
+**5. What the gallery doesn't show (1 minute).** `blood build sp.cocoa.sample.main -o sample`, then `./sample` and
 `./sample own` with its own title bar (doubt 3). It lists every event it gets and has buttons for dialogs and a menu.
 
 With time left: `blood test`. Tests that need Windows or Linux are skipped or refused. `blood test cocoa` opens two small
@@ -67,7 +67,7 @@ windows without focus.
 
 ## What is known without a Mac
 
-- `counter`, `gallery`, their `dev` programs and `sg` compile for arm64: Blood writes IR (`blood build counter.main --target
+- `counter`, `gallery`, their `dev` programs and `sp` compile for arm64: Blood writes IR (`blood build counter.main --target
   aarch64-apple-darwin --emit ir -o folder`), and clang makes an object of every piece.
 - LLVM's linker for macOS puts `counter`, `gallery` and `gallery.dev` together from them, against a list of the system's
   functions written by hand. So nothing is missing but what that list promises, and nothing of Windows is wanted. Apple's
@@ -83,10 +83,10 @@ windows without focus.
 
 ## What's different for an app
 
-- The loop has to be on the program's first thread. `sg.open` says so otherwise.
+- The loop has to be on the program's first thread. `sp.open` says so otherwise.
 - `Placement` is in points and its y goes up. An app must not mix it with one from Windows.
 - With an own title bar macOS keeps its three buttons at the left, about 78 points wide, unless a node is a `BAR_CLOSE`.
-- A shader is the text of the app's `.hlsl`. `shaders custom` puts it into `name_shader()` for macOS, and `sanguine.metal`
+- A shader is the text of the app's `.hlsl`. `shaders custom` puts it into `name_shader()` for macOS, and `spectrin.metal`
   compiles it between `custom_head.metal` and `custom_tail.metal` when it's first drawn. That works for `shade` functions
   that use what HLSL and MSL have in common, which the head completes (`lerp`, `frac`, `ddx`, `Color`). What doesn't compile
   is written to the standard error with Metal's message.

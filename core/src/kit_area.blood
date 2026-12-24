@@ -1,5 +1,5 @@
 /// Text of many lines.
-namespace sg
+namespace sp
 
 pub struct AreaOptions {
     /// Seen while it's empty

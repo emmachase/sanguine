@@ -1,4 +1,4 @@
-namespace sg.cocoa
+namespace sp.cocoa
 
 /// Memory for tests, which the C library has everywhere
 priv shareable extern service Heap {

@@ -1,5 +1,5 @@
 /// Where the lines of a laid out text are, for [[Editor]].
-namespace sg
+namespace sp
 
 impl EditLines for Para {
     fn total(p: Para) -> u64 { p.lines.len() }

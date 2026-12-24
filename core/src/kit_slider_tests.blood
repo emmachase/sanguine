@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 // A slider in a row of 216 points: the thumb is 16, so it goes along 200 of them
 

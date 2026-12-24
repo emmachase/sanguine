@@ -1,8 +1,8 @@
 /// Which font draws what.
-namespace sg.freetype
+namespace sp.freetype
 
 /// The place in `Engine.choices` for a family, weight and so on.
-fn choose(mut e: Engine, spec: sg.TextSpec) -> u64 needs { Native, std.Unsafe } fails { Failed } {
+fn choose(mut e: Engine, spec: sp.TextSpec) -> u64 needs { Native, std.Unsafe } fails { Failed } {
     for i in 0..e.choices.len() {
         let c: view Choice = e.choices[i]
         if c.weight == spec.weight && c.italic == spec.italic && c.family == spec.font && c.axes == spec.features { return i }
@@ -21,7 +21,7 @@ fn choose(mut e: Engine, spec: sg.TextSpec) -> u64 needs { Native, std.Unsafe } 
 
 /// Names for whatever font there is of a kind, as in CSS
 priv fn is_generic(font: str) -> bool {
-    font.is_empty() || font == sg.MONO || font == sg.SERIF || font == "sans-serif" || font == "system-ui"
+    font.is_empty() || font == sp.MONO || font == sp.SERIF || font == "sans-serif" || font == "system-ui"
 }
 
 /// Whether the font has this name. Fontconfig always has some font to propose.
@@ -49,7 +49,7 @@ fn choose_emoji(mut e: Engine) -> u64 needs { Native, std.Unsafe } fails { Faile
 const EMOJI: str = "\0emoji"
 
 /// `name` is what the choice is remembered by.
-priv fn look_up(e: Engine, name: str, families: Vec<str>, spec: sg.TextSpec, color: bool) -> Choice
+priv fn look_up(e: Engine, name: str, families: Vec<str>, spec: sp.TextSpec, color: bool) -> Choice
     needs { Native, std.Unsafe } fails { Failed } {
     let a = e.api
     let p = Call.p0(a.pattern_new)
@@ -87,7 +87,7 @@ priv fn look_up(e: Engine, name: str, families: Vec<str>, spec: sg.TextSpec, col
 fn covers(e: Engine, c: Candidate, ch: u32) -> bool needs { Call } { Call.p2(e.api.covers, c.coverage, ch.to_u64()).to_i32() == 1 }
 
 /// The number of the font for candidate `i`, opened the first time.
-fn candidate_face(mut e: Engine, choice: u64, i: u64, spec: sg.TextSpec) -> u32 needs { Native, std.Unsafe } fails { Failed } {
+fn candidate_face(mut e: Engine, choice: u64, i: u64, spec: sp.TextSpec) -> u32 needs { Native, std.Unsafe } fails { Failed } {
     // Fonts with an axis for the size change with it, others are the same font every time
     let size = (spec.size + 0.5).to_u32()
     for o in e.choices[choice].opened { if o.candidate == i && (o.size == 0 || o.size == size) { return o.face } }
@@ -136,7 +136,7 @@ pub fn settings(list: str) -> Vec<Setting> {
 }
 
 /// The number of a font, the same one for the same file and shape.
-priv fn open_face(mut e: Engine, move file: str, index: u32, variations: str, spec: sg.TextSpec, embolden: bool, slanted: bool) -> u32
+priv fn open_face(mut e: Engine, move file: str, index: u32, variations: str, spec: sp.TextSpec, embolden: bool, slanted: bool) -> u32
     needs { Native, std.Unsafe } fails { Failed } {
     let a = e.api
     let blob = Call.open_text(a.blob_file, c_text(file).view_of())
@@ -188,7 +188,7 @@ priv fn same(a: Vec<f32>, b: Vec<f32>) -> bool {
 
 /// A value for every axis: the usual one, the named instance's, fontconfig's, the weight and size of the text, then what
 /// the app says. Fontconfig likes named instances best, so it gives 400 for 450.
-priv fn axis_values(a: Api, face: u64, instance: u32, variations: str, spec: sg.TextSpec) -> Vec<f32>
+priv fn axis_values(a: Api, face: u64, instance: u32, variations: str, spec: sp.TextSpec) -> Vec<f32>
     needs { Native, std.Unsafe } {
     let axes = Vec.filled<Axis>(16, .{})
     let n: u32 = 16

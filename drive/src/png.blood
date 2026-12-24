@@ -1,5 +1,5 @@
 /// PNG files, as much as pictures of windows need: writing RGBA, reading what's not interlaced with 8 bits a channel.
-namespace sg.drive
+namespace sp.drive
 
 priv const PNG_START: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10]
 

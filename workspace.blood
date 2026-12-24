@@ -1,9 +1,9 @@
-/// Sanguine, a native GUI library.
+/// spectrin, a native GUI library.
 Workspace {
     members: [
         "bus", "bus/sample", "cocoa", "cocoa/sample", "com", "core", "coretext", "d3d12", "d3d12/pictures", "drive", "dwrite", "dwrite/sample",
         "examples/counter", "examples/counter/dev", "examples/gallery", "examples/gallery/dev", "examples/portrait", "freetype",
-        "freetype/sample", "metal", "metal/pictures", "metal/pretend", "pictures", "run", "run/sample", "tools/sg",
-        "tools/sg/sample", "tools/shaders", "vulkan", "vulkan/pictures", "wayland", "wayland/sample", "win",
+        "freetype/sample", "metal", "metal/pictures", "metal/pretend", "pictures", "run", "run/sample", "tools/sp",
+        "tools/sp/sample", "tools/shaders", "vulkan", "vulkan/pictures", "wayland", "wayland/sample", "win",
     ]
 }

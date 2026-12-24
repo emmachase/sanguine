@@ -1,13 +1,13 @@
 /// A single instance: the first one has a name on the bus, and the next ones hand over what they were started with.
 /// Only in the program when the app calls [[single]].
-namespace sg.bus
+namespace sp.bus
 
-const SINGLE_PATH: str = "/sanguine/Single"
+const SINGLE_PATH: str = "/spectrin/Single"
 /// How long the first one may take to answer, in seconds
 const HAND_OVER: f64 = 3.0
 
 /// Makes this the only instance of the program with this name, and says whether it is. If there's one already, it gets
-/// this one's folder and arguments as the [[sg.Answer.Paths]] to `name`, and what brings its window to the front.
+/// this one's folder and arguments as the [[sp.Answer.Paths]] to `name`, and what brings its window to the front.
 /// This waits for the bus. Without one, everyone is the first.
 pub fn single(desk: u64, name: str) -> bool needs { Native, std.Unsafe } {
     if !is_open(desk) { return true }
@@ -27,23 +27,23 @@ pub fn single(desk: u64, name: str) -> bool needs { Native, std.Unsafe } {
         return true
     }
     let words: Vec<str> = [link_at("/proc/self/cwd")]
-    words.append_move(sg.wayland.arguments())
+    words.append_move(sp.wayland.arguments())
     let given = Writer {}
     given.texts(words.view_of())
     given.text(start_token())
-    let called = call(desk, "$known $SINGLE_PATH sanguine.Single Open", "ass", given)
+    let called = call(desk, "$known $SINGLE_PATH spectrin.Single Open", "ass", given)
     let answered = wait_for(desk, called, HAND_OVER) ?? return true
     // One that doesn't answer is no use: better two than none
     answered.kind != RETURN
 }
 
 /// What whoever started this program gave it for bringing its window to the front.
-pub fn start_token() -> str needs { sg.wayland.Sys } { sg.wayland.variable("XDG_ACTIVATION_TOKEN") }
+pub fn start_token() -> str needs { sp.wayland.Sys } { sp.wayland.variable("XDG_ACTIVATION_TOKEN") }
 
 /// A name for the bus: letters, digits, `_` and `-`, in at least two parts. Others become their number.
 fn single_name(name: str) -> str {
     // Nothing after a dot may start with a digit
-    let out = "sanguine.Single._"
+    let out = "spectrin.Single._"
     for c in std.bytes.of_str(name) {
         let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'
         if plain { out.push_scalar(c.to_u32()) } else { out.push("_$c") }
@@ -52,15 +52,15 @@ fn single_name(name: str) -> str {
     out[..std.num.min(out.len(), 255)].clone()
 }
 
-@c_fn("sg_bus_single")
-pub fn sg_bus_single(desk: u64, what: u32, at: u64, len: u64) -> u32 {
+@c_fn("sp_bus_single")
+pub fn sp_bus_single(desk: u64, what: u32, at: u64, len: u64) -> u32 {
     provide { std.Unsafe } { provide { Native } {
         if what == M_STRANGE {
             refuse(desk, at, len)
             return 1
         }
         if what != M_MESSAGE { return 0 }
-        let m = read_message(sg.wayland.bytes_at(at, len).view_of())
+        let m = read_message(sp.wayland.bytes_at(at, len).view_of())
         if m.kind != CALL || m.field(F_PATH) != SINGLE_PATH || m.field(F_SIGNATURE) != "ass" { return 0 }
         let kept = Reader { bytes: memory(desk, SINGLE) }
         let body = m.body.clone()

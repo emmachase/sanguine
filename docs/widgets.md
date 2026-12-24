@@ -68,7 +68,7 @@ app.log_open = ui.sheet("Log", app.log_open, scroll: false) { ui =>
 ```
 
 A list, table or grid of tiles needs a height: `h: .Px(..)`, or `h: .Fill` in something that has one and doesn't scroll. Without, it's
-as high as its rows but never higher than the window, and scrolls by itself inside of what scrolls around it. `sg lint`
+as high as its rows but never higher than the window, and scrolls by itself inside of what scrolls around it. `sp lint`
 finds that as `list-height`.
 
 ## Selecting text

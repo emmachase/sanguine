@@ -1,5 +1,5 @@
 /// Puts carets where they belong once their text is laid out, so that a caret is never a frame behind what was typed.
-namespace sg
+namespace sp
 
 /// What a field wants from the layout, of this pass only.
 @derive(Copy)

@@ -24,7 +24,7 @@ pub fn Flow.numbers(p: Flow) -> [f32; 16] {
     n
 }
 
-/// Hand this to the renderer once for a [[sg.ShaderId]].
+/// Hand this to the renderer once for a [[sp.ShaderId]].
 pub fn flow_shader() -> Vec<u8> {
     let out: Vec<u8> = []
     match std.os.target() {
@@ -35,14 +35,14 @@ pub fn flow_shader() -> Vec<u8> {
     out
 }
 
-/// For `sanguine.vulkan`, also on Windows.
+/// For `spectrin.vulkan`, also on Windows.
 pub fn flow_spirv() -> Vec<u8> {
     let out: Vec<u8> = []
     out.push_bytes(FLOW_SPIRV)
     out
 }
 
-/// For `sanguine.metal`, also on Windows.
+/// For `spectrin.metal`, also on Windows.
 pub fn flow_hlsl() -> Vec<u8> {
     let out: Vec<u8> = []
     out.push_bytes(FLOW_HLSL)

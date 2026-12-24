@@ -1,16 +1,16 @@
 /// From text to runs of glyphs.
-namespace sg.coretext
+namespace sp.coretext
 
 const RUN_RTL: u32 = 1
 
-fn shape_text(mut e: Engine, text: str, spec: sg.TextSpec, mut out: sg.Shaped) needs { Native, std.Unsafe } fails { Failed } {
+fn shape_text(mut e: Engine, text: str, spec: sp.TextSpec, mut out: sp.Shaped) needs { Native, std.Unsafe } fails { Failed } {
     if !(std.os.target() is .MacOs) { fail Failed { what: NOT_HERE } }
     let at = choose(mut e, spec)?
     out.missing = e.choices[at].missing
     let size = real_size(spec.size).to_f32()
     if text.len() == 0 {
         let font = face_number(mut e, e.choices[at].font)?
-        out.runs.push(sg.TextRun { font, first: 0, count: 0, start: 0, end: 0, ascent: 0.0, descent: 0.0, line_gap: 0.0 })
+        out.runs.push(sp.TextRun { font, first: 0, count: 0, start: 0, end: 0, ascent: 0.0, descent: 0.0, line_gap: 0.0 })
     } else {
         load_text(text, mut e.units)
         let attributes = if e.units.rtl { e.choices[at].rtl } else { e.choices[at].plain }

@@ -1,5 +1,5 @@
 /// How far something is, or that it's still going on.
-namespace sg
+namespace sp
 
 /// A bar that's filled up to `part`, 0 to 1: `ui.progress("Download", app.loaded / app.total)`. It moves there by itself.
 pub fn Ui.progress(mut ui: Ui, label: str, part: f32, move style: Style = .{}) {

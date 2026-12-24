@@ -1,5 +1,5 @@
 /// Messages: calls, what's returned or went wrong, and signals. A header with some fields, and values.
-namespace sg.bus
+namespace sp.bus
 
 pub const CALL: u8 = 1
 pub const RETURN: u8 = 2

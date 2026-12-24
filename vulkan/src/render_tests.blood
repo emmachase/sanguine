@@ -1,8 +1,8 @@
-/// The same tests as sg.d3d12's: draws without a window on the card there is, which may be Mesa's lavapipe, and compares
+/// The same tests as sp.d3d12's: draws without a window on the card there is, which may be Mesa's lavapipe, and compares
 /// with numbers from the CPU.
-namespace sg.vulkan
+namespace sp.vulkan
 
-priv fn drawn_by(options: Options, scene: sg.Scene) -> Vec<u8>
+priv fn drawn_by(options: Options, scene: sp.Scene) -> Vec<u8>
 needs { Native, std.Unsafe } fails { Failed } {
     let gpu = open_headless(scene.w, scene.h, options)?
     gpu.use_blur()
@@ -23,28 +23,28 @@ priv fn close_to(what: str, a: f32, b: f32, by: f32) fails { Failed } {
 
 const TESTING: Options = Options { debug: true }
 
-priv fn page(w: u32, h: u32, clear: u32) -> sg.Scene {
-    let s = sg.Scene { w, h, clear: sg.rgb(clear) }
+priv fn page(w: u32, h: u32, clear: u32) -> sp.Scene {
+    let s = sp.Scene { w, h, clear: sp.rgb(clear) }
     s.data.push([0.0, 0.0, 0.0, 0.0])
-    s.clips.push(sg.Clip { rect: sg.rect(0.0, 0.0, 0.0, 0.0) })
+    s.clips.push(sp.Clip { rect: sp.rect(0.0, 0.0, 0.0, 0.0) })
     s.xforms.push(.{})
     s
 }
 
-priv fn just(mut s: sg.Scene, q: sg.Quad) {
+priv fn just(mut s: sp.Scene, q: sp.Quad) {
     s.steps.push(.Quads { first: s.quads.len().to_u32(), count: 1 })
     s.quads.push(q)
 }
 
-priv fn plain(x: f32, y: f32, w: f32, h: f32, color: u32) -> sg.Quad {
-    sg.Quad { rect: sg.rect(x, y, w, h), color: sg.rgb(color).pack() }
+priv fn plain(x: f32, y: f32, w: f32, h: f32, color: u32) -> sp.Quad {
+    sp.Quad { rect: sp.rect(x, y, w, h), color: sp.rgb(color).pack() }
 }
 
 /// Red of one pixel
 priv fn red_at(pixels: Vec<u8>, w: u32, x: u32, y: u32) -> i32 { pixels[((y * w + x) * 4).to_u64()].to_i32() }
 
 /// How much of row `y` is inside a box with round corners: from, to
-priv fn row_of(box: sg.Rect, r: f32, y: f32) -> (f32, f32) {
+priv fn row_of(box: sp.Rect, r: f32, y: f32) -> (f32, f32) {
     if y < box.y || y > box.bottom() { return (0.0, 0.0) }
     let into = (box.y + r - y).max(y - (box.bottom() - r)).max(0.0)
     let cut = r - (r * r - into * into).max(0.0).sqrt()
@@ -52,7 +52,7 @@ priv fn row_of(box: sg.Rect, r: f32, y: f32) -> (f32, f32) {
 }
 
 /// Coverage of a pixel by exact widths of 64 thin rows
-priv fn corner_reference(box: sg.Rect, r: f32, x: f32, y: f32) -> f32 {
+priv fn corner_reference(box: sp.Rect, r: f32, x: f32, y: f32) -> f32 {
     let sum: f32 = 0.0
     for i in 0u32..64 {
         let (a, b) = row_of(box, r, y + (i.to_f32() + 0.5) / 64.0)
@@ -75,7 +75,7 @@ priv fn share(a: f32, b: f32, sigma: f32) -> f64 {
 }
 
 /// The box blurred at a point: rows at most a twentieth of a sigma high, each exact in x
-priv fn shadow_reference(box: sg.Rect, r: f32, sigma: f32, x: f32, y: f32) -> f32 {
+priv fn shadow_reference(box: sp.Rect, r: f32, sigma: f32, x: f32, y: f32) -> f32 {
     let rows = (box.h / (sigma * 0.05).min(0.2)).ceil().to_u32()
     let high = box.h / rows.to_f32()
     let sum: f64 = 0.0
@@ -91,10 +91,10 @@ priv fn shadow_reference(box: sg.Rect, r: f32, sigma: f32, x: f32, y: f32) -> f3
 priv fn check_corners() needs { Native, std.Unsafe } fails { Failed } {
     for r in [1.0f32, 3.0, 8.0, 20.0] {
         let s = page(48, 48, 0x000000)
-        let box = sg.rect(4.0, 4.0, 40.0, 40.0)
+        let box = sp.rect(4.0, 4.0, 40.0, 40.0)
         s.data.push([r, r, r, r])
         for _ in 0..3 { s.data.push([0.0, 0.0, 0.0, 0.0]) }
-        just(mut s, sg.Quad { rect: box, color: 0xffffffff, a: 1, flags: 1 })
+        just(mut s, sp.Quad { rect: box, color: 0xffffffff, a: 1, flags: 1 })
         let got = drawn_by(TESTING, s)?
         let worst: f32 = 0.0
         for y in 0u32..48 { for x in 0u32..48 {
@@ -113,14 +113,14 @@ test "round corners cover what they should" {
 priv fn check_shadow_match() needs { Native, std.Unsafe } fails { Failed } {
     for (sigma, r) in [(1.0f32, 14.0f32), (4.0, 14.0), (12.0, 14.0), (6.0, 0.0), (1.0, 40.0), (10.0, 40.0)] {
         let s = page(180, 160, 0x000000)
-        let box = sg.rect(40.0, 40.0, 100.0, 80.0)
+        let box = sp.rect(40.0, 40.0, 100.0, 80.0)
         s.data.push([box.x, box.y, box.w, box.h])
         s.data.push([r, r, r, r])
         s.data.push([sigma, 0.0, 0.0, 0.0])
         // Nothing is left out
         s.data.push([-900.0, -900.0, 1.0, 1.0])
         s.data.push([0.0, 0.0, 0.0, 0.0])
-        just(mut s, sg.Quad { rect: sg.rect(0.0, 0.0, 180.0, 160.0), color: 0xffffffff, shape: .Shadow, a: 1, flags: 1 })
+        just(mut s, sp.Quad { rect: sp.rect(0.0, 0.0, 180.0, 160.0), color: 0xffffffff, shape: .Shadow, a: 1, flags: 1 })
         let got = drawn_by(TESTING, s)?
         let worst: f32 = 0.0
         for j in 0u32..32 { for i in 0u32..36 {
@@ -139,7 +139,7 @@ test "shadows are the blurred box" {
 priv fn check_blur_sigma() needs { Native, std.Unsafe } fails { Failed } {
     for sigma in [1.0f32, 3.0, 5.0, 9.0, 20.0] {
         let s = page(512, 64, 0x000000)
-        s.steps.push(.Begin { bounds: sg.rect(0.0, -200.0, 512.0, 464.0), opacity: 1.0, blur: sigma })
+        s.steps.push(.Begin { bounds: sp.rect(0.0, -200.0, 512.0, 464.0), opacity: 1.0, blur: sigma })
         just(mut s, plain(244.0, -200.0, 24.0, 464.0, 0xffffff))
         s.steps.push(.End)
         let got = drawn_by(TESTING, s)?
@@ -179,15 +179,15 @@ priv fn check_old_memory() needs { Native, std.Unsafe } fails { Failed } {
     // White pictures. Their bytes are half floats that aren't numbers.
     let s = page(200, 200, 0x000000)
     for n in 1u32..4 {
-        s.images.push(.Add { id: sg.ImageId { n }, w: 512, h: 512, rgba: Vec.filled<u8>(512 * 512 * 4, 255) })
+        s.images.push(.Add { id: sp.ImageId { n }, w: 512, h: 512, rgba: Vec.filled<u8>(512 * 512 * 4, 255) })
     }
     let _ = gpu.render(s)?
     s.images.clear()
-    for n in 1u32..4 { s.images.push(.Drop(sg.ImageId { n })) }
+    for n in 1u32..4 { s.images.push(.Drop(sp.ImageId { n })) }
     let _ = gpu.render(s)?
     s.images.clear()
     gpu.finish()?
-    s.steps.push(.Begin { bounds: sg.rect(51.0, 51.0, 98.0, 98.0), opacity: 1.0, blur: 3.0 })
+    s.steps.push(.Begin { bounds: sp.rect(51.0, 51.0, 98.0, 98.0), opacity: 1.0, blur: 3.0 })
     just(mut s, plain(60.0, 60.0, 80.0, 80.0, 0xffffff))
     s.steps.push(.End)
     let _ = gpu.render(s)?
@@ -207,7 +207,7 @@ test "what was in memory before doesn't show" {
 
 priv fn check_opacity_once() needs { Native, std.Unsafe } fails { Failed } {
     let s = page(32, 16, 0x000000)
-    s.steps.push(.Begin { bounds: sg.rect(0.0, 0.0, 32.0, 16.0), opacity: 0.5, blur: 0.0 })
+    s.steps.push(.Begin { bounds: sp.rect(0.0, 0.0, 32.0, 16.0), opacity: 0.5, blur: 0.0 })
     just(mut s, plain(0.0, 0.0, 20.0, 16.0, 0xffffff))
     just(mut s, plain(10.0, 0.0, 10.0, 16.0, 0xffffff))
     s.steps.push(.End)
@@ -230,7 +230,7 @@ priv fn check_keeping() needs { Native, std.Unsafe } fails { Failed } {
     ]
     for (opacity, blur, keep, reused, red) in expected {
         let s = page(64, 64, 0x000000)
-        s.steps.push(.Begin { bounds: sg.rect(-8.0, -8.0, 80.0, 80.0), opacity, blur, keep })
+        s.steps.push(.Begin { bounds: sp.rect(-8.0, -8.0, 80.0, 80.0), opacity, blur, keep })
         just(mut s, plain(-8.0, -8.0, 80.0, 80.0, 0xffffff))
         s.steps.push(.End)
         let d = gpu.render(s)?
@@ -249,11 +249,11 @@ test "a kept layer is used again, also with another opacity" {
 priv fn check_not_turned_on() needs { Native, std.Unsafe } fails { Failed } {
     let gpu = open_headless(16, 16, TESTING)?
     let s = page(16, 16, 0x000000)
-    s.steps.push(.Begin { bounds: sg.rect(0.0, 0.0, 16.0, 16.0), opacity: 1.0, blur: 4.0 })
+    s.steps.push(.Begin { bounds: sp.rect(0.0, 0.0, 16.0, 16.0), opacity: 1.0, blur: 4.0 })
     just(mut s, plain(0.0, 0.0, 8.0, 16.0, 0xffffff))
     s.steps.push(.End)
     s.steps.push(.Backdrop { quad: 0, blur: 4.0 })
-    s.steps.push(.Custom { quad: 0, shader: sg.ShaderId { n: 1 }, data: 0 })
+    s.steps.push(.Custom { quad: 0, shader: sp.ShaderId { n: 1 }, data: 0 })
     let d = gpu.render(s)?
     assert d.needs_blur == 2
     assert d.needs_shader == 1
@@ -270,7 +270,7 @@ test "what an app didn't turn on is reported and drawn without" {
 priv fn check_picture_changes() needs { Native, std.Unsafe } fails { Failed } {
     let gpu = open_headless(16, 16, TESTING)?
     gpu.use_images()
-    let id = sg.ImageId { n: 3 }
+    let id = sp.ImageId { n: 3 }
     // Color, or 256 to leave it alone and 257 to drop it, and what should be seen.
     // One that was dropped goes with the frame.
     for (value, w, expected) in [(200u32, 4u32, 200i32), (256, 4, 200), (100, 4, 100), (50, 8, 50), (257, 8, 50), (256, 8, 0), (70, 8, 70)] {
@@ -281,7 +281,7 @@ priv fn check_picture_changes() needs { Native, std.Unsafe } fails { Failed } {
             for i in 0..(w * w).to_u64() { pixels[i * 4 + 3] = 255 }
             s.images.push(.Add { id, w, h: w, rgba: move pixels })
         }
-        just(mut s, sg.Quad { rect: sg.rect(0.0, 0.0, 16.0, 16.0), color: 0xffffffff, shape: .Image, b: 3, flags: 1 })
+        just(mut s, sp.Quad { rect: sp.rect(0.0, 0.0, 16.0, 16.0), color: 0xffffffff, shape: .Image, b: 3, flags: 1 })
         let _ = gpu.render(s)?
         let got = gpu.read_back()?
         close_to("picture of $value", red_at(got, 16, 8, 8).to_f32(), expected.to_f32(), 0.0)?
@@ -295,14 +295,14 @@ test "pictures come, change under the same id, and go" {
 }
 
 /// One of a single color.
-priv fn picture(n: u32, w: u32, value: u8) -> sg.ImageChange {
+priv fn picture(n: u32, w: u32, value: u8) -> sp.ImageChange {
     let pixels: Vec<u8> = Vec.filled((w * w * 4).to_u64(), value)
     for i in 0..(w * w).to_u64() { pixels[i * 4 + 3] = 255 }
-    .Add { id: sg.ImageId { n }, w, h: w, rgba: move pixels }
+    .Add { id: sp.ImageId { n }, w, h: w, rgba: move pixels }
 }
 
-priv fn showing(n: u32) -> sg.Quad {
-    sg.Quad { rect: sg.rect(0.0, 0.0, 16.0, 16.0), color: 0xffffffff, shape: .Image, b: n, flags: 1 }
+priv fn showing(n: u32) -> sp.Quad {
+    sp.Quad { rect: sp.rect(0.0, 0.0, 16.0, 16.0), color: 0xffffffff, shape: .Image, b: n, flags: 1 }
 }
 
 priv fn check_many_pictures() needs { Native, std.Unsafe } fails { Failed } {
@@ -444,9 +444,9 @@ test "gamma 1.8 gives the numbers DirectWrite's samples use" {
 }
 
 test "records are as big as the shaders think" {
-    assert std.mem.size_of<sg.Quad>() == 48
-    assert std.mem.size_of<sg.Clip>() == 48
-    assert std.mem.size_of<sg.Affine>() == 48
+    assert std.mem.size_of<sp.Quad>() == 48
+    assert std.mem.size_of<sp.Clip>() == 48
+    assert std.mem.size_of<sp.Affine>() == 48
     assert std.mem.size_of<Constants>() == 64
 }
 
@@ -508,7 +508,7 @@ priv fn check_corner_colors() needs { Native, std.Unsafe } fails { Failed } {
     s.data.push([0.0, 0.0, 16.0, 16.0])
     for red in [1.0f32, 0.2, 0.0, 0.6] { s.data.push([red, 0.0, 0.0, 1.0]) }
     s.data.push([0.0, 0.0, 0.0, 0.0])
-    just(mut s, sg.Quad { rect: sg.rect(0.0, 0.0, 16.0, 16.0), color: 0xffffffff, b: first })
+    just(mut s, sp.Quad { rect: sp.rect(0.0, 0.0, 16.0, 16.0), color: 0xffffffff, b: first })
     let _ = gpu.render(s)?
     let got = gpu.read_back()?
     for (x, y) in [(0u32, 0u32), (15, 0), (0, 15), (15, 15), (8, 3), (5, 11)] {

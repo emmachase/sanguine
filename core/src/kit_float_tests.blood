@@ -1,5 +1,5 @@
 /// What the tests of everything that floats use: whole frames with layout and motion, and finding things by name.
-namespace sg
+namespace sp
 
 /// Hands out `events` and runs frames until nothing moves, the way a host does.
 fn float_go(mut ui: Ui, move events: Vec<Event>, mut now: f64, view: (mut Ui) -> ()) needs { Fonts } {

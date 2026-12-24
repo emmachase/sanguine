@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 /// The passes of [[Ui.finish]] that are about motion. Tests set [[Node.rect]] themselves, so layout stays out.
 fn run_motion(mut ui: Ui) {

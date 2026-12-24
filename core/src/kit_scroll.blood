@@ -4,7 +4,7 @@
 /// with `ui.scroll`, for three reasons: they're nodes that have to stand still beside what scrolls, so there has to be a
 /// box around both. Lists only know themselves where they are among millions of rows. And an app without bars doesn't
 /// contain them.
-namespace sg
+namespace sp
 
 /// A scroll area with bars where there's more than fits. Scrolls up and down when the style doesn't say how. Size,
 /// place and looks of the style are for the box around it, and how things flow for what's inside.

@@ -1,5 +1,5 @@
 /// Whether a point is inside a box's [[Outline]]. The same distances as in the shader, from [[SdfOp]]s in points.
-namespace sg
+namespace sp
 
 const FULL_TURN: f32 = 6.2831853
 

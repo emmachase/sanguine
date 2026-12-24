@@ -1,5 +1,5 @@
 /// With `Fonts.Mono` at size 10, so every character is 6 wide and a line is 12 high.
-namespace sg
+namespace sp
 
 /// Like [[Fonts.Mono]], but Hebrew letters run from right to left, and everything does when the first letter is one.
 layer Fonts.TestBidi: Fonts {

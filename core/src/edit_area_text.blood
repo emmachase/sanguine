@@ -1,6 +1,6 @@
 /// A long text in parts, one for each line as it was written, so that only parts that change are shaped again and only
 /// those that can be seen are declared. How high the others are is a guess until they have been seen.
-namespace sg
+namespace sp
 
 @derive(Copy)
 struct AreaPart {

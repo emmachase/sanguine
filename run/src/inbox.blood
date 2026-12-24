@@ -1,6 +1,6 @@
 /// What other threads have for the app. Around the loop:
 ///
-///     let inbox: sg.Inbox<Found> = sg.Inbox.new()
+///     let inbox: sp.Inbox<Found> = sp.Inbox.new()
 ///     let to = inbox.sink()
 ///     let waker = win.waker()
 ///     scope {
@@ -12,7 +12,7 @@
 ///     inbox.close()
 ///
 /// A task can only borrow the standard library's own handles, not a struct around them, so it gets two of them.
-namespace sg
+namespace sp
 
 /// Any thread puts things in with [[Waker.send]], and the app takes everything out in a frame.
 pub linear struct Inbox<T> { priv all: std.sync.Channel<T> }

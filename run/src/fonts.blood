@@ -1,11 +1,11 @@
 /// The system's fonts: DirectWrite's, FreeType's or Core Text's.
-namespace sg
+namespace sp
 
 /// None or one of each, only the one of this system is ever there
 struct FontEngines {
-    win: Vec<sg.dwrite.Engine> = []
-    linux: Vec<sg.freetype.Engine> = []
-    mac: Vec<sg.coretext.Engine> = []
+    win: Vec<sp.dwrite.Engine> = []
+    linux: Vec<sp.freetype.Engine> = []
+    mac: Vec<sp.coretext.Engine> = []
     /// It was tried
     opened: bool = false
     /// What went wrong last
@@ -25,7 +25,7 @@ pub service FontNews {
 /// It opens with the first call and stays until the program ends. A `let` or `defer` that called the system here would be
 /// refused or not by the layer's name: Blood 0.0.19 doesn't sort a layer behind the foreign services it needs.
 pub layer SystemFonts: Fonts, FontNews
-needs { sg.dwrite.Dw, sg.dwrite.Kernel, sg.com.Unknown, sg.freetype.Native, sg.coretext.Native, std.Unsafe } {
+needs { sp.dwrite.Dw, sp.dwrite.Kernel, sp.com.Unknown, sp.freetype.Native, sp.coretext.Native, std.Unsafe } {
     let state: std.sync.Shared<std.sync.Mutex<FontEngines>> = share_fonts()
     defer unshare_fonts(move state)
 
@@ -55,79 +55,79 @@ fn share_fonts() -> std.sync.Shared<std.sync.Mutex<FontEngines>> { std.sync.Shar
 fn unshare_fonts(move state: std.sync.Shared<std.sync.Mutex<FontEngines>>) { std.sync.Shared.release_mutex(move state) }
 
 fn open_fonts(mut e: FontEngines)
-needs { sg.dwrite.Dw, sg.dwrite.Kernel, sg.com.Unknown, sg.freetype.Native, sg.coretext.Native, std.Unsafe } {
+needs { sp.dwrite.Dw, sp.dwrite.Kernel, sp.com.Unknown, sp.freetype.Native, sp.coretext.Native, std.Unsafe } {
     if e.opened { return }
     e.opened = true
     e.failure = "There are no fonts for this system yet"
     if std.os.target() is .Windows {
-        try { e.win.push(sg.dwrite.open_engine()?) } catch {
-            sg.com.Failed { code, what } => e.failure = "DirectWrite doesn't work: $what failed with $code."
+        try { e.win.push(sp.dwrite.open_engine()?) } catch {
+            sp.com.Failed { code, what } => e.failure = "DirectWrite doesn't work: $what failed with $code."
         }
     }
     if std.os.target() is .Linux {
-        try { e.linux.push(sg.freetype.open_engine()?) } catch { sg.freetype.Failed { why } => e.failure = why.clone() }
+        try { e.linux.push(sp.freetype.open_engine()?) } catch { sp.freetype.Failed { why } => e.failure = why.clone() }
     }
-    if std.os.target() is .MacOs { e.mac.push(sg.coretext.open_engine()) }
+    if std.os.target() is .MacOs { e.mac.push(sp.coretext.open_engine()) }
 }
 
 priv fn shape_here(mut e: FontEngines, text: str, spec: TextSpec, mut out: Shaped)
-needs { sg.dwrite.Dw, sg.dwrite.Kernel, sg.com.Unknown, sg.freetype.Native, sg.coretext.Native, std.Unsafe } {
+needs { sp.dwrite.Dw, sp.dwrite.Kernel, sp.com.Unknown, sp.freetype.Native, sp.coretext.Native, std.Unsafe } {
     open_fonts(mut e)
     if std.os.target() is .Windows { if !e.win.is_empty() {
-        try { sg.dwrite.shape_text(mut e.win[0], text, spec, mut out)? } catch { sg.com.Failed { code, what } => {
+        try { sp.dwrite.shape_text(mut e.win[0], text, spec, mut out)? } catch { sp.com.Failed { code, what } => {
             out = .{}
             e.failure = "$what: $code"
         } }
     } }
     if std.os.target() is .Linux { if !e.linux.is_empty() {
-        try { sg.freetype.shape_text(mut e.linux[0], text, spec, mut out)? } catch { sg.freetype.Failed { why } => {
+        try { sp.freetype.shape_text(mut e.linux[0], text, spec, mut out)? } catch { sp.freetype.Failed { why } => {
             out = .{}
             e.failure = why.clone()
         } }
     } }
-    if std.os.target() is .MacOs { if !e.mac.is_empty() { sg.coretext.shape_with(mut e.mac[0], text, spec, mut out) } }
+    if std.os.target() is .MacOs { if !e.mac.is_empty() { sp.coretext.shape_with(mut e.mac[0], text, spec, mut out) } }
 }
 
 priv fn raster_here(mut e: FontEngines, font: u32, glyph: u32, px: f32, sub: u32, mut out: GlyphImage)
-needs { sg.dwrite.Dw, sg.dwrite.Kernel, sg.com.Unknown, sg.freetype.Native, sg.coretext.Native, std.Unsafe } {
+needs { sp.dwrite.Dw, sp.dwrite.Kernel, sp.com.Unknown, sp.freetype.Native, sp.coretext.Native, std.Unsafe } {
     open_fonts(mut e)
     if std.os.target() is .Windows { if !e.win.is_empty() {
-        try { sg.dwrite.raster_glyph(mut e.win[0], font, glyph, px, sub, mut out)? } catch { sg.com.Failed { code, what } => {
+        try { sp.dwrite.raster_glyph(mut e.win[0], font, glyph, px, sub, mut out)? } catch { sp.com.Failed { code, what } => {
             out = .{}
             e.failure = "$what: $code"
         } }
     } }
     if std.os.target() is .Linux { if !e.linux.is_empty() {
-        try { sg.freetype.raster_glyph(mut e.linux[0], font, glyph, px, sub, mut out)? } catch { sg.freetype.Failed { why } => {
+        try { sp.freetype.raster_glyph(mut e.linux[0], font, glyph, px, sub, mut out)? } catch { sp.freetype.Failed { why } => {
             out = .{}
             e.failure = why.clone()
         } }
     } }
-    if std.os.target() is .MacOs { if !e.mac.is_empty() { sg.coretext.raster_with(mut e.mac[0], font, glyph, px, sub, mut out) } }
+    if std.os.target() is .MacOs { if !e.mac.is_empty() { sp.coretext.raster_with(mut e.mac[0], font, glyph, px, sub, mut out) } }
 }
 
 priv fn add_font_here(mut e: FontEngines, file: [u8]) -> Vec<str>
-needs { sg.dwrite.Dw, sg.dwrite.Kernel, sg.com.Unknown, sg.freetype.Native, sg.coretext.Native, std.Unsafe } {
+needs { sp.dwrite.Dw, sp.dwrite.Kernel, sp.com.Unknown, sp.freetype.Native, sp.coretext.Native, std.Unsafe } {
     open_fonts(mut e)
     if std.os.target() is .Windows { if !e.win.is_empty() {
         return try {
-            let opened = sg.dwrite.open_bytes(mut e.win[0], file)?
-            sg.dwrite.add_fonts(mut e.win[0], opened, font_families(file))?
-        } catch { sg.com.Failed { code, what } => {
+            let opened = sp.dwrite.open_bytes(mut e.win[0], file)?
+            sp.dwrite.add_fonts(mut e.win[0], opened, font_families(file))?
+        } catch { sp.com.Failed { code, what } => {
             e.failure = "$what: $code"
             []
         } }
     } }
-    if std.os.target() is .Linux { if !e.linux.is_empty() { return sg.freetype.add_font(mut e.linux[0], file) } }
-    if std.os.target() is .MacOs { if !e.mac.is_empty() { return sg.coretext.add_with(mut e.mac[0], file) } }
+    if std.os.target() is .Linux { if !e.linux.is_empty() { return sp.freetype.add_font(mut e.linux[0], file) } }
+    if std.os.target() is .MacOs { if !e.mac.is_empty() { return sp.coretext.add_with(mut e.mac[0], file) } }
     []
 }
 
 priv fn contrast_here(mut e: FontEngines) -> Option<(f32, f32)>
-needs { sg.dwrite.Dw, sg.dwrite.Kernel, sg.com.Unknown, sg.freetype.Native, sg.coretext.Native, std.Unsafe } {
+needs { sp.dwrite.Dw, sp.dwrite.Kernel, sp.com.Unknown, sp.freetype.Native, sp.coretext.Native, std.Unsafe } {
     open_fonts(mut e)
     if std.os.target() is .Windows { if !e.win.is_empty() {
-        if (try sg.dwrite.read_contrast(e.win[0])) is .Ok(c) { return .Some((c.gamma, c.grayscale)) }
+        if (try sp.dwrite.read_contrast(e.win[0])) is .Ok(c) { return .Some((c.gamma, c.grayscale)) }
     } }
     .None
 }

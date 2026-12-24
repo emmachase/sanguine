@@ -1,5 +1,5 @@
 /// The arithmetic of motion, without the tree: springs, curves and the space colors move in.
-namespace sg
+namespace sp
 
 /// What one time step does to a spring. It's linear in the distance from the target `y` and the speed `v`, so the
 /// same four numbers serve every value that moves with it: `y' = yy*y + yv*v` and `v' = vy*y + vv*v`.

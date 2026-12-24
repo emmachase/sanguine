@@ -1,6 +1,6 @@
 /// One small file for each running app, in a folder of the user's. It says where its keeper listens and has the token
 /// without which that doesn't answer.
-namespace sg.tool
+namespace sp.tool
 
 pub struct Session {
     pub name: str
@@ -11,13 +11,13 @@ pub struct Session {
     pub program: str
 }
 
-/// Where sessions are, or `SG_HOME`.
+/// Where sessions are, or `SP_HOME`.
 pub fn sessions_folder() -> str needs { std.sys.Env } fails { Trouble } {
-    if std.sys.Env.var_non_empty("SG_HOME") is .Some(p) { return p }
-    if std.sys.Env.var_non_empty("LOCALAPPDATA") is .Some(p) { return "$p/sanguine/sg" }
-    if std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") is .Some(p) { return "$p/sanguine-sg" }
-    if std.sys.Env.var_non_empty("HOME") is .Some(p) { return "$p/.cache/sanguine-sg" }
-    fail Trouble { why: "there's no home folder to keep sessions in, set SG_HOME to one" }
+    if std.sys.Env.var_non_empty("SP_HOME") is .Some(p) { return p }
+    if std.sys.Env.var_non_empty("LOCALAPPDATA") is .Some(p) { return "$p/spectrin/sp" }
+    if std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") is .Some(p) { return "$p/spectrin-sp" }
+    if std.sys.Env.var_non_empty("HOME") is .Some(p) { return "$p/.cache/spectrin-sp" }
+    fail Trouble { why: "there's no home folder to keep sessions in, set SP_HOME to one" }
 }
 
 pub fn Session.to_json(s: Session) -> str {

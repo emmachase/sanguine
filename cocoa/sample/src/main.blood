@@ -1,5 +1,5 @@
 /// The loop of `run` in its simplest form, on the three packages for macOS. `sample own` draws into the title bar.
-namespace sg.cocoa.sample
+namespace sp.cocoa.sample
 
 struct App {
     name: str = "Type here"
@@ -9,26 +9,26 @@ struct App {
     log: Vec<str> = []
 }
 
-bundle Needed = { sg.cocoa.Native, sg.cocoa.Dialogs, sg.metal.Native, sg.coretext.Native }
+bundle Needed = { sp.cocoa.Native, sp.cocoa.Dialogs, sp.metal.Native, sp.coretext.Native }
 
 pub fn main() needs { std.sys.Stdio } {
-    provide { std.Unsafe } { provide { Needed } { provide { sg.coretext.CoreText } {
+    provide { std.Unsafe } { provide { Needed } { provide { sp.coretext.CoreText } {
         try { run()? } catch {
-            sg.metal.Failed { code, what } => std.sys.Stdio.eprintln("$what: $code"),
-            sg.cocoa.NotOpened { step } => std.sys.Stdio.eprintln(if step == .Thread { "not on the first thread" } else { "no window" }),
+            sp.metal.Failed { code, what } => std.sys.Stdio.eprintln("$what: $code"),
+            sp.cocoa.NotOpened { step } => std.sys.Stdio.eprintln(if step == .Thread { "not on the first thread" } else { "no window" }),
         }
-        std.sys.Stdio.eprintln("fonts: '${sg.coretext.MacFonts.failure()}'")
+        std.sys.Stdio.eprintln("fonts: '${sp.coretext.MacFonts.failure()}'")
     } } }
 }
 
-fn run() needs { Needed, sg.Fonts, std.Unsafe, std.sys.Stdio } fails { sg.metal.Failed, sg.cocoa.NotOpened } {
-    let own_bar = sg.cocoa.started_with("own")
-    let win = sg.cocoa.open(.{ title: "Sample", w: 560.0, h: 520.0, min_w: 300.0, min_h: 200.0, own_bar })?
-    let gpu = sg.metal.open_window(win.layer(), 1, 1, .{ debug: true })?
+fn run() needs { Needed, sp.Fonts, std.Unsafe, std.sys.Stdio } fails { sp.metal.Failed, sp.cocoa.NotOpened } {
+    let own_bar = sp.cocoa.started_with("own")
+    let win = sp.cocoa.open(.{ title: "Sample", w: 560.0, h: 520.0, min_w: 300.0, min_h: 200.0, own_bar })?
+    let gpu = sp.metal.open_window(win.layer(), 1, 1, .{ debug: true })?
     gpu.use_blur()
     gpu.use_images()
     gpu.set_text(1.0, 0.0)
-    let (app, ui) = (App {}, sg.Ui.new())
+    let (app, ui) = (App {}, sp.Ui.new())
     let shown = false
     let open = true
     while open {
@@ -38,10 +38,10 @@ fn run() needs { Needed, sg.Fonts, std.Unsafe, std.sys.Stdio } fails { sg.metal.
             if e is .Dark(on) { app.dark = on }
             note(mut app, e)
         }
-        ui.theme = if app.dark { sg.Theme.dark() } else { sg.Theme.light() }
+        ui.theme = if app.dark { sp.Theme.dark() } else { sp.Theme.light() }
         let given = move events
         for pass in 0u32..3 {
-            ui.begin(std.mem.take(mut given), sg.cocoa.seconds())
+            ui.begin(std.mem.take(mut given), sp.cocoa.seconds())
             view(mut app, mut ui, own_bar)
             let again = ui.finish() == .Again
             for r in ui.requests { ask(win, r) }
@@ -57,21 +57,21 @@ fn run() needs { Needed, sg.Fonts, std.Unsafe, std.sys.Stdio } fails { sg.metal.
         }
         win.presented(gpu.w, gpu.h)
         if !shown {
-            if own_bar { win.areas([sg.cocoa.area(.Bar, sg.rect(0.0, 0.0, 4000.0, 32.0))]) }
+            if own_bar { win.areas([sp.cocoa.area(.Bar, sp.rect(0.0, 0.0, 4000.0, 32.0))]) }
             win.show()
             shown = true
         }
         if ui.awake && !win.is_hidden() {
             if !win.wait_for_refresh(0.1) { let _ = gpu.wait_for_frame(100) }
         } else {
-            let _ = sg.cocoa.wait([win], if ui.wake_at >= sg.NEVER { sg.cocoa.FOREVER } else { ui.wake_at - sg.cocoa.seconds() })
+            let _ = sp.cocoa.wait([win], if ui.wake_at >= sp.NEVER { sp.cocoa.FOREVER } else { ui.wake_at - sp.cocoa.seconds() })
         }
     }
     gpu.close()
     win.close()
 }
 
-fn ask(win: sg.cocoa.Window, r: sg.Request) needs { sg.cocoa.Native, sg.cocoa.Dialogs, std.Unsafe } {
+fn ask(win: sp.cocoa.Window, r: sp.Request) needs { sp.cocoa.Native, sp.cocoa.Dialogs, std.Unsafe } {
     match r {
         .Copy(text) => win.to_clipboard(text),
         .Paste => win.ask_clipboard(),
@@ -85,7 +85,7 @@ fn ask(win: sg.cocoa.Window, r: sg.Request) needs { sg.cocoa.Native, sg.cocoa.Di
 
 const LINES_SHOWN: u64 = 14
 
-fn note(mut app: App, e: sg.Event) {
+fn note(mut app: App, e: sp.Event) {
     let line = match e {
         .Move(_) => return,
         .Leave => "leave",
@@ -118,7 +118,7 @@ fn note(mut app: App, e: sg.Event) {
     app.log.truncate(LINES_SHOWN)
 }
 
-fn view(mut app: App, mut ui: sg.Ui, own_bar: bool) {
+fn view(mut app: App, mut ui: sp.Ui, own_bar: bool) {
     let t = ui.theme
     ui.col(w: .Fill, h: .Fill, bg: t.bg) { ui =>
         if own_bar { ui.row(w: .Fill, h: .Px(32.0), align: .Center, justify: .Center) { ui => ui.text("An own title bar") } }

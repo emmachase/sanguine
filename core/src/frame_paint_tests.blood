@@ -1,5 +1,5 @@
 /// Whole frames without a window: declared, laid out, moved, reached by the pointer and painted.
-namespace sg
+namespace sp
 
 /// What a host does for one frame. Returns how many passes it took.
 fn play_frame(mut ui: Ui, move events: Vec<Event>, now: f64, view: (mut Ui) -> ()) -> u32 needs { Fonts } {

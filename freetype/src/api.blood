@@ -1,5 +1,5 @@
 /// The functions of fontconfig, HarfBuzz and FreeType, looked up by name. Addresses are `u64`, 0 for none.
-namespace sg.freetype
+namespace sp.freetype
 
 pub shareable extern service Sys {
     fn dlopen(@ptr name: [u8], flags: i32) -> u64 = "dlopen"

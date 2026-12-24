@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 @derive(Copy)
 struct InkApp { color: Color = rgb(0xff0000), changes: u64 = 0, alpha: bool = false, field: bool = false }

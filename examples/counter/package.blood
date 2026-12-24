@@ -3,6 +3,6 @@ Package {
     name: "counter"
     entry: "counter.main"
     src: "src"
-    deps: [Dep { name: "sanguine" }, Dep { name: "sanguine.run", allow_ffi: true }]
+    deps: [Dep { name: "spectrin" }, Dep { name: "spectrin.run", allow_ffi: true }]
     ffi: Ffi {}
 }

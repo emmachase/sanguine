@@ -1,8 +1,8 @@
 /// Questions to the system, like which file to open. Driven, nothing opens: they're listed and answered by command.
-namespace sg.drive
+namespace sp.drive
 
 /// One the app waits for.
-pub struct Open { pub key: str, pub question: sg.Question }
+pub struct Open { pub key: str, pub question: sp.Question }
 
 /// `open a picture "Choose" (png, jpg)`
 pub fn Open.text(o: Open) -> str {
@@ -31,7 +31,7 @@ pub fn Open.text(o: Open) -> str {
     }
 }
 
-priv fn add_details(mut out: str, title: str, folder: str, kinds: Vec<sg.FileKind>) {
+priv fn add_details(mut out: str, title: str, folder: str, kinds: Vec<sp.FileKind>) {
     if !title.is_empty() { out.push(", titled ${quote(title, LONG_TEXT)}") }
     if !folder.is_empty() { out.push(", in $folder") }
     let endings: Vec<str> = []
@@ -49,7 +49,7 @@ pub fn Open.how(o: Open) -> str {
 }
 
 /// The answer in `words`, checked against the question.
-pub fn Open.answer(o: Open, words: Vec<str>) -> sg.Answer fails { Refused } {
+pub fn Open.answer(o: Open, words: Vec<str>) -> sp.Answer fails { Refused } {
     if words.len() == 1 && words[0] == "cancel" { return .Cancelled }
     if words.len() == 0 { fail Refused { why: "say what to answer: ${o.how()}, or cancel" } }
     let many = false
@@ -69,7 +69,7 @@ pub fn Open.answer(o: Open, words: Vec<str>) -> sg.Answer fails { Refused } {
 }
 
 /// Which question is meant and what's answered: the key may be left out when only one is open.
-priv fn answer_to(open: Vec<Open>, words: Vec<str>) -> (u64, sg.Answer) fails { Refused } {
+priv fn answer_to(open: Vec<Open>, words: Vec<str>) -> (u64, sp.Answer) fails { Refused } {
     if open.len() == 0 { fail Refused { why: "the app doesn't ask anything. snap lists open questions" } }
     for i in 0..open.len() {
         if open[i].key != words[0] { continue }

@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 test "plain text is selected with the pointer and copied" {
     provide { Fonts.Mono } {

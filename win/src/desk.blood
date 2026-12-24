@@ -1,13 +1,13 @@
 /// Around the window: menus of the system's, the tray icon, notifications, a single instance, Explorer and starting at login.
 /// Each is only in the program when the app calls it.
-namespace sg.win
+namespace sp.win
 
 pub shareable extern service Desk {
-    @c_symbol("sg_win_menu") fn menu_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
-    @c_symbol("sg_win_tray") fn tray_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
-    @c_symbol("sg_win_tray_event") fn tray_event_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
-    @c_symbol("sg_win_notify") fn notify_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
-    @c_symbol("sg_win_reveal") fn reveal_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
+    @c_symbol("sp_win_menu") fn menu_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
+    @c_symbol("sp_win_tray") fn tray_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
+    @c_symbol("sp_win_tray_event") fn tray_event_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
+    @c_symbol("sp_win_notify") fn notify_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
+    @c_symbol("sp_win_reveal") fn reveal_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
 
     fn CreatePopupMenu() -> u64 = "CreatePopupMenu"
     fn DestroyMenu(menu: u64) -> i32 = "DestroyMenu"
@@ -61,14 +61,14 @@ fn text_at(text: u64, n: u64) -> u64 needs { std.Unsafe } {
 }
 
 /// A menu at the pointer. Empty items are lines, a `&` before a letter makes it the key for the item.
-/// The answer is an [[sg.Answer.Item]] or [[sg.Answer.Cancelled]].
+/// The answer is an [[sp.Answer.Item]] or [[sp.Answer.Cancelled]].
 pub fn Window.ask_menu(w: Window, key: str, items: [str]) needs { Sys, std.Unsafe } {
     w.call(Desk.menu_address().raw(), joined(key, items), items.len())
 }
 
 @target(os: "windows")
-@c_fn("sg_win_menu")
-pub fn sg_win_menu(mem: u64, window: u64, text: u64, len: u64, items: u64) {
+@c_fn("sp_win_menu")
+pub fn sp_win_menu(mem: u64, window: u64, text: u64, len: u64, items: u64) {
     provide { std.Unsafe } { provide { Sys } { show_menu(mem, window, text, items) } }
 }
 
@@ -126,8 +126,8 @@ fn make_icon(icon: Icon) -> u64 needs { Desk } {
 }
 
 @target(os: "windows")
-@c_fn("sg_win_tray")
-pub fn sg_win_tray(mem: u64, window: u64, text: u64, len: u64, tray: u64) {
+@c_fn("sp_win_tray")
+pub fn sp_win_tray(mem: u64, window: u64, text: u64, len: u64, tray: u64) {
     provide { std.Unsafe } { provide { Sys } { set_tray(mem, window, tray) } }
 }
 
@@ -195,8 +195,8 @@ fn copy_text(from: u64, to: u64, room: u64) needs { std.Unsafe } {
 }
 
 @target(os: "windows")
-@c_fn("sg_win_tray_event")
-pub fn sg_win_tray_event(mem: u64, window: u64, text: u64, len: u64, what: u64) {
+@c_fn("sp_win_tray_event")
+pub fn sp_win_tray_event(mem: u64, window: u64, text: u64, len: u64, what: u64) {
     provide { std.Unsafe } { provide { Sys } { on_tray(mem, window, what) } }
 }
 
@@ -241,8 +241,8 @@ pub fn Window.notify(w: Window, title: str, body: str) needs { Sys, std.Unsafe }
 }
 
 @target(os: "windows")
-@c_fn("sg_win_notify")
-pub fn sg_win_notify(mem: u64, window: u64, text: u64, len: u64, data: u64) {
+@c_fn("sp_win_notify")
+pub fn sp_win_notify(mem: u64, window: u64, text: u64, len: u64, data: u64) {
     provide { std.Unsafe } { provide { Sys } {
         if own(mem).tray_call == 0 {
             change_tray(mem, window, 0, 0, 0)
@@ -262,20 +262,20 @@ pub fn Window.reveal(w: Window, path: str) needs { Sys, std.Unsafe } {
 }
 
 @target(os: "windows")
-@c_fn("sg_win_reveal")
-pub fn sg_win_reveal(mem: u64, window: u64, text: u64, len: u64, data: u64) {
+@c_fn("sp_win_reveal")
+pub fn sp_win_reveal(mem: u64, window: u64, text: u64, len: u64, data: u64) {
     provide { std.Unsafe } { provide { Sys } {
         let _ = Shell.ShellExecuteW(window, 0, text, text_at(text, 1), 0, 1)
     } }
 }
 
 /// Makes this the only instance of the program with this name, and says whether it is. If there's one already, it gets
-/// this one's folder and arguments as the [[sg.Answer.Paths]] to `name`. Call it before the first frame, so a second
+/// this one's folder and arguments as the [[sp.Answer.Paths]] to `name`. Call it before the first frame, so a second
 /// window is never seen. One that called [[relaunch]] gets nothing, this one waits up to 10 seconds for it to end.
 /// Windows doesn't let this reach one with the rights of an administrator from one without, so then there are two.
 pub fn Window.single(w: Window, name: str) -> bool needs { Sys, std.Unsafe } {
     if w.mem == 0 { return true }
-    let mark = wide("sanguine:$name")
+    let mark = wide("spectrin:$name")
     let (tries, most) = (0u32, 60u32)
     loop {
         // It's held until the program ends
@@ -301,7 +301,7 @@ pub fn Window.single(w: Window, name: str) -> bool needs { Sys, std.Unsafe } {
 fn marked_window(mark: [u16]) -> u64 needs { Desk } {
     let at: u64 = 0
     loop {
-        at = Desk.FindWindowExW(0, at, wide("Sanguine"), 0)
+        at = Desk.FindWindowExW(0, at, wide("spectrin"), 0)
         if at == 0 || Desk.GetPropW(at, mark) == 1 { return at }
     }
 }

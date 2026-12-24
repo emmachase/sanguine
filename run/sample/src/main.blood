@@ -1,13 +1,13 @@
-namespace sg.run.sample
+namespace sp.run.sample
 
 /// How long the window moves something at first, in seconds
 const MOVING: f64 = 1.0
 
 pub fn main() needs { std.sys.Stdio } {
-    provide { std.Unsafe } { provide { sg.Native } { provide { sg.Dialogs } { provide { std.tasks.PoolTasks } {
-        let win = sg.open(title: "Sample", w: 400.0, h: 200.0, own_bar: true)
-        if !win.single("sanguine-sample") { return }
-        let inbox: sg.Inbox<str> = sg.Inbox.new()
+    provide { std.Unsafe } { provide { sp.Native } { provide { sp.Dialogs } { provide { std.tasks.PoolTasks } {
+        let win = sp.open(title: "Sample", w: 400.0, h: 200.0, own_bar: true)
+        if !win.single("spectrin-sample") { return }
+        let inbox: sp.Inbox<str> = sp.Inbox.new()
         let to = inbox.sink()
         let waker = win.waker()
         scope {
@@ -15,10 +15,10 @@ pub fn main() needs { std.sys.Stdio } {
             let (start, count, told, dark, has_tray) = (win.ui.now, 0u32, false, true, false)
             while win.frame() {
                 for m in inbox.take() { std.sys.Stdio.eprintln("heard $m") }
-                for key in ["open", "menu", "tray", "sanguine-sample"] {
+                for key in ["open", "menu", "tray", "spectrin-sample"] {
                     if win.ui.answer(key) is .Some(a) {
                         std.sys.Stdio.eprintln("$key ${said(a)}")
-                        if key == "tray" && a is .Item(n) && n == 2 { win.close() } else if key == "tray" || key == "sanguine-sample" { win.show() }
+                        if key == "tray" && a is .Item(n) && n == 2 { win.close() } else if key == "tray" || key == "spectrin-sample" { win.show() }
                     }
                 }
                 // Closing it leaves the icon
@@ -55,7 +55,7 @@ pub fn main() needs { std.sys.Stdio } {
 /// What needs the window and not only the tree.
 enum Wish { Nothing, Tray, Notify }
 
-fn said(a: sg.Answer) -> str {
+fn said(a: sp.Answer) -> str {
     match a {
         .Paths(paths) => std.text.join(paths, "|"),
         .Item(n) => "item $n",
@@ -63,12 +63,12 @@ fn said(a: sg.Answer) -> str {
     }
 }
 
-fn view(mut ui: sg.Ui, part: f32) -> Wish {
+fn view(mut ui: sp.Ui, part: f32) -> Wish {
     let wish: Wish = .Nothing
     ui.col(w: .Fill, h: .Fill, bg: ui.theme.bg) { ui =>
-        ui.row(key: sg.BAR, w: .Fill, h: .Px(30.0), justify: .End) { ui =>
-            ui.block(key: sg.BAR_MAXIMIZE, w: .Px(40.0), h: .Px(30.0), pressable: true, bg: ui.theme.accent)
-            ui.block(key: sg.BAR_CLOSE, w: .Px(40.0), h: .Px(30.0), pressable: true, bg: ui.theme.text)
+        ui.row(key: sp.BAR, w: .Fill, h: .Px(30.0), justify: .End) { ui =>
+            ui.block(key: sp.BAR_MAXIMIZE, w: .Px(40.0), h: .Px(30.0), pressable: true, bg: ui.theme.accent)
+            ui.block(key: sp.BAR_CLOSE, w: .Px(40.0), h: .Px(30.0), pressable: true, bg: ui.theme.text)
         }
         ui.block(w: .Px(400.0 * part), h: .Px(50.0), bg: ui.theme.accent)
         ui.row { ui =>

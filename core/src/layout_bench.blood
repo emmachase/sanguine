@@ -1,6 +1,6 @@
 /// `blood bench -k layout`: a window of 5000 nodes, 2000 of them texts, in `Fonts.Mono`. Only [[layout]] is measured,
 /// except in `declare`.
-namespace sg
+namespace sp
 
 priv fn bench_window() -> Ui needs { Fonts } {
     let ui = Ui.new()

@@ -1,5 +1,5 @@
 /// With `Fonts.Mono` at size 10: characters are 6 wide, lines 12 high and controls 32.
-namespace sg
+namespace sp
 
 /// What a view of fields works on, and what came of it.
 struct FieldTest { text: str = "", log: str = "" }

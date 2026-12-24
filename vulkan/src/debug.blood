@@ -1,13 +1,13 @@
 /// What the validation layer says, with [[Options.debug]]. It calls back, from any thread, so the texts go into a block
 /// of plain memory until [[Gpu.messages]] takes them out.
-namespace sg.vulkan
+namespace sp.vulkan
 
 /// The first 8 bytes are how much of it is used.
 const LOG: u64 = 65536
 
 /// PFN_vkDebugUtilsMessengerCallbackEXT. `data` is a VkDebugUtilsMessengerCallbackDataEXT, `log` the block.
-@c_fn("sg_vulkan_message")
-pub fn sg_vulkan_message(severity: u32, about: u32, data: u64, log: u64) -> u32 {
+@c_fn("sp_vulkan_message")
+pub fn sp_vulkan_message(severity: u32, about: u32, data: u64, log: u64) -> u32 {
     provide { std.Unsafe } {
         // pMessage
         write_message(std.ffi.Ptr.from_raw<u64>(data).read_at(5), log)

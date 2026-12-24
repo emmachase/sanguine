@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 /// Stands in for layout and motion: nodes are at `left`, `top` with their `w` and `h` in points, inside their parent.
 fn settle_by_hand(mut ui: Ui) {

@@ -1,7 +1,7 @@
 /// One node in detail: what it looks like, what moves, and how its size and place came about.
-namespace sg.drive
+namespace sp.drive
 
-priv fn len_text(l: sg.Len) -> str {
+priv fn len_text(l: sp.Len) -> str {
     match l {
         .Fit => ".Fit",
         .Fill => ".Fill",
@@ -11,23 +11,23 @@ priv fn len_text(l: sg.Len) -> str {
     }
 }
 
-priv fn align_text(a: sg.Align) -> str {
+priv fn align_text(a: sp.Align) -> str {
     match a { .Start => ".Start", .Center => ".Center", .End => ".End", .Stretch => ".Stretch", .Baseline => ".Baseline" }
 }
 
-priv fn justify_text(j: sg.Justify) -> str {
+priv fn justify_text(j: sp.Justify) -> str {
     match j {
         .Start => ".Start", .Center => ".Center", .End => ".End", .Between => ".Between", .Around => ".Around",
         .Evenly => ".Evenly",
     }
 }
 
-priv fn flow_text(f: sg.Flow) -> str { match f { .Column => "col", .Row => "row", .Stack => "stack", .Grid => "grid" } }
+priv fn flow_text(f: sp.Flow) -> str { match f { .Column => "col", .Row => "row", .Stack => "stack", .Grid => "grid" } }
 
 priv fn byte_of(x: f32) -> u64 { (x.clamp(0.0, 1.0) * 255.0).round().to_u64() }
 
 /// As it's written in code.
-pub fn color_text(c: sg.Color) -> str {
+pub fn color_text(c: sp.Color) -> str {
     if !c.is_set() { return "unset" }
     if c.a <= 0.0 { return "clear" }
     let out = "rgb(0x"
@@ -37,14 +37,14 @@ pub fn color_text(c: sg.Color) -> str {
     out
 }
 
-priv fn add_number(mut out: str, name: str, x: f32, usual: f32) { if sg.is_set(x) && x != usual { out.push(", $name: ${num(x)}") } }
-priv fn add_color(mut out: str, name: str, c: sg.Color) { if c.is_set() && c.a > 0.0 { out.push(", $name: ${color_text(c)}") } }
+priv fn add_number(mut out: str, name: str, x: f32, usual: f32) { if sp.is_set(x) && x != usual { out.push(", $name: ${num(x)}") } }
+priv fn add_color(mut out: str, name: str, c: sp.Color) { if c.is_set() && c.a > 0.0 { out.push(", $name: ${color_text(c)}") } }
 priv fn add_flag(mut out: str, name: str, on: bool) { if on { out.push(", $name: true") } }
 
 /// The style without what's as usual, the way it's written in code.
-pub fn style_text(s: sg.Style) -> str {
+pub fn style_text(s: sp.Style) -> str {
     let out = "${flow_text(s.flow)} w: ${len_text(s.w)}, h: ${len_text(s.h)}"
-    let unset = sg.UNSET
+    let unset = sp.UNSET
     add_number(mut out, "min_w", s.min_w, unset)
     add_number(mut out, "max_w", s.max_w, unset)
     add_number(mut out, "min_h", s.min_h, unset)
@@ -97,7 +97,7 @@ pub fn style_text(s: sg.Style) -> str {
     out
 }
 
-priv fn place_text(p: sg.Place) -> str {
+priv fn place_text(p: sp.Place) -> str {
     match p {
         .Inline => ".Inline", .Absolute => ".Absolute", .Below => ".Below", .Above => ".Above", .LeftOf => ".LeftOf",
         .RightOf => ".RightOf", .Center => ".Center", .Window => ".Window",
@@ -111,7 +111,7 @@ priv const CHANNEL_NAMES: [str; 32] = [
     "shadow red", "shadow green", "shadow blue", "shadow alpha", "shadow x", "shadow y", "shadow blur", "shadow spread",
 ]
 
-pub fn get_text(ui: sg.Ui, sems: Vec<sg.Sem>, i: u64, mut refs: Refs) -> str {
+pub fn get_text(ui: sp.Ui, sems: Vec<sp.Sem>, i: u64, mut refs: Refs) -> str {
     let n = sems[i].node.to_u64()
     let k = ui.nodes[n].kept
     let out = "${describe_sem(ui, sems[i], mut refs)}\n"
@@ -127,7 +127,7 @@ pub fn get_text(ui: sg.Ui, sems: Vec<sg.Sem>, i: u64, mut refs: Refs) -> str {
     if ui.kept[k].moving && laid != shown { out.push(" on its way to ${rect_text(laid)}") }
     if visible.is_empty() { out.push(", offscreen") } else if visible != shown { out.push(", visible ${rect_text(visible)}") }
     out.push("\n")
-    if sems[i].parent != sg.NIL { out.push("inside: ${describe_sem(ui, sems[sems[i].parent], mut refs)}\n") }
+    if sems[i].parent != sp.NIL { out.push("inside: ${describe_sem(ui, sems[sems[i].parent], mut refs)}\n") }
     out.push("style: ${style_text(ui.nodes[n].style)}\n")
     let did: Vec<str> = []
     if ui.nodes[n].style.pressable { did.push("press") }
@@ -141,7 +141,7 @@ pub fn get_text(ui: sg.Ui, sems: Vec<sg.Sem>, i: u64, mut refs: Refs) -> str {
             if now != to { out.push("moving: ${CHANNEL_NAMES[c]} ${num(now)} → ${num(to)}\n") }
         }
     }
-    if sems[i].said != sg.NIL {
+    if sems[i].said != sp.NIL {
         let by = ui.said[sems[i].said].meaning.described_by
         for s in sems { if by != 0 && s.id == by { out.push("described by: ${quote(s.name, 400)}\n") } }
     }
@@ -163,7 +163,7 @@ priv struct Axis {
     along: bool
 }
 
-priv fn axis_of(ui: sg.Ui, n: u64, across: bool) -> Axis {
+priv fn axis_of(ui: sp.Ui, n: u64, across: bool) -> Axis {
     let p = ui.nodes[n].style.padding()
     let border = ui.nodes[n].style.border * 2.0
     let r = ui.nodes[n].rect
@@ -171,12 +171,12 @@ priv fn axis_of(ui: sg.Ui, n: u64, across: bool) -> Axis {
     let parent = ui.nodes[n].parent
     let room: f32 = 0.0
     let along = false
-    if parent != sg.NIL {
+    if parent != sp.NIL {
         let q = ui.nodes[parent].style.padding()
         let around = ui.nodes[parent].style.border * 2.0
         room = if across { ui.nodes[parent].rect.w - q.width() } else { ui.nodes[parent].rect.h - q.height() }
         room -= around
-        along = ui.nodes[parent].style.flow == (if across { sg.Flow.Row } else { sg.Flow.Column })
+        along = ui.nodes[parent].style.flow == (if across { sp.Flow.Row } else { sp.Flow.Column })
     }
     if across {
         Axis { across, size: r.w, content: c.x, pad: p.width() + border, least: ui.nodes[n].style.min_w, most: ui.nodes[n].style.max_w, room, along }
@@ -188,12 +188,12 @@ priv fn axis_of(ui: sg.Ui, n: u64, across: bool) -> Axis {
 priv fn near(a: f32, b: f32) -> bool { (a - b).abs() <= 0.5 }
 
 /// What the other children of a node's parent take along the axis, with the gaps, and how many there are.
-priv fn taken(ui: sg.Ui, n: u64, across: bool) -> (f32, u64) {
+priv fn taken(ui: sp.Ui, n: u64, across: bool) -> (f32, u64) {
     let parent = ui.nodes[n].parent
     let sum: f32 = 0.0
     let count: u64 = 0
     let at = ui.nodes[parent].first
-    while at != sg.NIL {
+    while at != sp.NIL {
         if at != n && ui.nodes[at].style.place == .Inline {
             sum += if across { ui.nodes[at].rect.w } else { ui.nodes[at].rect.h }
             count += 1
@@ -203,13 +203,13 @@ priv fn taken(ui: sg.Ui, n: u64, across: bool) -> (f32, u64) {
     (sum + ui.nodes[parent].style.gap * count.to_f32(), count)
 }
 
-priv fn why_axis(ui: sg.Ui, n: u64, across: bool, parent: str) -> str {
+priv fn why_axis(ui: sp.Ui, n: u64, across: bool, parent: str) -> str {
     let a = axis_of(ui, n, across)
     let len = if across { ui.nodes[n].style.w } else { ui.nodes[n].style.h }
     let out = "${if across { "w" } else { "h" }} ${num(a.size)}: ${len_text(len)}"
     let min_name = if across { "min_w" } else { "min_h" }
     let max_name = if across { "max_w" } else { "max_h" }
-    let held = (sg.is_set(a.least) && near(a.size, a.least)) || (sg.is_set(a.most) && near(a.size, a.most))
+    let held = (sp.is_set(a.least) && near(a.size, a.least)) || (sp.is_set(a.most) && near(a.size, a.most))
     match len {
         .Px(want) => { if !near(want, a.size) && !held { out.push(", but it only got ${num(a.size)}, so $parent is too small for its children") } }
         .Part(p) => out.push(" of ${num(a.room)} inside $parent"),
@@ -236,21 +236,21 @@ priv fn why_axis(ui: sg.Ui, n: u64, across: bool, parent: str) -> str {
             }
         }
     }
-    if sg.is_set(a.least) && near(a.size, a.least) { out.push(", held at $min_name: ${num(a.least)}") }
-    if sg.is_set(a.most) && near(a.size, a.most) { out.push(", held at $max_name: ${num(a.most)}") }
+    if sp.is_set(a.least) && near(a.size, a.least) { out.push(", held at $min_name: ${num(a.least)}") }
+    if sp.is_set(a.most) && near(a.size, a.most) { out.push(", held at $max_name: ${num(a.most)}") }
     out.push("\n")
     out
 }
 
 /// The nearest thing with a meaning around node `n`, itself included, in words.
-pub fn whereabouts(ui: sg.Ui, sems: Vec<sg.Sem>, n: u32, mut refs: Refs) -> str {
+pub fn whereabouts(ui: sp.Ui, sems: Vec<sp.Sem>, n: u32, mut refs: Refs) -> str {
     let at = n
     let steps: u64 = 0
-    while at != sg.NIL {
+    while at != sp.NIL {
         for s in sems {
             if s.node != at { continue }
             // A snapshot doesn't show it, only what it belongs to
-            if s.folded && s.parent != sg.NIL {
+            if s.folded && s.parent != sp.NIL {
                 let around = whereabouts(ui, sems, sems[s.parent].node, mut refs)
                 return if around.starts_with("the text in ") { around } else { "the text in $around" }
             }
@@ -263,11 +263,11 @@ pub fn whereabouts(ui: sg.Ui, sems: Vec<sg.Sem>, n: u32, mut refs: Refs) -> str 
     "the window"
 }
 
-pub fn why_text(ui: sg.Ui, sems: Vec<sg.Sem>, i: u64, mut refs: Refs) -> str {
+pub fn why_text(ui: sp.Ui, sems: Vec<sp.Sem>, i: u64, mut refs: Refs) -> str {
     let n = sems[i].node.to_u64()
     let out = "${describe_sem(ui, sems[i], mut refs)}\n"
     let parent = ui.nodes[n].parent
-    if parent == sg.NIL {
+    if parent == sp.NIL {
         out.push("it's the window: ${num(ui.size.x)}x${num(ui.size.y)}, resize changes it\n")
         return out
     }
@@ -283,7 +283,7 @@ pub fn why_text(ui: sg.Ui, sems: Vec<sg.Sem>, i: u64, mut refs: Refs) -> str {
     let nth: u64 = 0
     let count: u64 = 0
     let at = ui.nodes[parent].first
-    while at != sg.NIL {
+    while at != sp.NIL {
         if ui.nodes[at].style.place == .Inline {
             count += 1
             if at == n { nth = count }

@@ -1,6 +1,6 @@
-/// The process that stays: it keeps the app's pipes open between calls of `sg`. The app itself never listens anywhere,
+/// The process that stays: it keeps the app's pipes open between calls of `sp`. The app itself never listens anywhere,
 /// it reads commands from its input like in a terminal.
-namespace sg.tool
+namespace sp.tool
 
 /// Without a call for this long everything ends by itself.
 priv const FORGOTTEN: u64 = 1800 * SECOND
@@ -17,7 +17,7 @@ priv struct Keeper {
     asked: u64 = 0
 }
 
-/// What `sg start` starts, detached. Ends together with the app.
+/// What `sp start` starts, detached. Ends together with the app.
 pub fn keep(name: str, program: str, args: Vec<str>)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random }
     fails { Trouble, std.sys.IoError, std.os.Errno }
@@ -81,10 +81,10 @@ priv fn Keeper.answer(mut k: Keeper, caller: std.os.Fd) -> bool
     // An empty call only asks whether somebody is here
     let ask = line ?? return true
     std.sys.Net.set_nonblocking(caller, false)?
-    let asked = sg.drive.Asked.parse(ask) catch { _ => return true }
+    let asked = sp.drive.Asked.parse(ask) catch { _ => return true }
     let quits = asked.words.len() > 0 && asked.words[0] == "quit"
     k.asked += 1
-    let got = k.ask_app(sg.drive.ask_line(k.asked, asked.words, asked.input)) catch {
+    let got = k.ask_app(sp.drive.ask_line(k.asked, asked.words, asked.input)) catch {
         std.sys.IoError { kind, .. } => if kind == .TimedOut { .Some(slow_answer()) } else { .None }
     }
     if got is .Some(text) {
@@ -96,12 +96,12 @@ priv fn Keeper.answer(mut k: Keeper, caller: std.os.Fd) -> bool
     }
     let why = k.how_it_ended()
     k.end()
-    let _ = try std.sys.Net.send(caller, "${sg.drive.answer_line(k.asked, false, 0, why, [])}\n")
+    let _ = try std.sys.Net.send(caller, "${sp.drive.answer_line(k.asked, false, 0, why, [])}\n")
     false
 }
 
 priv fn slow_answer() -> str {
-    sg.drive.answer_line(0, false, 0, "the app hasn't answered for ${PATIENCE / SECOND} s. sg stop ends it", [])
+    sp.drive.answer_line(0, false, 0, "the app hasn't answered for ${PATIENCE / SECOND} s. sp stop ends it", [])
 }
 
 /// Writes a command and reads until its answer. `None` when the app is gone.
@@ -111,7 +111,7 @@ priv fn Keeper.ask_app(mut k: Keeper, line: str) -> Option<str> needs { std.sys.
     let from: u64 = 0
     loop {
         while take_line(mut k.rest, mut from) is .Some(text) {
-            let a = try sg.drive.Answered.parse(text)
+            let a = try sp.drive.Answered.parse(text)
             // What the app prints by itself goes to the log, late answers to nobody
             if a is .Ok { value } { if value.id == k.asked { return .Some(text) } } else { k.log(text) }
         }

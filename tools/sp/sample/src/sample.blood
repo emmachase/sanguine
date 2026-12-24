@@ -1,4 +1,4 @@
-namespace sg.sample
+namespace sp.sample
 
 struct Task { id: u64, title: str, done: bool = false }
 
@@ -15,27 +15,27 @@ fn App.add(mut app: App, title: str) {
     app.tasks.push(Task { id: app.next, title: title.clone() })
 }
 
-priv fn button(app: App, mut ui: sg.Ui, key: str, label: str, disabled: bool) -> bool {
+priv fn button(app: App, mut ui: sp.Ui, key: str, label: str, disabled: bool) -> bool {
     let id: u64 = 0
-    ui.row(key: key.clone(), role: .Button, pressable: true, focusable: true, disabled: disabled, h: .Px(28.0), bg: sg.rgb(0x3b5bdb)) { ui =>
+    ui.row(key: key.clone(), role: .Button, pressable: true, focusable: true, disabled: disabled, h: .Px(28.0), bg: sp.rgb(0x3b5bdb)) { ui =>
         id = ui.id()
-        ui.text(label, fg: sg.WHITE)
+        ui.text(label, fg: sp.WHITE)
     }
     id == app.clicked && !disabled
 }
 
-fn view(mut app: App, mut ui: sg.Ui) {
+fn view(mut app: App, mut ui: sp.Ui) {
     let left: u64 = 0
     for t in app.tasks { if !t.done { left += 1 } }
-    ui.text("$left left", key: "left", role: .Heading, fg: sg.rgb(0xe9ecef))
+    ui.text("$left left", key: "left", role: .Heading, fg: sp.rgb(0xe9ecef))
     let clicked = app.clicked
     ui.col(key: "tasks", role: .List, label: "Tasks") { ui =>
         for t in mut app.tasks {
             ui.each(t.id) { ui =>
-                ui.row(key: "task", role: .Checkbox, label: t.title.clone(), pressable: true, h: .Px(28.0), bg: sg.rgb(0x343a40)) { ui =>
+                ui.row(key: "task", role: .Checkbox, label: t.title.clone(), pressable: true, h: .Px(28.0), bg: sp.rgb(0x343a40)) { ui =>
                     if ui.id() == clicked { t.done = !t.done }
                     ui.describe(checked: if t.done { .On } else { .Off })
-                    ui.text(t.title, fg: sg.rgb(0xe9ecef))
+                    ui.text(t.title, fg: sp.rgb(0xe9ecef))
                 }
             }
         }
@@ -45,27 +45,27 @@ fn view(mut app: App, mut ui: sg.Ui) {
 }
 
 /// Everything below each other in `w`, 20 high or as high as it says. `top` is where the parent is.
-priv fn place(mut ui: sg.Ui, n: u32, x: f32, y: f32, w: f32, top: f32) -> f32 {
+priv fn place(mut ui: sp.Ui, n: u32, x: f32, y: f32, w: f32, top: f32) -> f32 {
     let inside: f32 = 0.0
     let at = ui.nodes[n].first
     let gap: f32 = if ui.nodes[n].style.role is .List | .Window { 8.0 } else { 0.0 }
-    while at != sg.NIL {
+    while at != sp.NIL {
         if inside > 0.0 { inside += gap }
         inside += place(mut ui, at, x + 8.0, y + 4.0 + inside, w - 16.0, y)
         at = ui.nodes[at].next
     }
     let h = if n == 0 { ui.size.y } else if ui.nodes[n].style.h is .Px(h) { h } else if inside > 0.0 { inside + 8.0 } else { 20.0 }
-    let r = sg.rect(x, y, w, h)
+    let r = sp.rect(x, y, w, h)
     let p = ui.nodes[n].parent
-    ui.nodes[n].rect = if p == sg.NIL { r } else { sg.rect(8.0, y - top, w, h) }
+    ui.nodes[n].rect = if p == sp.NIL { r } else { sp.rect(8.0, y - top, w, h) }
     let k = ui.nodes[n].kept
     ui.kept[k].shown = r
     ui.kept[k].laid = r
-    ui.kept[k].visible = r.intersect(sg.rect(0.0, 0.0, ui.size.x, ui.size.y))
+    ui.kept[k].visible = r.intersect(sp.rect(0.0, 0.0, ui.size.x, ui.size.y))
     h
 }
 
-priv fn hit(ui: sg.Ui, p: sg.Vec2) -> u64 {
+priv fn hit(ui: sp.Ui, p: sp.Vec2) -> u64 {
     let id: u64 = 0
     for n in 0..ui.nodes.len() {
         if ui.nodes[n].style.pressable && !ui.nodes[n].style.disabled && ui.kept[ui.nodes[n].kept].visible.contains(p) { id = ui.nodes[n].id }
@@ -74,7 +74,7 @@ priv fn hit(ui: sg.Ui, p: sg.Vec2) -> u64 {
 }
 
 /// One frame: a click is seen by one more declaration, as with the real input.
-fn App.frame(mut app: App, mut ui: sg.Ui, events: Vec<sg.Event>, secs: f64) {
+fn App.frame(mut app: App, mut ui: sp.Ui, events: Vec<sp.Event>, secs: f64) {
     app.clicked = 0
     for e in events {
         match e {
@@ -85,7 +85,7 @@ fn App.frame(mut app: App, mut ui: sg.Ui, events: Vec<sg.Event>, secs: f64) {
             }
             .Up { at, .. } => if hit(ui, at) == app.down { app.clicked = app.down },
             .Resize { w, h, scale } => {
-                ui.size = sg.vec2(w, h)
+                ui.size = sp.vec2(w, h)
                 ui.scale = scale
             }
             .Dark(on) => ui.dark = on,
@@ -101,25 +101,25 @@ fn App.frame(mut app: App, mut ui: sg.Ui, events: Vec<sg.Event>, secs: f64) {
         view(mut app, mut ui)
         ui.open.clear()
         let _ = place(mut ui, 0, 0.0, 0.0, ui.size.x, 0.0)
-        sg.arrange(mut ui)
+        sp.arrange(mut ui)
         app.clicked = 0
     }
 }
 
 priv fn byte(x: f32) -> u32 { (x * 255.0).round().to_u32() }
 
-priv fn pixel(c: sg.Color) -> u32 {
+priv fn pixel(c: sp.Color) -> u32 {
     byte(c.r) << 24 | byte(c.g) << 16 | byte(c.b) << 8 | 0xff
 }
 
 /// Backgrounds only, which is enough to see that pictures arrive.
-priv fn draw(ui: sg.Ui) -> sg.drive.Picture {
-    let out = sg.drive.picture((ui.size.x * ui.scale).to_u64(), (ui.size.y * ui.scale).to_u64(), 0x212529ff)
+priv fn draw(ui: sp.Ui) -> sp.drive.Picture {
+    let out = sp.drive.picture((ui.size.x * ui.scale).to_u64(), (ui.size.y * ui.scale).to_u64(), 0x212529ff)
     for n in ui.order {
         let bg = ui.nodes[n].style.bg
         if !bg.is_set() || bg.a == 0.0 { continue }
         let r = ui.kept[ui.nodes[n].kept].visible
-        let fill = sg.drive.picture((r.w * ui.scale).to_u64(), (r.h * ui.scale).to_u64(), pixel(bg))
+        let fill = sp.drive.picture((r.w * ui.scale).to_u64(), (r.h * ui.scale).to_u64(), pixel(bg))
         out.paste(fill, (r.x * ui.scale).to_u64(), (r.y * ui.scale).to_u64())
     }
     out
@@ -147,9 +147,9 @@ pub fn main() needs { std.sys.Stdio, std.sys.Clock, std.sys.Env } {
     let app = App {}
     app.add("Buy bread")
     app.add("Water plants")
-    let ui = sg.Ui.new()
-    ui.size = sg.vec2(320.0, 240.0)
-    let d = sg.drive.Drive.new()
+    let ui = sp.Ui.new()
+    ui.size = sp.vec2(320.0, 240.0)
+    let d = sp.drive.Drive.new()
     let bytes = std.bytes.Bytes.new()
     let _ = try std.sys.Stdio.write_out("printed by the app itself\n")
     app.frame(mut ui, [], 0.0)
@@ -162,7 +162,7 @@ pub fn main() needs { std.sys.Stdio, std.sys.Clock, std.sys.Env } {
             }
             .Look => {
                 let p = draw(ui)
-                let sg.drive.Picture { w, h, rgba } = move p
+                let sp.drive.Picture { w, h, rgba } = move p
                 d.see(w, h, move rgba)
             }
             .Say(line) => { let _ = try std.sys.Stdio.write_out("$line\n") }

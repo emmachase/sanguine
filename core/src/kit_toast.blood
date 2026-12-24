@@ -9,7 +9,7 @@
 /// ```
 /// They stack at the bottom right, or where `ui.toast_place` says: `ui.toast_place = .Top`. For one with more in it than
 /// texts, a node with `place: .Window` does the same with whatever is in it.
-namespace sg
+namespace sp
 
 pub struct ToastOptions {
     /// A toast with the same key is replaced and starts over. Without one, that's the text.

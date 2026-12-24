@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 /// A family of three joined by zero-width joiners (18 bytes), one character to the user.
 const FAMILY: str = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"

@@ -1,5 +1,5 @@
 /// Starting the program again: after it replaced its own file, or with the rights of an administrator.
-namespace sg.win
+namespace sp.win
 
 pub shareable extern service Launch {
     fn ShellExecuteExW(mut info: ShellRun) -> i32 = "ShellExecuteExW"
@@ -114,14 +114,14 @@ fn push_quoted(mut out: str, a: str) {
 }
 
 /// A name for windows of programs that are about to end because they started themselves again.
-const LEAVING: str = "sanguine:leaving"
+const LEAVING: str = "spectrin:leaving"
 
 /// This program's next window after `at`, 0 when there's none.
 fn next_own(at: u64) -> u64 needs { Desk, Launch } {
     let own = Launch.GetCurrentProcessId()
     let next = at
     loop {
-        next = Desk.FindWindowExW(0, next, wide("Sanguine"), 0)
+        next = Desk.FindWindowExW(0, next, wide("spectrin"), 0)
         let process: u32 = 0
         if next == 0 { return 0 }
         let _ = Desk.GetWindowThreadProcessId(next, mut process)

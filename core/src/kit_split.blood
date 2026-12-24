@@ -7,7 +7,7 @@
 ///     ui.col(w: .Fill) { ui => .. }
 /// }
 /// ```
-namespace sg
+namespace sp
 
 /// How a splitter works, after its label, value and limits.
 pub struct Splitting {

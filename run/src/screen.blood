@@ -1,9 +1,9 @@
 /// The renderer of the loop: Direct3D, Vulkan or Metal.
-namespace sg
+namespace sp
 
 /// What draws into one window, or into memory.
 /// None or one of them: `Vec`s because those can be changed in place
-struct Screen { gpu: Vec<sg.d3d12.Gpu> = [], vulkan: Vec<sg.vulkan.Gpu> = [], mac: Vec<MacScreen> = [] }
+struct Screen { gpu: Vec<sp.d3d12.Gpu> = [], vulkan: Vec<sp.vulkan.Gpu> = [], mac: Vec<MacScreen> = [] }
 
 /// What became of a frame.
 @derive(Copy, Eq)
@@ -28,20 +28,20 @@ fn screen_open(h: Host) -> Screen needs { Basics, std.Unsafe } fails { CantOpen 
     match std.os.target() {
         .Windows => try {
             let window = host_window(h)
-            let gpu = if window == 0 { sg.d3d12.open_headless(1, 1)? } else { sg.d3d12.open_window(window, 1, 1)? }
+            let gpu = if window == 0 { sp.d3d12.open_headless(1, 1)? } else { sp.d3d12.open_window(window, 1, 1)? }
             // Together 11 KB, so nobody has to know that they could be missing
             gpu.use_blur()
             gpu.use_images()
             if FontNews.contrast() is .Some((gamma, contrast)) { gpu.set_text(gamma, contrast) }
             Screen { gpu: [move gpu] }
-        } catch { sg.com.Failed { code, what } => fail CantOpen { why: cant_draw(what, "$code") } },
+        } catch { sp.com.Failed { code, what } => fail CantOpen { why: cant_draw(what, "$code") } },
         .Linux => try {
             let (display, surface) = host_surface(h)
-            let gpu = if surface == 0 { sg.vulkan.open_headless(1, 1)? } else { sg.vulkan.open_wayland(display, surface, 1, 1)? }
+            let gpu = if surface == 0 { sp.vulkan.open_headless(1, 1)? } else { sp.vulkan.open_wayland(display, surface, 1, 1)? }
             gpu.use_blur()
             gpu.use_images()
             Screen { vulkan: [move gpu] }
-        } catch { sg.vulkan.Failed { code, what } => fail CantOpen { why: cant_draw(what, "$code") } },
+        } catch { sp.vulkan.Failed { code, what } => fail CantOpen { why: cant_draw(what, "$code") } },
         .MacOs => Screen { mac: [mac_screen(h.mac)?] },
         _ => fail CantOpen { why: NO_PLATFORM },
     }

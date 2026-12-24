@@ -1,4 +1,4 @@
-# Sanguine architecture research
+# spectrin architecture research
 
 Date: 2026-12-23. Each section gives one recommendation, then the reasons.
 Linked pages were read for this document, except the Ply and scroll-constant links, which I saw only as search extracts. **[K]** marks background knowledge that was not checked against a source.
@@ -269,12 +269,12 @@ Names and values are copied into the retained node only when their hash changes.
 
 ### Recommendation: one protocol, three ways in
 ```
-agent -> `sanguine` CLI --+-- stdio, JSON lines ---> app started with --drive   (headless, virtual clock)
+agent -> `spectrin` CLI --+-- stdio, JSON lines ---> app started with --drive   (headless, virtual clock)
                           +-- named pipe ----------> running app                (live, real clock)
 MCP server (later) = a thin adapter over the same messages
 ```
 
-**Build the CLI first.** Any agent with a shell can use it, output pipes and greps, and nothing sits in context until it is called. A background session keeps the app alive between calls. The live pipe exists only when the app links the `drive` package *and* `SANGUINE_DRIVE=1` is set, with access limited to the current user, because it can operate the app.
+**Build the CLI first.** Any agent with a shell can use it, output pipes and greps, and nothing sits in context until it is called. A background session keeps the app alive between calls. The live pipe exists only when the app links the `drive` package *and* `SPECTRIN_DRIVE=1` is set, with access limited to the current user, because it can operate the app.
 
 JSON lines: `{"id":7,"do":"click","at":"#save"}` gives `{"id":7,"ok":true,"rev":12,"diff":"..."}`. The CLI prints plain text by default and JSON with `--json`.
 
@@ -342,7 +342,7 @@ Release builds on Windows pass `/OPT:REF` and `/OPT:SAFEICF` (`compiler/drive_co
 4. **Containers are thin.** Closures may be spliced into the caller, so every `column` body could be duplicated per use. Keep each wrapper to `open(mut ui, spec)`, `body(mut ui)`, `close(mut ui)`, with `open` and `close` non-generic and never inlined.
 5. **Styles are plain data**: a `Style` struct plus functions that return one (`card()`, `primary()`). A theme is a struct of tokens. No cascade and no runtime selectors.
 6. **Pipelines belong to their users.** One pipeline draws rounded rects, borders, shadows, glyphs and images from instance flags. Blur, paths and custom shaders are created by the function that needs them: `backdrop_blur()` itself passes its shader to `gpu.ensure(..)`. If the *renderer* created them on demand, the shader bytes would always link.
-7. **Optional packages** for things with weight or dependencies: `sanguine` (core, layout, motion, input, semantics, basic widgets, Windows backend), `sanguine.text_edit` (editor, IME), `sanguine.data` (table, tree), `sanguine.chart`, `sanguine.markdown`, `sanguine.code`, and `sanguine.drive` (driver, lint, recording; dev builds only). The accessibility adapter stays in the core: it should not be possible to ship without it by accident.
+7. **Optional packages** for things with weight or dependencies: `spectrin` (core, layout, motion, input, semantics, basic widgets, Windows backend), `spectrin.text_edit` (editor, IME), `spectrin.data` (table, tree), `spectrin.chart`, `spectrin.markdown`, `spectrin.code`, and `spectrin.drive` (driver, lint, recording; dev builds only). The accessibility adapter stays in the core: it should not be possible to ship without it by accident.
 8. **Test it.** CI builds a hello-window app and one app per widget and records the size difference. A widget that adds much more than its own code has probably pulled in a table. Set budgets after the first measurements; I have none to offer.
 
 ## 8. Build order and open checks

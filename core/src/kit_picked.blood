@@ -1,11 +1,11 @@
 /// What's selected in a list or table, as ranges, so that a million rows are no more than one.
-namespace sg
+namespace sp
 
 /// `from` up to but not including `to`
 @derive(Copy, Eq)
 pub struct RowRange { pub from: u64, pub to: u64 }
 
-/// The app owns it: `picked: sg.Picked = .{}`. Rows are counted from 0. When rows are added, removed or moved, tell it
+/// The app owns it: `picked: sp.Picked = .{}`. Rows are counted from 0. When rows are added, removed or moved, tell it
 /// with [[Picked.inserted]], [[Picked.removed]] and [[Picked.moved]].
 pub struct Picked {
     /// In order, without touching each other

@@ -1,6 +1,6 @@
 /// Who has the keyboard. Tab and Shift+Tab go through the tree in order, inside the topmost modal node. What's in a
 /// group (`arrows` in its [[Style]]) counts as one for Tab, and arrow keys go through it.
-namespace sg
+namespace sp
 
 /// Which arrow keys move the focus between what's inside a node.
 @derive(Copy, Eq)

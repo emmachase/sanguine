@@ -1,4 +1,4 @@
-namespace sg.wayland
+namespace sp.wayland
 
 test "Wayland's protocol tables have what the code counts on" {
     let list = protocols()
@@ -31,10 +31,10 @@ test "Ctrl's control characters aren't text" {
 }
 
 test "edges are where a press resizes" {
-    let size = sg.vec2(300.0, 200.0)
-    assert edge_at(sg.vec2(100.0, 100.0), size) == 0
-    assert edge_at(sg.vec2(2.0, 100.0), size) == 4 && edge_at(sg.vec2(299.0, 100.0), size) == 8
-    assert edge_at(sg.vec2(0.0, 0.0), size) == 5 && edge_at(sg.vec2(299.0, 199.0), size) == 10
+    let size = sp.vec2(300.0, 200.0)
+    assert edge_at(sp.vec2(100.0, 100.0), size) == 0
+    assert edge_at(sp.vec2(2.0, 100.0), size) == 4 && edge_at(sp.vec2(299.0, 100.0), size) == 8
+    assert edge_at(sp.vec2(0.0, 0.0), size) == 5 && edge_at(sp.vec2(299.0, 199.0), size) == 10
     assert shape_of(.Default, 5) == 29 && shape_of(.Default, 6) == 28 && shape_of(.Text, 0) == 9
 }
 
@@ -44,21 +44,21 @@ test "half pixels are rounded up" {
 }
 
 test "a touchpad runs out in the same way at any rate" {
-    let whole = glide_step(sg.vec2(0.0, 1000.0), 0.1)
-    let half = glide_step(sg.vec2(0.0, 1000.0), 0.05)
+    let whole = glide_step(sp.vec2(0.0, 1000.0), 0.1)
+    let half = glide_step(sp.vec2(0.0, 1000.0), 0.05)
     let rest = glide_step(half.1, 0.05)
     assert (whole.0.y - (half.0.y + rest.0.y)).abs() < 0.01 && (whole.1.y - rest.1.y).abs() < 0.01
     // Forever, it goes speed x 0.325 s
-    assert (glide_step(sg.vec2(0.0, 1000.0), 100.0).0.y - 325.0).abs() < 0.01
+    assert (glide_step(sp.vec2(0.0, 1000.0), 100.0).0.y - 325.0).abs() < 0.01
     // 10 points in 10 ms are 1000 a second, of which two fifths count
-    assert (speed_after(.{}, sg.vec2(0.0, 10.0), 0.01).y - 400.0).abs() < 0.01
-    assert speed_after(sg.vec2(0.0, 900.0), sg.vec2(0.0, 10.0), 0.5).y == 0.0
+    assert (speed_after(.{}, sp.vec2(0.0, 10.0), 0.01).y - 400.0).abs() < 0.01
+    assert speed_after(sp.vec2(0.0, 900.0), sp.vec2(0.0, 10.0), 0.5).y == 0.0
     // A notch up zooms in by a tenth
     assert (zoom_of(-48.0) - 1.1).abs() < 0.0001 && zoom_of(0.0) == 1.0
 }
 
 test "moves right after each other become one" {
-    let events: Vec<sg.Event> = [.Move(sg.vec2(1.0, 1.0)), .Move(sg.vec2(2.0, 2.0)), .Leave, .Move(sg.vec2(3.0, 3.0))]
+    let events: Vec<sp.Event> = [.Move(sp.vec2(1.0, 1.0)), .Move(sp.vec2(2.0, 2.0)), .Leave, .Move(sp.vec2(3.0, 3.0))]
     let joined = join_moves(move events)
     assert joined.len() == 3 && joined[0] is .Move(p) && p.x == 2.0 && joined[1] is .Leave
 }
@@ -95,33 +95,33 @@ priv fn unconnected() -> Window {
         lib: 0, marshal: 0, destroy: 0, add_dispatcher: 0, f_dispatch_pending: 0, f_prepare_read: 0, f_read_events: 0,
         f_cancel_read: 0, f_flush: 0, f_roundtrip: 0, f_disconnect: 0, f_version: 0, tables: 0, ours: [], log: 0,
     }
-    Window { wire: move wire, size: sg.vec2(300.0, 200.0), usual: sg.vec2(300.0, 200.0), configured: true }
+    Window { wire: move wire, size: sp.vec2(300.0, 200.0), usual: sp.vec2(300.0, 200.0), configured: true }
 }
 
 test "a window that was maximized goes back to its own size when the compositor doesn't know it" {
     let w = unconnected()
-    w.resize(sg.vec2(320.0, 210.0))
+    w.resize(sp.vec2(320.0, 210.0))
     w.maximized = true
     w.next_w = 1920
     w.next_h = 1080
     w.take_configure(1)
-    assert w.size == sg.vec2(1920.0, 1080.0)
+    assert w.size == sp.vec2(1920.0, 1080.0)
     // Another one while it's maximized changes nothing about that
     w.take_configure(2)
     w.maximized = false
     w.next_w = 0
     w.next_h = 0
     w.take_configure(3)
-    assert w.size == sg.vec2(320.0, 210.0)
+    assert w.size == sp.vec2(320.0, 210.0)
     // And in general 0 leaves it as it is
-    w.resize(sg.vec2(400.0, 300.0))
+    w.resize(sp.vec2(400.0, 300.0))
     w.take_configure(4)
-    assert w.size == sg.vec2(400.0, 300.0)
+    assert w.size == sp.vec2(400.0, 300.0)
 }
 
 test "a press that the compositor takes away hits nothing" {
     let w = unconnected()
-    w.mouse.pos = sg.vec2(50.0, 60.0)
+    w.mouse.pos = sp.vec2(50.0, 60.0)
     w.mouse.held.push(0x110)
     w.pointer_left()
     let events = w.take_events()

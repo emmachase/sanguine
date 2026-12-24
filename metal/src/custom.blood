@@ -1,15 +1,15 @@
 /// Pixel shaders of the app, in Metal's language.
-namespace sg.metal
+namespace sp.metal
 
 /// Takes the text of an app's shader for Metal: the same `struct Params` and `shade` as in its HLSL file, and usually the
 /// same text, see shaders/custom_head.metal. It's compiled when it's drawn first.
-pub fn Gpu.add_shader(mut gpu: Gpu, move code: Vec<u8>) -> sg.ShaderId {
+pub fn Gpu.add_shader(mut gpu: Gpu, move code: Vec<u8>) -> sp.ShaderId {
     gpu.shaders.push(Shader { code: move code })
-    sg.ShaderId { n: gpu.shaders.len().to_u32() }
+    sp.ShaderId { n: gpu.shaders.len().to_u32() }
 }
 
 /// Changes a shader that is in use, while developing. The old one stays if the new one doesn't work.
-pub fn Gpu.replace_shader(mut gpu: Gpu, id: sg.ShaderId, move code: Vec<u8>)
+pub fn Gpu.replace_shader(mut gpu: Gpu, id: sp.ShaderId, move code: Vec<u8>)
 needs { Native, std.Unsafe } fails { Failed } {
     if id.n == 0 || id.n.to_u64() > gpu.shaders.len() { return }
     let pool = Calls.get(gpu.ways.push)
@@ -29,7 +29,7 @@ priv fn Gpu.custom_pipeline(gpu: Gpu, code: Vec<u8>) -> u64 needs { Native, std.
     gpu.make_pipeline(whole_shader(text)?, c"main_vs", c"custom_ps", FMT_BGRA8, true)?
 }
 
-fn Gpu.draw_custom(mut gpu: Gpu, quad: u32, shader: sg.ShaderId, data: u32)
+fn Gpu.draw_custom(mut gpu: Gpu, quad: u32, shader: sp.ShaderId, data: u32)
 needs { Native, std.Unsafe } fails { Failed } {
     if gpu.is_unseen() { return }
     if shader.n == 0 || shader.n.to_u64() > gpu.shaders.len() {

@@ -1,22 +1,22 @@
 /// `sample [seconds]`, 3 if not given. Asks for a cursor, an input method and the clipboard on the way, and pastes on
 /// Ctrl V, which `tools/linux/fake_compositor.py` checks.
-namespace sg.wayland.sample
+namespace sp.wayland.sample
 
 pub fn main() needs { std.sys.Env, std.sys.Stdio } {
     let secs = std.text.parse_u64(std.sys.Env.arg(0) ?? "3") ?? 3
-    provide { std.Unsafe } { provide { sg.wayland.Native } {
-        try { show(secs.to_f64())? } catch { sg.wayland.Failed { why } => std.sys.Stdio.eprintln("failed: $why") }
+    provide { std.Unsafe } { provide { sp.wayland.Native } {
+        try { show(secs.to_f64())? } catch { sp.wayland.Failed { why } => std.sys.Stdio.eprintln("failed: $why") }
     } }
 }
 
-fn show(secs: f64) needs { std.sys.Stdio, sg.wayland.Native, std.Unsafe } fails { sg.wayland.Failed } {
-    let w = sg.wayland.open(.{ title: "Sanguine", app_id: "sanguine-sample", w: 320.0, h: 200.0 })?
+fn show(secs: f64) needs { std.sys.Stdio, sp.wayland.Native, std.Unsafe } fails { sp.wayland.Failed } {
+    let w = sp.wayland.open(.{ title: "spectrin", app_id: "spectrin-sample", w: 320.0, h: 200.0 })?
     defer w.close()
-    let canvas = sg.wayland.Canvas {}
+    let canvas = sp.wayland.Canvas {}
     std.sys.Stdio.eprintln("opened ${w.px_w} x ${w.px_h}, own title bar: ${w.own_title_bar}")
-    let start = sg.wayland.seconds()
-    let requests: Vec<sg.Request> = [
-        .Title("Sanguine on Wayland"), .Cursor(.Text), .Ime(.Some(sg.rect(20.0, 30.0, 1.0, 16.0))),
+    let start = sp.wayland.seconds()
+    let requests: Vec<sp.Request> = [
+        .Title("spectrin on Wayland"), .Cursor(.Text), .Ime(.Some(sp.rect(20.0, 30.0, 1.0, 16.0))),
         .Ask { key: "file", question: .OpenFile {} },
     ]
     w.apply(move requests)?
@@ -28,7 +28,7 @@ fn show(secs: f64) needs { std.sys.Stdio, sg.wayland.Native, std.Unsafe } fails 
             dirty = !canvas.show(mut w, picture(w.px_w, w.px_h).view_of())?
             frames += 1
         }
-        let left = start + secs - sg.wayland.seconds()
+        let left = start + secs - sp.wayland.seconds()
         if left <= 0.0 { break }
         let events = w.wait(left)?
         waits += 1
@@ -39,11 +39,11 @@ fn show(secs: f64) needs { std.sys.Stdio, sg.wayland.Native, std.Unsafe } fails 
                 .Resize { .. } => dirty = true,
                 .Close => done = true,
                 .Down { .. } => {
-                    let copied: Vec<sg.Request> = [.Copy("copied by the sample")]
+                    let copied: Vec<sp.Request> = [.Copy("copied by the sample")]
                     w.apply(move copied)?
                 },
                 .KeyDown { key, mods, .. } => if key == .V && mods.ctrl {
-                    let paste: Vec<sg.Request> = [.Paste]
+                    let paste: Vec<sp.Request> = [.Paste]
                     w.apply(move paste)?
                 },
                 _ => {},
@@ -71,7 +71,7 @@ fn picture(w: u32, h: u32) -> Vec<u8> {
     out
 }
 
-fn describe(e: sg.Event) -> str {
+fn describe(e: sp.Event) -> str {
     match e {
         .Move(p) => "move ${p.x} ${p.y}",
         .Leave => "leave",
@@ -95,11 +95,11 @@ fn describe(e: sg.Event) -> str {
     }
 }
 
-fn phase_name(p: sg.Phase) -> str {
+fn phase_name(p: sp.Phase) -> str {
     match p { .Notch => "notch", .Moving => "moving", .Coasting => "coasting", .Ended => "ended" }
 }
 
-fn key_name(k: sg.Key) -> str {
+fn key_name(k: sp.Key) -> str {
     match k {
         .A => "A", .V => "V", .Z => "Z", .Y => "Y", .Left => "Left", .Enter => "Enter", .D1 => "D1", .Unknown => "unknown",
         _ => "other",

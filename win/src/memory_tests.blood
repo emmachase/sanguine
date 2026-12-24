@@ -1,4 +1,4 @@
-namespace sg.win
+namespace sp.win
 
 /// An empty block without a window.
 priv fn test_block() -> u64 needs { Kernel, std.Unsafe } {
@@ -89,13 +89,13 @@ test "an app that hangs loses keys but no releases" {
 
 @target(os: "windows")
 shareable extern service TestThread {
-    @c_symbol("sg_win_test_flood") fn flood_address() -> std.ffi.CFn<fn(u64) -> u32>
+    @c_symbol("sp_win_test_flood") fn flood_address() -> std.ffi.CFn<fn(u64) -> u32>
 }
 
 /// Sends 50000 events with rising numbers, never more than fit.
 @target(os: "windows")
-@c_fn("sg_win_test_flood")
-pub fn sg_win_test_flood(mem: u64) -> u32 {
+@c_fn("sp_win_test_flood")
+pub fn sp_win_test_flood(mem: u64) -> u32 {
     provide { std.Unsafe } { provide { Sys } {
         for i in 0u32..50000 {
             while shared(mem).events.len > 1500 { Kernel.Sleep(0) }
@@ -152,8 +152,8 @@ test "the texts of a dialog, and which are left out" {
     let pool = TextPool {}
     assert pool.add("key") == 0 && pool.add("") == 1 && pool.add("ä") == 2
     assert pool.address(0, 1000) == 1000 && pool.address(1, 1000) == 0 && pool.address(2, 1000) == 1010
-    assert pattern_of(sg.FileKind { name: "Pictures", endings: ["png", "jpg"] }) == "*.png;*.jpg"
-    assert pattern_of(sg.FileKind { name: "All", endings: [] }) == "*.*"
+    assert pattern_of(sp.FileKind { name: "Pictures", endings: ["png", "jpg"] }) == "*.png;*.jpg"
+    assert pattern_of(sp.FileKind { name: "All", endings: [] }) == "*.*"
 }
 
 test "windows of tests never take the focus" {

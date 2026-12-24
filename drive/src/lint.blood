@@ -1,5 +1,5 @@
 /// Finds what's wrong with a window without looking at it. Works on a tree that stands still.
-namespace sg.drive
+namespace sp.drive
 
 pub struct Finding {
     pub rule: str
@@ -37,24 +37,24 @@ pub const RULES: [str; 16] = [
 
 /// What the rules share.
 priv struct Lint {
-    sems: Vec<sg.Sem>
-    /// For each node its entry in `sems` or [[sg.NIL]]
+    sems: Vec<sp.Sem>
+    /// For each node its entry in `sems` or [[sp.NIL]]
     sem_at: Vec<u32>
     /// For each node what it's stacked on: nodes with different layers may cover each other
     layer: Vec<u32>
-    /// For each node its place in [[sg.Ui.order]], more is further up
+    /// For each node its place in [[sp.Ui.order]], more is further up
     height: Vec<u64>
     found: Vec<Finding> = []
 }
 
-pub fn lint(ui: sg.Ui, mut refs: Refs) -> Vec<Finding> {
+pub fn lint(ui: sp.Ui, mut refs: Refs) -> Vec<Finding> {
     let sems = ui.semantics()
-    let sem_at: Vec<u32> = Vec.filled(ui.nodes.len(), sg.NIL)
+    let sem_at: Vec<u32> = Vec.filled(ui.nodes.len(), sp.NIL)
     for i in 0..sems.len() { sem_at[sems[i].node] = i.to_u32() }
     let layer: Vec<u32> = []
     for n in 0..ui.nodes.len() {
         let p = ui.nodes[n].parent
-        let own = p == sg.NIL || ui.nodes[n].style.place != .Inline || ui.nodes[p].style.flow == .Stack
+        let own = p == sp.NIL || ui.nodes[n].style.place != .Inline || ui.nodes[p].style.flow == .Stack
             || ui.nodes[n].style.z != 0
         layer.push(if own { n.to_u32() } else { layer[p] })
     }
@@ -78,14 +78,14 @@ pub fn lint(ui: sg.Ui, mut refs: Refs) -> Vec<Finding> {
     found
 }
 
-priv fn add(mut l: Lint, ui: sg.Ui, mut refs: Refs, rule: str, n: u64, move what: str, move fix: str) {
+priv fn add(mut l: Lint, ui: sp.Ui, mut refs: Refs, rule: str, n: u64, move what: str, move fix: str) {
     let who = whereabouts(ui, l.sems, n.to_u32(), mut refs)
     l.found.push(Finding { rule: rule.clone(), id: ui.nodes[n].id, who, what, fix })
 }
 
-priv fn lint_overflow(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
+priv fn lint_overflow(ui: sp.Ui, n: u64, mut l: Lint, mut refs: Refs) {
     let p = ui.nodes[n].parent
-    if p == sg.NIL || ui.nodes[n].style.place != .Inline || ui.nodes[p].style.clip { return }
+    if p == sp.NIL || ui.nodes[n].style.place != .Inline || ui.nodes[p].style.clip { return }
     let r = ui.nodes[n].rect
     let size = ui.nodes[p].rect
     if r.is_empty() { return }
@@ -114,7 +114,7 @@ priv fn lint_overflow(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
 
 /// A list nobody gave a height would be as high as all of its rows, and one whose text can be selected needs the app for
 /// copying it.
-priv fn lint_list(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
+priv fn lint_list(ui: sp.Ui, n: u64, mut l: Lint, mut refs: Refs) {
     if ui.list_without_text(n.to_u32()) is .Some(rows) {
         add(
             mut l, ui, mut refs, "list-copy", n,
@@ -130,14 +130,14 @@ priv fn lint_list(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
     )
 }
 
-priv fn lint_text(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
+priv fn lint_text(ui: sp.Ui, n: u64, mut l: Lint, mut refs: Refs) {
     let r = ui.nodes[n].rect
     if ui.kept[ui.nodes[n].kept].cut {
         // With `lines` it ends in an ellipsis, so it's meant
         if ui.nodes[n].style.lines > 0 { return }
         let what = "some of the text is cut off, it has ${num(r.w)}x${num(r.h)}"
         let para = ui.nodes[n].para
-        if para != sg.NIL && para < ui.texts.paras.len() {
+        if para != sp.NIL && para < ui.texts.paras.len() {
             what = "the text needs ${num(ui.texts.paras[para].w)}x${num(ui.texts.paras[para].h)} and has ${num(r.w)}x${num(r.h)}"
         }
         add(mut l, ui, mut refs, "text-clipped", n, move what, "a bigger box, h: .Fit, or lines: 1 for an ellipsis")
@@ -148,7 +148,7 @@ priv fn lint_text(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
     let visible = ui.kept[k].visible
     if visible.is_empty() || (near(visible.w, shown.w) && near(visible.h, shown.h)) { return }
     let at = ui.nodes[n].parent
-    while at != sg.NIL {
+    while at != sp.NIL {
         if ui.nodes[at].style.scroll_x || ui.nodes[at].style.scroll_y { return }
         at = ui.nodes[at].parent
     }
@@ -160,9 +160,9 @@ priv fn lint_text(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
 }
 
 /// A wrong name looks like the right one with another font, so nobody else would tell.
-priv fn lint_font(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
+priv fn lint_font(ui: sp.Ui, n: u64, mut l: Lint, mut refs: Refs) {
     let para = ui.nodes[n].para
-    if para == sg.NIL || para >= ui.texts.paras.len() { return }
+    if para == sp.NIL || para >= ui.texts.paras.len() { return }
     if !ui.texts.paras[para].shaped.missing { return }
     // Parts of a text can have their own
     let names: Vec<str> = []
@@ -174,22 +174,22 @@ priv fn lint_font(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
     let which = if names.len() == 1 { "the font" } else { "one of the fonts" }
     add(
         mut l, ui, mut refs, "no-font", n, "nobody has $which ${std.text.join(names, " and ")}, so it's in the system's",
-        "one of the names that sg.Fonts.add(file) returns, before the first frame",
+        "one of the names that sp.Fonts.add(file) returns, before the first frame",
     )
 }
 
-priv fn over(top: sg.Color, under: sg.Color, opacity: f32) -> sg.Color { sg.Color { a: 1.0, ..under.mix(top, top.a * opacity) } }
+priv fn over(top: sp.Color, under: sp.Color, opacity: f32) -> sp.Color { sp.Color { a: 1.0, ..under.mix(top, top.a * opacity) } }
 
 /// What's painted behind node `n`, with every stop of a gradient that's in between, and how opaque `n` is.
-priv fn behind(ui: sg.Ui, n: u64) -> (Vec<sg.Color>, f32) {
+priv fn behind(ui: sp.Ui, n: u64) -> (Vec<sp.Color>, f32) {
     let chain: Vec<u32> = []
     let at = n.to_u32()
-    while at != sg.NIL {
+    while at != sp.NIL {
         chain.push(at)
         at = ui.nodes[at].parent
     }
     chain.reverse()
-    let colors: Vec<sg.Color> = [ui.theme.bg]
+    let colors: Vec<sp.Color> = [ui.theme.bg]
     let opacity: f32 = 1.0
     for c in chain {
         opacity = opacity * ui.nodes[c].style.opacity
@@ -197,7 +197,7 @@ priv fn behind(ui: sg.Ui, n: u64) -> (Vec<sg.Color>, f32) {
         if bg.is_set() && bg.a > 0.0 { for x in mut colors { x = over(bg, x, opacity) } }
         let g = ui.nodes[c].style.gradient
         if g.kind == .None { continue }
-        let mixed: Vec<sg.Color> = []
+        let mixed: Vec<sp.Color> = []
         for stop in [g.c0, g.c1, g.c2, g.c3] {
             if !stop.is_set() { continue }
             for x in colors { mixed.push(over(stop, x, opacity)) }
@@ -207,11 +207,11 @@ priv fn behind(ui: sg.Ui, n: u64) -> (Vec<sg.Color>, f32) {
     (move colors, opacity)
 }
 
-priv fn worst_contrast(fg: sg.Color, opacity: f32, behind: Vec<sg.Color>) -> (f32, sg.Color) {
+priv fn worst_contrast(fg: sp.Color, opacity: f32, behind: Vec<sp.Color>) -> (f32, sp.Color) {
     let worst: f32 = 100.0
-    let on = sg.BLACK
+    let on = sp.BLACK
     for bg in behind {
-        let c = sg.contrast(over(fg, bg, opacity), bg)
+        let c = sp.contrast(over(fg, bg, opacity), bg)
         if c < worst {
             worst = c
             on = bg
@@ -220,40 +220,40 @@ priv fn worst_contrast(fg: sg.Color, opacity: f32, behind: Vec<sg.Color>) -> (f3
     (worst, on)
 }
 
-priv fn lint_contrast(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
-    let fg = sg.NO_COLOR
-    let size = sg.UNSET
-    let weight = sg.Weight.Theme
+priv fn lint_contrast(ui: sp.Ui, n: u64, mut l: Lint, mut refs: Refs) {
+    let fg = sp.NO_COLOR
+    let size = sp.UNSET
+    let weight = sp.Weight.Theme
     let at = n.to_u32()
-    while at != sg.NIL {
+    while at != sp.NIL {
         // Something painted by hand behind it: unknown colors. Disabled things may be faint.
         if ui.nodes[at].marks_to > ui.nodes[at].marks_from || ui.nodes[at].style.disabled { return }
         if ui.nodes[at].style.role == .Image || ui.nodes[at].style.image.n != 0 { return }
         fg = fg.or_else(ui.nodes[at].style.fg)
-        size = sg.or_else(size, ui.nodes[at].style.size)
+        size = sp.or_else(size, ui.nodes[at].style.size)
         if weight == .Theme { weight = ui.nodes[at].style.weight }
         at = ui.nodes[at].parent
     }
     fg = fg.or_else(ui.theme.text)
-    size = sg.or_else(size, ui.theme.size)
+    size = sp.or_else(size, ui.theme.size)
     if ui.text_of(n).trim().is_empty() { return }
     let (colors, opacity) = behind(ui, n)
     if opacity * fg.a <= 0.01 { return }
     // Rich text: the first part that's too faint speaks for all
     for i in ui.nodes[n].spans_from.to_u64()..ui.nodes[n].spans_to.to_u64() {
         let own = ui.spans[i].fg.or_else(fg)
-        let under: Vec<sg.Color> = []
+        let under: Vec<sp.Color> = []
         let bg = ui.spans[i].bg
         for c in colors { under.push(if bg.is_set() { over(bg, c, opacity) } else { c }) }
         let heavy = if ui.spans[i].weight == .Theme { weight } else { ui.spans[i].weight }
-        if told_faint(ui, n, own, opacity, under, sg.or_else(ui.spans[i].size, size), heavy, mut l, mut refs) { return }
+        if told_faint(ui, n, own, opacity, under, sp.or_else(ui.spans[i].size, size), heavy, mut l, mut refs) { return }
     }
     if ui.nodes[n].spans_to > ui.nodes[n].spans_from { return }
     let _ = told_faint(ui, n, fg, opacity, colors, size, weight, mut l, mut refs)
 }
 
 priv fn told_faint(
-    ui: sg.Ui, n: u64, fg: sg.Color, opacity: f32, colors: Vec<sg.Color>, size: f32, weight: sg.Weight, mut l: Lint, mut refs: Refs,
+    ui: sp.Ui, n: u64, fg: sp.Color, opacity: f32, colors: Vec<sp.Color>, size: f32, weight: sp.Weight, mut l: Lint, mut refs: Refs,
 ) -> bool {
     let bold = match weight { .Bold => true, .Exact(w) => w >= 700, _ => false }
     let want: f32 = if size >= 24.0 || (size >= 18.66 && bold) { 3.0 } else { 4.5 }
@@ -268,11 +268,11 @@ priv fn told_faint(
 }
 
 /// The color nearest to `fg` that has enough contrast.
-priv fn readable(fg: sg.Color, opacity: f32, behind: Vec<sg.Color>, want: f32) -> str {
-    let solid = sg.Color { a: 1.0, ..fg }
+priv fn readable(fg: sp.Color, opacity: f32, behind: Vec<sp.Color>, want: f32) -> str {
+    let solid = sp.Color { a: 1.0, ..fg }
     for step in 1u64..21 {
         let t = step.to_f32() / 20.0
-        for to in [sg.WHITE, sg.BLACK] {
+        for to in [sp.WHITE, sp.BLACK] {
             let c = solid.mix(to, t)
             let (has, _) = worst_contrast(c, opacity, behind)
             if has >= want { return "fg: ${color_text(c)} has ${num(has)}" }
@@ -281,14 +281,14 @@ priv fn readable(fg: sg.Color, opacity: f32, behind: Vec<sg.Color>, want: f32) -
     if opacity < 1.0 { "more opacity, no color is enough at ${num(opacity)}" } else { "another background, no color is enough on this one" }
 }
 
-priv fn lint_overlaps(ui: sg.Ui, mut l: Lint, mut refs: Refs) {
+priv fn lint_overlaps(ui: sp.Ui, mut l: Lint, mut refs: Refs) {
     // Neighbors in a row, column or grid
     let told: Map<(u32, u32), bool> = Map.new()
     for n in 0..ui.nodes.len() {
-        if ui.nodes[n].parent == sg.NIL || ui.is_gone(n) || l.layer[n] == n { continue }
+        if ui.nodes[n].parent == sp.NIL || ui.is_gone(n) || l.layer[n] == n { continue }
         let at = ui.nodes[n].next
         let left: u64 = 8
-        while at != sg.NIL && left > 0 {
+        while at != sp.NIL && left > 0 {
             left -= 1
             if l.layer[at] != at && !ui.is_gone(at.to_u64()) {
                 let both = ui.nodes[n].rect.intersect(ui.nodes[at].rect)
@@ -326,9 +326,9 @@ priv fn lint_overlaps(ui: sg.Ui, mut l: Lint, mut refs: Refs) {
 }
 
 /// Whether `n` is `outer` or somewhere in it.
-pub fn is_inside(ui: sg.Ui, n: u32, outer: u32) -> bool {
+pub fn is_inside(ui: sp.Ui, n: u32, outer: u32) -> bool {
     let at = n
-    while at != sg.NIL && at >= outer {
+    while at != sp.NIL && at >= outer {
         if at == outer { return true }
         at = ui.nodes[at].parent
     }
@@ -336,7 +336,7 @@ pub fn is_inside(ui: sg.Ui, n: u32, outer: u32) -> bool {
 }
 
 /// Names, roles, sizes and places of what can be pressed or edited.
-priv fn lint_active(ui: sg.Ui, mut l: Lint, mut refs: Refs) {
+priv fn lint_active(ui: sp.Ui, mut l: Lint, mut refs: Refs) {
     for i in 0..l.sems.len() {
         let n = l.sems[i].node.to_u64()
         let role = l.sems[i].role
@@ -367,9 +367,9 @@ priv fn lint_active(ui: sg.Ui, mut l: Lint, mut refs: Refs) {
     }
 }
 
-priv fn can_scroll_to(ui: sg.Ui, n: u64) -> bool {
+priv fn can_scroll_to(ui: sp.Ui, n: u64) -> bool {
     let at = ui.nodes[n].parent
-    while at != sg.NIL {
+    while at != sp.NIL {
         if ui.nodes[at].style.scroll_x || ui.nodes[at].style.scroll_y { return true }
         at = ui.nodes[at].parent
     }
@@ -377,10 +377,10 @@ priv fn can_scroll_to(ui: sg.Ui, n: u64) -> bool {
 }
 
 /// Where layout wants it, whatever moves.
-priv fn laid_at(ui: sg.Ui, s: sg.Sem) -> sg.Rect { ui.kept[ui.nodes[s.node].kept].laid }
+priv fn laid_at(ui: sp.Ui, s: sp.Sem) -> sp.Rect { ui.kept[ui.nodes[s.node].kept].laid }
 
 /// Small is fine when a circle 24 wide around it touches nothing else to press.
-priv fn lint_target(ui: sg.Ui, i: u64, mut l: Lint, mut refs: Refs) {
+priv fn lint_target(ui: sp.Ui, i: u64, mut l: Lint, mut refs: Refs) {
     let r = laid_at(ui, l.sems[i])
     let at = r.center()
     for k in 0..l.sems.len() {
@@ -388,7 +388,7 @@ priv fn lint_target(ui: sg.Ui, i: u64, mut l: Lint, mut refs: Refs) {
         if is_inside(ui, l.sems[k].node, l.sems[i].node) || is_inside(ui, l.sems[i].node, l.sems[k].node) { continue }
         let o = laid_at(ui, l.sems[k])
         let small = o.w < 24.0 || o.h < 24.0
-        let gap = at.sub(sg.vec2(at.x.max(o.x).min(o.right()), at.y.max(o.y).min(o.bottom()))).length()
+        let gap = at.sub(sp.vec2(at.x.max(o.x).min(o.right()), at.y.max(o.y).min(o.bottom()))).length()
         if gap >= 12.0 && !(small && at.sub(o.center()).length() < 24.0) { continue }
         let other = describe_sem(ui, l.sems[k], mut refs)
         add(
@@ -399,7 +399,7 @@ priv fn lint_target(ui: sg.Ui, i: u64, mut l: Lint, mut refs: Refs) {
     }
 }
 
-priv fn lint_keys(ui: sg.Ui, mut l: Lint, mut refs: Refs) {
+priv fn lint_keys(ui: sp.Ui, mut l: Lint, mut refs: Refs) {
     // The first one, and how many came after it
     let first: Map<(u32, str), (u64, u64)> = Map.new()
     for n in 0..ui.nodes.len() {
@@ -411,7 +411,7 @@ priv fn lint_keys(ui: sg.Ui, mut l: Lint, mut refs: Refs) {
         if first.lookup(k) is .Some(found) {
             let (a, twins) = found
             // Nodes in ui.each(..) have different ids though their keys are the same, only a repeated one is made like this
-            if ui.nodes[n].id == sg.id_nth(ui.nodes[a].id, 0x5a, twins + 1) {
+            if ui.nodes[n].id == sp.id_nth(ui.nodes[a].id, 0x5a, twins + 1) {
                 let what = if keyed { "the key '${ui.nodes[n].style.key}'" } else { "the label '${ui.nodes[n].style.label}', which is its key," }
                 add(
                     mut l, ui, mut refs, "duplicate-key", n, "$what is there twice in the same parent, so state and focus get mixed up",
@@ -426,21 +426,21 @@ priv fn lint_keys(ui: sg.Ui, mut l: Lint, mut refs: Refs) {
 }
 
 /// What unnamed siblings hold, to see it move from one to the next. By parent and role.
-pub struct Lists { priv held: Map<(u64, sg.Role), Vec<str>> }
+pub struct Lists { priv held: Map<(u64, sp.Role), Vec<str>> }
 
 pub fn Lists.new() -> Lists { Lists { held: Map.new() } }
 
 /// The texts in the children of each parent that are told apart only by their place.
-pub fn lists_of(ui: sg.Ui) -> Lists {
+pub fn lists_of(ui: sp.Ui) -> Lists {
     let out = Lists.new()
     for n in 0..ui.nodes.len() {
         let p = ui.nodes[n].parent
-        if p == sg.NIL || ui.is_gone(n) || !ui.nodes[n].style.key.is_empty() { continue }
+        if p == sp.NIL || ui.is_gone(n) || !ui.nodes[n].style.key.is_empty() { continue }
         let role = ui.nodes[n].style.role
         let k = (ui.nodes[p].id, role)
         let nth = if out.held.get_view(k) is .Some(list) { list.len() } else { 0 }
         // In ui.each(..) the id is another one
-        let by_place = ui.nodes[n].id == sg.id_nth(ui.nodes[p].id, role.hash(), nth)
+        let by_place = ui.nodes[n].id == sp.id_nth(ui.nodes[p].id, role.hash(), nth)
         if by_place { out.held.push_entry(k, ui.text_inside(n)) }
     }
     out
@@ -462,7 +462,7 @@ pub fn Lists.moved(old: Lists, new: Lists) -> Vec<(u64, u64)> {
     out
 }
 
-pub fn unkeyed_finding(ui: sg.Ui, mut refs: Refs, parent: u64, count: u64) -> Finding {
+pub fn unkeyed_finding(ui: sp.Ui, mut refs: Refs, parent: u64, count: u64) -> Finding {
     let sems = ui.semantics()
     let who = "gone"
     for n in 0..ui.nodes.len() { if ui.nodes[n].id == parent { who = whereabouts(ui, sems, n.to_u32(), mut refs) } }

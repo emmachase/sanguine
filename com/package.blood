@@ -1,6 +1,6 @@
 /// Calling COM objects from Blood without C.
 Package {
-    name: "sanguine.com"
+    name: "spectrin.com"
     src: "src"
     ffi: Ffi { symbols: ["@indirect"] }
 }

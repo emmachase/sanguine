@@ -1,5 +1,5 @@
 /// What's on the command line, before anything is done with it.
-namespace sg.tool
+namespace sp.tool
 
 /// Something to tell the user, who can do something about it.
 @derive(Eq)
@@ -13,14 +13,14 @@ pub struct Args {
     pub words: Vec<str> = []
 }
 
-/// Options of `sg` itself stand before the command, everything behind it belongs to the command.
+/// Options of `sp` itself stand before the command, everything behind it belongs to the command.
 pub fn Args.parse(all: Vec<str>) -> Args fails { Trouble } {
     let out = Args {}
     let i: u64 = 0
     while i < all.len() {
         if all[i] == "--json" { out.json = true } else if all[i] == "-s" {
             i += 1
-            if i >= all.len() { fail Trouble { why: "-s needs the name of a session, sg list shows them" } }
+            if i >= all.len() { fail Trouble { why: "-s needs the name of a session, sp list shows them" } }
             if !is_name(all[i]) { fail Trouble { why: "a session's name has only letters, digits, - and _" } }
             out.session = all[i].clone()
         } else { break }
@@ -67,7 +67,7 @@ pub fn take_file(mut words: Vec<str>) -> Files fails { Trouble } {
     if words.len() == 0 { return .None }
     let verb = words[0].clone()
     if verb == "record" || verb == "replay" {
-        if words.len() != 2 { fail Trouble { why: "$verb needs one file: sg $verb steps.jsonl" } }
+        if words.len() != 2 { fail Trouble { why: "$verb needs one file: sp $verb steps.jsonl" } }
         let path = words[1].clone()
         words.truncate(1)
         return if verb == "record" { .Write(move path) } else { .Read(move path) }
@@ -77,5 +77,5 @@ pub fn take_file(mut words: Vec<str>) -> Files fails { Trouble } {
         if !words[i].ends_with(".png") || words[i].starts_with("--") { continue }
         return .Write(words.try_remove(i) ?? "")
     }
-    fail Trouble { why: "$verb needs a file that ends in .png: sg $verb out.png" }
+    fail Trouble { why: "$verb needs a file that ends in .png: sp $verb out.png" }
 }

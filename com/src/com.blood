@@ -1,6 +1,6 @@
 /// COM objects are addresses (`u64`, 0 for none). A method is called through an `@indirect` function of the package that
 /// needs it, whose first argument is `com.slot(object, n)`. The numbers are in `docs/research/platforms.md`.
-namespace sg.com
+namespace sp.com
 
 @derive(Copy, Eq)
 @repr(C)

@@ -1,6 +1,6 @@
 /// These need macOS and somebody logged in. The windows never take the focus. They do nothing when tests run on another
 /// thread than the first, and then the sample has to do.
-namespace sg.cocoa
+namespace sp.cocoa
 
 @target(os: "macos")
 test "a window opens, has a size, hears a wake and closes on macOS" {

@@ -1,5 +1,5 @@
 /// From a glyph to pixels.
-namespace sg.freetype
+namespace sp.freetype
 
 const LOAD_NO_HINTING: u64 = 0x2
 const LOAD_NO_BITMAP: u64 = 0x8
@@ -24,7 +24,7 @@ const SLOT_TOP: u64 = 196
 const SLOT_OUTLINE: u64 = 200
 const OUTLINE_FORMAT: u32 = 0x6f75746c
 
-pub fn raster_glyph(mut e: Engine, font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage)
+pub fn raster_glyph(mut e: Engine, font: u32, glyph: u32, px: f32, sub: u32, mut out: sp.GlyphImage)
     needs { Native, std.Unsafe } fails { Failed } {
     // `out` may be used again from another glyph
     out.w = 0
@@ -84,7 +84,7 @@ priv fn best_strike(ft: u64, px: f32) -> (u64, f32) needs { std.Unsafe } {
     (best, std.f32.max(size, 1.0))
 }
 
-priv fn take_bitmap(slot: u64, mut out: sg.GlyphImage) needs { std.Unsafe } {
+priv fn take_bitmap(slot: u64, mut out: sp.GlyphImage) needs { std.Unsafe } {
     let (w, h) = (half(slot + SLOT_WIDTH), half(slot + SLOT_ROWS))
     let pixels = word(slot + SLOT_PIXELS)
     if w == 0 || h == 0 || pixels == 0 { return }
@@ -108,7 +108,7 @@ priv fn take_bitmap(slot: u64, mut out: sg.GlyphImage) needs { std.Unsafe } {
 }
 
 /// Makes a picture `k` times as big, below 1 by the average of what a pixel covers. Its place moves with it.
-pub fn shrink_image(mut image: sg.GlyphImage, k: f32) {
+pub fn shrink_image(mut image: sp.GlyphImage, k: f32) {
     let channels: u64 = if image.color { 4 } else { 1 }
     let left = (image.left.to_f32() * k).floor()
     let top = (image.top.to_f32() * k).floor()
@@ -131,7 +131,7 @@ pub fn shrink_image(mut image: sg.GlyphImage, k: f32) {
 }
 
 /// The mean of a square of `size` from `x0`, `y0`, nothing being outside.
-priv fn average(image: sg.GlyphImage, x0: f32, y0: f32, size: f32, channels: u64, c: u64) -> u8 {
+priv fn average(image: sp.GlyphImage, x0: f32, y0: f32, size: f32, channels: u64, c: u64) -> u8 {
     let sum: f32 = 0.0
     let (first_y, last_y) = (y0.max(0.0).to_u64(), (y0 + size).min(image.h.to_f32()).ceil().to_u64())
     let (first_x, last_x) = (x0.max(0.0).to_u64(), (x0 + size).min(image.w.to_f32()).ceil().to_u64())

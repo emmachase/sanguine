@@ -2,7 +2,7 @@
 /// function with the method's own types and never as one with variable arguments, which arm64 passes differently.
 ///
 /// No method that returns an NSRect is called: on x86-64 those need another function. [[box_of]] gets them as objects.
-namespace sg.cocoa
+namespace sp.cocoa
 
 /// NSRange
 @derive(Copy)

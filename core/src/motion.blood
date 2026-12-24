@@ -3,7 +3,7 @@
 ///
 /// Everything happens in one walk in declaration order, so a parent is done before what's inside it. A node that's
 /// where it should be costs a comparison and its place in the window. One that moves borrows a [[Run]].
-namespace sg
+namespace sp
 
 // Sets of channels, a bit for each [[Channel]]
 const PLACE_BITS: u32 = 0x0000_000f

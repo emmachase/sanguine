@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 /// A list of 1000 points in one of 200, and in that an inner one of 300 points in 100 that starts at the top.
 priv fn nested_lists(mut ui: Ui) {

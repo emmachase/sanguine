@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 struct TabApp { tab: u64 = 0, names: Vec<str> = ["a", "b", "c", "d"], w: f32 = 300.0, closable: bool = false, moves: u64 = 0 }
 

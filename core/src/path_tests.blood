@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 /// What a renderer does: finds the band, then counts the curves to the right of the point.
 fn wound(b: Bands, p: Vec2) -> i32 {

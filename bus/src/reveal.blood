@@ -1,12 +1,12 @@
 /// Showing a file where it lies. Only in the program when the app calls [[reveal]].
-namespace sg.bus
+namespace sp.bus
 
 /// Opens the file manager with this file selected, or the folder it's in when no file manager can do that.
 pub fn reveal(desk: u64, path: str) needs { Native, std.Unsafe } {
     let folder = path[0..(path.rfind("/") ?? return)].clone()
     if folder.is_empty() { folder = "/" }
     if !is_open(desk) {
-        sg.wayland.open_url(folder)
+        sp.wayland.open_url(folder)
         return
     }
     let w = Writer {}
@@ -28,15 +28,15 @@ fn file_address(path: str) -> str {
     out
 }
 
-@c_fn("sg_bus_reveal")
-pub fn sg_bus_reveal(desk: u64, what: u32, at: u64, len: u64) -> u32 {
+@c_fn("sp_bus_reveal")
+pub fn sp_bus_reveal(desk: u64, what: u32, at: u64, len: u64) -> u32 {
     provide { std.Unsafe } { provide { Native } {
         let r = Reader { bytes: memory(desk, REVEAL) }
         let serial = r.uint()
         if what != M_MESSAGE { return 0 }
-        let m = read_message(sg.wayland.bytes_at(at, len).view_of())
+        let m = read_message(sp.wayland.bytes_at(at, len).view_of())
         if m.reply_to != serial { return 0 }
-        if m.kind == ERROR { sg.wayland.open_url(r.text()) }
+        if m.kind == ERROR { sp.wayland.open_url(r.text()) }
         forget(desk, REVEAL)
     } }
     1

@@ -1,4 +1,4 @@
-namespace sg.tool
+namespace sp.tool
 
 /// A program with a header of 1024 bytes and one section of 512 at 0x1000, with 4 bytes of data.
 priv fn small_program() -> Vec<u8> {

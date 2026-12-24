@@ -1,5 +1,5 @@
 /// The small part of regular expressions that finding names needs: `.` `*` `+` `?` `[a-z]` `\d` `\w` `\s` `^` `$` `|`.
-namespace sg.drive
+namespace sp.drive
 
 /// What's wrong with a pattern, empty when nothing is.
 pub fn pattern_fault(p: str) -> str {

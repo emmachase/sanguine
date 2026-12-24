@@ -1,6 +1,6 @@
 /// Keys, text and input methods. The view is an NSTextInputClient without a text of its own: input methods see an empty
 /// one, so what needs the text around the caret, like the menu of accents for a held key, isn't there.
-namespace sg.cocoa
+namespace sp.cocoa
 
 fn add_typing(c: u64) needs { Native, std.Unsafe } {
     if !(std.os.target() is .MacOs) { return }
@@ -65,8 +65,8 @@ fn end_marked(mem: u64) needs { Native, std.Unsafe } {
 }
 
 @target(os: "macos")
-@c_fn("sg_mac_insert")
-pub fn sg_mac_insert(view: u64, cmd: u64, text: u64, move replace: Span) {
+@c_fn("sp_mac_insert")
+pub fn sp_mac_insert(view: u64, cmd: u64, text: u64, move replace: Span) {
     provide { std.Unsafe } { provide { Native } {
         let mem = memory_of(view)
         if mem == 0 { return }
@@ -76,8 +76,8 @@ pub fn sg_mac_insert(view: u64, cmd: u64, text: u64, move replace: Span) {
 }
 
 @target(os: "macos")
-@c_fn("sg_mac_mark")
-pub fn sg_mac_mark(view: u64, cmd: u64, text: u64, move selected: Span) {
+@c_fn("sp_mac_mark")
+pub fn sp_mac_mark(view: u64, cmd: u64, text: u64, move selected: Span) {
     provide { std.Unsafe } { provide { Native } {
         let mem = memory_of(view)
         if mem == 0 { return }
@@ -100,8 +100,8 @@ pub fn sg_mac_mark(view: u64, cmd: u64, text: u64, move selected: Span) {
 
 /// What was composed stays as it is.
 @target(os: "macos")
-@c_fn("sg_mac_unmark")
-pub fn sg_mac_unmark(view: u64, cmd: u64) {
+@c_fn("sp_mac_unmark")
+pub fn sp_mac_unmark(view: u64, cmd: u64) {
     provide { std.Unsafe } { provide { Native } {
         let mem = memory_of(view)
         if mem == 0 || state(mem).marked == 0 { return }
@@ -112,8 +112,8 @@ pub fn sg_mac_unmark(view: u64, cmd: u64) {
 }
 
 @target(os: "macos")
-@c_fn("sg_mac_selected")
-pub fn sg_mac_selected(view: u64, cmd: u64) -> Span {
+@c_fn("sp_mac_selected")
+pub fn sp_mac_selected(view: u64, cmd: u64) -> Span {
     provide { std.Unsafe } { provide { Native } {
         let mem = memory_of(view)
         if mem == 0 { Span {} } else { Span { at: state(mem).marked_caret } }
@@ -121,8 +121,8 @@ pub fn sg_mac_selected(view: u64, cmd: u64) -> Span {
 }
 
 @target(os: "macos")
-@c_fn("sg_mac_marked")
-pub fn sg_mac_marked(view: u64, cmd: u64) -> Span {
+@c_fn("sp_mac_marked")
+pub fn sp_mac_marked(view: u64, cmd: u64) -> Span {
     provide { std.Unsafe } { provide { Native } {
         let mem = memory_of(view)
         let marked = if mem == 0 { 0 } else { state(mem).marked }
@@ -131,8 +131,8 @@ pub fn sg_mac_marked(view: u64, cmd: u64) -> Span {
 }
 
 @target(os: "macos")
-@c_fn("sg_mac_has_marked")
-pub fn sg_mac_has_marked(view: u64, cmd: u64) -> bool {
+@c_fn("sp_mac_has_marked")
+pub fn sp_mac_has_marked(view: u64, cmd: u64) -> bool {
     provide { std.Unsafe } { provide { Native } {
         let mem = memory_of(view)
         mem != 0 && state(mem).marked != 0
@@ -140,19 +140,19 @@ pub fn sg_mac_has_marked(view: u64, cmd: u64) -> bool {
 }
 
 @target(os: "macos")
-@c_fn("sg_mac_no_text")
-pub fn sg_mac_no_text(view: u64, cmd: u64, move range: Span, actual: u64) -> u64 { 0 }
+@c_fn("sp_mac_no_text")
+pub fn sp_mac_no_text(view: u64, cmd: u64, move range: Span, actual: u64) -> u64 { 0 }
 
 @target(os: "macos")
-@c_fn("sg_mac_attributes")
-pub fn sg_mac_attributes(view: u64, cmd: u64) -> u64 {
+@c_fn("sp_mac_attributes")
+pub fn sp_mac_attributes(view: u64, cmd: u64) -> u64 {
     provide { std.Unsafe } { provide { Native } { get(class(c"NSArray"), c"array") } }
 }
 
 /// Where the caret is on the desktop, for the input method's list.
 @target(os: "macos")
-@c_fn("sg_mac_caret")
-pub fn sg_mac_caret(view: u64, cmd: u64, move range: Span, actual: u64) -> Box {
+@c_fn("sp_mac_caret")
+pub fn sp_mac_caret(view: u64, cmd: u64, move range: Span, actual: u64) -> Box {
     provide { std.Unsafe } { provide { Native } {
         let mem = memory_of(view)
         if mem == 0 { return Box {} }
@@ -164,10 +164,10 @@ pub fn sg_mac_caret(view: u64, cmd: u64, move range: Span, actual: u64) -> Box {
 }
 
 @target(os: "macos")
-@c_fn("sg_mac_index")
-pub fn sg_mac_index(view: u64, cmd: u64, move at: Pair) -> u64 { NOT_FOUND }
+@c_fn("sp_mac_index")
+pub fn sp_mac_index(view: u64, cmd: u64, move at: Pair) -> u64 { NOT_FOUND }
 
 /// Keys that do something instead of typing. The tree has them as keys already, and without this AppKit beeps.
 @target(os: "macos")
-@c_fn("sg_mac_command")
-pub fn sg_mac_command(view: u64, cmd: u64, what: u64) {}
+@c_fn("sp_mac_command")
+pub fn sp_mac_command(view: u64, cmd: u64, what: u64) {}

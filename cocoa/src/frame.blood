@@ -1,5 +1,5 @@
 /// Rectangles of windows. The desktop's y goes up, as AppKit has it.
-namespace sg.cocoa
+namespace sp.cocoa
 
 /// NSPoint and NSSize
 @derive(Copy)
@@ -81,7 +81,7 @@ const A_MINIMIZE: u32 = 2
 const A_MAXIMIZE: u32 = 3
 const A_CLOSE: u32 = 4
 
-pub fn area(part: Part, r: sg.Rect) -> Area {
+pub fn area(part: Part, r: sp.Rect) -> Area {
     let kind = match part {
         .Bar => A_BAR, .Minimize => A_MINIMIZE, .Maximize => A_MAXIMIZE, .Close => A_CLOSE, .Inside => A_INSIDE,
     }

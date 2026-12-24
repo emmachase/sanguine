@@ -1,5 +1,5 @@
 /// Boxes and pixels of glyphs, without Core Graphics.
-namespace sg.coretext
+namespace sp.coretext
 
 /// Whole pixels, y goes down from the baseline
 @derive(Copy)
@@ -18,7 +18,7 @@ fn pixel_area(b: Box, zoom: f64, x: f64, lean: f64) -> Area {
 }
 
 /// Cuts off rows and columns without anything in them.
-fn trim(mut out: sg.GlyphImage) {
+fn trim(mut out: sp.GlyphImage) {
     let each: u64 = if out.color { 4 } else { 1 }
     let (w, h) = (out.w.to_u64(), out.h.to_u64())
     let (x0, y0, x1, y1): (u64, u64, u64, u64) = (w, h, 0, 0)
@@ -52,7 +52,7 @@ fn trim(mut out: sg.GlyphImage) {
 
 /// Fonts for emoji have a few glyphs without colors, digits for example. They came out black and become coverage, so
 /// that they get the color of the text.
-fn drop_black(mut out: sg.GlyphImage) {
+fn drop_black(mut out: sp.GlyphImage) {
     if !out.color { return }
     let n = out.w.to_u64() * out.h.to_u64()
     for i in 0..n { if out.pixels[i * 4] != 0 || out.pixels[i * 4 + 1] != 0 || out.pixels[i * 4 + 2] != 0 { return } }

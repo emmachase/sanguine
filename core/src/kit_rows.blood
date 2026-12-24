@@ -7,7 +7,7 @@
 ///
 /// Points are `f32`, which are too coarse for the last of a million rows. So the content is never longer than
 /// [[CONTENT_MOST]]: far from the start it's a part of the list, moved along when an end comes near.
-namespace sg
+namespace sp
 
 /// Exact to 1/64 point up to here
 const CONTENT_MOST: f32 = 262144.0

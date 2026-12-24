@@ -1,5 +1,5 @@
 /// A real window that never takes the focus, to try presenting and resizing.
-namespace sg.d3d12.pictures
+namespace sp.d3d12.pictures
 
 shareable extern service User {
     fn create_window(
@@ -25,13 +25,13 @@ struct Inside { l: i32 = 0, t: i32 = 0, r: i32 = 0, b: i32 = 0 }
 
 /// 200 frames in a small window that changes its size. It must never take the focus, someone may be typing: it's made with
 /// WS_EX_NOACTIVATE and shown with SW_SHOWNOACTIVATE. Run it only when presenting itself has changed, the pictures need none.
-fn try_window(warp: bool) needs { sg.d3d12.Native, User, std.Unsafe, std.sys.Stdio } fails { sg.com.Failed } {
+fn try_window(warp: bool) needs { sp.d3d12.Native, User, std.Unsafe, std.sys.Stdio } fails { sp.com.Failed } {
     let before = User.foreground()
     // The system's own procedure does all this needs. "Static" is a class that always exists.
     let style: u32 = 0x00cf0000
     // Not activated, and a tool window so that it isn't in the taskbar
-    let hwnd = User.create_window(0x08000080, std.sys.utf8_to_utf16_nul("Static"), std.sys.utf8_to_utf16_nul("Sanguine"), style, 60, 60, 320, 240, 0, 0, 0, 0)
-    if hwnd == 0 { fail sg.com.Failed { code: 0, what: "CreateWindowExW" } }
+    let hwnd = User.create_window(0x08000080, std.sys.utf8_to_utf16_nul("Static"), std.sys.utf8_to_utf16_nul("spectrin"), style, 60, 60, 320, 240, 0, 0, 0, 0)
+    if hwnd == 0 { fail sp.com.Failed { code: 0, what: "CreateWindowExW" } }
     let _ = User.show(hwnd, 4)
     let done = try present_many(hwnd, warp)
     let kept = User.foreground() == before
@@ -45,11 +45,11 @@ fn pump() needs { User } {
     while User.peek(mut m, 0, 0, 0, 1) != 0 { let _ = User.dispatch(m) }
 }
 
-fn present_many(hwnd: u64, warp: bool) needs { sg.d3d12.Native, User, std.Unsafe, std.sys.Stdio } fails { sg.com.Failed } {
-    let card: sg.d3d12.Card = if warp { .Warp } else { .Display }
+fn present_many(hwnd: u64, warp: bool) needs { sp.d3d12.Native, User, std.Unsafe, std.sys.Stdio } fails { sp.com.Failed } {
+    let card: sp.d3d12.Card = if warp { .Warp } else { .Display }
     let r: Inside = .{}
     let _ = User.inside(hwnd, mut r)
-    let gpu = sg.d3d12.open_window(hwnd, r.r.to_u32(), r.b.to_u32(), .{ card, debug: true, timing: true })?
+    let gpu = sp.d3d12.open_window(hwnd, r.r.to_u32(), r.b.to_u32(), .{ card, debug: true, timing: true })?
     gpu.use_blur()
     let start = std.perf.now_ns()
     let (late, hidden, resized): (u32, u32, u32) = (0, 0, 0)
@@ -62,7 +62,7 @@ fn present_many(hwnd: u64, warp: bool) needs { sg.d3d12.Native, User, std.Unsafe
         let _ = User.inside(hwnd, mut r)
         if !gpu.wait_for_frame() { late += 1 }
         if r.r.to_u32() != gpu.w || r.b.to_u32() != gpu.h { resized += 1 }
-        let d = gpu.render(sg.pictures.moving(r.r.to_u32(), r.b.to_u32(), i.to_f32()))?
+        let d = gpu.render(sp.pictures.moving(r.r.to_u32(), r.b.to_u32(), i.to_f32()))?
         if d.hidden { hidden += 1 }
         assert !d.lost
     }

@@ -1,5 +1,5 @@
 /// What all widgets for much content have to stand: being disabled, no room, and names without end.
-namespace sg
+namespace sp
 
 struct MuchApp {
     tab: u64 = 0, side: f32 = 60.0, open: bool = false, branch: bool = false, leaf: bool = false, picked: Picked = .{}

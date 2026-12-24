@@ -1,5 +1,5 @@
 /// Colors, sizes and motion that widgets share. Set `ui.theme` to change all of them.
-namespace sg
+namespace sp
 
 @derive(Copy)
 pub struct Theme {

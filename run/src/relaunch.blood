@@ -1,5 +1,5 @@
-/// Starting the program again: `if sg.relaunch(["--updated"]) == .Started { win.close() }`.
-namespace sg
+/// Starting the program again: `if sp.relaunch(["--updated"]) == .Started { win.close() }`.
+namespace sp
 
 /// What became of [[relaunch]].
 @derive(Copy, Eq)

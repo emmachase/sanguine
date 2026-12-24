@@ -1,6 +1,6 @@
 /// Where things are in a wrapped text, for painting and editing. All positions are from the text's top left, which is
 /// the node's top left plus its padding.
-namespace sg
+namespace sp
 
 /// A glyph with its origin on the baseline.
 @derive(Copy)

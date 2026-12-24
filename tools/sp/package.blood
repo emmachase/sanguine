@@ -1,0 +1,7 @@
+/// The `sp` command: starts an app made with spectrin without a window and hands it commands from a shell.
+Package {
+    name: "sp"
+    src: "src"
+    entry: "sp.tool.main"
+    deps: [Dep { name: "spectrin" }, Dep { name: "spectrin.drive" }]
+}

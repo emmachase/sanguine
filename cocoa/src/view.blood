@@ -1,36 +1,36 @@
 /// The view of a window, a class made while the program runs. It's also its window's delegate, and everything AppKit has to
 /// say arrives here.
-namespace sg.cocoa
+namespace sp.cocoa
 
-const VIEW: std.ffi.CStr = c"SanguineView"
-const KEEPER: std.ffi.CStr = c"SanguineKeeper"
-const MEMORY: std.ffi.CStr = c"sanguine"
+const VIEW: std.ffi.CStr = c"SpectrinView"
+const KEEPER: std.ffi.CStr = c"SpectrinKeeper"
+const MEMORY: std.ffi.CStr = c"spectrin"
 
 /// The addresses of the methods
 @target(os: "macos")
 pub shareable extern service Callbacks {
-    @c_symbol("sg_mac_yes") fn yes_address() -> std.ffi.CFn<fn(u64, u64) -> bool>
-    @c_symbol("sg_mac_layer") fn layer_address() -> std.ffi.CFn<fn(u64, u64) -> u64>
-    @c_symbol("sg_mac_input") fn input_address() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
-    @c_symbol("sg_mac_changed") fn changed_address() -> std.ffi.CFn<fn(u64, u64) -> ()>
-    @c_symbol("sg_mac_close") fn close_address() -> std.ffi.CFn<fn(u64, u64, u64) -> bool>
-    @c_symbol("sg_mac_tick") fn tick_address() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
-    @c_symbol("sg_mac_quit") fn quit_address() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>
-    @c_symbol("sg_mac_drag") fn drag_address() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>
-    @c_symbol("sg_mac_drop") fn drop_address() -> std.ffi.CFn<fn(u64, u64, u64) -> bool>
+    @c_symbol("sp_mac_yes") fn yes_address() -> std.ffi.CFn<fn(u64, u64) -> bool>
+    @c_symbol("sp_mac_layer") fn layer_address() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("sp_mac_input") fn input_address() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("sp_mac_changed") fn changed_address() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("sp_mac_close") fn close_address() -> std.ffi.CFn<fn(u64, u64, u64) -> bool>
+    @c_symbol("sp_mac_tick") fn tick_address() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("sp_mac_quit") fn quit_address() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>
+    @c_symbol("sp_mac_drag") fn drag_address() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>
+    @c_symbol("sp_mac_drop") fn drop_address() -> std.ffi.CFn<fn(u64, u64, u64) -> bool>
 
     // NSTextInputClient
-    @c_symbol("sg_mac_insert") fn insert_address() -> std.ffi.CFn<fn(u64, u64, u64, Span) -> ()>
-    @c_symbol("sg_mac_mark") fn mark_address() -> std.ffi.CFn<fn(u64, u64, u64, Span) -> ()>
-    @c_symbol("sg_mac_unmark") fn unmark_address() -> std.ffi.CFn<fn(u64, u64) -> ()>
-    @c_symbol("sg_mac_selected") fn selected_address() -> std.ffi.CFn<fn(u64, u64) -> Span>
-    @c_symbol("sg_mac_marked") fn marked_address() -> std.ffi.CFn<fn(u64, u64) -> Span>
-    @c_symbol("sg_mac_has_marked") fn has_marked_address() -> std.ffi.CFn<fn(u64, u64) -> bool>
-    @c_symbol("sg_mac_no_text") fn no_text_address() -> std.ffi.CFn<fn(u64, u64, Span, u64) -> u64>
-    @c_symbol("sg_mac_attributes") fn attributes_address() -> std.ffi.CFn<fn(u64, u64) -> u64>
-    @c_symbol("sg_mac_caret") fn caret_address() -> std.ffi.CFn<fn(u64, u64, Span, u64) -> Box>
-    @c_symbol("sg_mac_index") fn index_address() -> std.ffi.CFn<fn(u64, u64, Pair) -> u64>
-    @c_symbol("sg_mac_command") fn command_address() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("sp_mac_insert") fn insert_address() -> std.ffi.CFn<fn(u64, u64, u64, Span) -> ()>
+    @c_symbol("sp_mac_mark") fn mark_address() -> std.ffi.CFn<fn(u64, u64, u64, Span) -> ()>
+    @c_symbol("sp_mac_unmark") fn unmark_address() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("sp_mac_selected") fn selected_address() -> std.ffi.CFn<fn(u64, u64) -> Span>
+    @c_symbol("sp_mac_marked") fn marked_address() -> std.ffi.CFn<fn(u64, u64) -> Span>
+    @c_symbol("sp_mac_has_marked") fn has_marked_address() -> std.ffi.CFn<fn(u64, u64) -> bool>
+    @c_symbol("sp_mac_no_text") fn no_text_address() -> std.ffi.CFn<fn(u64, u64, Span, u64) -> u64>
+    @c_symbol("sp_mac_attributes") fn attributes_address() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("sp_mac_caret") fn caret_address() -> std.ffi.CFn<fn(u64, u64, Span, u64) -> Box>
+    @c_symbol("sp_mac_index") fn index_address() -> std.ffi.CFn<fn(u64, u64, Pair) -> u64>
+    @c_symbol("sp_mac_command") fn command_address() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
 }
 
 fn method(class: u64, name: std.ffi.CStr, code: u64, types: std.ffi.CStr) needs { Objc } {
@@ -61,10 +61,10 @@ fn view_class() -> u64 needs { Native, std.Unsafe } {
     for name in [
         c"windowDidResize:", c"windowDidMove:", c"windowDidBecomeKey:", c"windowDidResignKey:", c"windowDidMiniaturize:",
         c"windowDidDeminiaturize:", c"windowDidEnterFullScreen:", c"windowDidExitFullScreen:",
-        c"windowDidChangeOcclusionState:", c"windowDidChangeScreen:", c"sanguineOptions:",
+        c"windowDidChangeOcclusionState:", c"windowDidChangeScreen:", c"spectrinOptions:",
     ] { method(c, name, Callbacks.changed_address().raw(), c"v@:@") }
     method(c, c"windowShouldClose:", Callbacks.close_address().raw(), c"B@:@")
-    method(c, c"sanguineTick:", Callbacks.tick_address().raw(), c"v@:@")
+    method(c, c"spectrinTick:", Callbacks.tick_address().raw(), c"v@:@")
     for name in [c"draggingEntered:", c"draggingUpdated:"] { method(c, name, Callbacks.drag_address().raw(), c"Q@:@") }
     method(c, c"performDragOperation:", Callbacks.drop_address().raw(), c"B@:@")
     add_typing(c)
@@ -312,7 +312,7 @@ fn settle(mem: u64, now: f64) needs { Native, std.Unsafe } {
 
 // ---- The pointer ----
 
-/// Methods of NSCursor in the order of [[sg.Cursor]] as [[cursor_place]] has them. "" is for none at all.
+/// Methods of NSCursor in the order of [[sp.Cursor]] as [[cursor_place]] has them. "" is for none at all.
 const CURSORS: [std.ffi.CStr; 9] = [
     c"arrowCursor", c"pointingHandCursor", c"IBeamCursor", c"openHandCursor", c"closedHandCursor", c"operationNotAllowedCursor",
     c"crosshairCursor", c"resizeLeftRightCursor", c"resizeUpDownCursor",
@@ -321,7 +321,7 @@ const NO_CURSOR: u32 = 100
 /// These have a method since macOS 15. The number is the corner, as `NSCursorFrameResizePosition` has it.
 const CORNER_CURSOR: u32 = 200
 
-fn cursor_place(c: sg.Cursor) -> u32 {
+fn cursor_place(c: sp.Cursor) -> u32 {
     match c {
         .Default => 0, .Pointer => 1, .Text => 2, .Move | .Grab => 3, .Grabbing => 4, .NotAllowed => 5, .Crosshair => 6,
         .ResizeX => 7, .ResizeY => 8, .ResizeNwse => CORNER_CURSOR + 3, .ResizeNesw => CORNER_CURSOR + 9, .Hidden => NO_CURSOR,
@@ -350,18 +350,18 @@ fn show_cursor(mem: u64) needs { Native, std.Unsafe } {
 // ---- The methods ----
 
 @target(os: "macos")
-@c_fn("sg_mac_yes")
-pub fn sg_mac_yes(view: u64, cmd: u64) -> bool { true }
+@c_fn("sp_mac_yes")
+pub fn sp_mac_yes(view: u64, cmd: u64) -> bool { true }
 
 @target(os: "macos")
-@c_fn("sg_mac_layer")
-pub fn sg_mac_layer(view: u64, cmd: u64) -> u64 {
+@c_fn("sp_mac_layer")
+pub fn sp_mac_layer(view: u64, cmd: u64) -> u64 {
     provide { std.Unsafe } { provide { Native } { get(class(c"CAMetalLayer"), c"layer") } }
 }
 
 @target(os: "macos")
-@c_fn("sg_mac_input")
-pub fn sg_mac_input(view: u64, cmd: u64, event: u64) {
+@c_fn("sp_mac_input")
+pub fn sp_mac_input(view: u64, cmd: u64, event: u64) {
     provide { std.Unsafe } { provide { Native } {
         let mem = memory_of(view)
         if mem != 0 { on_input(mem, view, event) }
@@ -369,8 +369,8 @@ pub fn sg_mac_input(view: u64, cmd: u64, event: u64) {
 }
 
 @target(os: "macos")
-@c_fn("sg_mac_changed")
-pub fn sg_mac_changed(view: u64, cmd: u64) {
+@c_fn("sp_mac_changed")
+pub fn sp_mac_changed(view: u64, cmd: u64) {
     provide { std.Unsafe } { provide { Native } {
         let mem = memory_of(view)
         if mem != 0 { refresh(mem) }
@@ -379,8 +379,8 @@ pub fn sg_mac_changed(view: u64, cmd: u64) {
 
 /// The app decides whether it closes.
 @target(os: "macos")
-@c_fn("sg_mac_close")
-pub fn sg_mac_close(view: u64, cmd: u64, window: u64) -> bool {
+@c_fn("sp_mac_close")
+pub fn sp_mac_close(view: u64, cmd: u64, window: u64) -> bool {
     provide { std.Unsafe } { provide { Native } {
         let mem = memory_of(view)
         if mem != 0 { send(mem, Rec { kind: E_CLOSE }) }
@@ -390,8 +390,8 @@ pub fn sg_mac_close(view: u64, cmd: u64, window: u64) -> bool {
 
 /// Quitting closes all windows, and with the last of them the app ends by itself.
 @target(os: "macos")
-@c_fn("sg_mac_quit")
-pub fn sg_mac_quit(keeper: u64, cmd: u64, application: u64) -> u64 {
+@c_fn("sp_mac_quit")
+pub fn sp_mac_quit(keeper: u64, cmd: u64, application: u64) -> u64 {
     provide { std.Unsafe } { provide { Native } {
         let windows = get(application, c"windows")
         for i in 0..get(windows, c"count") {
@@ -407,8 +407,8 @@ pub fn sg_mac_quit(keeper: u64, cmd: u64, application: u64) -> u64 {
 
 /// The screen refreshes.
 @target(os: "macos")
-@c_fn("sg_mac_tick")
-pub fn sg_mac_tick(view: u64, cmd: u64, link: u64) {
+@c_fn("sp_mac_tick")
+pub fn sp_mac_tick(view: u64, cmd: u64, link: u64) {
     provide { std.Unsafe } { provide { Native } {
         let mem = memory_of(view)
         if mem == 0 { return }
@@ -424,12 +424,12 @@ pub fn sg_mac_tick(view: u64, cmd: u64, link: u64) {
 
 /// NSDragOperationCopy
 @target(os: "macos")
-@c_fn("sg_mac_drag")
-pub fn sg_mac_drag(view: u64, cmd: u64, info: u64) -> u64 { 1 }
+@c_fn("sp_mac_drag")
+pub fn sp_mac_drag(view: u64, cmd: u64, info: u64) -> u64 { 1 }
 
 @target(os: "macos")
-@c_fn("sg_mac_drop")
-pub fn sg_mac_drop(view: u64, cmd: u64, info: u64) -> bool {
+@c_fn("sp_mac_drop")
+pub fn sp_mac_drop(view: u64, cmd: u64, info: u64) -> bool {
     provide { std.Unsafe } { provide { Native } {
         let mem = memory_of(view)
         if mem == 0 { return false }

@@ -1,6 +1,6 @@
 /// Things that are on or off, and one of several: checkboxes, switches, radio groups and segmented controls.
 /// All of them say `true` when the user changed them.
-namespace sg
+namespace sp
 
 /// The space between lines of a label, so its first line is known to be as high as the box beside it
 const LABEL_LINE: f32 = 1.4

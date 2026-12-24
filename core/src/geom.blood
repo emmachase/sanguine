@@ -1,5 +1,5 @@
 /// Points, rectangles and the "not set" number. Everything is in points (1/96 inch at 100%), with y down.
-namespace sg
+namespace sp
 
 /// Marks a number in a [[Style]] or [[Look]] as not set. Compare with [[is_set]], never with `==`.
 pub const UNSET: f32 = std.f32.from_bits(0x7fc0_0000)

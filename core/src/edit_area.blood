@@ -1,5 +1,5 @@
 /// Editing text of many lines in a node that scrolls.
-namespace sg
+namespace sp
 
 /// How many line heights above and below what can be seen are declared too.
 const AREA_SPARE: f32 = 4.0

@@ -1,13 +1,13 @@
 # Seeing and using an app from a shell
 
-`sg` runs an app made with Sanguine without a window and hands it commands. It never touches the real mouse, keyboard,
+`sp` runs an app made with spectrin without a window and hands it commands. It never touches the real mouse, keyboard,
 clipboard or screen. The program needs the driver in it, which costs 700 KB, so it's a package of its own next to the app:
-`provide { sg.Dev }` instead of `sg.Native`, see `examples/counter/dev`. `sg new` makes both. Build that one and the tool
-first: `blood build counter.dev.main -o counter.exe`, `blood build sg.tool.main -o sg.exe`.
+`provide { sp.Dev }` instead of `sp.Native`, see `examples/counter/dev`. `sp new` makes both. Build that one and the tool
+first: `blood build counter.dev.main -o counter.exe`, `blood build sp.tool.main -o sp.exe`.
 
 ```
-$ sg start tasks.exe
-'tasks' runs. sg stop ends it
+$ sp start tasks.exe
+'tasks' runs. sp stop ends it
 window 320x240 dark
 e6dj heading "2 left" #left
 exhf list "Tasks" #tasks
@@ -16,25 +16,25 @@ exhf list "Tasks" #tasks
 ejd6 button "Add" #add
 eqsc button "Clear done" #clear [disabled]
 
-$ sg click 'Buy bread'
+$ sp click 'Buy bread'
 ~ e6dj heading "1 left" #left (was "2 left")
 ~ e81p checkbox "Buy bread" #task [checked] (was [unchecked])
 ~ eqsc button "Clear done" #clear (was [disabled])
 focus e81p checkbox "Buy bread" #task
 
-$ sg click '#clear'
+$ sp click '#clear'
 - e81p checkbox "Buy bread" #task [checked]
 ~ eqsc button "Clear done" #clear [disabled] (was [])
 focus eqsc button "Clear done" #clear
 
-$ sg click '#clear'
+$ sp click '#clear'
 eqsc button "Clear done" #clear is disabled
 
-$ sg lint --matrix
+$ sp lint --matrix
 nothing found
 in 12 windows: 3 widths, 2 scales, dark and light
 
-$ sg stop
+$ sp stop
 bye
 ```
 
@@ -56,12 +56,12 @@ A line is: ref, role, "name", #key, = value, [states]. An action is answered wit
 | judge a motion | `strip out.png --every 30 --count 10 click '#menu'`: pictures of it in one file |
 | know why it's that big or there | `why '#card'` for the layout, `get '#card'` for place, states and style |
 | check your work | `lint`, and `lint --matrix` before you're done. Every finding comes with a fix |
-| compare | `sg diff before.png after.png out.png` |
+| compare | `sp diff before.png after.png out.png` |
 | do it again after a change | `record steps.jsonl`, later `replay steps.jsonl` on a fresh start |
 
 Actions: `click`, `hover`, `type '#name' 'Ann' --replace --enter`, `key ctrl+s`, `scroll`, `drag`, `pinch`, `focus`,
 `resize 400 300`, `theme light`, `scale 1.5`. They go through real events at the node's place: it's scrolled into view
-first, and refused when it's disabled or something covers it. `sg help` has every option.
+first, and refused when it's disabled or something covers it. `sp help` has every option.
 
 ## Time
 
@@ -76,7 +76,7 @@ File dialogs and menus of the system don't open. `snap` lists them as `asks 'exp
 
 ## Good to know
 
-- After building again: `sg stop`, `sg start`. On Windows the program can't be replaced while it runs.
-- Several apps: `sg -s name start ..`, `sg -s name snap`, `sg list`. `sg log` has what the app printed.
+- After building again: `sp stop`, `sp start`. On Windows the program can't be replaced while it runs.
+- Several apps: `sp -s name start ..`, `sp -s name snap`, `sp list`. `sp log` has what the app printed.
 - In tests the same commands work without a process: `d.tell(mut ui, "click '#save'") { ui => view(mut app, mut ui) }`.
-- `sg new my-app` makes an app to start from.
+- `sp new my-app` makes an app to start from.

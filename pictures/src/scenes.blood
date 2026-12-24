@@ -1,69 +1,69 @@
 /// The pictures. Each shows one part of the renderer.
-namespace sg.pictures
+namespace sp.pictures
 
-fn v(x: f32, y: f32) -> sg.Vec2 { sg.Vec2 { x, y } }
+fn v(x: f32, y: f32) -> sp.Vec2 { sp.Vec2 { x, y } }
 
-fn boxes() -> sg.Scene {
+fn boxes() -> sp.Scene {
     let s = blank(640, 400, 0x202428)
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(20.0, 20.0, 80.0, 60.0), color: hex(0x4f8cff) })
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(20.0, 20.0, 80.0, 60.0), color: hex(0x4f8cff) })
     // Between pixels
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(120.5, 20.25, 80.0, 60.5), color: hex(0x4f8cff) })
-    let q = rounded(mut s, sg.rect(220.0, 20.0, 80.0, 60.0), 12.0, hex(0xffffff))
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(120.5, 20.25, 80.0, 60.5), color: hex(0x4f8cff) })
+    let q = rounded(mut s, sp.rect(220.0, 20.0, 80.0, 60.0), 12.0, hex(0xffffff))
     let _ = draw(mut s, q)
-    let q = rounded(mut s, sg.rect(320.0, 20.0, 60.0, 60.0), 30.0, hex(0xff8855))
+    let q = rounded(mut s, sp.rect(320.0, 20.0, 60.0, 60.0), 30.0, hex(0xff8855))
     let _ = draw(mut s, q)
     // Radii that don't fit are scaled down together
-    let e = round_ext(mut s, [60.0, 10.0, 60.0, 0.0], even(0.0), sg.CLEAR)
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(400.0, 20.0, 100.0, 60.0), color: hex(0x66cc88), a: e })
+    let e = round_ext(mut s, [60.0, 10.0, 60.0, 0.0], even(0.0), sp.CLEAR)
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(400.0, 20.0, 100.0, 60.0), color: hex(0x66cc88), a: e })
     // Borders: a hairline, thick, uneven, half transparent, and only at the bottom
-    let e = round_ext(mut s, even(8.0), even(1.0), sg.rgb(0x8899aa))
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(20.0, 100.0, 80.0, 60.0), color: hex(0x30363d), a: e })
-    let e = round_ext(mut s, even(16.0), even(6.0), sg.rgb(0xffcc33))
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(120.0, 100.0, 80.0, 60.0), color: hex(0x30363d), a: e })
-    let e = round_ext(mut s, [20.0, 4.0, 20.0, 4.0], [1.0, 4.0, 10.0, 16.0], sg.rgb(0xff5577))
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(220.0, 100.0, 80.0, 60.0), color: hex(0x30363d), a: e })
-    let e = round_ext(mut s, even(12.0), even(8.0), sg.rgb(0xffffff).alpha(0.4))
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(320.0, 100.0, 80.0, 60.0), color: hex(0x4f8cff), a: e })
-    let e = round_ext(mut s, even(0.0), [0.0, 0.0, 0.0, 2.0], sg.rgb(0x4f8cff))
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(420.0, 100.0, 80.0, 60.0), color: hex(0x30363d), a: e })
+    let e = round_ext(mut s, even(8.0), even(1.0), sp.rgb(0x8899aa))
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(20.0, 100.0, 80.0, 60.0), color: hex(0x30363d), a: e })
+    let e = round_ext(mut s, even(16.0), even(6.0), sp.rgb(0xffcc33))
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(120.0, 100.0, 80.0, 60.0), color: hex(0x30363d), a: e })
+    let e = round_ext(mut s, [20.0, 4.0, 20.0, 4.0], [1.0, 4.0, 10.0, 16.0], sp.rgb(0xff5577))
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(220.0, 100.0, 80.0, 60.0), color: hex(0x30363d), a: e })
+    let e = round_ext(mut s, even(12.0), even(8.0), sp.rgb(0xffffff).alpha(0.4))
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(320.0, 100.0, 80.0, 60.0), color: hex(0x4f8cff), a: e })
+    let e = round_ext(mut s, even(0.0), [0.0, 0.0, 0.0, 2.0], sp.rgb(0x4f8cff))
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(420.0, 100.0, 80.0, 60.0), color: hex(0x30363d), a: e })
     // Only a border
-    let e = round_ext(mut s, even(10.0), even(1.5), sg.rgb(0xffffff))
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(520.0, 100.0, 80.0, 60.0), color: 0, a: e })
+    let e = round_ext(mut s, even(10.0), even(1.5), sp.rgb(0xffffff))
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(520.0, 100.0, 80.0, 60.0), color: 0, a: e })
     // Smooth corners beside round ones
     for i in 0u32..3 {
-        let e = round_ext(mut s, even(28.0), even(if i == 2 { 3.0 } else { 0.0 }), sg.rgb(0xffcc33), i.to_f32() * 0.5)
-        let r = sg.rect(20.0 + i.to_f32() * 110.0, 180.0, 90.0, 90.0)
-        let _ = draw(mut s, sg.Quad { rect: r, color: hex(0xdde4ee), a: e })
+        let e = round_ext(mut s, even(28.0), even(if i == 2 { 3.0 } else { 0.0 }), sp.rgb(0xffcc33), i.to_f32() * 0.5)
+        let r = sp.rect(20.0 + i.to_f32() * 110.0, 180.0, 90.0, 90.0)
+        let _ = draw(mut s, sp.Quad { rect: r, color: hex(0xdde4ee), a: e })
     }
     // Turned and scaled
     let x = around(mut s, 400.0, 225.0, 0.04, 1.0, 1.0)
-    let e = round_ext(mut s, even(10.0), even(1.0), sg.WHITE)
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(350.0, 190.0, 100.0, 70.0), color: hex(0x7755dd), a: e, xform: x })
+    let e = round_ext(mut s, even(10.0), even(1.0), sp.WHITE)
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(350.0, 190.0, 100.0, 70.0), color: hex(0x7755dd), a: e, xform: x })
     let x = around(mut s, 540.0, 225.0, 0.125, 2.0, 0.5)
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(520.0, 205.0, 40.0, 40.0), color: hex(0x22bbaa), xform: x })
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(520.0, 205.0, 40.0, 40.0), color: hex(0x22bbaa), xform: x })
     // Thin things
     for i in 0u32..8 {
         let w = 0.25 + i.to_f32() * 0.25
-        let _ = draw(mut s, sg.Quad { rect: sg.rect(20.0 + i.to_f32() * 12.0, 290.0, w, 40.0), color: hex(0xffffff) })
-        let q = rounded(mut s, sg.rect(130.0 + i.to_f32() * 20.0, 300.0, 2.0 + i.to_f32() * 2.0, 2.0 + i.to_f32() * 2.0), 20.0, hex(0xffffff))
+        let _ = draw(mut s, sp.Quad { rect: sp.rect(20.0 + i.to_f32() * 12.0, 290.0, w, 40.0), color: hex(0xffffff) })
+        let q = rounded(mut s, sp.rect(130.0 + i.to_f32() * 20.0, 300.0, 2.0 + i.to_f32() * 2.0, 2.0 + i.to_f32() * 2.0), 20.0, hex(0xffffff))
         let _ = draw(mut s, q)
     }
     // Two halves that meet have no seam
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(320.0, 290.0, 40.0, 40.0), color: hex(0xffffff) })
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(360.0, 290.0, 40.0, 40.0), color: hex(0xffffff) })
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(320.0, 290.0, 40.0, 40.0), color: hex(0xffffff) })
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(360.0, 290.0, 40.0, 40.0), color: hex(0xffffff) })
     // Alpha over each other
     for i in 0u32..4 {
-        let q = rounded(mut s, sg.rect(430.0 + i.to_f32() * 25.0, 285.0 + i.to_f32() * 10.0, 60.0, 60.0), 10.0, hexa(0xff3366, 0.5))
+        let q = rounded(mut s, sp.rect(430.0 + i.to_f32() * 25.0, 285.0 + i.to_f32() * 10.0, 60.0, 60.0), 10.0, hexa(0xff3366, 0.5))
         let _ = draw(mut s, q)
     }
     s
 }
 
-fn shadows() -> sg.Scene {
+fn shadows() -> sp.Scene {
     let s = blank(640, 300, 0xf4f4f6)
     let at: f32 = 40.0
     for sigma in [1.0f32, 4.0, 12.0] {
-        let r = sg.rect(at, 40.0, 110.0, 80.0)
+        let r = sp.rect(at, 40.0, 110.0, 80.0)
         let q = shadow_of(mut s, r, even(14.0), sigma * 0.5, sigma, hexa(0x000000, 0.45))
         let _ = draw(mut s, q)
         let q = rounded(mut s, r, 14.0, hex(0xffffff))
@@ -71,24 +71,24 @@ fn shadows() -> sg.Scene {
         at += 160.0
     }
     // Not under the box, so a clear one shows no shadow
-    let r = sg.rect(520.0, 40.0, 80.0, 80.0)
+    let r = sp.rect(520.0, 40.0, 80.0, 80.0)
     let q = shadow_of(mut s, r, [40.0, 0.0, 40.0, 8.0], 0.0, 8.0, hexa(0x2255ff, 0.8))
     let _ = draw(mut s, q)
     let at: f32 = 40.0
     for sigma in [1.0f32, 4.0, 12.0] {
-        let r = sg.rect(at, 180.0, 110.0, 80.0)
+        let r = sp.rect(at, 180.0, 110.0, 80.0)
         let q = rounded(mut s, r, 14.0, hex(0xffffff))
         let _ = draw(mut s, q)
         let ext = put(mut s, [
             [r.x, r.y + sigma * 0.5, r.w, r.h], even(14.0), [sigma, 0.0, 0.0, 0.0], [r.x, r.y, r.w, r.h], even(14.0),
         ])
-        let _ = draw(mut s, sg.Quad { rect: r, color: hexa(0x000000, 0.5), shape: .InnerShadow, a: ext })
+        let _ = draw(mut s, sp.Quad { rect: r, color: hexa(0x000000, 0.5), shape: .InnerShadow, a: ext })
         at += 160.0
     }
     s
 }
 
-fn strokes() -> sg.Scene {
+fn strokes() -> sp.Scene {
     let s = blank(640, 400, 0xffffff)
     let ink = hex(0x223344)
     stroke(mut s, [v(20.0, 20.0), v(100.0, 60.0), v(40.0, 90.0), v(120.0, 95.0)], Pen { half: 5.0, cap: 1.0, color: ink })
@@ -99,10 +99,10 @@ fn strokes() -> sg.Scene {
     stroke(mut s, [v(400.0, 65.0), v(620.0, 65.0)], Pen { half: 5.0, cap: 2.0, color: ink })
     stroke(mut s, [v(400.0, 85.0), v(500.0, 85.0), v(500.0, 120.0), v(620.0, 120.0)], Pen { half: 2.0, dash: 7.0, color: ink })
     // A curve as many pieces, half transparent: no seams
-    let wave: Vec<sg.Vec2> = []
+    let wave: Vec<sp.Vec2> = []
     for i in 0u32..80 { wave.push(v(20.0 + i.to_f32() * 4.0, 150.0 + (i.to_f32() * 0.15).sin() * 25.0)) }
     let g = gradient_of(mut s, 1.0, false, [20.0, 0.0, 340.0, 0.0],
-        [Stop { color: sg.rgb(0xff3366), at: 0.0 }, Stop { color: sg.rgb(0x3366ff), at: 1.0 }])
+        [Stop { color: sp.rgb(0xff3366), at: 0.0 }, Stop { color: sp.rgb(0x3366ff), at: 1.0 }])
     stroke(mut s, wave.view_of(), Pen { half: 4.0, cap: 1.0, color: hexa(0xffffff, 0.6), gradient: g })
     // Arcs
     let arcs: [[f32; 5]; 5] = [
@@ -112,22 +112,22 @@ fn strokes() -> sg.Scene {
     for i in 0u64..5 {
         let a = arcs[i]
         let ext = put(mut s, [[a[0], a[1], a[2], a[3]], [a[4], 0.0, 0.0, 0.0]])
-        let r = sg.rect(20.0 + i.to_f32() * 90.0, 220.0, 74.0, 74.0)
-        let _ = draw(mut s, sg.Quad { rect: r, color: hex(0x3366ff), shape: .Arc, a: ext })
+        let r = sp.rect(20.0 + i.to_f32() * 90.0, 220.0, 74.0, 74.0)
+        let _ = draw(mut s, sp.Quad { rect: r, color: hex(0x3366ff), shape: .Arc, a: ext })
     }
     let x = around(mut s, 560.0, 250.0, 0.0, 1.5, 0.75)
     let ext = put(mut s, [[30.0, 4.0, 0.0, 1.0], even(0.0)])
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(523.0, 213.0, 74.0, 74.0), color: ink, shape: .Arc, a: ext, xform: x })
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(523.0, 213.0, 74.0, 74.0), color: ink, shape: .Arc, a: ext, xform: x })
     s
 }
 
-fn operations(mut s: sg.Scene, x: f32, ops: [[f32; 4]]) {
+fn operations(mut s: sp.Scene, x: f32, ops: [[f32; 4]]) {
     let first = put(mut s, ops)
-    let r = sg.rect(x - 41.0, 159.0, 82.0, 82.0)
-    let _ = draw(mut s, sg.Quad { rect: r, color: hex(0x2277cc), shape: .Sdf, a: first, b: (ops.len() / 3).to_u32() })
+    let r = sp.rect(x - 41.0, 159.0, 82.0, 82.0)
+    let _ = draw(mut s, sp.Quad { rect: r, color: hex(0x2277cc), shape: .Sdf, a: first, b: (ops.len() / 3).to_u32() })
 }
 
-fn paths() -> sg.Scene {
+fn paths() -> sp.Scene {
     let s = blank(640, 380, 0xffffff)
     // A ring from two circles: the hole by direction, and by even-odd
     for i in 0u32..2 {
@@ -139,14 +139,14 @@ fn paths() -> sg.Scene {
     }
     // A star that crosses itself, nonzero and even-odd
     for i in 0u32..2 {
-        let points: Vec<sg.Vec2> = []
+        let points: Vec<sp.Vec2> = []
         for k in 0u32..5 {
             let a = (k.to_f32() * 0.4 - 0.25) * 6.2831853
             points.push(v(320.0 + i.to_f32() * 130.0 + a.cos() * 55.0, 75.0 + a.sin() * 55.0))
         }
         let all = Vec.from_fn(5, { k => line_curve(points[k], points[(k + 1) % 5]) })
         let g = gradient_of(mut s, 1.0, true, [0.0, 20.0, 0.0, 130.0],
-            [Stop { color: sg.rgb(0xff8800), at: 0.0 }, Stop { color: sg.rgb(0x7700ff), at: 1.0 }])
+            [Stop { color: sp.rgb(0xff8800), at: 0.0 }, Stop { color: sp.rgb(0x7700ff), at: 1.0 }])
         let q = filled(mut s, all.view_of(), 8, i == 1, hex(0xffffff), g)
         let _ = draw(mut s, q)
     }
@@ -186,67 +186,67 @@ fn paths() -> sg.Scene {
         } else {
             [[4.0, 0.0, 0.0, 4.0], [x, 305.0, 42.0, 20.0], [5.0, 0.0, 0.0, 0.0], [0.0, 0.0, 8.0, 0.0], [x, 305.0, 22.0, 0.0], even(0.0)]
         })
-        let q = sg.Quad { rect: sg.rect(x - 80.0, 245.0, 160.0, 120.0), shape: .Sdf, a: ops, b: 2 }
+        let q = sp.Quad { rect: sp.rect(x - 80.0, 245.0, 160.0, 120.0), shape: .Sdf, a: ops, b: 2 }
         let shade = put(mut s, [[0.0, 6.0, 1.0, 1.0], even(0.0), [0.0, 4.0, 0.0, 0.0]])
-        let line = put(mut s, [[1.5, 0.0, 0.0, 0.0], entry_of(sg.rgb(0x223344)), even(0.0)])
+        let line = put(mut s, [[1.5, 0.0, 0.0, 0.0], entry_of(sp.rgb(0x223344)), even(0.0)])
         let inside = put(mut s, [[0.0, 3.0, 0.0, 2.0], even(0.0), [0.0, 3.0, 0.0, 0.0]])
-        let _ = draw(mut s, sg.Quad { color: hexa(0x000000, 0.5), flags: shade << 8, ..q })
-        let _ = draw(mut s, sg.Quad { color: hex(0xffffff), flags: line << 8, ..q })
-        let _ = draw(mut s, sg.Quad { color: hexa(0x0044aa, 0.5), flags: inside << 8, ..q })
+        let _ = draw(mut s, sp.Quad { color: hexa(0x000000, 0.5), flags: shade << 8, ..q })
+        let _ = draw(mut s, sp.Quad { color: hex(0xffffff), flags: line << 8, ..q })
+        let _ = draw(mut s, sp.Quad { color: hexa(0x0044aa, 0.5), flags: inside << 8, ..q })
     }
     s
 }
 
-fn gradients() -> sg.Scene {
+fn gradients() -> sp.Scene {
     let s = blank(640, 300, 0x101010)
-    let two = [Stop { color: sg.rgb(0xff0044), at: 0.0 }, Stop { color: sg.rgb(0x0066ff), at: 1.0 }]
+    let two = [Stop { color: sp.rgb(0xff0044), at: 0.0 }, Stop { color: sp.rgb(0x0066ff), at: 1.0 }]
     for i in 0u32..2 {
         let y = 20.0 + i.to_f32() * 40.0
         let g = gradient_of(mut s, 1.0, i == 1, [20.0, 0.0, 320.0, 0.0], two)
-        let _ = draw(mut s, sg.Quad { rect: sg.rect(20.0, y, 300.0, 30.0), color: hex(0xffffff), b: g })
+        let _ = draw(mut s, sp.Quad { rect: sp.rect(20.0, y, 300.0, 30.0), color: hex(0xffffff), b: g })
     }
-    let many = Vec.from_fn(8, { i => Stop { color: sg.oklch(0.7, 0.15, i.to_f32() / 8.0), at: i.to_f32() / 7.0 } })
+    let many = Vec.from_fn(8, { i => Stop { color: sp.oklch(0.7, 0.15, i.to_f32() / 8.0), at: i.to_f32() / 7.0 } })
     let g = gradient_of(mut s, 1.0, false, [340.0, 20.0, 620.0, 90.0], many.view_of())
-    let e = round_ext(mut s, even(20.0), even(2.0), sg.WHITE)
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(340.0, 20.0, 280.0, 70.0), color: hex(0xffffff), a: e, b: g })
+    let e = round_ext(mut s, even(20.0), even(2.0), sp.WHITE)
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(340.0, 20.0, 280.0, 70.0), color: hex(0xffffff), a: e, b: g })
     // Radial with different radii, conic, a hard edge, and one that ends clear
     let g = gradient_of(mut s, 2.0, false, [90.0, 160.0, 70.0, 40.0], two)
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(20.0, 110.0, 140.0, 100.0), color: hex(0xffffff), b: g })
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(20.0, 110.0, 140.0, 100.0), color: hex(0xffffff), b: g })
     let g = gradient_of(mut s, 3.0, false, [240.0, 160.0, 0.75, 0.0], two)
-    let e = round_ext(mut s, even(50.0), even(0.0), sg.CLEAR)
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(190.0, 110.0, 100.0, 100.0), color: hex(0xffffff), a: e, b: g })
+    let e = round_ext(mut s, even(50.0), even(0.0), sp.CLEAR)
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(190.0, 110.0, 100.0, 100.0), color: hex(0xffffff), a: e, b: g })
     let hard = [
-        Stop { color: sg.rgb(0xffcc00), at: 0.0 }, Stop { color: sg.rgb(0xffcc00), at: 0.5 },
-        Stop { color: sg.rgb(0x111111), at: 0.5 }, Stop { color: sg.rgb(0x111111), at: 1.0 },
+        Stop { color: sp.rgb(0xffcc00), at: 0.0 }, Stop { color: sp.rgb(0xffcc00), at: 0.5 },
+        Stop { color: sp.rgb(0x111111), at: 0.5 }, Stop { color: sp.rgb(0x111111), at: 1.0 },
     ]
     let g = gradient_of(mut s, 1.0, false, [320.0, 110.0, 420.0, 210.0], hard)
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(320.0, 110.0, 100.0, 100.0), color: hex(0xffffff), b: g })
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(320.0, 110.0, 100.0, 100.0), color: hex(0xffffff), b: g })
     let g = gradient_of(mut s, 1.0, false, [440.0, 0.0, 620.0, 0.0],
-        [Stop { color: sg.rgb(0xffffff), at: 0.0 }, Stop { color: sg.rgb(0xffffff).alpha(0.0), at: 1.0 }])
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(440.0, 110.0, 180.0, 100.0), color: hex(0xffffff), b: g })
+        [Stop { color: sp.rgb(0xffffff), at: 0.0 }, Stop { color: sp.rgb(0xffffff).alpha(0.0), at: 1.0 }])
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(440.0, 110.0, 180.0, 100.0), color: hex(0xffffff), b: g })
     // Nearly one color, where steps would show
     let g = gradient_of(mut s, 1.0, false, [0.0, 0.0, 640.0, 0.0],
-        [Stop { color: sg.rgb(0x181818), at: 0.0 }, Stop { color: sg.rgb(0x202020), at: 1.0 }])
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(0.0, 230.0, 640.0, 35.0), color: hex(0xffffff), b: g })
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(0.0, 265.0, 640.0, 35.0), color: hex(0xffffff), b: g, flags: 1 })
+        [Stop { color: sp.rgb(0x181818), at: 0.0 }, Stop { color: sp.rgb(0x202020), at: 1.0 }])
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(0.0, 230.0, 640.0, 35.0), color: hex(0xffffff), b: g })
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(0.0, 265.0, 640.0, 35.0), color: hex(0xffffff), b: g, flags: 1 })
     s
 }
 
-fn stripes(mut s: sg.Scene, r: sg.Rect, clip: u32) {
+fn stripes(mut s: sp.Scene, r: sp.Rect, clip: u32) {
     for i in 0u32..10 {
-        let part = sg.rect(r.x, r.y + r.h * i.to_f32() / 10.0, r.w, r.h / 10.0)
-        let _ = draw(mut s, sg.Quad { rect: part, color: hex(if i % 2 == 0 { 0x3366ff } else { 0xffaa22 }), clip })
+        let part = sp.rect(r.x, r.y + r.h * i.to_f32() / 10.0, r.w, r.h / 10.0)
+        let _ = draw(mut s, sp.Quad { rect: part, color: hex(if i % 2 == 0 { 0x3366ff } else { 0xffaa22 }), clip })
     }
 }
 
-fn clip_to(mut s: sg.Scene, c: sg.Clip) -> u32 {
+fn clip_to(mut s: sp.Scene, c: sp.Clip) -> u32 {
     s.clips.push(c)
     s.clips.len().to_u32() - 1
 }
 
-fn area(i: u32) -> sg.Rect { sg.rect(20.0 + (i % 5).to_f32() * 122.0, 20.0 + (i / 5).to_f32() * 120.0, 100.0, 100.0) }
+fn area(i: u32) -> sp.Rect { sp.rect(20.0 + (i % 5).to_f32() * 122.0, 20.0 + (i / 5).to_f32() * 120.0, 100.0, 100.0) }
 
-fn clips() -> sg.Scene {
+fn clips() -> sp.Scene {
     let s = blank(640, 260, 0xffffff)
     let c = clip_to(mut s, .{ rect: area(0), radii: .{ tl: 30.0, tr: 0.0, br: 50.0, bl: 10.0 } })
     stripes(mut s, area(0), c)
@@ -255,7 +255,7 @@ fn clips() -> sg.Scene {
     for i in 0u32..4 {
         let r = area(1)
         let by = i.to_f32() * 12.0
-        c = clip_to(mut s, .{ rect: sg.rect(r.x + by, r.y, r.w - by, r.h - by), radii: .{ tl: 20.0, tr: 20.0, br: 20.0, bl: 20.0 }, parent: c })
+        c = clip_to(mut s, .{ rect: sp.rect(r.x + by, r.y, r.w - by, r.h - by), radii: .{ tl: 20.0, tr: 20.0, br: 20.0, bl: 20.0 }, parent: c })
     }
     stripes(mut s, area(1), c)
     // Turned
@@ -269,7 +269,7 @@ fn clips() -> sg.Scene {
     // A gradient's alpha
     let r = area(4)
     let g = gradient_of(mut s, 2.0, false, [r.x + 50.0, r.y + 50.0, 50.0, 50.0],
-        [Stop { color: sg.WHITE, at: 0.6 }, Stop { color: sg.CLEAR, at: 1.0 }])
+        [Stop { color: sp.WHITE, at: 0.6 }, Stop { color: sp.CLEAR, at: 1.0 }])
     let c = clip_to(mut s, .{ rect: r, kind: .Mask, data: g })
     stripes(mut s, r, c)
     // A star
@@ -297,27 +297,27 @@ fn test_card(w: u32, h: u32) -> Vec<u8> {
     out
 }
 
-fn images() -> sg.Scene {
+fn images() -> sp.Scene {
     let s = blank(640, 300, 0x334455)
-    s.images.push(.Add { id: sg.ImageId { n: 1 }, w: 256, h: 256, rgba: test_card(256, 256) })
+    s.images.push(.Add { id: sp.ImageId { n: 1 }, w: 256, h: 256, rgba: test_card(256, 256) })
     let tiny: Vec<u8> = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 128]
-    s.images.push(.Add { id: sg.ImageId { n: 2 }, w: 2, h: 2, rgba: move tiny })
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(10.0, 10.0, 256.0, 256.0), color: hex(0xffffff), shape: .Image, b: 1 })
-    let e = round_ext(mut s, even(16.0), even(2.0), sg.WHITE)
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(280.0, 10.0, 100.0, 100.0), color: hex(0xffffff), shape: .Image, a: e, b: 1 })
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(390.0, 10.0, 40.0, 40.0), color: hex(0xffffff), shape: .Image, b: 1 })
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(390.0, 60.0, 16.0, 16.0), color: hex(0xffffff), shape: .Image, b: 1 })
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(440.0, 10.0, 60.0, 60.0), color: hex(0xffffff), shape: .Image, b: 2 })
+    s.images.push(.Add { id: sp.ImageId { n: 2 }, w: 2, h: 2, rgba: move tiny })
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(10.0, 10.0, 256.0, 256.0), color: hex(0xffffff), shape: .Image, b: 1 })
+    let e = round_ext(mut s, even(16.0), even(2.0), sp.WHITE)
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(280.0, 10.0, 100.0, 100.0), color: hex(0xffffff), shape: .Image, a: e, b: 1 })
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(390.0, 10.0, 40.0, 40.0), color: hex(0xffffff), shape: .Image, b: 1 })
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(390.0, 60.0, 16.0, 16.0), color: hex(0xffffff), shape: .Image, b: 1 })
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(440.0, 10.0, 60.0, 60.0), color: hex(0xffffff), shape: .Image, b: 2 })
     // Only its alpha, in another color
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(510.0, 10.0, 100.0, 100.0), color: hex(0xffcc00), shape: .Image, b: 1, flags: 8 })
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(510.0, 10.0, 100.0, 100.0), color: hex(0xffcc00), shape: .Image, b: 1, flags: 8 })
     // Beyond the picture: clear, clamp, repeat, mirror
     let part = put(mut s, [[-0.5, -0.5, 2.0, 2.0]])
     for i in 0u32..4 {
-        let r = sg.rect(280.0 + i.to_f32() * 90.0, 130.0, 80.0, 80.0)
-        let _ = draw(mut s, sg.Quad { rect: r, color: hex(0xffffff), shape: .Image, b: 1, c: part, flags: i << 1 })
+        let r = sp.rect(280.0 + i.to_f32() * 90.0, 130.0, 80.0, 80.0)
+        let _ = draw(mut s, sp.Quad { rect: r, color: hex(0xffffff), shape: .Image, b: 1, c: part, flags: i << 1 })
     }
     let part = put(mut s, [[0.25, 0.25, 0.5, 0.5]])
     let x = around(mut s, 320.0, 255.0, 0.05, 1.0, 1.0)
-    let _ = draw(mut s, sg.Quad { rect: sg.rect(285.0, 230.0, 70.0, 50.0), color: hexa(0xffffff, 0.5), shape: .Image, b: 1, c: part, xform: x })
+    let _ = draw(mut s, sp.Quad { rect: sp.rect(285.0, 230.0, 70.0, 50.0), color: hexa(0xffffff, 0.5), shape: .Image, b: 1, c: part, xform: x })
     s
 }

@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 test "nodes keep their id when an unnamed sibling comes before them" {
     provide { Fonts.Mono } {

@@ -1,18 +1,18 @@
 /// Dialogs for files and folders. Each runs on a thread of its own, so neither the app nor its window waits. Only in the
 /// program when the app calls [[Window.ask_file]].
-namespace sg.win
+namespace sp.win
 
 pub shareable extern service Dialogs {
-    @c_symbol("sg_win_dialog") fn dialog_address() -> std.ffi.CFn<fn(u64) -> u32>
-    @c_symbol("sg_win_end_dialog") fn end_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
-    @c_symbol("sg_win_end_one") fn end_one_address() -> std.ffi.CFn<fn(u64, i64) -> i32>
+    @c_symbol("sp_win_dialog") fn dialog_address() -> std.ffi.CFn<fn(u64) -> u32>
+    @c_symbol("sp_win_end_dialog") fn end_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
+    @c_symbol("sp_win_end_one") fn end_one_address() -> std.ffi.CFn<fn(u64, i64) -> i32>
     fn EnumThreadWindows(thread: u32, each: u64, data: i64) -> i32 = "EnumThreadWindows"
     fn IsWindowEnabled(w: u64) -> i32 = "IsWindowEnabled"
     fn CoInitializeEx(reserved: u64, how: u32) -> i32 = "CoInitializeEx"
     fn CoUninitialize() = "CoUninitialize"
-    fn CoCreateInstance(class: sg.com.Guid, outer: u64, context: u32, iid: sg.com.Guid, mut out: u64) -> i32 = "CoCreateInstance"
+    fn CoCreateInstance(class: sp.com.Guid, outer: u64, context: u32, iid: sp.com.Guid, mut out: u64) -> i32 = "CoCreateInstance"
     fn CoTaskMemFree(at: u64) = "CoTaskMemFree"
-    fn SHCreateItemFromParsingName(path: u64, context: u64, iid: sg.com.Guid, mut out: u64) -> i32 = "SHCreateItemFromParsingName"
+    fn SHCreateItemFromParsingName(path: u64, context: u64, iid: sp.com.Guid, mut out: u64) -> i32 = "SHCreateItemFromParsingName"
     @indirect fn with_address(f: u64, this: u64, a: u64) -> i32
     @indirect fn with_number(f: u64, this: u64, n: u32) -> i32
     @indirect fn with_kinds(f: u64, this: u64, n: u32, kinds: u64) -> i32
@@ -21,11 +21,11 @@ pub shareable extern service Dialogs {
     @indirect fn get_item(f: u64, this: u64, n: u32, mut out: u64) -> i32
 }
 
-const CLASS_OPEN: sg.com.Guid = .{ a: 0xdc1c5a9c, b: 0xe88a, c: 0x4dde, d: [0xa5, 0xa1, 0x60, 0xf8, 0x2a, 0x20, 0xae, 0xf7] }
-const CLASS_SAVE: sg.com.Guid = .{ a: 0xc0b4e2f3, b: 0xba21, c: 0x4773, d: [0x8d, 0xba, 0x33, 0x5e, 0xc9, 0x46, 0xeb, 0x8b] }
-const IID_OPEN: sg.com.Guid = .{ a: 0xd57c7288, b: 0xd4ad, c: 0x4768, d: [0xbe, 0x02, 0x9d, 0x96, 0x95, 0x32, 0xd9, 0x60] }
-const IID_SAVE: sg.com.Guid = .{ a: 0x84bccd23, b: 0x5fde, c: 0x4cdb, d: [0xae, 0xa4, 0xaf, 0x64, 0xb8, 0x3d, 0x78, 0xab] }
-const IID_ITEM: sg.com.Guid = .{ a: 0x43826d1e, b: 0xe718, c: 0x42ee, d: [0xbc, 0x55, 0xa1, 0xe2, 0x61, 0xc3, 0x7b, 0xfe] }
+const CLASS_OPEN: sp.com.Guid = .{ a: 0xdc1c5a9c, b: 0xe88a, c: 0x4dde, d: [0xa5, 0xa1, 0x60, 0xf8, 0x2a, 0x20, 0xae, 0xf7] }
+const CLASS_SAVE: sp.com.Guid = .{ a: 0xc0b4e2f3, b: 0xba21, c: 0x4773, d: [0x8d, 0xba, 0x33, 0x5e, 0xc9, 0x46, 0xeb, 0x8b] }
+const IID_OPEN: sp.com.Guid = .{ a: 0xd57c7288, b: 0xd4ad, c: 0x4768, d: [0xbe, 0x02, 0x9d, 0x96, 0x95, 0x32, 0xd9, 0x60] }
+const IID_SAVE: sp.com.Guid = .{ a: 0x84bccd23, b: 0x5fde, c: 0x4cdb, d: [0xae, 0xa4, 0xaf, 0x64, 0xb8, 0x3d, 0x78, 0xab] }
+const IID_ITEM: sp.com.Guid = .{ a: 0x43826d1e, b: 0xe718, c: 0x42ee, d: [0xbc, 0x55, 0xa1, 0xe2, 0x61, 0xc3, 0x7b, 0xfe] }
 
 /// What to ask, as the dialog's thread gets it: one piece of memory, followed by the kinds, with a text beside it.
 @derive(Copy)
@@ -58,7 +58,7 @@ fn TextPool.add(mut p: TextPool, text: str) -> u64 {
 }
 
 /// `*.png;*.jpg`
-fn pattern_of(kind: sg.FileKind) -> str {
+fn pattern_of(kind: sp.FileKind) -> str {
     if kind.endings.len() == 0 { return "*.*" }
     let out = ""
     for e in kind.endings {
@@ -68,9 +68,9 @@ fn pattern_of(kind: sg.FileKind) -> str {
     out
 }
 
-/// Answers later with an [[sg.Event.Answer]] with this key. A window has one dialog at a time, a second is cancelled at
+/// Answers later with an [[sp.Event.Answer]] with this key. A window has one dialog at a time, a second is cancelled at
 /// once. Menus are for [[Window.ask_menu]].
-pub fn Window.ask_file(w: Window, key: str, question: sg.Question) needs { Sys, std.Unsafe } {
+pub fn Window.ask_file(w: Window, key: str, question: sp.Question) needs { Sys, std.Unsafe } {
     match question {
         .OpenFile { title, kinds, many, folder } => w.dialog(key, title, folder, "", kinds, 0x1040 | (if many { 0x200u32 } else { 0 }), false),
         .SaveFile { title, kinds, name, folder } => w.dialog(key, title, folder, name, kinds, 0x42, true),
@@ -79,7 +79,7 @@ pub fn Window.ask_file(w: Window, key: str, question: sg.Question) needs { Sys, 
     }
 }
 
-fn Window.dialog(w: Window, key: str, title: str, folder: str, name: str, kinds: [sg.FileKind], flags: u32, save: bool)
+fn Window.dialog(w: Window, key: str, title: str, folder: str, name: str, kinds: [sp.FileKind], flags: u32, save: bool)
     needs { Sys, std.Unsafe } {
     if w.mem == 0 { return }
     let pool = TextPool {}
@@ -160,8 +160,8 @@ fn end_dialog(at: u64) needs { Kernel, std.Unsafe } {
 }
 
 @target(os: "windows")
-@c_fn("sg_win_dialog")
-pub fn sg_win_dialog(at: u64) -> u32 {
+@c_fn("sp_win_dialog")
+pub fn sp_win_dialog(at: u64) -> u32 {
     provide { std.Unsafe } { provide { Sys } {
         let ask = peek<DialogAsk>(at)
         let me = Kernel.GetCurrentThreadId()
@@ -182,8 +182,8 @@ pub fn sg_win_dialog(at: u64) -> u32 {
 }
 
 @target(os: "windows")
-@c_fn("sg_win_end_dialog")
-pub fn sg_win_end_dialog(mem: u64, window: u64, text: u64, len: u64, thread: u64) {
+@c_fn("sp_win_end_dialog")
+pub fn sp_win_end_dialog(mem: u64, window: u64, text: u64, len: u64, thread: u64) {
     provide { std.Unsafe } { provide { Sys } {
         let _ = Dialogs.EnumThreadWindows(thread.to_u32(), Dialogs.end_one_address().raw(), 0)
     } }
@@ -191,8 +191,8 @@ pub fn sg_win_end_dialog(mem: u64, window: u64, text: u64, len: u64, thread: u64
 
 /// The one that can be used, which may be a question on top of the dialog.
 @target(os: "windows")
-@c_fn("sg_win_end_one")
-pub fn sg_win_end_one(window: u64, data: i64) -> i32 {
+@c_fn("sp_win_end_one")
+pub fn sp_win_end_one(window: u64, data: i64) -> i32 {
     provide { std.Unsafe } { provide { Sys } {
         if User.IsWindowVisible(window) != 0 && Dialogs.IsWindowEnabled(window) != 0 {
             let _ = User.PostMessageW(window, WM_CLOSE, 0, 0)
@@ -206,32 +206,32 @@ fn run_dialog(at: u64, ask: DialogAsk) -> bool needs { Sys, std.Unsafe } {
     let d: u64 = 0
     let class = if ask.save { CLASS_SAVE } else { CLASS_OPEN }
     if Dialogs.CoCreateInstance(class, 0, 1, if ask.save { IID_SAVE } else { IID_OPEN }, mut d) < 0 { return false }
-    defer sg.com.release(mut d)
-    let _ = Dialogs.with_number(sg.com.slot(d, 9), d, ask.flags)
-    if ask.kinds > 0 { let _ = Dialogs.with_kinds(sg.com.slot(d, 4), d, ask.kinds, at + ASK_SIZE) }
-    if ask.title != 0 { let _ = Dialogs.with_address(sg.com.slot(d, 17), d, ask.title) }
-    if ask.name != 0 { let _ = Dialogs.with_address(sg.com.slot(d, 15), d, ask.name) }
-    if ask.ending != 0 { let _ = Dialogs.with_address(sg.com.slot(d, 22), d, ask.ending) }
+    defer sp.com.release(mut d)
+    let _ = Dialogs.with_number(sp.com.slot(d, 9), d, ask.flags)
+    if ask.kinds > 0 { let _ = Dialogs.with_kinds(sp.com.slot(d, 4), d, ask.kinds, at + ASK_SIZE) }
+    if ask.title != 0 { let _ = Dialogs.with_address(sp.com.slot(d, 17), d, ask.title) }
+    if ask.name != 0 { let _ = Dialogs.with_address(sp.com.slot(d, 15), d, ask.name) }
+    if ask.ending != 0 { let _ = Dialogs.with_address(sp.com.slot(d, 22), d, ask.ending) }
     if ask.folder != 0 {
         let folder: u64 = 0
         if Dialogs.SHCreateItemFromParsingName(ask.folder, 0, IID_ITEM, mut folder) >= 0 {
-            let _ = Dialogs.with_address(sg.com.slot(d, 12), d, folder)
-            sg.com.release(mut folder)
+            let _ = Dialogs.with_address(sp.com.slot(d, 12), d, folder)
+            sp.com.release(mut folder)
         }
     }
     let s = shared(ask.mem)
     // Over the window, which can't be used meanwhile
-    if Dialogs.with_address(sg.com.slot(d, 3), d, if s.visible { s.window } else { 0 }) < 0 { return false }
+    if Dialogs.with_address(sp.com.slot(d, 3), d, if s.visible { s.window } else { 0 }) < 0 { return false }
     let result: u64 = 0
-    if Dialogs.get_object(sg.com.slot(d, if ask.save { 20 } else { 27 }), d, mut result) < 0 { return false }
-    defer sg.com.release(mut result)
+    if Dialogs.get_object(sp.com.slot(d, if ask.save { 20 } else { 27 }), d, mut result) < 0 { return false }
+    defer sp.com.release(mut result)
     send_paths(ask, result)
 }
 
 /// `result` is a list of items, or a single one from a dialog that saves.
 fn send_paths(ask: DialogAsk, result: u64) -> bool needs { Sys, std.Unsafe } {
     let count: u32 = 1
-    if !ask.save { let _ = Dialogs.get_number(sg.com.slot(result, 7), result, mut count) }
+    if !ask.save { let _ = Dialogs.get_number(sp.com.slot(result, 7), result, mut count) }
     let units = ask.key_len + 1
     for i in 0..count { units += copy_path(ask, result, i, 0) }
     let text = new_text(units)
@@ -248,11 +248,11 @@ fn send_paths(ask: DialogAsk, result: u64) -> bool needs { Sys, std.Unsafe } {
 /// Writes the path with its 0 to `to`, unless that's 0. Returns how many units it has.
 fn copy_path(ask: DialogAsk, result: u64, i: u32, to: u64) -> u64 needs { Sys, std.Unsafe } {
     let item = result
-    if !ask.save && Dialogs.get_item(sg.com.slot(result, 8), result, i, mut item) < 0 { return 0 }
+    if !ask.save && Dialogs.get_item(sp.com.slot(result, 8), result, i, mut item) < 0 { return 0 }
     let path: u64 = 0
     // SIGDN_FILESYSPATH
-    let got = Dialogs.get_item(sg.com.slot(item, 5), item, 0x8005_8000, mut path) >= 0
-    if !ask.save { sg.com.release(mut item) }
+    let got = Dialogs.get_item(sp.com.slot(item, 5), item, 0x8005_8000, mut path) >= 0
+    if !ask.save { sp.com.release(mut item) }
     if !got { return 0 }
     let n = wide_len(path) + 1
     if to != 0 { copy_units(path, to, n) }

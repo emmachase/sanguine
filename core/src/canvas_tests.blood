@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 /// One canvas of 100 x 50 at 10, 10, and nothing else.
 fn paint_canvas(mut ui: Ui, body: (mut Painter) -> ()) needs { Fonts } {

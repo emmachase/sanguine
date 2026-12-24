@@ -1,4 +1,4 @@
-namespace sg.shaders
+namespace sp.shaders
 
 test "fields get places that don't cross four floats" {
     let p = params_of("struct Params { float speed; // how fast; really\n float4 tint; float2 a, b; };")?

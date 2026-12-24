@@ -1,5 +1,5 @@
 /// Outlines: building them, reading SVG path text, and turning them into what [[Shape.Path]] and [[Shape.Segment]] want.
-namespace sg
+namespace sp
 
 @derive(Copy, Eq)
 pub enum PathVerb { Move, Line, Quad, Cubic, Close }

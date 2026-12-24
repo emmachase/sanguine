@@ -6,7 +6,7 @@
 /// - [[Ui.play]] and [[Ui.play_on]]: a sequence of steps, once
 /// - [[Ui.cycle]], [[Ui.pulse]] and [[Ui.elapsed]]: endless
 /// - [[Ui.snap]]: no motion for this frame
-namespace sg
+namespace sp
 
 /// What a gesture can move about a node.
 @derive(Copy, Eq)

@@ -1,5 +1,5 @@
 /// A field for a number.
-namespace sg
+namespace sp
 
 pub struct NumberOptions {
     /// Shows the name above the field

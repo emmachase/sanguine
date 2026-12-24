@@ -1,4 +1,4 @@
-namespace sg.coretext
+namespace sp.coretext
 
 test "features and axes are read as in CSS" {
     let s = parse_settings("tnum, ss01 2,liga 0 , wdth 87.5, \"calt\" off, 'zero' on")

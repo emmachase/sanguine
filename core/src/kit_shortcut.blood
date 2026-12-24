@@ -1,5 +1,5 @@
 /// A field to choose a shortcut by pressing it.
-namespace sg
+namespace sp
 
 pub struct ShortcutOptions {
     /// Shows the name above the field

@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 @derive(Copy)
 struct DueApp { due: Day, changes: u64 = 0, field: bool = false }

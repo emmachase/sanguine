@@ -1,5 +1,5 @@
 /// From text to runs of glyphs.
-namespace sg.dwrite
+namespace sp.dwrite
 
 /// Longer runs are cut, because glyphs of a run are counted in 16 bits.
 const LONGEST_RUN: u64 = 16000
@@ -56,8 +56,8 @@ fn is_rtl(c: u32) -> bool {
         || (c >= 0x10800 && c <= 0x10fff) || (c >= 0x1e800 && c <= 0x1efff)
 }
 
-pub fn shape_text(mut e: Engine, text: str, spec: sg.TextSpec, mut out: sg.Shaped)
-    needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+pub fn shape_text(mut e: Engine, text: str, spec: sp.TextSpec, mut out: sp.Shaped)
+    needs { Dw, Kernel, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     // They come out of the engine so that one can be in use while the rest of it changes.
     let choices = std.mem.take(mut e.choices)
     defer std.mem.swap(mut e.choices, mut choices)
@@ -66,8 +66,8 @@ pub fn shape_text(mut e: Engine, text: str, spec: sg.TextSpec, mut out: sg.Shape
     shape_with(mut e, mut choices[choice], text, spec.size, mut out)?
 }
 
-fn shape_with(mut e: Engine, mut choice: FontChoice, text: str, size: f32, mut out: sg.Shaped)
-    needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+fn shape_with(mut e: Engine, mut choice: FontChoice, text: str, size: f32, mut out: sp.Shaped)
+    needs { Dw, Kernel, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     let ascii = load_text(mut e, text)
     if e.length == 0 {
         out.runs.push(run_of(e.faces[choice.base.to_u64()], choice.base, size))
@@ -107,13 +107,13 @@ fn give_features(e: Engine, given: Vec<Feature>) needs { std.Unsafe } {
 }
 
 /// Fills in script and level of every unit.
-fn analyze(mut e: Engine, ascii: bool) needs { Dw, std.Unsafe } fails { sg.com.Failed } {
+fn analyze(mut e: Engine, ascii: bool) needs { Dw, std.Unsafe } fails { sp.com.Failed } {
     let props = std.ffi.MutPtr.from_raw<u32>(e.text.props)
     for i in 0..e.length { props.write_at(i, 0) }
     let a = e.analyzer
     let (source, sink, length) = (e.page + SOURCE_AT, e.page + SINK_AT, e.length.to_u32())
-    sg.com.check(Dw.analyze(sg.com.slot(a, 3), a, source, 0, length, sink), "AnalyzeScript")?
-    if !ascii { sg.com.check(Dw.analyze(sg.com.slot(a, 4), a, source, 0, length, sink), "AnalyzeBidi")? }
+    sp.com.check(Dw.analyze(sp.com.slot(a, 3), a, source, 0, length, sink), "AnalyzeScript")?
+    if !ascii { sp.com.check(Dw.analyze(sp.com.slot(a, 4), a, source, 0, length, sink), "AnalyzeBidi")? }
 }
 
 /// Clusters remembered for each choice before it starts over
@@ -123,7 +123,7 @@ const MOST_CLUSTERS: u64 = 5000
 /// right wherever that comes up again. The exceptions are characters nobody sees, and spaces and signs when the family
 /// itself lacks some of ASCII, as icon fonts do: both follow what's around them and are asked for each time.
 fn find_fonts(mut e: Engine, mut choice: FontChoice, text: str)
-    needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    needs { Dw, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     let bytes: [u8] = text
     let at: u64 = 0
     while at < bytes.len {
@@ -147,7 +147,7 @@ fn find_fonts(mut e: Engine, mut choice: FontChoice, text: str)
 
 /// Has DirectWrite find the font for the text from byte `at` on and remembers it. Returns where to go on.
 fn ask_font(mut e: Engine, mut choice: FontChoice, text: str, at: u64) -> u64
-    needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    needs { Dw, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     let start = e.fonts.len()
     let (count, font) = map_font(mut e, start, choice.collection, choice.name.view_of(), choice.look, choice.base)?
     let mapped = if start + count < e.length { e.bytes[start + count].to_u64() } else { text.len() }
@@ -188,15 +188,15 @@ fn fill_fonts(mut e: Engine, end: u64, text_end: u64, font: u32) {
 }
 
 /// A run without glyphs yet
-fn run_of(face: Face, font: u32, size: f32) -> sg.TextRun {
+fn run_of(face: Face, font: u32, size: f32) -> sp.TextRun {
     .{
         font, first: 0, count: 0, start: 0, end: 0, ascent: face.ascent * size, descent: face.descent * size,
         line_gap: face.line_gap * size,
     }
 }
 
-fn shape_run(mut e: Engine, start: u64, end: u64, props: u32, text_end: u64, size: f32, features: bool, mut out: sg.Shaped)
-    needs { Dw, Kernel, std.Unsafe } fails { sg.com.Failed } {
+fn shape_run(mut e: Engine, start: u64, end: u64, props: u32, text_end: u64, size: f32, features: bool, mut out: sp.Shaped)
+    needs { Dw, Kernel, std.Unsafe } fails { sp.com.Failed } {
     let font = e.fonts[start]
     let face = e.faces[font.to_u64()]
     let script = Script { id: (props & 0xffff).to_u16(), shapes: (props >> 16) & 0xff }
@@ -215,23 +215,23 @@ fn shape_run(mut e: Engine, start: u64, end: u64, props: u32, text_end: u64, siz
     reserve_glyphs(mut e, length * 3 / 2 + 16)
     loop {
         let code = Dw.get_glyphs(
-            sg.com.slot(a, 7), a, text, length.to_u32(), face.face, 0, rtl, script, locale, 0,
+            sp.com.slot(a, 7), a, text, length.to_u32(), face.face, 0, rtl, script, locale, 0,
             lists, lengths, ranges,
             e.glyphs.room.to_u32(), e.text.clusters, e.text.shaping, e.glyphs.ids, e.glyphs.shaping, mut count,
         )
         if code != MORE_ROOM {
-            sg.com.check(code, "GetGlyphs")?
+            sp.com.check(code, "GetGlyphs")?
             break
         }
         let twice = e.glyphs.room * 2
         reserve_glyphs(mut e, twice)
     }
     let code = Dw.get_placements(
-        sg.com.slot(a, 8), a, text, e.text.clusters, e.text.shaping, length.to_u32(), e.glyphs.ids, e.glyphs.shaping,
+        sp.com.slot(a, 8), a, text, e.text.clusters, e.text.shaping, length.to_u32(), e.glyphs.ids, e.glyphs.shaping,
         count, face.face, size * face.scale, 0, rtl, script, locale,
         lists, lengths, ranges, e.glyphs.advances, e.glyphs.offsets,
     )
-    sg.com.check(code, "GetGlyphPlacements")?
+    sp.com.check(code, "GetGlyphPlacements")?
     let first = out.glyphs.len()
     take_glyphs(e, start, length, count.to_u64(), rtl == 1, mut out.glyphs)
     out.runs.push(.{
@@ -242,7 +242,7 @@ fn shape_run(mut e: Engine, start: u64, end: u64, props: u32, text_end: u64, siz
 
 /// Copies the glyphs of a run. DirectWrite has them in the order of the text, so those from right to left turn around,
 /// and it measures their offsets from the pen to the left.
-fn take_glyphs(e: Engine, start: u64, length: u64, count: u64, rtl: bool, mut out: Vec<sg.Glyph>) needs { std.Unsafe } {
+fn take_glyphs(e: Engine, start: u64, length: u64, count: u64, rtl: bool, mut out: Vec<sp.Glyph>) needs { std.Unsafe } {
     let ids = std.ffi.Ptr.from_raw<u16>(e.glyphs.ids)
     let advances = std.ffi.Ptr.from_raw<f32>(e.glyphs.advances)
     let offsets = std.ffi.Ptr.from_raw<f32>(e.glyphs.offsets)

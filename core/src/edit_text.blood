@@ -1,5 +1,5 @@
 /// Where a caret may stand in a text and how far a word goes.
-namespace sg
+namespace sp
 
 /// Bytes `from..to` of a text.
 @derive(Copy, Eq)

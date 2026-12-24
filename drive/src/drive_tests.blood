@@ -1,7 +1,7 @@
-namespace sg.drive
+namespace sp.drive
 
 /// One app for a whole test, so refs and state stay.
-priv struct Bench { app: Pretend = .{}, ui: sg.Ui, d: Drive }
+priv struct Bench { app: Pretend = .{}, ui: sp.Ui, d: Drive }
 
 priv fn bench() -> Bench { Bench { ui: small_window(), d: Drive.new() } }
 
@@ -120,12 +120,12 @@ test "scrolling and dragging happen where the node is" {
     assert say(mut b, "scroll '#list' 30") == "~ en6r list \"Lines\" #list [scroll 30 of 100] (was [scroll 0 of 100])\n"
     let _ = say(mut b, "drag '#l1' --by 10,-20")
     // Line 1 is at 170 + 40 - 30 and 40 high
-    assert b.app.dragged == sg.vec2(130.0, 180.0)
+    assert b.app.dragged == sp.vec2(130.0, 180.0)
     let _ = say(mut b, "drag '#l1' '#more'")
-    assert b.app.dragged == sg.vec2(150.0, 86.0)
-    b.app.dragged = sg.vec2(0.0, 0.0)
+    assert b.app.dragged == sp.vec2(150.0, 86.0)
+    b.app.dragged = sp.vec2(0.0, 0.0)
     let _ = say(mut b, "strip --every 50 --count 2 --of '#bar' drag '#l1' '#more'")
-    assert b.app.dragged == sg.vec2(150.0, 86.0)
+    assert b.app.dragged == sp.vec2(150.0, 86.0)
 }
 
 test "the window can be changed" {
@@ -201,16 +201,16 @@ test "time passes between the pictures of a strip" {
 }
 
 test "a host that can't draw says why" {
-    let ui = sg.Ui.new()
+    let ui = sp.Ui.new()
     let d = Drive.new()
-    let text = provide { sg.Fonts.Mono } { d.tell(mut ui, "shot") { ui => ui.text("hi", key: "a") } }
+    let text = provide { sp.Fonts.Mono } { d.tell(mut ui, "shot") { ui => ui.text("hi", key: "a") } }
     assert !d.ok && text == "no picture: tests have no renderer"
 }
 
 test "a view can be driven in a test" {
-    let ui = sg.Ui.new()
+    let ui = sp.Ui.new()
     let d = Drive.new()
-    let text = provide { sg.Fonts.Mono } { d.tell(mut ui, "find hi") { ui => ui.text("hi", key: "a") } }
+    let text = provide { sp.Fonts.Mono } { d.tell(mut ui, "find hi") { ui => ui.text("hi", key: "a") } }
     assert d.ok && text.ends_with("text \"hi\" #a\n")
 }
 
@@ -279,7 +279,7 @@ test "questions to the system are listed and answered" {
     let b = bench()
     let _ = say(mut b, "snap")
     assert say(mut b, "answer cancel") == "refused: the app doesn't ask anything. snap lists open questions"
-    b.app.question = .Some(.SaveFile { name: "a.json", kinds: [sg.FileKind { name: "JSON", endings: ["json"] }] })
+    b.app.question = .Some(.SaveFile { name: "a.json", kinds: [sp.FileKind { name: "JSON", endings: ["json"] }] })
     assert say(mut b, "idle") == "asks 'file': save a file as \"a.json\" (json). answer 'file' <path>, or cancel\n"
     assert say(mut b, "snap '#count'").contains("\nasks 'file': save a file")
     assert say(mut b, "answer a b") == "refused: it takes one path, quote it when it has spaces: answer 'file' <path>"
@@ -291,7 +291,7 @@ test "questions to the system are listed and answered" {
 test "a menu is answered by item or number" {
     let b = bench()
     let _ = say(mut b, "snap")
-    let menu: sg.Question = .Menu { items: ["Open", "", "Quit now"] }
+    let menu: sp.Question = .Menu { items: ["Open", "", "Quit now"] }
     b.app.question = .Some(menu.clone())
     assert say(mut b, "idle") == "asks 'file': menu 0 \"Open\" 2 \"Quit now\". answer 'file' <item or number>, or cancel\n"
     assert say(mut b, "answer 1") == "refused: there's no item 1 in this menu 0 \"Open\" 2 \"Quit now\""

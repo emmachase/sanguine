@@ -1,6 +1,6 @@
 /// The clipboard and files dropped on the window. Both hand over data through pipes, which are read and written while
 /// the window waits, so a slow program on the other side never stops this one.
-namespace sg.wayland
+namespace sp.wayland
 
 const TEXT: str = "text/plain;charset=utf-8"
 const FILES: str = "text/uri-list"
@@ -9,7 +9,7 @@ const FILES: str = "text/uri-list"
 struct Offer { at: u64, text: str = "", files: bool = false }
 
 /// A pipe that's being read. `at` is the offer of a drop, 0 for the clipboard.
-struct Arriving { fd: i32, bytes: Vec<u8> = [], at: u64 = 0, pos: sg.Vec2 = .{} }
+struct Arriving { fd: i32, bytes: Vec<u8> = [], at: u64 = 0, pos: sp.Vec2 = .{} }
 
 /// A pipe that wants our copied text.
 struct Outgoing { fd: i32, bytes: Vec<u8>, sent: u64 = 0 }
@@ -23,7 +23,7 @@ struct Clip {
     /// The offers on the clipboard and over the window
     selection: u64 = 0
     dragged: u64 = 0
-    drag_pos: sg.Vec2 = .{}
+    drag_pos: sp.Vec2 = .{}
     /// What we copied
     source: u64 = 0
     copied: str = ""
@@ -40,7 +40,7 @@ fn Window.put_on_clipboard(mut w: Window, move text: str) needs { Native, std.Un
     w.wire.send(w.clip.device, 1, [w.clip.source, w.clip.serial.to_u64()])
 }
 
-/// Asks for the clipboard's text, which comes as [[sg.Event.Paste]]. Nothing comes when there's no text.
+/// Asks for the clipboard's text, which comes as [[sp.Event.Paste]]. Nothing comes when there's no text.
 fn Window.paste(mut w: Window) needs { Native, std.Unsafe } {
     for o in w.clip.offers {
         if o.at == w.clip.selection && !o.text.is_empty() {
@@ -102,7 +102,7 @@ priv fn Window.device_event(mut w: Window, e: Incoming) needs { Native, std.Unsa
         0 => w.clip.offers.push(Offer { at: e.args[0] }),
         1 => {
             w.clip.dragged = e.args[4]
-            w.clip.drag_pos = sg.vec2(e.fixed(2), e.fixed(3))
+            w.clip.drag_pos = sp.vec2(e.fixed(2), e.fixed(3))
             if w.has_files(w.clip.dragged) {
                 w.wire.say(w.clip.dragged, 0, [e.args[0]], FILES)
                 if w.wire.version_of(w.clip.manager) >= 3 { w.wire.send(w.clip.dragged, 4, [1, 1]) }
@@ -114,7 +114,7 @@ priv fn Window.device_event(mut w: Window, e: Incoming) needs { Native, std.Unsa
             let gone = std.mem.replace(mut w.clip.dragged, 0)
             w.drop_offer(gone)
         },
-        3 => w.clip.drag_pos = sg.vec2(e.fixed(1), e.fixed(2)),
+        3 => w.clip.drag_pos = sp.vec2(e.fixed(1), e.fixed(2)),
         4 => {
             let dropped = std.mem.replace(mut w.clip.dragged, 0)
             if w.has_files(dropped) { w.receive(dropped, FILES, dropped) } else { w.drop_offer(dropped) }

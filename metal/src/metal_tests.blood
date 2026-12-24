@@ -1,5 +1,5 @@
 /// What can be tested without a Metal. The rest is in metal/pretend.
-namespace sg.metal
+namespace sp.metal
 
 test "blur plans reach the variance asked for" {
     assert blur_plan(3.0).down == 0
@@ -18,9 +18,9 @@ test "pixels are premultiplied" {
 }
 
 test "records are as big as the shaders think" {
-    assert std.mem.size_of<sg.Quad>() == 48
-    assert std.mem.size_of<sg.Clip>() == 48
-    assert std.mem.size_of<sg.Affine>() == 48
+    assert std.mem.size_of<sp.Quad>() == 48
+    assert std.mem.size_of<sp.Clip>() == 48
+    assert std.mem.size_of<sp.Affine>() == 48
     assert std.mem.size_of<Constants>() == 64
 }
 

@@ -1,6 +1,6 @@
-namespace sg.tool
+namespace sp.tool
 
-test "options of sg stand before the command" {
+test "options of sp stand before the command" {
     let a = Args.parse(["-s", "two", "--json", "click", "#a", "--double", "-s"])?
     assert a.session == "two" && a.json && a.words == ["click", "#a", "--double", "-s"]
     assert Args.parse([])?.words.len() == 0
@@ -60,8 +60,8 @@ test "the end of a log has no empty lines" {
 test "a folder's name becomes a namespace" {
     assert app_name("C:\\code\\My App-2") == "my_app_2"
     assert app_name("2048") == "app_2048"
-    assert app_name("sg") == "sg_app"
-    assert workspace_text(["core", "run"]) == "Workspace {\n    members: [\"app\", \"dev\", \"sanguine/core\", \"sanguine/run\"]\n}\n"
+    assert app_name("sp") == "sp_app"
+    assert workspace_text(["core", "run"]) == "Workspace {\n    members: [\"app\", \"dev\", \"spectrin/core\", \"spectrin/run\"]\n}\n"
     assert filled("entry: \"@name.main\"", "x") == "entry: \"x.main\""
 }
 

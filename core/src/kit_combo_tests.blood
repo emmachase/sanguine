@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 struct ComboApp { fruit: u64 = 1, city: str = "", query: str = "", changes: u64 = 0, submits: u64 = 0 }
 

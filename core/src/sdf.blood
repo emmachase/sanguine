@@ -1,6 +1,6 @@
 /// Shapes made of distances, which can melt into each other and cut each other: [[Painter.sdf]] for drawings and
 /// [[Ui.outline]] for boxes that aren't rounded rectangles.
-namespace sg
+namespace sp
 
 /// How a shape is joined to the ones before it.
 @derive(Copy, Eq)
@@ -88,7 +88,7 @@ pub fn Sdf.from_part(mut s: Sdf, part: Vec2, body: (mut Sdf) -> ()) {
 /// ```
 /// let cut = ui.outline { s =>
 ///     s.oval(.{})
-///     s.child("dot") { s => s.cut_oval(sg.edges(-3.0)) }
+///     s.child("dot") { s => s.cut_oval(sp.edges(-3.0)) }
 /// }
 /// ```
 /// They're left out while it isn't there. Only for boxes, a drawing has nothing inside.

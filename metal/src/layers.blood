@@ -1,5 +1,5 @@
 /// Layers with an opacity, a clip or a blur of their own, and blurring what's behind.
-namespace sg.metal
+namespace sp.metal
 
 /// A texture for layers and blurs, kept for the next frames.
 @derive(Copy)
@@ -8,7 +8,7 @@ struct Pooled {
     busy: bool = false
     /// Frames since it was used
     idle: u32 = 0
-    /// Not 0 for the content of a layer that may be used again, see [[sg.Step.Begin]]
+    /// Not 0 for the content of a layer that may be used again, see [[sp.Step.Begin]]
     keep: u64 = 0
     /// How much it was blurred, and where on the screen it is
     sigma: f32 = 0.0
@@ -72,7 +72,7 @@ fn on_grid(x0: f32, y0: f32, x1: f32, y1: f32, to: f32) -> (i32, i32, i32, i32) 
     (x.to_i32(), y.to_i32(), ((x1 / to).ceil() * to - x).to_i32(), ((y1 / to).ceil() * to - y).to_i32())
 }
 
-fn Gpu.begin_layer(mut gpu: Gpu, bounds: sg.Rect, opacity: f32, blur: f32, clip: u32, keep: u64)
+fn Gpu.begin_layer(mut gpu: Gpu, bounds: sp.Rect, opacity: f32, blur: f32, clip: u32, keep: u64)
 needs { Native, std.Unsafe } fails { Failed } {
     let up = gpu.top_layer()
     let sigma = if blur < LEAST_BLUR { 0.0 } else { blur }
@@ -116,7 +116,7 @@ needs { Native, std.Unsafe } fails { Failed } {
     }
     let i = gpu.take_pooled(w.to_u32(), h.to_u32(), FMT_BGRA8)?
     gpu.frame.layers.push(Layer { pool: i, ..l })
-    gpu.bind_layer(.Some(sg.CLEAR))
+    gpu.bind_layer(.Some(sp.CLEAR))
 }
 
 /// The layer as it was in the last frame, blurred by `sigma`, or NO_POOL.
@@ -164,9 +164,9 @@ fn Gpu.end_layer(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
     }
     let (w, h) = ((shown.w.to_f32() / shown.size).to_i32(), (shown.h.to_f32() / shown.size).to_i32())
     let at = gpu.screen_mapping(shown, x, y)
-    let q = gpu.add_quad(sg.Quad {
-        rect: sg.rect(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32()),
-        color: sg.WHITE.alpha(l.opacity.min(1.0)).pack(), shape: .Image, clip: l.clip,
+    let q = gpu.add_quad(sp.Quad {
+        rect: sp.rect(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32()),
+        color: sp.WHITE.alpha(l.opacity.min(1.0)).pack(), shape: .Image, clip: l.clip,
         b: gpu.pool[shown.pool].texture.slot, c: at, flags: ON_SCREEN | (if l.blur == 0.0 { 1u32 } else { 0u32 }),
     })
     gpu.bind_layer(.None)
@@ -188,7 +188,7 @@ priv fn Gpu.screen_mapping(mut gpu: Gpu, b: Blurred, x: i32, y: i32) -> u32 need
     first
 }
 
-fn Gpu.blur_behind(mut gpu: Gpu, scene: sg.Scene, quad: u32, sigma: f32)
+fn Gpu.blur_behind(mut gpu: Gpu, scene: sp.Scene, quad: u32, sigma: f32)
 needs { Native, std.Unsafe } fails { Failed } {
     if gpu.is_unseen() || sigma < LEAST_BLUR { return }
     if gpu.blur_code.is_empty() {
@@ -198,7 +198,7 @@ needs { Native, std.Unsafe } fails { Failed } {
     let q = scene.quads[quad]
     let l = gpu.top_layer()
     let whole = if q.xform == 0 { q.rect } else { transformed_bounds(scene.xforms[q.xform], q.rect) }
-    let seen = whole.intersect(sg.rect(l.x.to_f32(), l.y.to_f32(), l.w.to_f32(), l.h.to_f32()))
+    let seen = whole.intersect(sp.rect(l.x.to_f32(), l.y.to_f32(), l.w.to_f32(), l.h.to_f32()))
     if seen.is_empty() { return }
     // Everything within reach that exists
     let reach = sigma * 3.0
@@ -220,7 +220,7 @@ needs { Native, std.Unsafe } fails { Failed } {
         let _ = gpu.add_data(scene.data[q.a + 3])
     }
     let at = gpu.screen_mapping(shown, x, y)
-    let i = gpu.add_quad(sg.Quad {
+    let i = gpu.add_quad(sp.Quad {
         color: 0xffffffff, shape: .Image, a: round, b: gpu.pool[shown.pool].texture.slot, c: at, flags: ON_SCREEN, ..q
     })
     gpu.bind_layer(.None)
@@ -230,12 +230,12 @@ needs { Native, std.Unsafe } fails { Failed } {
 }
 
 /// The rectangle around a transformed one.
-fn transformed_bounds(m: sg.Affine, r: sg.Rect) -> sg.Rect {
+fn transformed_bounds(m: sp.Affine, r: sp.Rect) -> sp.Rect {
     let x: [f32; 4] = [m.a * r.x, m.a * r.right(), m.c * r.y, m.c * r.bottom()]
     let y: [f32; 4] = [m.b * r.x, m.b * r.right(), m.d * r.y, m.d * r.bottom()]
     let x0 = x[0].min(x[1]) + x[2].min(x[3])
     let y0 = y[0].min(y[1]) + y[2].min(y[3])
     let w = x[0].max(x[1]) + x[2].max(x[3]) - x0
     let h = y[0].max(y[1]) + y[2].max(y[3]) - y0
-    sg.rect(x0 + m.tx, y0 + m.ty, w, h)
+    sp.rect(x0 + m.tx, y0 + m.ty, w, h)
 }

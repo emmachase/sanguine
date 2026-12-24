@@ -1,15 +1,15 @@
 /// These need Core Text and the fonts macOS comes with, so they only run there.
-namespace sg.coretext
+namespace sp.coretext
 
 const PEOPLE: str = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}"
 
-priv fn shaped(text: str, spec: sg.TextSpec) -> sg.Shaped needs { sg.Fonts } {
-    let out = sg.Shaped {}
-    sg.Fonts.shape(text, spec, mut out)
+priv fn shaped(text: str, spec: sp.TextSpec) -> sp.Shaped needs { sp.Fonts } {
+    let out = sp.Shaped {}
+    sp.Fonts.shape(text, spec, mut out)
     out
 }
 
-priv fn width(s: sg.Shaped) -> f32 {
+priv fn width(s: sp.Shaped) -> f32 {
     let sum: f32 = 0.0
     for g in s.glyphs { sum += g.advance }
     sum
@@ -18,7 +18,7 @@ priv fn width(s: sg.Shaped) -> f32 {
 priv fn near(a: f32, b: f32, by: f32) -> bool { (a - b).abs() <= by }
 
 /// Runs cover all bytes and glyphs in order, and clusters only go one way in each.
-priv fn is_sound(s: sg.Shaped, text: str) -> bool {
+priv fn is_sound(s: sp.Shaped, text: str) -> bool {
     let (byte, glyph): (u32, u32) = (0, 0)
     for r in s.runs {
         if r.start != byte || r.first != glyph { return false }
@@ -35,10 +35,10 @@ priv fn is_sound(s: sg.Shaped, text: str) -> bool {
     byte.to_u64() == text.len() && glyph.to_u64() == s.glyphs.len()
 }
 
-priv fn image(text: str, px: f32, sub: u32, spec: sg.TextSpec) -> sg.GlyphImage needs { sg.Fonts } {
+priv fn image(text: str, px: f32, sub: u32, spec: sp.TextSpec) -> sp.GlyphImage needs { sp.Fonts } {
     let s = shaped(text, spec)
-    let out = sg.GlyphImage {}
-    sg.Fonts.raster(s.runs[0].font, s.glyphs[0].id, px, sub, mut out)
+    let out = sp.GlyphImage {}
+    sp.Fonts.raster(s.runs[0].font, s.glyphs[0].id, px, sub, mut out)
     out
 }
 
@@ -82,7 +82,7 @@ test "ligatures and combined characters are one cluster, with the fonts of macOS
 @target(os: "macos")
 test "pairs are kerned and sizes scale, with the fonts of macOS" {
     provide { std.Unsafe } { provide { Native } { provide { CoreText } {
-        let spec = sg.TextSpec { font: "Helvetica", size: 20.0 }
+        let spec = sp.TextSpec { font: "Helvetica", size: 20.0 }
         assert width(shaped("AV", spec)) < width(shaped("A", spec)) + width(shaped("V", spec)) - 0.2
         let one = width(shaped("Hamburgefons", .{ font: "Helvetica", size: 11.0 }))
         assert near(width(shaped("Hamburgefons", .{ font: "Helvetica", size: 110.0 })), one * 10.0, 0.05)
@@ -129,8 +129,8 @@ test "families, weights and slants are found among the fonts of macOS" {
         assert shaped("mmm", .{ italic: true }).runs[0].font != usual
         let w450 = width(shaped("mmm", .{ weight: 450 }))
         assert width(shaped("mmm", .{ weight: 400 })) < w450 && w450 < width(shaped("mmm", .{ weight: 500 }))
-        assert near(width(shaped("iii", .{ font: sg.MONO })), width(shaped("mmm", .{ font: sg.MONO })), 0.001)
-        assert shaped("m", .{ font: sg.SERIF }).runs[0].font == shaped("m", .{ font: "Georgia" }).runs[0].font
+        assert near(width(shaped("iii", .{ font: sp.MONO })), width(shaped("mmm", .{ font: sp.MONO })), 0.001)
+        assert shaped("m", .{ font: sp.SERIF }).runs[0].font == shaped("m", .{ font: "Georgia" }).runs[0].font
         // Bold is wider in Helvetica
         assert width(shaped("Hamburg", .{ font: "Helvetica", weight: 700 })) > width(shaped("Hamburg", .{ font: "Helvetica" }))
     } } }
@@ -213,11 +213,11 @@ test "features and axes change glyphs of the fonts of macOS" {
 @target(os: "macos")
 test "a font from bytes works next to the fonts of macOS" {
     provide { std.Unsafe } { provide { Native, std.sys.Host } { provide { CoreText } {
-        assert sg.Fonts.add([1, 2, 3]).len() == 0
+        assert sp.Fonts.add([1, 2, 3]).len() == 0
         // Under its own name, which finds the app's before the system's
         let before = shaped("m", .{ font: "Courier New" }).runs[0].font
         let bytes = std.sys.Fs.read("/System/Library/Fonts/Supplemental/Courier New.ttf")?
-        assert sg.Fonts.add(bytes.view_of()) == ["Courier New"]
+        assert sp.Fonts.add(bytes.view_of()) == ["Courier New"]
         let s = shaped("m", .{ font: "courier new" })
         assert s.glyphs[0].id != 0 && s.runs[0].font != before && !s.missing
         assert shaped("m", .{ font: "Courier Nwe" }).missing

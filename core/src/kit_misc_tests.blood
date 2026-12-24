@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 test "progress is as long as its part, and says it" {
     let ui = Ui.new()

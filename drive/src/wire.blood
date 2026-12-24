@@ -1,5 +1,5 @@
 /// What goes over the pipe: one JSON object a line, and recordings, which are the same.
-namespace sg.drive
+namespace sp.drive
 
 /// `{"id":7,"do":["click","#save"],"input":".."}`
 pub struct Asked { pub id: u64 = 0, pub words: Vec<str> = [], pub input: str = "" }
@@ -78,7 +78,7 @@ priv fn recording(start: str, log: Vec<(str, str)>) -> str {
 }
 
 priv fn parse_recording(text: str) -> (str, Vec<(str, str)>) fails { Refused } {
-    try { recording_from_json(text)? } catch { std.json.Bad => fail Refused { why: "that file isn't a recording made with sg record" } }
+    try { recording_from_json(text)? } catch { std.json.Bad => fail Refused { why: "that file isn't a recording made with sp record" } }
 }
 
 priv fn recording_from_json(text: str) -> (str, Vec<(str, str)>) fails { std.json.Bad } {

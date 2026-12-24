@@ -1,5 +1,5 @@
 /// These need the libraries and DejaVu Sans, which nearly every Linux has, and do nothing on other systems.
-namespace sg.freetype
+namespace sp.freetype
 
 const DEJAVU: str = "DejaVu Sans"
 const ARABIC: str = "\u{645}\u{631}\u{62d}\u{628}\u{627}"
@@ -13,12 +13,12 @@ test "features and axes are read like CSS and like fontconfig" {
 }
 
 test "a smaller picture has the average of its pixels" {
-    let i = sg.GlyphImage { w: 4, h: 2, left: 2, top: -2, pixels: [0, 200, 100, 100, 200, 0, 100, 100] }
+    let i = sp.GlyphImage { w: 4, h: 2, left: 2, top: -2, pixels: [0, 200, 100, 100, 200, 0, 100, 100] }
     shrink_image(mut i, 0.5)
     assert i.w == 2 && i.h == 1 && i.left == 1 && i.top == -1
     assert i.pixels[0] == 100 && i.pixels[1] == 100
     // Moved by half a pixel, half of the first pixel is outside
-    let j = sg.GlyphImage { w: 2, h: 1, left: 1, top: 0, pixels: [80, 40], color: false }
+    let j = sp.GlyphImage { w: 2, h: 1, left: 1, top: 0, pixels: [80, 40], color: false }
     shrink_image(mut j, 0.5)
     // Left 0.5 to 1.5: 80 fills a quarter of the first pixel and 40 a quarter of the second
     assert j.w == 2 && j.h == 1 && j.left == 0 && j.pixels[0] == 20 && j.pixels[1] == 10
@@ -29,13 +29,13 @@ test "emoji are told from symbols" {
     assert !is_emoji('1') && !is_emoji(0x2764) && !is_emoji(0x2192) && !is_emoji(0x4f60) && !is_emoji(0xa9)
 }
 
-priv fn shaped(text: str, spec: sg.TextSpec) -> sg.Shaped needs { sg.Fonts } {
-    let out = sg.Shaped {}
-    sg.Fonts.shape(text, spec, mut out)
+priv fn shaped(text: str, spec: sp.TextSpec) -> sp.Shaped needs { sp.Fonts } {
+    let out = sp.Shaped {}
+    sp.Fonts.shape(text, spec, mut out)
     out
 }
 
-priv fn width(s: sg.Shaped) -> f32 {
+priv fn width(s: sp.Shaped) -> f32 {
     let sum: f32 = 0.0
     for g in s.glyphs { sum += g.advance }
     sum
@@ -44,7 +44,7 @@ priv fn width(s: sg.Shaped) -> f32 {
 priv fn near(a: f32, b: f32, by: f32) -> bool { (a - b).abs() <= by }
 
 /// Runs cover all bytes and glyphs in order, and clusters only go one way in each.
-priv fn is_sound(s: sg.Shaped, text: str) -> bool {
+priv fn is_sound(s: sp.Shaped, text: str) -> bool {
     let (byte, glyph): (u32, u32) = (0, 0)
     for r in s.runs {
         if r.start != byte || r.first != glyph { return false }
@@ -100,10 +100,10 @@ test "runs cover the text on Linux" {
 test "families, weights, slants and features matter on Linux" {
     if !(std.os.target() is .Linux) { return }
     provide { std.Unsafe } { provide { Native } { provide { FreeType } {
-        let mono = shaped("iiimmm", .{ font: sg.MONO })
+        let mono = shaped("iiimmm", .{ font: sp.MONO })
         assert near(mono.glyphs[0].advance, mono.glyphs[5].advance, 0.0001)
         let usual = shaped("mmm", .{}).runs[0].font
-        assert mono.runs[0].font != usual && shaped("mmm", .{ font: sg.SERIF }).runs[0].font != usual
+        assert mono.runs[0].font != usual && shaped("mmm", .{ font: sp.SERIF }).runs[0].font != usual
         assert shaped("mmm", .{}).runs[0].font == usual
         assert shaped("mmm", .{ weight: 700 }).runs[0].font != usual && shaped("mmm", .{ italic: true }).runs[0].font != usual
         // Kerning can be turned off
@@ -132,10 +132,10 @@ test "axes of a variable font change it, with Ubuntu Sans on Linux" {
     } } }
 }
 
-priv fn image(text: str, px: f32, sub: u32, spec: sg.TextSpec) -> sg.GlyphImage needs { sg.Fonts } {
+priv fn image(text: str, px: f32, sub: u32, spec: sp.TextSpec) -> sp.GlyphImage needs { sp.Fonts } {
     let s = shaped(text, spec)
-    let out = sg.GlyphImage {}
-    sg.Fonts.raster(s.runs[0].font, s.glyphs[0].id, px, sub, mut out)
+    let out = sp.GlyphImage {}
+    sp.Fonts.raster(s.runs[0].font, s.glyphs[0].id, px, sub, mut out)
     out
 }
 
@@ -162,8 +162,8 @@ test "coverage has the size and place of the letter on Linux" {
             if sub == 0 { first = moment / sum }
             assert near(moment / sum - first, sub.to_f32() * 0.25, 0.02)
         }
-        let nothing = sg.GlyphImage {}
-        sg.Fonts.raster(1000, 1, 20.0, 0, mut nothing)
+        let nothing = sp.GlyphImage {}
+        sp.Fonts.raster(1000, 1, 20.0, 0, mut nothing)
         assert nothing.w == 0 && LinuxFonts.failure() == "There's no font 1000"
     } } }
 }
@@ -171,13 +171,13 @@ test "coverage has the size and place of the letter on Linux" {
 test "fonts come from bytes on Linux" {
     if !(std.os.target() is .Linux) { return }
     provide { std.Unsafe } { provide { Native, std.sys.Host } { provide { FreeType } {
-        assert sg.Fonts.add([1, 2, 3]).len() == 0
+        assert sp.Fonts.add([1, 2, 3]).len() == 0
         // One that isn't installed, where WSL shows it
         let file = "/mnt/c/Windows/Fonts/SegoeIcons.ttf"
         if !(try std.sys.Fs.stat(file)).is_ok() { return }
         let bytes = std.sys.Fs.read(file)?
         let before = shaped("\u{e713}", .{ font: "Segoe Fluent Icons" })
-        assert sg.Fonts.add(bytes.view_of()) == ["Segoe Fluent Icons"]
+        assert sp.Fonts.add(bytes.view_of()) == ["Segoe Fluent Icons"]
         let s = shaped("\u{e713}", .{ font: "Segoe Fluent Icons" })
         assert s.glyphs[0].id != 0 && s.runs[0].font != before.runs[0].font
         assert image("\u{e713}", 40.0, 0, .{ font: "Segoe Fluent Icons" }).w > 20
@@ -191,7 +191,7 @@ test "a family from one file for each weight, by both of its names on Linux" {
         assert shaped("H", .{ font: "Segoe UI" }).missing
         let names: Vec<Vec<str>> = []
         for file in ["segoeui", "seguisb", "segoeuib"] {
-            names.push(sg.Fonts.add(std.sys.Fs.read("/mnt/c/Windows/Fonts/$file.ttf")?.view_of()))
+            names.push(sp.Fonts.add(std.sys.Fs.read("/mnt/c/Windows/Fonts/$file.ttf")?.view_of()))
         }
         assert names == [["Segoe UI"], ["Segoe UI", "Segoe UI Semibold"], ["Segoe UI"]]
         let text = "Hamburgefonts"
@@ -205,7 +205,7 @@ test "a family from one file for each weight, by both of its names on Linux" {
 test "names nobody has on Linux" {
     if !(std.os.target() is .Linux) { return }
     provide { std.Unsafe } { provide { Native } { provide { FreeType } {
-        for font in ["", sg.MONO, sg.SERIF, "dejavu sans"] { assert !shaped("H", .{ font: font.clone() }).missing }
+        for font in ["", sp.MONO, sp.SERIF, "dejavu sans"] { assert !shaped("H", .{ font: font.clone() }).missing }
         assert shaped("H", .{ font: "DejaVu Snas" }).missing
     } } }
 }

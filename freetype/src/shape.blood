@@ -1,5 +1,5 @@
 /// From text to runs of glyphs.
-namespace sg.freetype
+namespace sp.freetype
 
 /// One character on its way to a run.
 @derive(Copy)
@@ -10,7 +10,7 @@ const INHERITED: u32 = 0x5a696e68
 const UNKNOWN: u32 = 0x5a7a7a7a
 const RIGHT_TO_LEFT: u64 = 5
 
-pub fn shape_text(mut e: Engine, text: str, spec: sg.TextSpec, mut out: sg.Shaped) needs { Native, std.Unsafe } fails { Failed } {
+pub fn shape_text(mut e: Engine, text: str, spec: sp.TextSpec, mut out: sp.Shaped) needs { Native, std.Unsafe } fails { Failed } {
     let choice = choose(mut e, spec)?
     out.missing = e.choices[choice].missing
     let base = candidate_face(mut e, choice, 0, spec)?
@@ -97,7 +97,7 @@ priv fn class_of(e: Engine, c: u32) -> Bidi needs { Call } {
 }
 
 /// Every cluster goes to the first font that has all of it, so letters stay with their accents.
-priv fn find_fonts(mut e: Engine, choice: u64, text: str, spec: sg.TextSpec, mut letters: Vec<Letter>)
+priv fn find_fonts(mut e: Engine, choice: u64, text: str, spec: sp.TextSpec, mut letters: Vec<Letter>)
     needs { Native, std.Unsafe } fails { Failed } {
     let i: u64 = 0
     while i < letters.len() {
@@ -115,7 +115,7 @@ priv fn find_fonts(mut e: Engine, choice: u64, text: str, spec: sg.TextSpec, mut
     }
 }
 
-priv fn cluster_font(mut e: Engine, choice: u64, cluster: [Letter], spec: sg.TextSpec) -> u32
+priv fn cluster_font(mut e: Engine, choice: u64, cluster: [Letter], spec: sp.TextSpec) -> u32
     needs { Native, std.Unsafe } fails { Failed } {
     if wants_color(cluster) {
         let emoji = choose_emoji(mut e)?
@@ -166,7 +166,7 @@ pub fn is_emoji(c: u32) -> bool {
 }
 
 /// A run without glyphs yet
-priv fn empty_run(face: Face, font: u32, size: f32) -> sg.TextRun {
+priv fn empty_run(face: Face, font: u32, size: f32) -> sp.TextRun {
     .{
         font, first: 0, count: 0, start: 0, end: 0, ascent: face.ascent * size, descent: face.descent * size,
         line_gap: face.line_gap * size,
@@ -174,7 +174,7 @@ priv fn empty_run(face: Face, font: u32, size: f32) -> sg.TextRun {
 }
 
 /// Shapes from `first` to the byte `end`. HarfBuzz sees the text around it too, because letters join.
-priv fn shape_run(e: Engine, text: [u8], first: Letter, end: u32, size: f32, features: Vec<Feature>, mut out: sg.Shaped)
+priv fn shape_run(e: Engine, text: [u8], first: Letter, end: u32, size: f32, features: Vec<Feature>, mut out: sp.Shaped)
     needs { Native, std.Unsafe } {
     let a = e.api
     let face: view Face = e.faces[first.font.to_u64()]

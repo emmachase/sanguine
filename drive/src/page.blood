@@ -1,5 +1,5 @@
 /// What an agent reads: the tree as a few short lines, and what changed since it last looked.
-namespace sg.drive
+namespace sp.drive
 
 /// One line of a snapshot.
 pub struct Entry {
@@ -13,7 +13,7 @@ pub struct Entry {
     pub value: str = ""
     /// With commas between
     pub states: str = ""
-    pub bounds: sg.Rect = .{}
+    pub bounds: sp.Rect = .{}
     /// Nothing of it can be seen right now
     pub offscreen: bool = false
 }
@@ -69,16 +69,16 @@ pub fn quote(s: str, max: u64) -> str {
     out
 }
 
-pub fn page_of(ui: sg.Ui, all: bool) -> Page {
+pub fn page_of(ui: sp.Ui, all: bool) -> Page {
     let sems = ui.semantics()
     let page = Page { w: ui.size.x, h: ui.size.y, scale: ui.scale, dark: ui.dark, focus: ui.focus }
-    if ui.wake_at < sg.NEVER { page.wakes = ((ui.wake_at - ui.now) * 1000.0).round().max(0.0) }
+    if ui.wake_at < sp.NEVER { page.wakes = ((ui.wake_at - ui.now) * 1000.0).round().max(0.0) }
     // For each one the entry it belongs to
     let entry: Vec<u32> = []
     for s in sems {
-        let above = if s.parent == sg.NIL { sg.NIL } else { entry[s.parent] }
+        let above = if s.parent == sp.NIL { sp.NIL } else { entry[s.parent] }
         let plain = s.role is .Group | .None | .Row && s.name.is_empty() && !s.active && !s.scrolls
-            && s.said == sg.NIL && ui.nodes[s.node].style.key.is_empty() && s.parent != sg.NIL
+            && s.said == sp.NIL && ui.nodes[s.node].style.key.is_empty() && s.parent != sp.NIL
         let empty = s.role == .Text && s.name.is_empty() && ui.nodes[s.node].style.key.is_empty()
         if !all && (s.folded || plain || empty) {
             entry.push(above)
@@ -87,8 +87,8 @@ pub fn page_of(ui: sg.Ui, all: bool) -> Page {
         entry.push(page.entries.len().to_u32())
         page.entries.push(Entry {
             id: s.id,
-            parent: if above == sg.NIL { 0 } else { page.entries[above].id },
-            depth: if above == sg.NIL { 0 } else { page.entries[above].depth + 1 },
+            parent: if above == sp.NIL { 0 } else { page.entries[above].id },
+            depth: if above == sp.NIL { 0 } else { page.entries[above].depth + 1 },
             role: s.role.name(), name: s.name.clone(), key: ui.nodes[s.node].style.key.clone(),
             value: value_text(ui, s), states: states_text(ui, s),
             bounds: s.bounds, offscreen: s.visible.is_empty(),
@@ -98,16 +98,16 @@ pub fn page_of(ui: sg.Ui, all: bool) -> Page {
 }
 
 /// `= "text"` or `= 40 [0..100]`
-priv fn value_text(ui: sg.Ui, s: sg.Sem) -> str {
+priv fn value_text(ui: sp.Ui, s: sp.Sem) -> str {
     let out: str = ""
-    if s.said != sg.NIL {
+    if s.said != sp.NIL {
         let now = ui.said[s.said].meaning.now
-        if sg.is_set(now) {
+        if sp.is_set(now) {
             out.push(num(now))
             if !s.value.is_empty() { out.push(" ${quote(s.value, LONG_TEXT)}") }
             let min = ui.said[s.said].meaning.min
             let max = ui.said[s.said].meaning.max
-            if sg.is_set(min) && sg.is_set(max) { out.push(" [${num(min)}..${num(max)}]") }
+            if sp.is_set(min) && sp.is_set(max) { out.push(" [${num(min)}..${num(max)}]") }
             return out
         }
         if ui.said[s.said].meaning.secret { return "(secret)" }
@@ -122,7 +122,7 @@ priv fn add_state(mut out: str, on: bool, what: str) {
     out.push(what)
 }
 
-priv fn states_text(ui: sg.Ui, s: sg.Sem) -> str {
+priv fn states_text(ui: sp.Ui, s: sp.Sem) -> str {
     let out: str = ""
     add_state(mut out, s.disabled, "disabled")
     add_state(mut out, ui.kept[ui.nodes[s.node].kept].cut, "cut off")
@@ -132,7 +132,7 @@ priv fn states_text(ui: sg.Ui, s: sg.Sem) -> str {
         if max.y > 0.0 { add_state(mut out, true, "scroll ${num(ui.kept[k].scroll.y)} of ${num(max.y)}") }
         if max.x > 0.0 { add_state(mut out, true, "scroll x ${num(ui.kept[k].scroll.x)} of ${num(max.x)}") }
     }
-    if s.said == sg.NIL { return out }
+    if s.said == sp.NIL { return out }
     let checked = ui.said[s.said].meaning.checked
     add_state(mut out, checked == .On, "checked")
     add_state(mut out, checked == .Off, "unchecked")
@@ -174,7 +174,7 @@ pub fn Entry.line(e: Entry, mut refs: Refs) -> str {
     out
 }
 
-pub fn rect_text(r: sg.Rect) -> str { "${num(r.w)}x${num(r.h)} at ${num(r.x)},${num(r.y)}" }
+pub fn rect_text(r: sp.Rect) -> str { "${num(r.w)}x${num(r.h)} at ${num(r.x)},${num(r.y)}" }
 
 /// Longer runs of entries with the same parent and role are cut to the first few.
 priv const RUN: u64 = 20

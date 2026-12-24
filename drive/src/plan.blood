@@ -1,5 +1,5 @@
 /// Turns a command into steps.
-namespace sg.drive
+namespace sp.drive
 
 priv fn plan_all(c: Command) -> Vec<Step> fails { Refused } {
     let steps: Vec<Step> = []
@@ -36,13 +36,13 @@ priv fn plan_all(c: Command) -> Vec<Step> fails { Refused } {
 /// The steps of an action, without waiting for its end.
 priv fn plan_action(c: Command) -> Vec<Step> fails { Refused } {
     let steps: Vec<Step> = []
-    let at: Option<sg.Vec2> = .None
+    let at: Option<sp.Vec2> = .None
     if c.value("at") is .Some(text) { at = .Some(pair(text, "--at")?) }
     // Selectors with spaces work without quotes where nothing else can follow
     let all = std.text.join(c.words, " ")
     match c.verb {
         "click" => {
-            let button = if c.has("right") { sg.MouseButton.Right } else { sg.MouseButton.Left }
+            let button = if c.has("right") { sp.MouseButton.Right } else { sp.MouseButton.Left }
             steps = [.Find { slot: 0, sel: all }, .Enabled(0), .Reveal(0), .Point { slot: 0, at }, .OnTop(0), .Down { button, clicks: 1 }, .Up(button)]
             if c.has("double") {
                 steps.push(.Down { button, clicks: 2 })
@@ -69,7 +69,7 @@ priv fn plan_action(c: Command) -> Vec<Step> fails { Refused } {
                 let down = to_number(c.words[1], "how far down")?
                 let right = if c.words.len() > 2 { to_number(c.words[2], "how far right")? } else { 0.0 }
                 steps.push(.Point { slot: 0, at: .None })
-                steps.push(.Wheel(sg.vec2(right, down)))
+                steps.push(.Wheel(sp.vec2(right, down)))
             }
         }
         "pinch" => {
@@ -80,7 +80,7 @@ priv fn plan_action(c: Command) -> Vec<Step> fails { Refused } {
         "timer" => steps.push(.Jump),
         "answer" => steps.push(.Reply(c.words.clone())),
         "drag" => {
-            let by: Option<sg.Vec2> = .None
+            let by: Option<sp.Vec2> = .None
             if c.value("by") is .Some(text) { by = .Some(pair(text, "--by")?) }
             if by is .None && c.words.len() != 2 { fail Refused { why: "drag needs where to: drag '#a' '#b', or drag '#a' --by 40,0" } }
             steps = [.Find { slot: 0, sel: c.words[0].clone() }, .Enabled(0), .Reveal(0)]

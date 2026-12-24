@@ -2,7 +2,7 @@
 ///
 /// [[Kept.shown]] is taken as where a node is in the window with scrolling and `x`/`y`, but without any `scale` or
 /// `rotate`, its own or those around it. Those are put on top here, around the middle of the node that has them.
-namespace sg
+namespace sp
 
 // Where the looks are in Channels.now, in the order of `Channel`
 const NOW_SCALE: u64 = 6

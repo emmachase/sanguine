@@ -1,23 +1,23 @@
 /// Short ways to write the records of a scene by hand.
-namespace sg.pictures
+namespace sp.pictures
 
-fn blank(w: u32, h: u32, clear: u32) -> sg.Scene {
-    let s = sg.Scene { w, h, clear: sg.rgb(clear) }
+fn blank(w: u32, h: u32, clear: u32) -> sp.Scene {
+    let s = sp.Scene { w, h, clear: sp.rgb(clear) }
     s.data.push([0.0, 0.0, 0.0, 0.0])
-    s.clips.push(sg.Clip { rect: sg.rect(0.0, 0.0, 0.0, 0.0) })
+    s.clips.push(sp.Clip { rect: sp.rect(0.0, 0.0, 0.0, 0.0) })
     s.xforms.push(.{})
     s
 }
 
 /// Adds entries and returns the index of the first.
-fn put(mut s: sg.Scene, entries: [[f32; 4]]) -> u32 {
+fn put(mut s: sp.Scene, entries: [[f32; 4]]) -> u32 {
     let first = s.data.len().to_u32()
     for e in entries { s.data.push(e) }
     first
 }
 
 /// Adds a quad as part of the last step if that's a range.
-fn draw(mut s: sg.Scene, q: sg.Quad) -> u32 {
+fn draw(mut s: sp.Scene, q: sp.Quad) -> u32 {
     let i = s.quads.len().to_u32()
     s.quads.push(q)
     let n = s.steps.len()
@@ -30,40 +30,40 @@ fn draw(mut s: sg.Scene, q: sg.Quad) -> u32 {
 }
 
 /// Only the record, for steps that name a quad.
-fn aside(mut s: sg.Scene, q: sg.Quad) -> u32 {
+fn aside(mut s: sp.Scene, q: sp.Quad) -> u32 {
     s.quads.push(q)
     s.quads.len().to_u32() - 1
 }
 
-fn hex(color: u32) -> u32 { sg.rgb(color).pack() }
-fn hexa(color: u32, a: f32) -> u32 { sg.rgb(color).alpha(a).pack() }
+fn hex(color: u32) -> u32 { sp.rgb(color).pack() }
+fn hexa(color: u32, a: f32) -> u32 { sp.rgb(color).alpha(a).pack() }
 
-fn entry_of(c: sg.Color) -> [f32; 4] { [c.r, c.g, c.b, c.a] }
+fn entry_of(c: sp.Color) -> [f32; 4] { [c.r, c.g, c.b, c.a] }
 
-fn round_ext(mut s: sg.Scene, radii: [f32; 4], widths: [f32; 4], line: sg.Color, smooth: f32 = 0.0) -> u32 {
+fn round_ext(mut s: sp.Scene, radii: [f32; 4], widths: [f32; 4], line: sp.Color, smooth: f32 = 0.0) -> u32 {
     put(mut s, [radii, widths, entry_of(line), [smooth, 0.0, 0.0, 0.0]])
 }
 
 fn even(r: f32) -> [f32; 4] { [r, r, r, r] }
 
 /// A box with the same radius everywhere.
-fn rounded(mut s: sg.Scene, r: sg.Rect, radius: f32, color: u32) -> sg.Quad {
-    sg.Quad { rect: r, color, a: round_ext(mut s, even(radius), even(0.0), sg.CLEAR) }
+fn rounded(mut s: sp.Scene, r: sp.Rect, radius: f32, color: u32) -> sp.Quad {
+    sp.Quad { rect: r, color, a: round_ext(mut s, even(radius), even(0.0), sp.CLEAR) }
 }
 
-fn grown(r: sg.Rect, by: f32) -> sg.Rect { sg.rect(r.x - by, r.y - by, r.w + by * 2.0, r.h + by * 2.0) }
+fn grown(r: sp.Rect, by: f32) -> sp.Rect { sp.rect(r.x - by, r.y - by, r.w + by * 2.0, r.h + by * 2.0) }
 
-fn shadow_of(mut s: sg.Scene, box: sg.Rect, radii: [f32; 4], dy: f32, sigma: f32, color: u32) -> sg.Quad {
+fn shadow_of(mut s: sp.Scene, box: sp.Rect, radii: [f32; 4], dy: f32, sigma: f32, color: u32) -> sp.Quad {
     let ext = put(mut s, [
         [box.x, box.y + dy, box.w, box.h], radii, [sigma, 0.0, 0.0, 0.0], [box.x, box.y, box.w, box.h], radii,
     ])
-    sg.Quad { rect: grown(sg.rect(box.x, box.y + dy, box.w, box.h), sigma * 3.0 + 1.0), color, shape: .Shadow, a: ext }
+    sp.Quad { rect: grown(sp.rect(box.x, box.y + dy, box.w, box.h), sigma * 3.0 + 1.0), color, shape: .Shadow, a: ext }
 }
 
 @derive(Copy)
-struct Stop { color: sg.Color, at: f32 }
+struct Stop { color: sp.Color, at: f32 }
 
-fn gradient_of(mut s: sg.Scene, kind: f32, oklab: bool, place: [f32; 4], stops: [Stop]) -> u32 {
+fn gradient_of(mut s: sp.Scene, kind: f32, oklab: bool, place: [f32; 4], stops: [Stop]) -> u32 {
     let first = put(mut s, [[kind, stops.len().to_f32(), if oklab { 1.0 } else { 0.0 }, 0.0], place])
     for t in stops { s.data.push(entry_of(t.color)) }
     let i: u64 = 0
@@ -77,7 +77,7 @@ fn gradient_of(mut s: sg.Scene, kind: f32, oklab: bool, place: [f32; 4], stops: 
 }
 
 /// Turned by `turns` clockwise and scaled around a point.
-fn around(mut s: sg.Scene, x: f32, y: f32, turns: f32, sx: f32, sy: f32) -> u32 {
+fn around(mut s: sp.Scene, x: f32, y: f32, turns: f32, sx: f32, sy: f32) -> u32 {
     let angle = turns * 6.2831853
     let c = angle.cos()
     let n = angle.sin()
@@ -86,7 +86,7 @@ fn around(mut s: sg.Scene, x: f32, y: f32, turns: f32, sx: f32, sy: f32) -> u32 
     let cc = 0.0 - n * sy
     let d = c * sy
     let det = a * d - b * cc
-    s.xforms.push(sg.Affine {
+    s.xforms.push(sp.Affine {
         a, b, c: cc, d, tx: x - a * x - cc * y, ty: y - b * x - d * y,
         ia: d / det, ib: 0.0 - b / det, ic: 0.0 - cc / det, id: a / det,
     })
@@ -97,7 +97,7 @@ fn around(mut s: sg.Scene, x: f32, y: f32, turns: f32, sx: f32, sy: f32) -> u32 
 @derive(Copy)
 struct Pen { half: f32, cap: f32 = 0.0, dash: f32 = 0.0, color: u32, gradient: u32 = 0 }
 
-fn stroke(mut s: sg.Scene, points: [sg.Vec2], pen: Pen) {
+fn stroke(mut s: sp.Scene, points: [sp.Vec2], pen: Pen) {
     let along: f32 = 0.0
     for i in 0..points.len() - 1 {
         let a = points[i]
@@ -110,19 +110,19 @@ fn stroke(mut s: sg.Scene, points: [sg.Vec2], pen: Pen) {
         let reach = pen.half * 1.5 + 1.0
         let x0 = a.x.min(b.x) - reach
         let y0 = a.y.min(b.y) - reach
-        let r = sg.rect(x0, y0, a.x.max(b.x) + reach - x0, a.y.max(b.y) + reach - y0)
-        let _ = draw(mut s, sg.Quad { rect: r, color: pen.color, shape: .Segment, a: ext, b: pen.gradient })
+        let r = sp.rect(x0, y0, a.x.max(b.x) + reach - x0, a.y.max(b.y) + reach - y0)
+        let _ = draw(mut s, sp.Quad { rect: r, color: pen.color, shape: .Segment, a: ext, b: pen.gradient })
         along += ((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)).sqrt()
     }
 }
 
 /// A quadratic curve, monotone in y.
 @derive(Copy)
-struct Curve { a: sg.Vec2, b: sg.Vec2, c: sg.Vec2 }
+struct Curve { a: sp.Vec2, b: sp.Vec2, c: sp.Vec2 }
 
-fn line_curve(a: sg.Vec2, b: sg.Vec2) -> Curve { Curve { a, b: sg.Vec2 { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 }, c: b } }
+fn line_curve(a: sp.Vec2, b: sp.Vec2) -> Curve { Curve { a, b: sp.Vec2 { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 }, c: b } }
 
-fn filled(mut s: sg.Scene, curves: [Curve], bands: u32, even_odd: bool, color: u32, gradient: u32 = 0) -> sg.Quad {
+fn filled(mut s: sp.Scene, curves: [Curve], bands: u32, even_odd: bool, color: u32, gradient: u32 = 0) -> sp.Quad {
     let x0: f32 = 1e9
     let y0: f32 = 1e9
     let x1: f32 = -1e9
@@ -135,7 +135,7 @@ fn filled(mut s: sg.Scene, curves: [Curve], bands: u32, even_odd: bool, color: u
             y1 = y1.max(p.y)
         }
     }
-    let r = grown(sg.rect(x0, y0, x1 - x0, y1 - y0), 1.0)
+    let r = grown(sp.rect(x0, y0, x1 - x0, y1 - y0), 1.0)
     let height = r.h / bands.to_f32()
     let first = put(mut s, [[r.y, height, bands.to_f32(), curves.len().to_f32()]])
     let list: Vec<f32> = []
@@ -160,11 +160,11 @@ fn filled(mut s: sg.Scene, curves: [Curve], bands: u32, even_odd: bool, color: u
         s.data.push([c.a.x, c.a.y, c.b.x, c.b.y])
         s.data.push([c.c.x, c.c.y, 0.0, 0.0])
     }
-    sg.Quad { rect: r, color, shape: .Path, a: first, b: gradient, c: if even_odd { 1 } else { 0 } }
+    sp.Quad { rect: r, color, shape: .Path, a: first, b: gradient, c: if even_odd { 1 } else { 0 } }
 }
 
-fn around_point(x: f32, y: f32, angle: f32, d: f32) -> sg.Vec2 {
-    sg.Vec2 { x: x + angle.cos() * d, y: y + angle.sin() * d }
+fn around_point(x: f32, y: f32, angle: f32, d: f32) -> sp.Vec2 {
+    sp.Vec2 { x: x + angle.cos() * d, y: y + angle.sin() * d }
 }
 
 /// A circle of 8 curves that are monotone in y.

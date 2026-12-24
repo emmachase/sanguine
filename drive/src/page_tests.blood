@@ -1,7 +1,7 @@
-namespace sg.drive
+namespace sp.drive
 
 /// The diff between two declarations, without the refs.
-priv fn told(old: (mut sg.Ui) -> (), new: (mut sg.Ui) -> ()) -> str {
+priv fn told(old: (mut sp.Ui) -> (), new: (mut sp.Ui) -> ()) -> str {
     let ui = small_window()
     let refs = Refs.new()
     hand_made(mut ui, old)
@@ -13,7 +13,7 @@ priv fn told(old: (mut sg.Ui) -> (), new: (mut sg.Ui) -> ()) -> str {
     text
 }
 
-priv fn item(mut ui: sg.Ui, id: u64, name: str) {
+priv fn item(mut ui: sp.Ui, id: u64, name: str) {
     ui.each(id) { ui => ui.row(role: .ListItem, key: "i$id") { ui => ui.text(name) } }
 }
 

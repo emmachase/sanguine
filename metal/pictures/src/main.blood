@@ -1,30 +1,30 @@
 /// `pictures folder` draws the pictures on a Mac. They should look like those of d3d12/pictures.
-namespace sg.metal.pictures
+namespace sp.metal.pictures
 
 pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let folder = std.sys.Env.arg(0) ?? "."
-    provide { std.Unsafe } { provide { sg.metal.Native, sg.coretext.Native } { provide { sg.coretext.CoreText } {
+    provide { std.Unsafe } { provide { sp.metal.Native, sp.coretext.Native } { provide { sp.coretext.CoreText } {
         let done = try draw_all(folder)
         if done is .Err(e) { std.sys.Stdio.eprintln("${e.what}: ${e.code}") }
     } } }
 }
 
-fn draw_all(folder: str) needs { sg.Fonts, sg.metal.Native, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { sg.metal.Failed } {
-    let gpu = sg.metal.open_headless(64, 64, .{ debug: true, timing: true })?
+fn draw_all(folder: str) needs { sp.Fonts, sp.metal.Native, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { sp.metal.Failed } {
+    let gpu = sp.metal.open_headless(64, 64, .{ debug: true, timing: true })?
     gpu.use_blur()
     gpu.use_images()
-    for page in sg.pictures.pages(gpu.add_shader(sg.pictures.rings_hlsl())) {
+    for page in sp.pictures.pages(gpu.add_shader(sp.pictures.rings_hlsl())) {
         take_picture(mut gpu, page.scene, "$folder/${page.name}.png")?
     }
     for m in gpu.messages() { std.sys.Stdio.eprintln(m) }
     gpu.close()
 }
 
-fn take_picture(mut gpu: sg.metal.Gpu, scene: sg.Scene, path: str)
-needs { sg.metal.Native, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { sg.metal.Failed } {
+fn take_picture(mut gpu: sp.metal.Gpu, scene: sp.Scene, path: str)
+needs { sp.metal.Native, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { sp.metal.Failed } {
     let drawn = gpu.render(scene)?
     let pixels = gpu.read_back()?
-    let bytes = sg.pictures.png(gpu.w.to_u64(), gpu.h.to_u64(), pixels)
-    if (try std.sys.Fs.write_atomic(path, bytes.view_of())).is_err() { fail sg.metal.Failed { what: "writing $path" } }
+    let bytes = sp.pictures.png(gpu.w.to_u64(), gpu.h.to_u64(), pixels)
+    if (try std.sys.Fs.write_atomic(path, bytes.view_of())).is_err() { fail sp.metal.Failed { what: "writing $path" } }
     std.sys.Stdio.eprintln("$path: ${drawn.draws} draws, lost ${drawn.lost}, ${gpu.gpu_ms} ms")
 }

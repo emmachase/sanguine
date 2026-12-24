@@ -1,5 +1,5 @@
 /// The same scenes by both renderers.
-namespace sg.vulkan.pictures
+namespace sp.vulkan.pictures
 
 /// How two pictures differ.
 @derive(Copy)
@@ -37,13 +37,13 @@ test "differences are counted by pixel" {
 }
 
 /// Direct3D's pictures of all pages.
-fn drawn_by_direct3d() -> Vec<Vec<u8>> needs { sg.d3d12.Native, std.Unsafe, sg.Fonts } fails { sg.com.Failed } {
-    let gpu = sg.d3d12.open_headless(64, 64)?
+fn drawn_by_direct3d() -> Vec<Vec<u8>> needs { sp.d3d12.Native, std.Unsafe, sp.Fonts } fails { sp.com.Failed } {
+    let gpu = sp.d3d12.open_headless(64, 64)?
     gpu.use_blur()
     gpu.use_images()
-    let rings = gpu.add_shader(sg.pictures.rings_shader())
+    let rings = gpu.add_shader(sp.pictures.rings_shader())
     let out: Vec<Vec<u8>> = []
-    for p in sg.pictures.pages(rings) {
+    for p in sp.pictures.pages(rings) {
         let _ = gpu.render(p.scene)?
         out.push(gpu.read_back()?)
     }
@@ -52,14 +52,14 @@ fn drawn_by_direct3d() -> Vec<Vec<u8>> needs { sg.d3d12.Native, std.Unsafe, sg.F
 }
 
 fn compare(folder: str)
-needs { sg.d3d12.Native, sg.vulkan.Native, std.Unsafe, sg.Fonts, std.sys.Fs, std.sys.Stdio } fails { sg.vulkan.Failed } {
+needs { sp.d3d12.Native, sp.vulkan.Native, std.Unsafe, sp.Fonts, std.sys.Fs, std.sys.Stdio } fails { sp.vulkan.Failed } {
     let theirs = try drawn_by_direct3d()
-    if theirs is .Err(e) { fail sg.vulkan.Failed { code: 0, what: "Direct3D: ${e.what} (${e.code})" } }
+    if theirs is .Err(e) { fail sp.vulkan.Failed { code: 0, what: "Direct3D: ${e.what} (${e.code})" } }
     let pictures = theirs.ok() ?? []
     let gpu = opened(.Display)?
-    let rings = gpu.add_shader(sg.pictures.rings_spirv())
+    let rings = gpu.add_shader(sp.pictures.rings_spirv())
     let i: u64 = 0
-    for p in sg.pictures.pages(rings) {
+    for p in sp.pictures.pages(rings) {
         let _ = gpu.render(p.scene)?
         let shown: Vec<u8> = []
         let d = difference(gpu.read_back()?, pictures[i], gpu.w, mut shown)

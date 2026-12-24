@@ -1,13 +1,13 @@
 /// The two COM objects DirectWrite calls back: `IDWriteTextAnalysisSource`, which gives it the text, and
 /// `IDWriteTextAnalysisSink`, which takes the scripts and bidi levels. Both live in one page of raw memory for as long
 /// as the [[Engine]], so counting references does nothing.
-namespace sg.dwrite
+namespace sp.dwrite
 
 @derive(Copy)
 @repr(C)
 struct Source {
     table: u64
-    iid: sg.com.Guid
+    iid: sp.com.Guid
     text: u64 = 0
     locale: u64
     length: u32 = 0
@@ -19,7 +19,7 @@ struct Source {
 @repr(C)
 struct Sink {
     table: u64
-    iid: sg.com.Guid
+    iid: sp.com.Guid
     /// One [[pack_props]] for every unit of text
     props: u64 = 0
 }
@@ -77,23 +77,23 @@ fn make_objects() -> u64 needs { Kernel, std.Unsafe } {
     page
 }
 
-@c_fn("sg_dwrite_query")
-pub fn sg_dwrite_query(this: u64, iid: u64, out: u64) -> i32 {
+@c_fn("sp_dwrite_query")
+pub fn sp_dwrite_query(this: u64, iid: u64, out: u64) -> i32 {
     provide { std.Unsafe } {
         // Both objects have the only interface they answer to right after the table.
-        let asked = std.ffi.Ptr.from_raw<sg.com.Guid>(iid).read()
-        let own = std.ffi.Ptr.from_raw<sg.com.Guid>(this + 8).read()
+        let asked = std.ffi.Ptr.from_raw<sp.com.Guid>(iid).read()
+        let own = std.ffi.Ptr.from_raw<sp.com.Guid>(this + 8).read()
         let known = asked == own || asked == IID_UNKNOWN
         std.ffi.MutPtr.from_raw<u64>(out).write(if known { this } else { 0 })
         if known { S_OK } else { E_NOINTERFACE }
     }
 }
 
-@c_fn("sg_dwrite_count")
-pub fn sg_dwrite_count(_this: u64) -> u32 { 1 }
+@c_fn("sp_dwrite_count")
+pub fn sp_dwrite_count(_this: u64) -> u32 { 1 }
 
-@c_fn("sg_dwrite_text_at")
-pub fn sg_dwrite_text_at(this: u64, at: u32, out: u64, length: u64) -> i32 {
+@c_fn("sp_dwrite_text_at")
+pub fn sp_dwrite_text_at(this: u64, at: u32, out: u64, length: u64) -> i32 {
     provide { std.Unsafe } {
         let source = std.ffi.Ptr.from_raw<Source>(this).read()
         let inside = at < source.length
@@ -103,8 +103,8 @@ pub fn sg_dwrite_text_at(this: u64, at: u32, out: u64, length: u64) -> i32 {
     S_OK
 }
 
-@c_fn("sg_dwrite_text_before")
-pub fn sg_dwrite_text_before(this: u64, at: u32, out: u64, length: u64) -> i32 {
+@c_fn("sp_dwrite_text_before")
+pub fn sp_dwrite_text_before(this: u64, at: u32, out: u64, length: u64) -> i32 {
     provide { std.Unsafe } {
         let source = std.ffi.Ptr.from_raw<Source>(this).read()
         let inside = at > 0 && at <= source.length
@@ -114,13 +114,13 @@ pub fn sg_dwrite_text_before(this: u64, at: u32, out: u64, length: u64) -> i32 {
     S_OK
 }
 
-@c_fn("sg_dwrite_direction")
-pub fn sg_dwrite_direction(this: u64) -> u32 {
+@c_fn("sp_dwrite_direction")
+pub fn sp_dwrite_direction(this: u64) -> u32 {
     provide { std.Unsafe } { std.ffi.Ptr.from_raw<Source>(this).read().direction }
 }
 
-@c_fn("sg_dwrite_locale")
-pub fn sg_dwrite_locale(this: u64, at: u32, length: u64, out: u64) -> i32 {
+@c_fn("sp_dwrite_locale")
+pub fn sp_dwrite_locale(this: u64, at: u32, length: u64, out: u64) -> i32 {
     provide { std.Unsafe } {
         let source = std.ffi.Ptr.from_raw<Source>(this).read()
         std.ffi.MutPtr.from_raw<u64>(out).write(source.locale)
@@ -130,8 +130,8 @@ pub fn sg_dwrite_locale(this: u64, at: u32, length: u64, out: u64) -> i32 {
 }
 
 /// Digits stay as they are written.
-@c_fn("sg_dwrite_digits")
-pub fn sg_dwrite_digits(this: u64, at: u32, length: u64, out: u64) -> i32 {
+@c_fn("sp_dwrite_digits")
+pub fn sp_dwrite_digits(this: u64, at: u32, length: u64, out: u64) -> i32 {
     provide { std.Unsafe } {
         let source = std.ffi.Ptr.from_raw<Source>(this).read()
         std.ffi.MutPtr.from_raw<u64>(out).write(0)
@@ -140,8 +140,8 @@ pub fn sg_dwrite_digits(this: u64, at: u32, length: u64, out: u64) -> i32 {
     S_OK
 }
 
-@c_fn("sg_dwrite_set_script")
-pub fn sg_dwrite_set_script(this: u64, at: u32, length: u32, analysis: u64) -> i32 {
+@c_fn("sp_dwrite_set_script")
+pub fn sp_dwrite_set_script(this: u64, at: u32, length: u32, analysis: u64) -> i32 {
     provide { std.Unsafe } {
         let props = std.ffi.MutPtr.from_raw<u32>(std.ffi.Ptr.from_raw<Sink>(this).read().props)
         let script = std.ffi.Ptr.from_raw<Script>(analysis).read()
@@ -151,8 +151,8 @@ pub fn sg_dwrite_set_script(this: u64, at: u32, length: u32, analysis: u64) -> i
     S_OK
 }
 
-@c_fn("sg_dwrite_set_level")
-pub fn sg_dwrite_set_level(this: u64, at: u32, length: u32, _explicit: u8, level: u8) -> i32 {
+@c_fn("sp_dwrite_set_level")
+pub fn sp_dwrite_set_level(this: u64, at: u32, length: u32, _explicit: u8, level: u8) -> i32 {
     provide { std.Unsafe } {
         let props = std.ffi.MutPtr.from_raw<u32>(std.ffi.Ptr.from_raw<Sink>(this).read().props)
         let value = level.to_u32() << 24
@@ -162,5 +162,5 @@ pub fn sg_dwrite_set_level(this: u64, at: u32, length: u32, _explicit: u8, level
 }
 
 /// Line breaks and number substitution, which nobody asks for.
-@c_fn("sg_dwrite_ignore")
-pub fn sg_dwrite_ignore(_this: u64, _at: u32, _length: u32, _what: u64) -> i32 { S_OK }
+@c_fn("sp_dwrite_ignore")
+pub fn sp_dwrite_ignore(_this: u64, _at: u32, _length: u32, _what: u64) -> i32 { S_OK }

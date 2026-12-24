@@ -1,5 +1,5 @@
 /// `blood bench -k move_on`: what [[move_on]] costs with 5000 nodes in rows of 9 with text colors and shadows.
-namespace sg
+namespace sp
 
 /// Rows with 9 boxes each. `moving` of the nodes are at another place and color than before.
 priv fn bench_frame(mut ui: Ui, rows: u64, moving: u64, flip: bool) {

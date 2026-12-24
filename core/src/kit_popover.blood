@@ -12,7 +12,7 @@
 ///     }
 /// }
 /// ```
-namespace sg
+namespace sp
 
 /// What menus, combos, toasts and tooltips remember between frames. One menu or list is open at a time, so none of them
 /// needs a place of its own.

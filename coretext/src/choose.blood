@@ -1,5 +1,5 @@
-/// Finding the font for a [[sg.TextSpec]]: families by name, weights, slants, features and axes.
-namespace sg.coretext
+/// Finding the font for a [[sp.TextSpec]]: families by name, weights, slants, features and axes.
+namespace sp.coretext
 
 // CTFontSymbolicTraits
 const ITALIC: u32 = 1
@@ -21,15 +21,15 @@ struct Axis { tag: u32, low: f64, high: f64 }
 /// The families to try before the system's font.
 fn families(font: str) -> Vec<str> {
     if font == "" { [] }
-        else if font == sg.MONO { ["SF Mono", "Menlo", "Monaco", "Courier New"] }
-        else if font == sg.SERIF { ["Georgia", "Times New Roman"] }
+        else if font == sp.MONO { ["SF Mono", "Menlo", "Monaco", "Courier New"] }
+        else if font == sp.SERIF { ["Georgia", "Times New Roman"] }
         else { [font.clone()] }
 }
 
 fn same_name(a: str, b: str) -> bool { std.text.lower(a) == std.text.lower(b) }
 
 /// The place in `choices` for everything in `spec`.
-fn choose(mut e: Engine, spec: sg.TextSpec) -> u64 needs { Native, std.Unsafe } fails { Failed } {
+fn choose(mut e: Engine, spec: sp.TextSpec) -> u64 needs { Native, std.Unsafe } fails { Failed } {
     for i in 0..e.choices.len() {
         let c: view Choice = e.choices[i]
         if c.size == spec.size && c.weight == spec.weight && c.italic == spec.italic && c.family == spec.font
@@ -56,7 +56,7 @@ fn line_attributes(n: Names, font: u64, rtl: bool) -> u64 needs { Native, std.Un
 fn real_size(size: f32) -> f64 { std.num.max(size.to_f64(), 0.01) }
 
 /// And whether nobody has its family.
-fn make_font(e: Engine, spec: sg.TextSpec) -> (u64, bool) needs { Native, std.Unsafe } fails { Failed } {
+fn make_font(e: Engine, spec: sp.TextSpec) -> (u64, bool) needs { Native, std.Unsafe } fails { Failed } {
     if !(std.os.target() is .MacOs) { fail Failed { what: NOT_HERE } }
     let settings = parse_settings(spec.features)
     let weight = spec.weight.to_f32()
@@ -234,7 +234,7 @@ fn add_fonts(mut e: Engine, file: [u8]) -> Vec<str> needs { Native, std.Unsafe }
     if found == 0 { return [] }
     let count = Cf.CFArrayGetCount(found)
     // Core Text only tells the first name. A variable font has one entry for each of its named styles.
-    let written = sg.font_names(file)
+    let written = sp.font_names(file)
     let out: Vec<str> = []
     for i in 0..count {
         let desc = Cf.CFRetain(Cf.CFArrayGetValueAtIndex(found, i))

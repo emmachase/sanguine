@@ -1,4 +1,4 @@
-namespace sg.cocoa
+namespace sp.cocoa
 
 test "letters go by the layout and other keys by their place" {
     // On a German keyboard the key with code 6, Z on a US one, types y.
@@ -13,7 +13,7 @@ test "letters go by the layout and other keys by their place" {
 test "keys that type nothing have their codes" {
     // Return makes a character 13, Backspace 127, and arrows ones from 0xf700 on.
     for (plain, code, key) in [
-        (13u32, 36u32, sg.Key.Enter), (3, 76, .Enter), (127, 51, .Backspace), (0xf728, 117, .Delete), (9, 48, .Tab), (32, 49, .Space),
+        (13u32, 36u32, sp.Key.Enter), (3, 76, .Enter), (127, 51, .Backspace), (0xf728, 117, .Delete), (9, 48, .Tab), (32, 49, .Space),
         (27, 53, .Escape), (0xf702, 123, .Left), (0xf703, 124, .Right), (0xf701, 125, .Down), (0xf700, 126, .Up),
         (0xf729, 115, .Home), (0xf72b, 119, .End), (0xf72c, 116, .PageUp), (0xf72d, 121, .PageDown), (0xf704, 122, .F1),
         (0xf705, 120, .F2), (0xf706, 99, .F3), (0xf707, 118, .F4), (0xf708, 96, .F5), (0xf709, 97, .F6), (0xf70a, 98, .F7),
@@ -27,7 +27,7 @@ test "modifiers are bits of AppKit's flags" {
     // Shift, Control, Option and Command, and Caps Lock and which side they're on, which don't count
     assert mod_bits(0x20000) == 1 && mod_bits(0x40000) == 2 && mod_bits(0x80000) == 4 && mod_bits(0x100108) == 8
     assert mod_bits(0x10000) == 0 && mod_bits(0x120000) == 9
-    assert mods_of(9) == sg.Mods { shift: true, super_key: true }
+    assert mods_of(9) == sp.Mods { shift: true, super_key: true }
 }
 
 test "text leaves out what keys do" {

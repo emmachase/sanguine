@@ -1,6 +1,6 @@
 /// Metal and the Objective-C runtime as they are called here. A method is called through `objc_msgSend`, always as a
 /// function with the method's own types and never as one with variable arguments, which arm64 passes differently.
-namespace sg.metal
+namespace sp.metal
 
 /// What went wrong. `code` is the number of an NSError, or 0.
 pub struct Failed { pub code: i64 = 0, pub what: str }
@@ -90,9 +90,9 @@ pub struct Ways {
 
 /// The linker's own functions, which every system has under one name.
 pub shareable extern service Memory {
-    fn copy_quads(to: u64, @ptr from: [sg.Quad], bytes: u64) -> u64 = "memmove"
-    fn copy_clips(to: u64, @ptr from: [sg.Clip], bytes: u64) -> u64 = "memmove"
-    fn copy_affines(to: u64, @ptr from: [sg.Affine], bytes: u64) -> u64 = "memmove"
+    fn copy_quads(to: u64, @ptr from: [sp.Quad], bytes: u64) -> u64 = "memmove"
+    fn copy_clips(to: u64, @ptr from: [sp.Clip], bytes: u64) -> u64 = "memmove"
+    fn copy_affines(to: u64, @ptr from: [sp.Affine], bytes: u64) -> u64 = "memmove"
     fn copy_data(to: u64, @ptr from: [[f32; 4]], bytes: u64) -> u64 = "memmove"
     fn copy_bytes(to: u64, @ptr from: [u8], bytes: u64) -> u64 = "memmove"
     fn copy_out(@ptr mut to: [u8], from: u64, bytes: u64) -> u64 = "memmove"

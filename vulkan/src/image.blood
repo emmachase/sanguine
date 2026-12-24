@@ -1,5 +1,5 @@
 /// Pictures with their smaller versions, and the pages of the glyph atlas.
-namespace sg.vulkan
+namespace sp.vulkan
 
 /// Turns on smaller versions of pictures, so that they look good when they're shown smaller than they are. An app that
 /// shows pictures calls this once. Only this names the shader, so others don't contain it.
@@ -9,13 +9,13 @@ pub fn Gpu.use_images(mut gpu: Gpu) {
 }
 
 /// Whether it can be shown: the size, the number of bytes and the id.
-priv fn Gpu.is_fine(gpu: Gpu, id: sg.ImageId, w: u32, h: u32, bytes: u64) -> bool {
+priv fn Gpu.is_fine(gpu: Gpu, id: sp.ImageId, w: u32, h: u32, bytes: u64) -> bool {
     w > 0 && h > 0 && w <= gpu.most_pixels && h <= gpu.most_pixels && bytes >= w.to_u64() * h.to_u64() * 4
         && id.n != 0 && id.n < TABLE_SIZE - FIRST_IMAGE
 }
 
 /// The frame's new, changed and dropped pictures. All their pixels go through one buffer.
-fn Gpu.change_images(mut gpu: Gpu, changes: Vec<sg.ImageChange>) needs { Native, std.Unsafe } fails { Failed } {
+fn Gpu.change_images(mut gpu: Gpu, changes: Vec<sp.ImageChange>) needs { Native, std.Unsafe } fails { Failed } {
     let size: u64 = 0
     for c in changes {
         if c is .Add { id, w, h, rgba } {
@@ -30,7 +30,7 @@ fn Gpu.change_images(mut gpu: Gpu, changes: Vec<sg.ImageChange>) needs { Native,
     for c in changes { gpu.change_image(c)? }
 }
 
-priv fn Gpu.change_image(mut gpu: Gpu, change: sg.ImageChange) needs { Native, std.Unsafe } fails { Failed } {
+priv fn Gpu.change_image(mut gpu: Gpu, change: sp.ImageChange) needs { Native, std.Unsafe } fails { Failed } {
     match change {
         .Add { id, w, h, rgba } => {
             if !gpu.is_fine(id, w, h, rgba.len()) { return }
@@ -167,19 +167,19 @@ priv fn Gpu.make_mips(mut gpu: Gpu, t: Texture) needs { Native, std.Unsafe } fai
 const PAGE: u32 = 2048
 
 /// Copies out of a buffer begin at a multiple of a texel, and 16 is quick everywhere
-priv fn patch_size(p: sg.AtlasPatch) -> u64 {
+priv fn patch_size(p: sp.AtlasPatch) -> u64 {
     let texel: u64 = if p.color { 4 } else { 1 }
     round_up(p.w.to_u64() * texel * p.h.to_u64(), 16)
 }
 
-fn patch_bytes(patches: Vec<sg.AtlasPatch>) -> u64 {
+fn patch_bytes(patches: Vec<sp.AtlasPatch>) -> u64 {
     let sum: u64 = 0
     for p in patches { sum += patch_size(p) }
     sum
 }
 
 /// Copies new glyphs into their pages. `at` is where in `buffer` is room.
-fn Gpu.put_glyphs(mut gpu: Gpu, patches: Vec<sg.AtlasPatch>, buffer: Buffer, at: u64)
+fn Gpu.put_glyphs(mut gpu: Gpu, patches: Vec<sp.AtlasPatch>, buffer: Buffer, at: u64)
 needs { Native, std.Unsafe } fails { Failed } {
     if patches.is_empty() { return }
     for p in patches { gpu.need_page(p.color, p.page)? }

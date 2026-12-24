@@ -2,7 +2,7 @@
 ///
 /// [[Kept.scroll]] is where an area is and [[Kept.scroll_to]] where it's going, both from 0 to [[Kept.scroll_max]].
 /// A touchpad moves both at once, everything else moves `scroll_to` and [[scroll_on]] follows. Layout sets `scroll_max`.
-namespace sg
+namespace sp
 
 /// A wheel that rests this many seconds has ended its gesture, and so has a touchpad of a system that doesn't say when the
 /// fingers are gone.

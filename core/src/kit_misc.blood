@@ -1,5 +1,5 @@
 /// Small things: badges, chips, avatars, separators, cards, keyboard hints.
-namespace sg
+namespace sp
 
 /// A short word or number that stands out a little: `ui.badge("3", tone: .Danger)`
 pub fn Ui.badge(mut ui: Ui, text: str, move style: Style = .{}) {

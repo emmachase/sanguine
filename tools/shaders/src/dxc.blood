@@ -1,5 +1,5 @@
 /// Running dxc and writing what comes out as Blood.
-namespace sg.shaders
+namespace sp.shaders
 
 /// Microsoft's release from GitHub. The one in the Windows SDK can't write SPIR-V.
 const DXC: str = "C:/tools/dxc-1.10.2611/bin/x64/dxc.exe"
@@ -9,11 +9,11 @@ pub struct DxcFailed { pub message: str }
 @derive(Copy, Eq)
 pub enum Target { Dxil, Spirv }
 
-/// Compiles function `entry` of a file, `vs` or `ps`. `include` is where Sanguine's shaders are.
+/// Compiles function `entry` of a file, `vs` or `ps`. `include` is where spectrin's shaders are.
 pub fn compile(file: str, include: str, entry: str, target: Target) -> Vec<u8>
 needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { DxcFailed, std.sys.IoError } {
     let out = "$file.$entry.tmp"
-    let cmd = std.sys.command(std.sys.Env.var("SANGUINE_DXC") ?? DXC)
+    let cmd = std.sys.command(std.sys.Env.var("SPECTRIN_DXC") ?? DXC)
     cmd.args = ["-nologo", "-T", "${entry}_6_0", "-E", entry.clone(), "-O3", "-HV", "2021", "-WX", "-I", include.clone(),
         "-Fo", out.clone()]
     match target {

@@ -1,12 +1,12 @@
-/// From Linux's key codes and XKB's symbols to [[sg.Key]].
-namespace sg.wayland
+/// From Linux's key codes and XKB's symbols to [[sp.Key]].
+namespace sp.wayland
 
-const LETTERS: [sg.Key; 26] = [
+const LETTERS: [sp.Key; 26] = [
     .A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V, .W, .X, .Y, .Z,
 ]
-const DIGITS: [sg.Key; 10] = [.D0, .D1, .D2, .D3, .D4, .D5, .D6, .D7, .D8, .D9]
+const DIGITS: [sp.Key; 10] = [.D0, .D1, .D2, .D3, .D4, .D5, .D6, .D7, .D8, .D9]
 /// Codes 1 to 88, from Escape to F12, where they are on a US keyboard
-const BY_CODE: [sg.Key; 89] = [
+const BY_CODE: [sp.Key; 89] = [
     .Unknown, .Escape, .D1, .D2, .D3, .D4, .D5, .D6, .D7, .D8, .D9, .D0, .Minus, .Equal, .Backspace, .Tab,
     .Q, .W, .E, .R, .T, .Y, .U, .I, .O, .P, .BracketLeft, .BracketRight, .Enter, .Unknown, .A, .S,
     .D, .F, .G, .H, .J, .K, .L, .Semicolon, .Quote, .Backquote, .Unknown, .Backslash, .Z, .X, .C, .V,
@@ -18,7 +18,7 @@ const BY_CODE: [sg.Key; 89] = [
 /// `plain` is what the key types without modifiers in the user's layout, `now` with them, `code` where it is.
 /// Letters and digits go by the layout, so Ctrl Z is where the user's Z is, like on Windows. Layouts without
 /// Latin letters go by the place, so shortcuts work there too.
-pub fn key_of(plain: u32, now: u32, code: u32) -> sg.Key {
+pub fn key_of(plain: u32, now: u32, code: u32) -> sp.Key {
     if plain >= 'a' && plain <= 'z' { return LETTERS[plain - 'a'] }
     if plain >= '0' && plain <= '9' { return DIGITS[plain - '0'] }
     match plain {

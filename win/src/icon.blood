@@ -1,11 +1,11 @@
-/// The icon of a window, in its title bar, the taskbar and Alt+Tab. Without one it has the program's, see `sg pack --icon`.
-namespace sg.win
+/// The icon of a window, in its title bar, the taskbar and Alt+Tab. Without one it has the program's, see `sp pack --icon`.
+namespace sp.win
 
 const WM_GETICON: u32 = 0x7f
 const WM_SETICON: u32 = 0x80
 
 pub shareable extern service Icons {
-    @c_symbol("sg_win_icon") fn icon_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
+    @c_symbol("sp_win_icon") fn icon_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
 }
 
 /// The same picture in one or more sizes. Windows wants 16 and 32 pixels at 100%, and scales the next larger one.
@@ -22,8 +22,8 @@ pub fn Window.icon(w: Window, icons: [Icon]) needs { Sys, std.Unsafe } {
 }
 
 @target(os: "windows")
-@c_fn("sg_win_icon")
-pub fn sg_win_icon(mem: u64, window: u64, text: u64, len: u64, data: u64) {
+@c_fn("sp_win_icon")
+pub fn sp_win_icon(mem: u64, window: u64, text: u64, len: u64, data: u64) {
     provide { std.Unsafe } { provide { Sys } {
         let old = User.DefWindowProcW(window, WM_SETICON, data >> 32, (data & 0xffff_ffff).to_i64()).to_u64()
         if old != 0 { let _ = Desk.DestroyIcon(old) }

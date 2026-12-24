@@ -1,29 +1,29 @@
 /// Building trees by hand for the tests of this package: what layout, motion and input fill in is given.
-namespace sg.drive
+namespace sp.drive
 
 /// Declares one frame. Everything after declaring is left out: the body gives nodes their place with [[put]].
-priv fn hand_made(mut ui: sg.Ui, body: (mut sg.Ui) -> ()) {
+priv fn hand_made(mut ui: sp.Ui, body: (mut sp.Ui) -> ()) {
     ui.begin([], ui.now + 0.016)
     put_open(mut ui, 0.0, 0.0, ui.size.x, ui.size.y)
     body(mut ui)
     ui.open.clear()
-    sg.arrange(mut ui)
+    sp.arrange(mut ui)
     ui.again = false
 }
 
 /// Puts the node declared last at a place in the window, all of it visible.
-priv fn put(mut ui: sg.Ui, x: f32, y: f32, w: f32, h: f32) { put_node(mut ui, ui.nodes.len() - 1, sg.rect(x, y, w, h)) }
+priv fn put(mut ui: sp.Ui, x: f32, y: f32, w: f32, h: f32) { put_node(mut ui, ui.nodes.len() - 1, sp.rect(x, y, w, h)) }
 
 /// Puts the open node somewhere.
-priv fn put_open(mut ui: sg.Ui, x: f32, y: f32, w: f32, h: f32) { put_node(mut ui, ui.here().to_u64(), sg.rect(x, y, w, h)) }
+priv fn put_open(mut ui: sp.Ui, x: f32, y: f32, w: f32, h: f32) { put_node(mut ui, ui.here().to_u64(), sp.rect(x, y, w, h)) }
 
-priv fn put_node(mut ui: sg.Ui, n: u64, r: sg.Rect) {
+priv fn put_node(mut ui: sp.Ui, n: u64, r: sp.Rect) {
     let parent = ui.nodes[n].parent
-    let origin = if parent == sg.NIL { sg.vec2(0.0, 0.0) } else {
+    let origin = if parent == sp.NIL { sp.vec2(0.0, 0.0) } else {
         let p = ui.kept[ui.nodes[parent].kept].shown
-        sg.vec2(p.x, p.y)
+        sp.vec2(p.x, p.y)
     }
-    ui.nodes[n].rect = sg.rect(r.x - origin.x, r.y - origin.y, r.w, r.h)
+    ui.nodes[n].rect = sp.rect(r.x - origin.x, r.y - origin.y, r.w, r.h)
     let k = ui.nodes[n].kept
     ui.kept[k].shown = r
     ui.kept[k].laid = r
@@ -31,7 +31,7 @@ priv fn put_node(mut ui: sg.Ui, n: u64, r: sg.Rect) {
 }
 
 /// The part of a node that isn't cut off.
-priv fn cut_to(mut ui: sg.Ui, visible: sg.Rect) {
+priv fn cut_to(mut ui: sp.Ui, visible: sp.Rect) {
     let k = ui.nodes[ui.here()].kept
     ui.kept[k].visible = visible
 }
@@ -54,16 +54,16 @@ struct Pretend {
     typed: str = ""
     /// Events in short
     heard: str = ""
-    dragged: sg.Vec2 = .{}
+    dragged: sp.Vec2 = .{}
     pictures: u64 = 0
     /// Copies something and wants it back
     asks: bool = false
-    question: Option<sg.Question> = .None
+    question: Option<sp.Question> = .None
     /// A toast that goes away at this time, 0 for none
     toast_until: f64 = 0.0
 }
 
-fn Pretend.view(mut app: Pretend, mut ui: sg.Ui) {
+fn Pretend.view(mut app: Pretend, mut ui: sp.Ui) {
     if app.dirty { app.count += 1 }
     ui.text("${app.count}", key: "count", size: 48.0)
     put(mut ui, 20.0, 10.0, 60.0, 50.0)
@@ -88,9 +88,9 @@ fn Pretend.view(mut app: Pretend, mut ui: sg.Ui) {
         ui.kept[ui.nodes[ui.here()].kept].scroll_max.y = 100.0
         for i in 0u64..5 {
             ui.row(key: "l$i", role: .ListItem, label: "Line $i", pressable: true) { ui =>
-                let r = sg.rect(20.0, 170.0 + i.to_f32() * 40.0 - scrolled, 200.0, 40.0)
+                let r = sp.rect(20.0, 170.0 + i.to_f32() * 40.0 - scrolled, 200.0, 40.0)
                 put_open(mut ui, r.x, r.y, r.w, r.h)
-                cut_to(mut ui, r.intersect(sg.rect(20.0, 170.0, 200.0, 100.0)))
+                cut_to(mut ui, r.intersect(sp.rect(20.0, 170.0, 200.0, 100.0)))
             }
         }
     }
@@ -111,12 +111,12 @@ fn Pretend.view(mut app: Pretend, mut ui: sg.Ui) {
     ui.awake = ui.unsettled || app.spin
 }
 
-priv fn pretend_scroll(ui: sg.Ui) -> f32 {
+priv fn pretend_scroll(ui: sp.Ui) -> f32 {
     for k in ui.kept { if k.scroll_max.y > 0.0 { return k.scroll.y } }
     0.0
 }
 
-fn Pretend.button(app: Pretend, mut ui: sg.Ui, key: str, label: str, x: f32, y: f32, disabled: bool) -> bool {
+fn Pretend.button(app: Pretend, mut ui: sp.Ui, key: str, label: str, x: f32, y: f32, disabled: bool) -> bool {
     ui.row(key: key.clone(), role: .Button, pressable: true, focusable: true, disabled: disabled) { ui =>
         put_open(mut ui, x, y, 80.0, 32.0)
         ui.text(label)
@@ -126,29 +126,29 @@ fn Pretend.button(app: Pretend, mut ui: sg.Ui, key: str, label: str, x: f32, y: 
 }
 
 /// What's on top there and reacts, the last one declared.
-priv fn pretend_hit(ui: sg.Ui, p: sg.Vec2) -> u32 {
-    let hit = sg.NIL
+priv fn pretend_hit(ui: sp.Ui, p: sp.Vec2) -> u32 {
+    let hit = sp.NIL
     for n in 0..ui.nodes.len() {
         if ui.nodes[n].style.pressable && ui.kept[ui.nodes[n].kept].visible.contains(p) { hit = n.to_u32() }
     }
     hit
 }
 
-fn Pretend.route(mut app: Pretend, mut ui: sg.Ui, events: Vec<sg.Event>) {
+fn Pretend.route(mut app: Pretend, mut ui: sp.Ui, events: Vec<sp.Event>) {
     app.clicked = 0
     for e in events {
         match e {
             .Move(p) => ui.input.pointer = p,
             .Down { at: _, button: _, clicks, mods: _ } => {
                 let n = pretend_hit(ui, ui.input.pointer)
-                app.down = if n == sg.NIL { 0 } else { ui.nodes[n].id }
-                if n != sg.NIL { ui.focus = if ui.nodes[n].style.focusable { app.down } else { 0 } }
+                app.down = if n == sp.NIL { 0 } else { ui.nodes[n].id }
+                if n != sp.NIL { ui.focus = if ui.nodes[n].style.focusable { app.down } else { 0 } }
                 app.heard.push("down$clicks ")
             }
             .Up { at, button: _, mods: _ } => {
                 let n = pretend_hit(ui, at)
                 app.dragged = at
-                if n != sg.NIL && ui.nodes[n].id == app.down { app.clicked = app.down }
+                if n != sp.NIL && ui.nodes[n].id == app.down { app.clicked = app.down }
                 app.heard.push("up ")
             }
             .KeyDown { key: _, mods, repeat: _ } => app.heard.push(if mods.ctrl { "ctrl+key " } else { "key " }),
@@ -165,7 +165,7 @@ fn Pretend.route(mut app: Pretend, mut ui: sg.Ui, events: Vec<sg.Event>) {
                 }
             }
             .Resize { w, h, scale } => {
-                ui.size = sg.vec2(w, h)
+                ui.size = sp.vec2(w, h)
                 ui.scale = scale
             }
             .Dark(on) => ui.dark = on,
@@ -180,10 +180,10 @@ fn Pretend.route(mut app: Pretend, mut ui: sg.Ui, events: Vec<sg.Event>) {
         }
     }
     let hot = pretend_hit(ui, ui.input.pointer)
-    ui.input.hot = if hot == sg.NIL { 0 } else { ui.nodes[hot].id }
+    ui.input.hot = if hot == sp.NIL { 0 } else { ui.nodes[hot].id }
 }
 
-fn Pretend.frame(mut app: Pretend, mut ui: sg.Ui, events: Vec<sg.Event>, secs: f64) {
+fn Pretend.frame(mut app: Pretend, mut ui: sp.Ui, events: Vec<sp.Event>, secs: f64) {
     app.route(mut ui, events)
     let hot = ui.input.hot
     ui.begin([], ui.now + secs)
@@ -207,7 +207,7 @@ fn Pretend.frame(mut app: Pretend, mut ui: sg.Ui, events: Vec<sg.Event>, secs: f
 }
 
 /// Plays the host until the command is answered, and gives the answer.
-fn Pretend.does(mut app: Pretend, mut d: Drive, mut ui: sg.Ui, line: str) -> str {
+fn Pretend.does(mut app: Pretend, mut d: Drive, mut ui: sp.Ui, line: str) -> str {
     if ui.frame == 0 { app.frame(mut ui, [], 0.0) }
     let answer: str = ""
     let asked = false
@@ -230,13 +230,13 @@ fn Pretend.does(mut app: Pretend, mut d: Drive, mut ui: sg.Ui, line: str) -> str
 }
 
 /// The text of the answer, or `refused: ` and why.
-fn Pretend.says(mut app: Pretend, mut d: Drive, mut ui: sg.Ui, line: str) -> str {
+fn Pretend.says(mut app: Pretend, mut d: Drive, mut ui: sp.Ui, line: str) -> str {
     let a = Answered.parse(app.does(mut d, mut ui, line)) catch { Refused { why } => return "not an answer: $why" }
     if a.ok { a.text.clone() } else { "refused: ${a.text}" }
 }
 
-priv fn small_window() -> sg.Ui {
-    let ui = sg.Ui.new()
-    ui.size = sg.vec2(400.0, 300.0)
+priv fn small_window() -> sp.Ui {
+    let ui = sp.Ui.new()
+    ui.size = sp.vec2(400.0, 300.0)
     ui
 }

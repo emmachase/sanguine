@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 priv fn tip_view(mut ui: Ui) {
     ui.col(pad: 100.0, gap: 10.0, align: .Start, w: .Fill, h: .Fill) { ui =>

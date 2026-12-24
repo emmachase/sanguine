@@ -1,6 +1,6 @@
 /// The loop of events. The app calls it, not AppKit, so it only runs while the app waits or asks for events. Menus, and
 /// what else AppKit follows the mouse for, have a loop of their own inside of that, and the app stands still meanwhile.
-namespace sg.cocoa
+namespace sp.cocoa
 
 // NSEvent of our own, to end waiting: `data1` says why
 const APP_DEFINED: u64 = 15

@@ -1,10 +1,10 @@
 /// Dialogs for files and folders, and menus. Only in the program when the app calls them.
-namespace sg.cocoa
+namespace sp.cocoa
 
 @target(os: "macos")
 pub shareable extern service Dialogs {
-    @c_symbol("sg_mac_done") fn done_address() -> std.ffi.CFn<fn(u64, i64) -> ()>
-    @c_symbol("sg_mac_pick") fn pick_address() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("sp_mac_done") fn done_address() -> std.ffi.CFn<fn(u64, i64) -> ()>
+    @c_symbol("sp_mac_pick") fn pick_address() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
 }
 
 /// A block, which is how Objective-C passes functions with data. It's in the window's memory and says it's a global one,
@@ -18,9 +18,9 @@ const BLOCK_GLOBAL: u32 = 0x1000_0000
 /// `NSModalResponseOK`
 const CHOSEN: i64 = 1
 
-/// Answers later with an [[sg.Event.Answer]] with this key. A window has one dialog at a time, a second is cancelled at
+/// Answers later with an [[sp.Event.Answer]] with this key. A window has one dialog at a time, a second is cancelled at
 /// once. Menus are for [[Window.ask_menu]].
-pub fn Window.ask_file(w: Window, key: str, question: sg.Question) needs { Native, Dialogs, std.Unsafe } {
+pub fn Window.ask_file(w: Window, key: str, question: sp.Question) needs { Native, Dialogs, std.Unsafe } {
     if w.mem == 0 { return }
     if state(w.mem).panel != 0 {
         give_answer(w.mem, key, 0, 0)
@@ -54,7 +54,7 @@ pub fn Window.ask_file(w: Window, key: str, question: sg.Question) needs { Nativ
     close_pool(pool)
 }
 
-fn ask_for(panel: u64, title: str, folder: str, kinds: [sg.FileKind]) needs { Native, std.Unsafe } {
+fn ask_for(panel: u64, title: str, folder: str, kinds: [sp.FileKind]) needs { Native, std.Unsafe } {
     // These dialogs have no title bar, and the message is where the title would be.
     if !title.is_empty() { set(panel, c"setMessage:", string_of(title)) }
     if !folder.is_empty() {
@@ -69,7 +69,7 @@ fn ask_for(panel: u64, title: str, folder: str, kinds: [sg.FileKind]) needs { Na
 }
 
 /// The endings of all kinds, each once. None when one of the kinds is any file.
-fn endings_of(kinds: [sg.FileKind]) -> Vec<str> {
+fn endings_of(kinds: [sp.FileKind]) -> Vec<str> {
     let out: Vec<str> = []
     for k in kinds {
         if k.endings.len() == 0 { return [] }
@@ -104,8 +104,8 @@ fn give_answer(mem: u64, key: str, n: u32, m: u32) needs { Native, std.Unsafe } 
 }
 
 @target(os: "macos")
-@c_fn("sg_mac_done")
-pub fn sg_mac_done(block: u64, response: i64) {
+@c_fn("sp_mac_done")
+pub fn sp_mac_done(block: u64, response: i64) {
     provide { std.Unsafe } { provide { Native } {
         let mem = block - AT_BLOCK
         let s = state(mem)
@@ -128,13 +128,13 @@ pub fn sg_mac_done(block: u64, response: i64) {
     } }
 }
 
-/// A menu at the pointer. Empty items are lines. The answer is an [[sg.Answer.Item]] or [[sg.Answer.Cancelled]]. The app
+/// A menu at the pointer. Empty items are lines. The answer is an [[sp.Answer.Item]] or [[sp.Answer.Cancelled]]. The app
 /// stands still while it's open.
 pub fn Window.ask_menu(w: Window, key: str, items: [str]) needs { Native, Dialogs, std.Unsafe } {
     if !(std.os.target() is .MacOs) { return }
     if w.mem == 0 { return }
     let pool = open_pool()
-    let pick = sel(c"sanguinePick:")
+    let pick = sel(c"spectrinPick:")
     // Does nothing the second time
     let _ = Objc.class_addMethod(class(VIEW), pick, Dialogs.pick_address().raw(), c"v@:@")
     let view = state(w.mem).view
@@ -155,15 +155,15 @@ pub fn Window.ask_menu(w: Window, key: str, items: [str]) needs { Native, Dialog
     with(w.mem) { mut s => s.menu_key = own_key }
     drop_object(mut old)
     let at = Msg.pair(msg(), class(c"NSEvent"), sel(c"mouseLocation"))
-    // The desktop's place, as there's no view. [[sg_mac_pick]] answers if something was chosen.
+    // The desktop's place, as there's no view. [[sp_mac_pick]] answers if something was chosen.
     if !Msg.pop_up(msg(), menu, sel(c"popUpMenuPositioningItem:atLocation:inView:"), 0, at, 0) { give_answer(w.mem, key, 0, 0) }
     drop_object(mut menu)
     close_pool(pool)
 }
 
 @target(os: "macos")
-@c_fn("sg_mac_pick")
-pub fn sg_mac_pick(view: u64, cmd: u64, item: u64) {
+@c_fn("sp_mac_pick")
+pub fn sp_mac_pick(view: u64, cmd: u64, item: u64) {
     provide { std.Unsafe } { provide { Native } {
         let mem = memory_of(view)
         if mem != 0 { give_answer(mem, text_of(state(mem).menu_key), 2, get(item, c"tag").to_u32()) }

@@ -1,7 +1,7 @@
-/// The platform-independent part of Sanguine: the tree, layout, motion, input, painting and widgets.
+/// The platform-independent part of spectrin: the tree, layout, motion, input, painting and widgets.
 /// Has no FFI and reaches nothing outside the program.
 Package {
-    name: "sanguine"
+    name: "spectrin"
     version: "0.1.0"
     src: "src"
 }

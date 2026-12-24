@@ -1,4 +1,4 @@
-namespace sg.freetype
+namespace sp.freetype
 
 /// `text` with a letter for each class: capitals are Hebrew, `~` an Arabic letter, `^` an Arabic digit, `_` a mark.
 priv fn told(text: str) -> str {

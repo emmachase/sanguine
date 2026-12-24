@@ -3,7 +3,7 @@
 ///
 /// A widget keeps one [[Editor]] per field that has the focus, gives it each event from [[Ui.take_keys]] with
 /// [[Editor.handle]], and paints [[Editor.view]]. Where the lines are comes from [[EditLines]].
-namespace sg
+namespace sp
 
 /// The wrapped lines of what [[Editor.view]] returned, for moving up and down and for clicks. The text part of the
 /// layout has them. Lines count from 0 and there's always one, an empty text or a line break at the end makes one too.

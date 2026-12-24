@@ -11,7 +11,7 @@
 ///
 /// What happened is asked for by key, or by the row, because a call can't change a part of the app and also have a body
 /// that uses the app.
-namespace sg
+namespace sp
 
 /// How a list works, after its key, how many rows it has and how high they are.
 pub struct Rows {

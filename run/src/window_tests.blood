@@ -1,5 +1,5 @@
 /// The loop with time and events by hand, and once with a real window on a desktop that's never shown.
-namespace sg
+namespace sp
 
 test "headless has its size from the first frame" {
     provide { std.Unsafe } { provide { Native } {
@@ -183,9 +183,9 @@ shareable extern service RunTestSys {
 priv bundle RunTestAll = { Native, RunTestSys }
 
 /// A window like [[open]] makes it, on a desktop nobody sees.
-priv fn open_unseen(desktop: u64, move options: WindowOptions = .{}) -> Window needs { Native, std.Unsafe } fails { sg.win.NotOpened } {
+priv fn open_unseen(desktop: u64, move options: WindowOptions = .{}) -> Window needs { Native, std.Unsafe } fails { sp.win.NotOpened } {
     let win = headless(move options)
-    win.host = Host { open: true, win: sg.win.open(sg.win.Options { w: 300.0, h: 200.0, desktop })? }
+    win.host = Host { open: true, win: sp.win.open(sp.win.Options { w: 300.0, h: 200.0, desktop })? }
     win.queue.clear()
     win.last = host_now()
     win.there = !win.options.hidden
@@ -196,7 +196,7 @@ priv fn open_unseen(desktop: u64, move options: WindowOptions = .{}) -> Window n
 }
 
 priv fn unseen_desktop() -> u64 needs { RunTestSys } {
-    RunTestSys.CreateDesktopW(sg.win.wide("sanguine-run-tests"), 0, 0, 0, 0x1000_0000, 0)
+    RunTestSys.CreateDesktopW(sp.win.wide("spectrin-run-tests"), 0, 0, 0, 0x1000_0000, 0)
 }
 
 /// Frames until the window has said all it has to say at the start.
@@ -233,7 +233,7 @@ test "a real window sleeps until its time comes, or a waker" {
         let waker = win.waker()
         scope {
             let task = fork {
-                sg.win.Kernel.Sleep(100)
+                sp.win.Kernel.Sleep(100)
                 waker.send(to, "one") && waker.send(to, "two")
             }
             let got: Vec<str> = []
@@ -288,7 +288,7 @@ test "an app outlives its window" {
 }
 
 @target(os: "windows")
-test "without sg.Dialogs a question is cancelled" {
+test "without sp.Dialogs a question is cancelled" {
     provide { std.Unsafe } { provide { RunTestAll } {
         let desktop = unseen_desktop()
         let win = open_unseen(desktop, WindowOptions { quiet: true })?

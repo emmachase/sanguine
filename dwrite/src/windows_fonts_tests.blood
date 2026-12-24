@@ -1,5 +1,5 @@
 /// These need DirectWrite and the fonts Windows 11 comes with, so nothing here runs on other systems.
-namespace sg.dwrite
+namespace sp.dwrite
 
 /// `IDWriteTextLayout`, only to compare with.
 priv shareable extern service Layouts {
@@ -29,13 +29,13 @@ priv struct LayoutMetrics {
 const FAMILY: str = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}"
 const ARABIC: str = "\u{645}\u{631}\u{62d}\u{628}\u{627}"
 
-priv fn shaped(text: str, spec: sg.TextSpec) -> sg.Shaped needs { sg.Fonts } {
-    let out = sg.Shaped {}
-    sg.Fonts.shape(text, spec, mut out)
+priv fn shaped(text: str, spec: sp.TextSpec) -> sp.Shaped needs { sp.Fonts } {
+    let out = sp.Shaped {}
+    sp.Fonts.shape(text, spec, mut out)
     out
 }
 
-priv fn width(s: sg.Shaped) -> f32 {
+priv fn width(s: sp.Shaped) -> f32 {
     let sum: f32 = 0.0
     for g in s.glyphs { sum += g.advance }
     sum
@@ -44,7 +44,7 @@ priv fn width(s: sg.Shaped) -> f32 {
 priv fn near(a: f32, b: f32, by: f32) -> bool { (a - b).abs() <= by }
 
 /// Runs cover all bytes and glyphs in order, and clusters only go one way in each.
-priv fn is_sound(s: sg.Shaped, text: str) -> bool {
+priv fn is_sound(s: sp.Shaped, text: str) -> bool {
     let (byte, glyph): (u32, u32) = (0, 0)
     for r in s.runs {
         if r.start != byte || r.first != glyph { return false }
@@ -62,52 +62,52 @@ priv fn is_sound(s: sg.Shaped, text: str) -> bool {
 }
 
 priv fn layout_width(e: Engine, text: str, family: str, size: f32, weight: u32) -> f32
-    needs { Dw, Layouts, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    needs { Dw, Layouts, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     let format: u64 = 0
     let f = e.factory
     let name = wide(family)
-    sg.com.check(Layouts.create_format(
-        sg.com.slot(f, 15), f, name.view_of(), 0, weight, 0, 5, size, e.page + LOCALE_AT, mut format,
+    sp.com.check(Layouts.create_format(
+        sp.com.slot(f, 15), f, name.view_of(), 0, weight, 0, 5, size, e.page + LOCALE_AT, mut format,
     ), "CreateTextFormat")?
-    defer sg.com.release(mut format)
+    defer sp.com.release(mut format)
     width_in(e, text, format)?
 }
 
 priv fn width_in(e: Engine, text: str, format: u64) -> f32
-    needs { Dw, Layouts, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    needs { Dw, Layouts, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     let f = e.factory
     let units = std.utf16.utf8_to_utf16(text)
     let layout: u64 = 0
-    sg.com.check(Layouts.create_layout(
-        sg.com.slot(f, 18), f, units.view_of(), units.len().to_u32(), format, 100000.0, 1000.0, mut layout,
+    sp.com.check(Layouts.create_layout(
+        sp.com.slot(f, 18), f, units.view_of(), units.len().to_u32(), format, 100000.0, 1000.0, mut layout,
     ), "CreateTextLayout")?
-    defer sg.com.release(mut layout)
+    defer sp.com.release(mut layout)
     let m = LayoutMetrics {}
-    sg.com.check(Layouts.layout_metrics(sg.com.slot(layout, 60), layout, mut m), "GetMetrics")?
+    sp.com.check(Layouts.layout_metrics(sp.com.slot(layout, 60), layout, mut m), "GetMetrics")?
     m.full_width
 }
 
-const IID_FACTORY6: sg.com.Guid =
-    sg.com.Guid { a: 0xf3744d80, b: 0x21f7, c: 0x42eb, d: [0xb3, 0x5d, 0x99, 0x5b, 0xc7, 0x2f, 0xc2, 0x23] }
+const IID_FACTORY6: sp.com.Guid =
+    sp.com.Guid { a: 0xf3744d80, b: 0x21f7, c: 0x42eb, d: [0xb3, 0x5d, 0x99, 0x5b, 0xc7, 0x2f, 0xc2, 0x23] }
 
 /// With the optical size DirectWrite chooses by itself
 priv fn variable_width(e: Engine, text: str, size: f32) -> f32
-    needs { Dw, Layouts, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
-    let f = sg.com.query(e.factory, IID_FACTORY6, "IDWriteFactory6")?
-    defer sg.com.release(mut f)
+    needs { Dw, Layouts, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
+    let f = sp.com.query(e.factory, IID_FACTORY6, "IDWriteFactory6")?
+    defer sp.com.release(mut f)
     let format: u64 = 0
     let name = wide("Segoe UI Variable")
     let axes: Vec<AxisValue> = [.{ tag: WEIGHT_AXIS, value: 400.0 }]
-    sg.com.check(Layouts.create_variable_format(
-        sg.com.slot(f, 54), f, name.view_of(), 0, axes.view_of(), 1, size, e.page + LOCALE_AT, mut format,
+    sp.com.check(Layouts.create_variable_format(
+        sp.com.slot(f, 54), f, name.view_of(), 0, axes.view_of(), 1, size, e.page + LOCALE_AT, mut format,
     ), "CreateTextFormat")?
-    defer sg.com.release(mut format)
-    sg.com.check(Layouts.automatic_axes(sg.com.slot(format, 42), format, 1), "SetAutomaticFontAxes")?
+    defer sp.com.release(mut format)
+    sp.com.check(Layouts.automatic_axes(sp.com.slot(format, 42), format, 1), "SetAutomaticFontAxes")?
     width_in(e, text, format)?
 }
 
 test "text is as wide as DirectWrite's own layout with Windows fonts" {
-    provide { std.Unsafe } { provide { Dw, Kernel, Layouts, sg.com.Unknown } {
+    provide { std.Unsafe } { provide { Dw, Kernel, Layouts, sp.com.Unknown } {
         let e = open_engine()?
         let texts = [
             "Hello, world", "AVATAR Type To. Wa 1234", "The quick brown fox jumps over the lazy dog ",
@@ -116,7 +116,7 @@ test "text is as wide as DirectWrite's own layout with Windows fonts" {
         ]
         for text in texts {
             for size in [14.0f32, 33.5] {
-                let out = sg.Shaped {}
+                let out = sp.Shaped {}
                 shape_text(mut e, text, .{ font: "Segoe UI", size, weight: 600 }, mut out)?
                 assert is_sound(out, text)
                 assert near(width(out), layout_width(e, text, "Segoe UI", size, 600)?, 0.02)
@@ -127,11 +127,11 @@ test "text is as wide as DirectWrite's own layout with Windows fonts" {
 }
 
 test "marks right to left are where DirectWrite draws them, with Windows fonts" {
-    provide { std.Unsafe } { provide { Dw, Kernel, Layouts, sg.com.Unknown } {
+    provide { std.Unsafe } { provide { Dw, Kernel, Layouts, sp.com.Unknown } {
         let e = open_engine()?
         // Two vowel signs, which sit on letters with an offset
         let text = "\u{643}\u{64e}\u{62a}\u{64e}\u{628}"
-        let out = sg.Shaped {}
+        let out = sp.Shaped {}
         shape_text(mut e, text, .{ font: "Segoe UI", size: 40.0 }, mut out)?
         assert out.runs.len() == 1 && out.runs[0].level == 1
         let count = out.glyphs.len()
@@ -143,7 +143,7 @@ test "marks right to left are where DirectWrite draws them, with Windows fonts" 
         }
         let origins = reserve(4096)
         let f = e.factory
-        sg.com.check(Layouts.glyph_origins(sg.com.slot(f, 42), f, run, 0, 0, 0, origins), "ComputeGlyphOrigins")?
+        sp.com.check(Layouts.glyph_origins(sp.com.slot(f, 42), f, run, 0, 0, 0, origins), "ComputeGlyphOrigins")?
         let pen = 0.0 - width(out)
         let moved = false
         for i in 0..count {
@@ -161,7 +161,7 @@ test "marks right to left are where DirectWrite draws them, with Windows fonts" 
 }
 
 test "ligatures and combined characters are one cluster, with Windows fonts" {
-    provide { std.Unsafe } { provide { Native } {
+    provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let plain = shaped("abc", .{})
         assert plain.glyphs.len() == 3 && plain.runs.len() == 1
         // Calibri joins "ti".
@@ -179,25 +179,25 @@ test "ligatures and combined characters are one cluster, with Windows fonts" {
         // Devanagari's short i is drawn before the letter it follows.
         let hindi = shaped("\u{915}\u{93f}", .{})
         assert hindi.glyphs.len() == 2 && hindi.glyphs[0].cluster == 0 && hindi.glyphs[1].cluster == 0
-    } }
+ } } }
 }
 
 test "pairs are kerned with Windows fonts" {
-    provide { std.Unsafe } { provide { Native } {
+    provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let apart = width(shaped("A", .{})) + width(shaped("V", .{}))
         assert width(shaped("AV", .{})) < apart - 0.2
-    } }
+ } } }
 }
 
 test "advances grow with the size, with Windows fonts" {
-    provide { std.Unsafe } { provide { Native } {
+    provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let one = width(shaped("Hamburgefons", .{ font: "Segoe UI", size: 11.0 }))
         assert near(width(shaped("Hamburgefons", .{ font: "Segoe UI", size: 110.0 })), one * 10.0, 0.05)
-    } }
+ } } }
 }
 
 test "right to left text has odd levels and glyphs from the left, with Windows fonts" {
-    provide { std.Unsafe } { provide { Native } {
+    provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let text = "${ARABIC} abc"
         let s = shaped(text, .{})
         assert WindowsFonts.failure() == ""
@@ -211,11 +211,11 @@ test "right to left text has odd levels and glyphs from the left, with Windows f
         assert other.runs[0].level == 0 && other.runs[other.runs.len() - 1].level == 1
         // Letters join, so in the middle they look different than alone.
         assert shaped("\u{628}", .{}).glyphs[0].id != shaped("\u{628}\u{628}", .{}).glyphs[0].id
-    } }
+ } } }
 }
 
 test "other fonts help out with Windows fonts" {
-    provide { std.Unsafe } { provide { Native } {
+    provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let s = shaped("a\u{4f60}\u{1f600}b", .{})
         assert s.runs.len() == 4
         assert s.runs[0].font == s.runs[3].font
@@ -227,11 +227,11 @@ test "other fonts help out with Windows fonts" {
         // Nobody has this one.
         let nobody = shaped("\u{10fffd}", .{})
         assert nobody.runs.len() == 1 && nobody.runs[0].font == s.runs[0].font
-    } }
+ } } }
 }
 
 test "families, weights and slants are found among Windows fonts" {
-    provide { std.Unsafe } { provide { Native } {
+    provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let usual = shaped("mmm", .{}).runs[0].font
         assert shaped("mmm", .{ font: "No Such Family" }).runs[0].font == usual
         assert shaped("mmm", .{ font: "Consolas" }).runs[0].font != usual
@@ -241,27 +241,27 @@ test "families, weights and slants are found among Windows fonts" {
         let w450 = width(shaped("mmm", .{ weight: 450 }))
         assert width(shaped("mmm", .{ weight: 400 })) < w450 && w450 < width(shaped("mmm", .{ weight: 500 }))
         assert width(shaped("iii", .{ font: "Consolas" })) == width(shaped("mmm", .{ font: "Consolas" }))
-    } }
+ } } }
 }
 
 test "empty text still has a line's height with Windows fonts" {
-    provide { std.Unsafe } { provide { Native } {
+    provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let s = shaped("", .{ font: "Segoe UI", size: 100.0 })
         assert s.runs.len() == 1 && s.glyphs.len() == 0
         // 2210 and 514 of 2048
         assert near(s.runs[0].ascent, 107.91, 0.01) && near(s.runs[0].descent, 25.10, 0.01)
-    } }
+ } } }
 }
 
 test "control characters are spaces with Windows fonts" {
-    provide { std.Unsafe } { provide { Native } {
+    provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let s = shaped("a\tb", .{})
         assert s.glyphs.len() == 3 && s.glyphs[1].id == shaped(" ", .{}).glyphs[0].id
-    } }
+ } } }
 }
 
 test "long text is cut into runs with Windows fonts" {
-    provide { std.Unsafe } { provide { Native } {
+    provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let text = "abc\u{1f600}".repeat(9000)
         let long = "abcd".repeat(10000)
         let s = shaped(long, .{})
@@ -270,18 +270,18 @@ test "long text is cut into runs with Windows fonts" {
         assert is_sound(shaped(text, .{}), text)
         let emoji = "\u{1f600}".repeat(9000)
         assert is_sound(shaped(emoji, .{}), emoji)
-    } }
+ } } }
 }
 
-priv fn image(text: str, px: f32, sub: u32, spec: sg.TextSpec) -> sg.GlyphImage needs { sg.Fonts } {
+priv fn image(text: str, px: f32, sub: u32, spec: sp.TextSpec) -> sp.GlyphImage needs { sp.Fonts } {
     let s = shaped(text, spec)
-    let out = sg.GlyphImage {}
-    sg.Fonts.raster(s.runs[0].font, s.glyphs[0].id, px, sub, mut out)
+    let out = sp.GlyphImage {}
+    sp.Fonts.raster(s.runs[0].font, s.glyphs[0].id, px, sub, mut out)
     out
 }
 
 test "a letter is as tall as Windows fonts say" {
-    provide { std.Unsafe } { provide { Native } {
+    provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let h = image("H", 200.0, 0, .{ font: "Segoe UI" })
         assert !h.color && h.pixels.len() == (h.w * h.h).to_u64()
         // Capitals are 1434 of 2048 high: 140 of 200
@@ -292,11 +292,11 @@ test "a letter is as tall as Windows fonts say" {
         assert space.w == 0 && space.h == 0 && space.pixels.len() == 0
         let huge = image("H", 1000.0, 0, .{ font: "Segoe UI" })
         assert huge.h >= 700 && huge.h <= 702 && huge.scale == 1.0
-    } }
+ } } }
 }
 
 test "quarters of a pixel move the coverage with Windows fonts" {
-    provide { std.Unsafe } { provide { Native } {
+    provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let (first, before): (f32, f32) = (0.0, 0.0)
         for sub in 0u32..4 {
             let i = image("l", 20.0, sub, .{ font: "Segoe UI" })
@@ -315,11 +315,11 @@ test "quarters of a pixel move the coverage with Windows fonts" {
             if sub == 3 { assert near(center - first, 0.75, 0.06) }
             before = center
         }
-    } }
+ } } }
 }
 
 test "emoji have premultiplied colors with Windows fonts" {
-    provide { std.Unsafe } { provide { Native } {
+    provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let i = image("\u{1f600}", 40.0, 0, .{})
         assert i.color && i.w > 30 && i.h > 30 && i.pixels.len() == (i.w * i.h * 4).to_u64()
         let yellow = false
@@ -329,11 +329,11 @@ test "emoji have premultiplied colors with Windows fonts" {
             if a == 255 && r > 200 && g > 150 && b < 100 { yellow = true }
         }
         assert yellow
-    } }
+ } } }
 }
 
 test "an icon font from a file or bytes works next to Windows fonts" {
-    provide { std.Unsafe } { provide { Native, std.sys.Host } {
+    provide { std.Unsafe } { provide { Native, std.sys.Host } { provide { DWrite } {
         let path = "C:/Windows/Fonts/SegoeIcons.ttf"
         assert WindowsFonts.add_file(path)? == "Segoe Fluent Icons"
         let s = shaped("\u{e713}", .{ font: "Segoe Fluent Icons" })
@@ -345,20 +345,20 @@ test "an icon font from a file or bytes works next to Windows fonts" {
         // Letters an icon font doesn't have come from another.
         let mixed = shaped("\u{e713} a", .{ font: "Segoe Fluent Icons" })
         assert mixed.glyphs[mixed.glyphs.len() - 1].id != 0
-        let failed = try { WindowsFonts.add_file("C:/no/such.ttf")? } catch { sg.com.Failed { code, what } => "$what: $code" }
+        let failed = try { WindowsFonts.add_file("C:/no/such.ttf")? } catch { sp.com.Failed { code, what } => "$what: $code" }
         assert failed.starts_with("CreateFontFileReference: ")
-    } }
+ } } }
 }
 
 test "a family from one file for each weight, by both of its names, with Windows fonts" {
-    provide { std.Unsafe } { provide { Native, std.sys.Host } {
+    provide { std.Unsafe } { provide { Native, std.sys.Host } { provide { DWrite } {
         // What Windows itself makes of them, before the app has its own
         let text = "Hamburgefonts"
         let want = [width(shaped(text, .{ font: "Segoe UI", weight: w })) for w in [300u32, 400, 600, 700]]
         assert want[0] != want[1] && want[1] != want[2] && want[2] != want[3]
         let names: Vec<Vec<str>> = []
         for file in ["segoeui", "seguisb", "segoeuib", "segoeuil"] {
-            names.push(sg.Fonts.add(std.sys.Fs.read("C:/Windows/Fonts/$file.ttf")?.view_of()))
+            names.push(sp.Fonts.add(std.sys.Fs.read("C:/Windows/Fonts/$file.ttf")?.view_of()))
         }
         assert names == [["Segoe UI"], ["Segoe UI", "Segoe UI Semibold"], ["Segoe UI"], ["Segoe UI", "Segoe UI Light"]]
         // Nothing is made bold: these are the fonts for it
@@ -367,30 +367,30 @@ test "a family from one file for each weight, by both of its names, with Windows
         assert width(shaped(text, .{ font: "Segoe UI Semibold" })) == want[2]
         assert width(shaped(text, .{ font: "Segoe UI Light" })) == want[0]
         assert !shaped(text, .{ font: "Segoe UI Light" }).missing
-        assert sg.Fonts.add([1, 2, 3]).len() == 0
+        assert sp.Fonts.add([1, 2, 3]).len() == 0
         assert width(shaped(text, .{ font: "Segoe UI Semibold" })) == want[2]
-    } }
+ } } }
 }
 
 test "names nobody has are told, with Windows fonts" {
-    provide { std.Unsafe } { provide { Native } {
+    provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let no = shaped("Hamburg", .{ font: "Segoe UI Semibald" })
         assert no.missing && width(no) == width(shaped("Hamburg", .{}))
         // Also when it's found in the list of those seen before
         assert shaped("H", .{ font: "Segoe UI Semibald" }).missing
-        for font in ["", sg.MONO, sg.SERIF, "Segoe UI Variable", "Calibri"] { assert !shaped("H", .{ font: font.clone() }).missing }
-    } }
+        for font in ["", sp.MONO, sp.SERIF, "Segoe UI Variable", "Calibri"] { assert !shaped("H", .{ font: font.clone() }).missing }
+ } } }
 }
 
 test "the user's gamma and contrast come from Windows" {
-    provide { std.Unsafe } { provide { Native } {
+    provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let c = WindowsFonts.contrast()?
         assert c.gamma >= 1.0 && c.gamma <= 2.2 && c.grayscale >= 0.0 && c.cleartype >= 0.0
-    } }
+ } } }
 }
 
 test "glyphs too large for DirectWrite come smaller with a scale, with Windows fonts" {
-    provide { std.Unsafe } { provide { Native } {
+    provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         for px in [1500.0f32, 4000.0] {
             let h = image("H", px, 0, .{ font: "Segoe UI" })
             assert h.scale > 1.0 && h.w * h.h > 450000 && h.w * h.h <= 524288
@@ -407,11 +407,11 @@ test "glyphs too large for DirectWrite come smaller with a scale, with Windows f
         assert large.pixels[middle] == 255
         assert image(" ", 4000.0, 0, .{}).scale == 1.0
         assert WindowsFonts.failure() == ""
-    } }
+ } } }
 }
 
 test "features change glyphs of Windows fonts" {
-    provide { std.Unsafe } { provide { Native } {
+    provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         assert width(shaped("111", .{})) < width(shaped("000", .{})) - 1.0
         assert near(width(shaped("111", .{ features: "tnum" })), width(shaped("000", .{ features: "tnum" })), 0.001)
         assert shaped("nation", .{ font: "Calibri" }).glyphs.len() == 5
@@ -421,11 +421,11 @@ test "features change glyphs of Windows fonts" {
         let one = shaped("0", .{ features: "tnum" }).glyphs[0].advance
         assert near(mixed.glyphs[0].advance, one, 0.001)
         assert near(mixed.glyphs[mixed.glyphs.len() - 1].advance, one, 0.001)
-    } }
+ } } }
 }
 
 test "axes in features set those of variable Windows fonts" {
-    provide { std.Unsafe } { provide { Native } {
+    provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let usual = width(shaped("Hamburg", .{ font: "Bahnschrift" }))
         assert width(shaped("Hamburg", .{ font: "Bahnschrift", features: "wdth 75" })) < usual * 0.9
         // The same as asking for the weight
@@ -434,22 +434,22 @@ test "axes in features set those of variable Windows fonts" {
         assert heavy.runs[0].font != shaped("Hamburg", .{}).runs[0].font
         // The font for large sizes is narrower.
         assert width(shaped("Hamburg", .{ features: "opsz 36" })) < width(shaped("Hamburg", .{ features: "opsz 5" }))
-    } }
+ } } }
 }
 
 test "generic families are Windows fonts" {
-    provide { std.Unsafe } { provide { Native } {
-        assert near(width(shaped("iii", .{ font: sg.MONO })), width(shaped("mmm", .{ font: sg.MONO })), 0.001)
-        assert shaped("m", .{ font: sg.MONO }).runs[0].font == shaped("m", .{ font: "Cascadia Mono" }).runs[0].font
-        assert shaped("m", .{ font: sg.SERIF }).runs[0].font == shaped("m", .{ font: "Georgia" }).runs[0].font
-    } }
+    provide { std.Unsafe } { provide { Native } { provide { DWrite } {
+        assert near(width(shaped("iii", .{ font: sp.MONO })), width(shaped("mmm", .{ font: sp.MONO })), 0.001)
+        assert shaped("m", .{ font: sp.MONO }).runs[0].font == shaped("m", .{ font: "Cascadia Mono" }).runs[0].font
+        assert shaped("m", .{ font: sp.SERIF }).runs[0].font == shaped("m", .{ font: "Georgia" }).runs[0].font
+ } } }
 }
 
 test "the interface font has the optical size DirectWrite would choose, with Windows fonts" {
-    provide { std.Unsafe } { provide { Dw, Kernel, Layouts, sg.com.Unknown } {
+    provide { std.Unsafe } { provide { Dw, Kernel, Layouts, sp.com.Unknown } {
         let e = open_engine()?
         for size in [8.0f32, 11.0, 12.0, 13.0, 14.0, 19.0, 20.0, 21.0, 32.0, 48.0, 100.0] {
-            let out = sg.Shaped {}
+            let out = sp.Shaped {}
             shape_text(mut e, "Hamburgefonstiv 123", .{ size }, mut out)?
             assert near(width(out), variable_width(e, "Hamburgefonstiv 123", size)?, size * 0.002)
         }
@@ -458,7 +458,7 @@ test "the interface font has the optical size DirectWrite would choose, with Win
 }
 
 test "widths don't jump between sizes of the interface font among Windows fonts" {
-    provide { std.Unsafe } { provide { Native } {
+    provide { std.Unsafe } { provide { Native } { provide { DWrite } {
         let before = width(shaped("Hamburgefons", .{ size: 10.0 })) / 10.0
         for i in 41u32..130 {
             let size = i.to_f32() * 0.25
@@ -468,12 +468,12 @@ test "widths don't jump between sizes of the interface font among Windows fonts"
         }
         // Beyond the ends of the axis it is one face.
         assert shaped("a", .{ size: 60.0 }).runs[0].font == shaped("a", .{ size: 90.0 }).runs[0].font
-    } }
+ } } }
 }
 
 /// The font of every unit, as DirectWrite says for the whole text
 priv fn asked_fonts(mut e: Engine, c: FontChoice) -> Vec<u32>
-    needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    needs { Dw, sp.com.Unknown, std.Unsafe } fails { sp.com.Failed } {
     let out: Vec<u32> = []
     while out.len() < e.length {
         let (count, font) = map_font(mut e, out.len(), c.collection, c.name.view_of(), c.look, c.base)?
@@ -483,7 +483,7 @@ priv fn asked_fonts(mut e: Engine, c: FontChoice) -> Vec<u32>
 }
 
 test "remembered fallbacks are what DirectWrite says for whole Windows texts" (seed: u64) {
-    provide { std.Unsafe } { provide { Dw, Kernel, sg.com.Unknown } {
+    provide { std.Unsafe } { provide { Dw, Kernel, sp.com.Unknown } {
         let e = open_engine()?
         // Joiners and the like by themselves aren't here: which font they get depends on the text around them.
         let parts = [

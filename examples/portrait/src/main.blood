@@ -5,20 +5,20 @@ pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let secs = std.num.parse_f64(std.sys.Env.arg(1) ?? "1.0") ?? 1.0
     let scale = (std.num.parse_f64(std.sys.Env.arg(2) ?? "1.0") ?? 1.0).to_f32()
     let light = (std.sys.Env.arg(3) ?? "") == "light"
-    provide { std.Unsafe } { provide { sg.dwrite.Native } { provide { sg.d3d12.Native } {
+    provide { std.Unsafe } { provide { sp.dwrite.Native } { provide { sp.dwrite.DWrite } { provide { sp.d3d12.Native } {
         let done = try draw(path, secs, scale, light)
         if done is .Err(e) { std.sys.Stdio.eprintln("${e.what} failed: ${e.code}") }
-    } } }
+    } } } }
 }
 
 fn draw(path: str, secs: f64, scale: f32, light: bool)
-needs { sg.d3d12.Native, std.Unsafe, sg.Fonts, std.sys.Fs, std.sys.Stdio } fails { sg.com.Failed } {
+needs { sp.d3d12.Native, std.Unsafe, sp.Fonts, std.sys.Fs, std.sys.Stdio } fails { sp.com.Failed } {
     let app = App {}
-    let ui = sg.Ui.new()
-    ui.size = sg.vec2(960.0, 620.0)
+    let ui = sp.Ui.new()
+    ui.size = sp.vec2(960.0, 620.0)
     ui.scale = scale
-    if light { ui.theme = sg.Theme.light() }
-    let gpu = sg.d3d12.open_headless((960.0 * scale).to_u32(), (620.0 * scale).to_u32(), .{ debug: true })?
+    if light { ui.theme = sp.Theme.light() }
+    let gpu = sp.d3d12.open_headless((960.0 * scale).to_u32(), (620.0 * scale).to_u32(), .{ debug: true })?
     let frames = (secs * 60.0).to_u64() + 1
     for i in 0..frames {
         loop {
@@ -35,7 +35,7 @@ needs { sg.d3d12.Native, std.Unsafe, sg.Fonts, std.sys.Fs, std.sys.Stdio } fails
     }
     let pixels = gpu.read_back()?
     let bytes = png(gpu.w.to_u64(), gpu.h.to_u64(), pixels)
-    if (try std.sys.Fs.write_atomic(path, bytes.view_of())).is_err() { fail sg.com.Failed { code: 0, what: "writing $path" } }
+    if (try std.sys.Fs.write_atomic(path, bytes.view_of())).is_err() { fail sp.com.Failed { code: 0, what: "writing $path" } }
     for m in gpu.messages() { std.sys.Stdio.eprintln(m) }
     gpu.close()
 }

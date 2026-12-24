@@ -1,6 +1,6 @@
 /// The resources of a Windows program: icons, its version, its manifest. They're a tree of kinds, names and languages at the
 /// end of the file, which is taken apart into a list and written anew.
-namespace sg.tool
+namespace sp.tool
 
 /// A number, or a name in UTF-16 when there's `text`.
 @derive(Eq)
@@ -229,7 +229,7 @@ pub fn with_resources(exe: Vec<u8>, all: Vec<Resource>) -> Vec<u8> fails { Troub
 }
 
 /// The program with the pictures of an `.ico` file as its icon, instead of any it had. It's number 1, where the windows of
-/// `sanguine.win` look for theirs.
+/// `spectrin.win` look for theirs.
 pub fn with_icon(exe: Vec<u8>, ico: [u8]) -> Vec<u8> fails { Trouble } {
     let all = resources_of(exe)?
     all.retain({ r => !r.kind.text.is_empty() || (r.kind.id != RT_ICON && r.kind.id != RT_GROUP_ICON) })

@@ -1,5 +1,5 @@
 /// The pointer's picture: by name where the compositor draws it, otherwise from the user's cursor theme.
-namespace sg.wayland
+namespace sp.wayland
 
 @derive(Copy)
 struct CursorState {
@@ -7,9 +7,9 @@ struct CursorState {
     manager: u64 = 0
     device: u64 = 0
     /// What the tree wants
-    want: sg.Cursor = .Default
+    want: sp.Cursor = .Default
     /// What the compositor was told since the pointer came in, with the edge for resizing
-    shown: Option<(sg.Cursor, u32)> = .None
+    shown: Option<(sp.Cursor, u32)> = .None
 
     // libwayland-cursor
     lib: u64 = 0
@@ -27,7 +27,7 @@ fn Window.cursor_for(mut w: Window, pointer: u64) needs { Native, std.Unsafe } f
 
 fn Window.cursor_gone(mut w: Window) needs { Native, std.Unsafe } { w.wire.end(mut w.cursor.device, 0) }
 
-fn Window.set_cursor(mut w: Window, want: sg.Cursor) needs { Native, std.Unsafe } fails { Failed } {
+fn Window.set_cursor(mut w: Window, want: sp.Cursor) needs { Native, std.Unsafe } fails { Failed } {
     w.cursor.want = want
     w.show_cursor()?
 }
@@ -51,7 +51,7 @@ fn Window.show_cursor(mut w: Window) needs { Native, std.Unsafe } fails { Failed
 }
 
 /// The number in `wp_cursor_shape_device_v1`.
-pub fn shape_of(c: sg.Cursor, edge: u32) -> u32 {
+pub fn shape_of(c: sp.Cursor, edge: u32) -> u32 {
     match edge {
         1 | 2 => return 27,
         4 | 8 => return 26,
@@ -76,7 +76,7 @@ pub fn shape_of(c: sg.Cursor, edge: u32) -> u32 {
 }
 
 /// What themes call it, the new name and the old one of X11.
-fn theme_names(c: sg.Cursor, edge: u32) -> (str, str) {
+fn theme_names(c: sp.Cursor, edge: u32) -> (str, str) {
     match shape_of(c, edge) {
         4 => ("pointer", "hand2"),
         8 => ("crosshair", "cross"),

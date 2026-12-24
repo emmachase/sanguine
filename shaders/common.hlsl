@@ -1,4 +1,4 @@
-// What every shader of Sanguine shares: the records of core/src/scene.blood, where they are bound, and the formulas.
+// What every shader of spectrin shares: the records of core/src/scene.blood, where they are bound, and the formulas.
 // Formulas and their errors: docs/research/rendering.md, section 2.
 //
 // Bindings
@@ -137,8 +137,8 @@ Corner corner_of(float2 p, float2 h, float4 radii) {
     // A radius over half the box reaches into other quadrants
     if (any(radii > min(h.x, h.y))) {
         [loop] for (uint k = 0; k < 4; k++) {
-            float2 sg = float2(k == 1 || k == 2 ? 1 : -1, k >= 2 ? 1 : -1);
-            if (all(sg * p - h + radii[k] > 0)) i = k;
+            float2 sp = float2(k == 1 || k == 2 ? 1 : -1, k >= 2 ? 1 : -1);
+            if (all(sp * p - h + radii[k] > 0)) i = k;
         }
     }
     c.side = float2(i == 1 || i == 2 ? 1 : -1, i >= 2 ? 1 : -1);

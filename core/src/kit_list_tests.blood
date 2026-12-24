@@ -1,4 +1,4 @@
-namespace sg
+namespace sp
 
 /// Its top left in the window, and its height, by index. Not set when it isn't declared.
 priv fn row_seen(ui: Ui, list: u64, n: i64) -> Rect {

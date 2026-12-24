@@ -1,17 +1,17 @@
-namespace sg.tool
+namespace sp.tool
 
-priv const HELP: str = r#"sg looks at and controls an app made with Sanguine, without a window.
+priv const HELP: str = r#"sp looks at and controls an app made with spectrin, without a window.
 
-sg start <app.exe> [args ..]     runs it and shows what's in it
-sg stop                          ends it
-sg list                          the apps that run
-sg log                           what the app printed
-sg new <folder>                  a new app
-sg pack <app.exe> [--icon <app.ico>]
+sp start <app.exe> [args ..]     runs it and shows what's in it
+sp stop                          ends it
+sp list                          the apps that run
+sp log                           what the app printed
+sp new <folder>                  a new app
+sp pack <app.exe> [--icon <app.ico>]
                                   without a console window, for giving it to people
-sg svg <file.svg>                the icon in a file, as text for ui.icon and icon:
-sg diff <a.png> <b.png> [out.png]  how two pictures differ, and where
-sg [-s name] [--json] <command>  -s when several apps run
+sp svg <file.svg>                the icon in a file, as text for ui.icon and icon:
+sp diff <a.png> <b.png> [out.png]  how two pictures differ, and where
+sp [-s name] [--json] <command>  -s when several apps run
 
 <sel> is #key, a ref like e4kd from snap, a name, or role "Name". Quote it: '#save'
 "#
@@ -51,7 +51,7 @@ priv fn run(all: Vec<str>) -> Reply
     let rest = args.words.clone()
     rest.drop_front(std.num.min(rest.len(), 1))
     match verb {
-        "help" | "--help" | "-h" => return Reply { ok: true, text: "$HELP\nCommands for the app:\n${sg.drive.help_text()}" },
+        "help" | "--help" | "-h" => return Reply { ok: true, text: "$HELP\nCommands for the app:\n${sp.drive.help_text()}" },
         "new" => return Reply { ok: true, text: new_app(rest)? },
         "pack" => return Reply { ok: true, text: pack(rest)? },
         "svg" => return Reply { ok: true, text: icon_text(rest)? },
@@ -61,7 +61,7 @@ priv fn run(all: Vec<str>) -> Reply
     let folder = sessions_folder()?
     match verb {
         "start" => {
-            if rest.len() == 0 { fail Trouble { why: "say which program: sg start path/to/app.exe" } }
+            if rest.len() == 0 { fail Trouble { why: "say which program: sp start path/to/app.exe" } }
             let program = rest[0].clone()
             rest.drop_front(1)
             return Reply { ok: true, text: start(folder, args.session, program, rest)? }
@@ -77,10 +77,10 @@ priv fn run(all: Vec<str>) -> Reply
 }
 
 priv fn icon_text(words: Vec<str>) -> str needs { std.sys.Fs } fails { Trouble } {
-    if words.len() != 1 { fail Trouble { why: "say which file: sg svg heart.svg" } }
+    if words.len() != 1 { fail Trouble { why: "say which file: sp svg heart.svg" } }
     let path = words[0].clone()
     let file = std.sys.Fs.read_text(path) catch { _ => fail Trouble { why: "can't read $path" } }
-    let text = sg.svg(file)
+    let text = sp.svg(file)
     if text.is_empty() { fail Trouble { why: "there's no path or shape in $path" } }
     "\"$text\"\n"
 }
@@ -101,7 +101,7 @@ priv fn pass_on(folder: str, args: Args) -> Reply
     if words[0] == "stop" { words[0] = "quit" }
     let files = take_file(mut words)?
     // Mistakes are told even when no app runs
-    let _ = sg.drive.Command.parse(words) catch { sg.drive.Refused { why } => fail Trouble { why } }
+    let _ = sp.drive.Command.parse(words) catch { sp.drive.Refused { why } => fail Trouble { why } }
     let input = match files {
         .Read(path) => std.sys.Fs.read_text(path) catch {
             std.Malformed {..} => fail Trouble { why: "$path isn't a recording" },
@@ -110,12 +110,12 @@ priv fn pass_on(folder: str, args: Args) -> Reply
         _ => "",
     }
     let s = choose(folder, args.session)?
-    let line = call(s, sg.drive.ask_line(1, words, input))? ?? {
+    let line = call(s, sp.drive.ask_line(1, words, input))? ?? {
         forget_session(folder, s.name)
         if words[0] == "quit" { return Reply { ok: true, text: "'${s.name}' was gone already" } }
-        fail Trouble { why: "'${s.name}' is gone. Start it again: sg start '${s.program}'" }
+        fail Trouble { why: "'${s.name}' is gone. Start it again: sp start '${s.program}'" }
     }
-    let a = sg.drive.Answered.parse(line) catch { sg.drive.Refused { why } => fail Trouble { why } }
+    let a = sp.drive.Answered.parse(line) catch { sp.drive.Refused { why } => fail Trouble { why } }
     let text = if args.json { line } else { a.text.clone() }
     if files is .Write(path) && a.ok {
         std.sys.Fs.write(path, a.save)?
@@ -125,7 +125,7 @@ priv fn pass_on(folder: str, args: Args) -> Reply
 }
 
 priv fn diff(words: Vec<str>) -> Reply needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
-    if words.len() < 2 || words.len() > 3 { fail Trouble { why: "sg diff <a.png> <b.png> [out.png]" } }
+    if words.len() < 2 || words.len() > 3 { fail Trouble { why: "sp diff <a.png> <b.png> [out.png]" } }
     let a = load_picture(words[0])?
     let b = load_picture(words[1])?
     if a.w != b.w || a.h != b.h {
@@ -137,7 +137,7 @@ priv fn diff(words: Vec<str>) -> Reply needs { std.sys.Fs } fails { Trouble, std
     Reply { ok: false, text: "${d.pixels} pixels differ, all in ${d.w}x${d.h} at ${d.x},${d.y}" }
 }
 
-priv fn load_picture(path: str) -> sg.drive.Picture needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+priv fn load_picture(path: str) -> sp.drive.Picture needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
     let bytes = std.sys.Fs.read(path)?
-    sg.drive.from_png(bytes) catch { sg.drive.BadPng { why } => fail Trouble { why: "$path: $why" } }
+    sp.drive.from_png(bytes) catch { sp.drive.BadPng { why } => fail Trouble { why: "$path: $why" } }
 }
