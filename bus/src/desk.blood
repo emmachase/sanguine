@@ -445,5 +445,5 @@ fn unpacked<T: bind.Pack>(bytes: [u8]) -> Option<T> {
     try {
         let r = bind.reader(bytes)?
         .Some(bind.Pack.unpack(bytes, mut r)?)
-    } catch { _ => .None }
+    } catch { std.Malformed { .. } => .None, bind.TooLarge { .. } => .None }
 }

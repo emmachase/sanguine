@@ -14,6 +14,8 @@ pub struct Icon { pub w: u32 = 0, pub h: u32 = 0, pub rgba: Vec<u8> = [] }
 @derive(bind.Pack)
 struct Tray {
     key: str
+    /// The program's name. Desktops remember by it which icons the user wants to see.
+    id: str = "sanguine"
     tip: str
     /// Those of the menu, where an empty one is a line
     items: Vec<str>
@@ -29,7 +31,10 @@ struct Tray {
 /// opening the window. The answers are [[sg.Answer.Item]] to `key`.
 pub fn tray(desk: u64, key: str, tip: str, items: [str], icon: Icon) needs { Native, std.Unsafe } {
     if !is_open(desk) { return }
-    let t = Tray { key: key.clone(), tip: tip.clone(), items: items.to_vec(), w: icon.w, h: icon.h, rgba: icon.rgba.clone() }
+    let t = Tray {
+        key: key.clone(), id: sg.wayland.program_name(), tip: tip.clone(), items: items.to_vec(), w: icon.w, h: icon.h,
+        rgba: icon.rgba.clone(),
+    }
     if own(desk).parts[TRAY].call == 0 {
         keep_tray(desk, t)
         let w = Writer {}
@@ -218,7 +223,7 @@ priv fn Writer.menu_property(mut w: Writer, name: str) -> bool {
 fn Writer.item_property(mut w: Writer, t: Tray, name: str) -> bool {
     match name {
         "Category" => w.text_value("ApplicationStatus"),
-        "Id" => w.text_value(if t.key.is_empty() { "sanguine" } else { t.key.clone() }),
+        "Id" => w.text_value(t.id),
         "Title" => w.text_value(t.tip),
         "Status" => w.text_value("Active"),
         "WindowId" => {

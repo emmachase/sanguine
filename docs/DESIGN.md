@@ -127,6 +127,7 @@ in the core, so text behaves the same everywhere. `ui.rich` makes one paragraph 
 | `sanguine.d3d12` | `d3d12` | The renderer for Windows, also without a window | yes |
 | `sanguine.dwrite` | `dwrite` | `Fonts` with DirectWrite | yes |
 | `sanguine.wayland` | `wayland` | Wayland window, input, clipboard | yes |
+| `sanguine.bus` | `bus` | What a Linux desktop offers: theme, dialogs, tray, notifications, one instance | yes |
 | `sanguine.freetype` | `freetype` | `Fonts` with fontconfig, HarfBuzz and FreeType | yes |
 | `sanguine.vulkan` | `vulkan` | The renderer for Linux, on Windows only without a window | yes |
 | `sanguine.pictures` | `pictures` | Scenes that every renderer has to draw alike, compared by `vulkan/pictures` | no |
@@ -159,9 +160,28 @@ What a platform has to provide:
 - For `--drive`, without a window: arguments, standard input and output, sleeping, the time.
 - Tray, notifications, dialogs, one instance and start at login may be missing. They return false or do nothing.
 
-Linux needs Wayland and Vulkan 1.2 with descriptor indexing and timeline semaphores (Mesa's lavapipe will do), and has no
-dialogs, menus, tray, notifications, single instance or start at login yet. Where the compositor draws no title bars
-(GNOME) a window has none unless the app has its own (`own_bar`). `tools/linux/fake_compositor.py` tests windows.
+Linux needs Wayland and Vulkan 1.2 with descriptor indexing and timeline semaphores (Mesa's lavapipe will do). Where the
+compositor draws no title bars (GNOME) a window has none unless the app has its own (`own_bar`).
+
+The rest of the desktop is `bus`, which speaks D-Bus itself. A window has one connection, whose socket is in the same
+`poll` as the compositor's. Only two things wait for an answer: the first frame for the theme, 0.1 seconds at most, and
+`single`, 3 seconds at most. Each thing an app can use is a part whose function hears every message. Only the call that
+starts it takes its address, so other apps don't have its code. What a window has to know anyway is the theme, which
+costs every app 36 KB. An app without a session bus does without.
+
+- Dialogs come from the desktop's portal (`xdg-desktop-portal`). Without one they are cancelled, and why is written to the
+  standard error output.
+- Wayland has no menus for apps to open. `sg.Dialogs` draws `Question.Menu` with the core's menu, inside of the window.
+- Dark mode and less motion follow the desktop's settings while the app runs. Light is what no wish means there.
+- The tray icon needs a desktop that shows them (KDE, or GNOME with an extension), and nobody tells whether there's one.
+- A window comes to the front only with a token from what the user pressed. The tray, a notification and a second instance
+  hand one over, and `Window.show` uses it.
+- A path from a save dialog is as the user typed it. Windows adds the ending of the first kind when there's none.
+- Not there: the accent color (the core has no place for it), and the buttons of notifications that `bus` can do
+  (`Window.notify` has none).
+
+`tools/linux/fake_compositor.py` tests windows, `tools/linux/fake_desktop.py` the bus, with a private `dbus-daemon`, and
+`fake_compositor.py --desk` both together.
 
 ## Small programs
 

@@ -285,7 +285,7 @@ def try_tray(program, d):
     icon, menu, props = "/StatusNotifierItem", "/MenuBar", "org.freedesktop.DBus.Properties"
     got, = ask(icon, props, "GetAll", "(s)", "org.kde.StatusNotifierItem")
     check("says what it is", got, {
-        "Category": "ApplicationStatus", "Id": "tray", "Title": "Hello", "Status": "Active", "WindowId": 0, "IconName": "",
+        "Category": "ApplicationStatus", "Id": "bus", "Title": "Hello", "Status": "Active", "WindowId": 0, "IconName": "",
         "IconPixmap": [(1, 1, [128, 1, 2, 3])], "ToolTip": ("", [], "Hello", ""), "ItemIsMenu": False, "Menu": "/MenuBar"})
     check("and each by itself", ask(icon, props, "Get", "(ss)", "org.kde.StatusNotifierItem", "Title"), ("Hello",))
     got, = ask(menu, props, "GetAll", "(s)", "com.canonical.dbusmenu")

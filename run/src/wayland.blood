@@ -228,8 +228,11 @@ needs { sg.wayland.Native, sg.bus.Libc, std.Unsafe } {
         w.menu_at = .None
         return true
     }
-    // What breaks here the next look at the compositor finds out too
-    let name = try { w.win.name_for_others()? } catch { sg.wayland.Failed { .. } => "" }
+    let name = try { w.win.name_for_others()? } catch { sg.wayland.Failed { why } => {
+        // The next look at the compositor finds it out too
+        let _ = sg.wayland.complain(why)
+        ""
+    } }
     sg.bus.ask_file(w.desk, key, question, name)
 }
 
