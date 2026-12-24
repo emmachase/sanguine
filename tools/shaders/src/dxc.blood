@@ -48,11 +48,12 @@ pub fn const_bytes(name: str, bytes: [u8]) -> str {
     out.to_str() ?? ""
 }
 
-/// `const NAME: str = r#".."#`, or as bytes when the text would end that early.
+/// The same for text, which stays readable. The linker on Linux keeps all of a file's `str` when any is used, so a `str` would
+/// be in apps that don't need it.
 pub fn const_text(name: str, text: str) -> str {
     let plain = text.replace("\r\n", "\n")
-    if plain.contains("\"#") { return const_bytes(name, std.bytes.of_str(plain).view_of()) }
-    "const $name: str = r#\"$plain\"#\n"
+    let inside = plain.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t")
+    "const $name: [u8; ${plain.len()}] = b\"$inside\"\n"
 }
 
 /// Reads a file and hands on that it isn't text.

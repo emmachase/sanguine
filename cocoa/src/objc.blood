@@ -25,8 +25,6 @@ pub shareable extern service Objc {
     fn class_addProtocol(class: u64, protocol: u64) -> bool = "class_addProtocol"
     fn object_getInstanceVariable(object: u64, name: std.ffi.CStr, mut out: u64) -> u64 = "object_getInstanceVariable"
     fn object_setInstanceVariable(object: u64, name: std.ffi.CStr, value: u64) -> u64 = "object_setInstanceVariable"
-    fn objc_autoreleasePoolPush() -> u64 = "objc_autoreleasePoolPush"
-    fn objc_autoreleasePoolPop(pool: u64) = "objc_autoreleasePoolPop"
 }
 
 @target(os: "macos")
@@ -84,9 +82,10 @@ fn msg() -> u64 needs { Objc } { if std.os.target() is .MacOs { Objc.msg_address
 fn sel(name: std.ffi.CStr) -> u64 needs { Objc } { if std.os.target() is .MacOs { Objc.sel_registerName(name) } else { 0 } }
 fn class(name: std.ffi.CStr) -> u64 needs { Objc } { if std.os.target() is .MacOs { Objc.objc_getClass(name) } else { 0 } }
 
-/// Everything AppKit makes on the way goes with the pool that was opened last.
-fn open_pool() -> u64 needs { Objc } { if std.os.target() is .MacOs { Objc.objc_autoreleasePoolPush() } else { 0 } }
-fn close_pool(pool: u64) needs { Objc } { if std.os.target() is .MacOs { Objc.objc_autoreleasePoolPop(pool) } }
+/// Everything AppKit makes on the way goes with the pool that was opened last. Not `objc_autoreleasePoolPush`: a program
+/// that names it gets tables for unwinding from Blood, on every system, which are 100 KB on Linux.
+fn open_pool() -> u64 needs { Objc, Msg } { get(class(c"NSAutoreleasePool"), c"new") }
+fn close_pool(pool: u64) needs { Objc, Msg } { tell(pool, c"drain") }
 
 fn get(this: u64, name: std.ffi.CStr) -> u64 needs { Objc, Msg } { Msg.p0(msg(), this, sel(name)) }
 /// With one argument, whether it returns something or not

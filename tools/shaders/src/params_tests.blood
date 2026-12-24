@@ -23,8 +23,6 @@ test "numbers are read back from where they are put" {
     assert code.contains("n[0] = p.x\n") && code.contains("n[3] = p.y[2]\n") && code.contains("n[7] = p.z.a\n")
 }
 
-test "a shader's text is kept as it is, without the line ends of Windows" {
-    assert const_text("A", "x\r\n\"y\"\n") == "const A: str = r#\"x\n\"y\"\n\"#\n"
-    // This would end a raw string early
-    assert const_text("A", "\"#") == "const A: [u8; 2] = b\"\\x22\\x23\"\n"
+test "a shader's text goes into bytes, without the line ends of Windows" {
+    assert const_text("A", "x\r\n\"y\"\\\n") == "const A: [u8; 7] = b\"x\\n\\\"y\\\"\\\\\\n\"\n"
 }

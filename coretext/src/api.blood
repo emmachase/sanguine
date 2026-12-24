@@ -124,11 +124,15 @@ shareable extern service Cg {
 shareable extern service Sys {
     fn dlsym(from: i64, name: std.ffi.CStr) -> u64 = "dlsym"
     fn copy_out(@ptr mut to: [u8], from: u64, bytes: u64) -> u64 = "memmove"
-    fn push_pool() -> u64 = "objc_autoreleasePoolPush"
-    fn pop_pool(pool: u64) = "objc_autoreleasePoolPop"
 }
 
-pub bundle Native = { Cf, Ct, Cg, Sys }
+/// For functions that are looked up by name
+shareable extern service Calls {
+    @indirect fn open_pool(f: u64) -> u64
+    @indirect fn close_pool(f: u64, pool: u64)
+}
+
+pub bundle Native = { Cf, Ct, Cg, Sys, Calls }
 
 /// Names and tables that are variables of the frameworks and not functions
 @derive(Copy)
@@ -138,6 +142,8 @@ struct Names {
     axis: u64 = 0, axis_low: u64 = 0, axis_high: u64 = 0, srgb: u64 = 0,
     // These are the variables' addresses
     array_calls: u64 = 0, set_calls: u64 = 0, key_calls: u64 = 0, value_calls: u64 = 0,
+    // And these are functions. A program that names them as such gets tables for unwinding from Blood, on every system.
+    push_pool: u64 = 0, pop_pool: u64 = 0,
 }
 
 /// A name's own address is that of a variable holding it. 0 when this macOS doesn't have it.
@@ -160,6 +166,7 @@ fn find_names() -> Names needs { Sys, std.Unsafe } {
         srgb: name_at(c"kCGColorSpaceSRGB"), array_calls: Sys.dlsym(-2, c"kCFTypeArrayCallBacks"),
         set_calls: Sys.dlsym(-2, c"kCFTypeSetCallBacks"), key_calls: Sys.dlsym(-2, c"kCFTypeDictionaryKeyCallBacks"),
         value_calls: Sys.dlsym(-2, c"kCFTypeDictionaryValueCallBacks"),
+        push_pool: Sys.dlsym(-2, c"objc_autoreleasePoolPush"), pop_pool: Sys.dlsym(-2, c"objc_autoreleasePoolPop"),
     }
 }
 
