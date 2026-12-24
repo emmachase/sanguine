@@ -1,0 +1,186 @@
+/// With `Fonts.Mono` at size 10: characters are 6 wide and lines 12 high. An area has 10 left and right and 6 above
+/// and below, so one 81.5 wide has lines of 10 characters.
+namespace sg
+
+priv fn test_area(mut ui: Ui, mut app: FieldTest, move options: AreaOptions = .{}) {
+    options.style.w = .Px(81.5)
+    if ui.text_area("Notes", mut app.text, move options) { app.log.push("!") }
+    if ui.submitted() { app.log.push("sent") }
+}
+
+priv fn play_area(mut ui: Ui, mut app: FieldTest, move batches: Vec<Vec<Event>>, move options: AreaOptions = .{}) needs { Fonts } {
+    let now = ui.now
+    for batch in batches {
+        now += 1.0
+        let _ = live_frame(mut ui, batch.clone(), now) { mut ui => test_area(mut ui, mut app, options.clone()) }
+    }
+}
+
+priv fn caret_at(ui: Ui) -> (f32, f32) { if test_caret(ui) is .Some(r) { (test_caret_x(ui), r.y) } else { (-1.0, -1.0) } }
+priv fn area_editor(ui: Ui) -> Editor { ui.input.fields[0].editor.clone() }
+priv fn area_scroll(ui: Ui) -> f32 { ui.kept[ui.nodes[ui.find_node(id_of(top_id("Notes"), "field"))].kept].scroll.y }
+
+test "an area wraps, grows with its text and then scrolls" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest {}
+        play_area(mut ui, mut app, [[]], min_lines: 2, max_lines: 3)
+        assert field_box(ui, "Notes").h == 36.0
+        play_area(mut ui, mut app, [[type_key(.Tab)], [.Text("aaaa bbbb cccc")]], min_lines: 2, max_lines: 3)
+        assert field_box(ui, "Notes").h == 36.0 && caret_at(ui) == (34.0, 18.0)
+        play_area(mut ui, mut app, [[type_key(.Enter)]], min_lines: 2, max_lines: 3)
+        // At once, and the caret is already there
+        assert field_box(ui, "Notes").h == 48.0 && caret_at(ui) == (10.75, 30.0)
+        play_area(mut ui, mut app, [[type_key(.Enter)], [type_key(.Enter, WITH_CTRL)]], min_lines: 2, max_lines: 3)
+        assert field_box(ui, "Notes").h == 48.0 && area_scroll(ui) == 12.0 && caret_at(ui) == (10.75, 30.0)
+        assert app.text == "aaaa bbbb cccc\n\n" && app.log == "!!!sent"
+        let s = field_sem(ui, "Notes")
+        assert s.role == .TextArea && s.name == "Notes" && s.value == app.text && s.scrolls
+    }
+}
+
+test "up and down go through wrapped lines and keep the column" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest { text: "aaaa bbbb cccc dddd\nee\nffff gggg hhhh" }
+        // aaaa bbbb| cccc dddd| ee| ffff gggg| hhhh
+        play_area(mut ui, mut app, [[], click_on(vec2(57.0, 10.0))])
+        assert caret_at(ui) == (58.0, 6.0)
+        let down: Vec<(f32, f32)> = []
+        for i in 0u64..4 {
+            play_area(mut ui, mut app, [[type_key(.Down)]])
+            down.push(caret_at(ui))
+        }
+        assert down == [(58.0, 18.0), (22.0, 30.0), (58.0, 42.0), (34.0, 54.0)]
+        play_area(mut ui, mut app, [[type_key(.Up)]])
+        assert caret_at(ui) == (58.0, 42.0)
+        play_area(mut ui, mut app, [[type_key(.Home)], [type_key(.Left)]])
+        assert caret_at(ui) == (22.0, 30.0)
+        play_area(mut ui, mut app, [[type_key(.End, WITH_CTRL)], [type_key(.Home, WITH_CTRL)]])
+        assert caret_at(ui) == (10.75, 6.0)
+    }
+}
+
+test "a selection over lines covers their newlines" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest { text: "ab\n\ncd" }
+        play_area(mut ui, mut app, [[], [press_at(16.0, 10.0), .Move(vec2(16.0, 35.0))], []])
+        let s = test_selected(ui)
+        assert s.len() == 4
+        assert is_near(s[0], 16.0, 6.0, 6.0, 12.0) && is_near(s[1], 22.0, 6.0, 3.0, 12.0)
+        assert is_near(s[2], 10.0, 18.0, 3.0, 12.0) && is_near(s[3], 10.0, 30.0, 6.0, 12.0)
+        play_area(mut ui, mut app, [[release_at(16.0, 35.0)], [type_key(.Backspace)]])
+        assert app.text == "ad" && test_selected(ui).len() == 0 && caret_at(ui) == (16.0, 6.0)
+    }
+}
+
+test "Tab is text when it's wanted, and Escape lets it leave" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest {}
+        play_area(mut ui, mut app, [[], [type_key(.Tab)], [type_key(.Tab)], [.Text("a")]], tabs: true)
+        assert app.text == "\ta" && ui.focus != 0
+        let id = ui.focus
+        let now = ui.now
+        for batch in [type_key(.Escape), type_key(.Tab)] {
+            let _ = live_frame(mut ui, [batch.clone()], now) { mut ui =>
+                test_area(mut ui, mut app, tabs: true)
+                let _ = test_button(mut ui, "ok", 0.0, 100.0)
+            }
+        }
+        assert app.text == "\ta" && ui.focus == top_id("ok") && ui.focus != id
+    }
+}
+
+/// "line 0" to "line 9999", some long enough to wrap.
+priv fn many_lines(count: u64) -> str {
+    let out: str = ""
+    for i in 0..count {
+        if i > 0 { out.push("\n") }
+        out.push(if i % 7 == 3 { "line $i goes on" } else { "line $i" })
+    }
+    out
+}
+
+test "of a long text only what's seen is declared, and typing shapes one line" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest { text: many_lines(10000) }
+        play_area(mut ui, mut app, [[], [type_key(.Tab)], [type_key(.End, WITH_CTRL)], [], []])
+        assert area_editor(ui).caret == app.text.len()
+        assert ui.nodes.len() < 140
+        let k = ui.nodes[ui.find_node(id_of(top_id("Notes"), "field"))].kept
+        assert ui.kept[k].scroll.y == ui.kept[k].scroll_max.y && ui.kept[k].scroll.y > 120000.0
+        let y = caret_at(ui).1
+        assert (y + 12.0 - (field_box(ui, "Notes").h - 6.0)).abs() < 0.1
+        let before = ui.texts.paras.len() - ui.texts.free.len()
+        play_area(mut ui, mut app, [[.Text("x")]])
+        assert app.text.ends_with("line 9999 goes onx") && ui.texts.paras.len() - ui.texts.free.len() == before + 1
+        play_area(mut ui, mut app, [[type_key(.Home, WITH_CTRL)], [], []])
+        assert area_scroll(ui) == 0.0 && caret_at(ui) == (10.75, 6.0)
+    }
+}
+
+test "page keys go as far as can be seen" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest { text: many_lines(1000) }
+        play_area(mut ui, mut app, [[], [type_key(.Tab)], [type_key(.PageDown)]])
+        // 12 lines and 12 points around them are 13 high, so 12 on. Lines 3 and 10 have two lines.
+        let line = line_around(app.text, area_editor(ui).caret)
+        assert app.text[line.from..line.to] == "line 10 goes on"
+        play_area(mut ui, mut app, [[type_key(.PageDown)], [type_key(.PageUp)], [type_key(.PageUp)]])
+        assert area_editor(ui).caret == 0
+    }
+}
+
+test "scrolling up past lines nobody has seen doesn't make the others jump" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest { text: many_lines(2000) }
+        play_area(mut ui, mut app, [[], [type_key(.Tab)], [type_key(.End, WITH_CTRL)], []])
+        ui.reduced_motion = true
+        for i in 0u64..60 {
+            let was = seen_line(ui, 60.0)
+            play_area(mut ui, mut app, [[wheel_at(30.0, 60.0, -40.0)], []])
+            let now = seen_line(ui, 100.0)
+            assert was == now
+        }
+    }
+}
+
+/// The bytes of the line at a height of the window, and where it starts there.
+priv fn seen_line(ui: Ui, y: f32) -> str {
+    for i in 0..ui.nodes.len() {
+        let r = ui.kept[ui.nodes[i].kept].shown
+        if ui.nodes[i].text_to > ui.nodes[i].text_from && y >= r.y && y < r.bottom() { return "${ui.text_of(i)} ${(y - r.y).round()}" }
+    }
+    ""
+}
+
+test "selecting with the pointer below an area scrolls on" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest { text: many_lines(100) }
+        play_area(mut ui, mut app, [[], [press_at(10.0, 10.0), .Move(vec2(30.0, 200.0))], [], [], [], []])
+        assert ui.awake && area_scroll(ui) > 100.0
+        assert area_editor(ui).anchor == 0 && area_editor(ui).caret > 100
+    }
+}
+
+test "a hint, read only and an area as high as its box" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = FieldTest {}
+        play_area(mut ui, mut app, [[]], hint: "Write something")
+        assert ui.text_pool.contains("Write something")
+        app.text = "abc"
+        play_area(mut ui, mut app, [[], [type_key(.Tab)], [.Text("x")], [type_key(.Enter)]], read_only: true)
+        assert app.text == "abc" && app.log == ""
+        play_area(mut ui, mut app, [[]], style: .{ h: .Px(100.0) })
+        let _ = live_frame(mut ui, [], 99.0) { mut ui => test_area(mut ui, mut app, style: .{ h: .Px(100.0) }) }
+        live_settle(mut ui, 100.0) { mut ui => test_area(mut ui, mut app, style: .{ h: .Px(100.0) }) }
+        assert (field_box(ui, "Notes").h - 100.0).abs() < 0.1
+    }
+}

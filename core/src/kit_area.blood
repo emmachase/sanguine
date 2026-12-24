@@ -28,26 +28,25 @@ pub struct AreaOptions {
 /// Ctrl+Enter shows up in [[Ui.submitted]]. Only what can be seen costs anything, so the text can be long.
 pub fn Ui.text_area(mut ui: Ui, name: str, mut text: str, move options: AreaOptions = .{}) -> bool {
     let o = move options
-    let t = ui.theme
     let style = std.mem.replace(mut o.style, Style {})
     let align = style.text_align
     let fg = style.fg
-    // How high a line is comes from the last layout
-    let id = ui.field_id(if style.key.is_empty() { name } else { style.key })
-    let known = ui.input.fields.find_index { f => f.id == id }
-    let line_h: f32 = 0.0
-    if known is .Some(i) { line_h = ui.input.fields[i].area.line_h }
-    if line_h <= 0.0 { line_h = ui.text_size(style.size) * 1.3 }
-    let pad = if is_set(style.pad_y) || style.pad > 0.0 { style.padding().height() } else { t.gap * 1.5 }
     let most = std.num.max(o.max_lines, o.min_lines)
-    let box = ui.open_field(name, move style, FieldFrame {
-        titled: o.titled, error: !o.error.is_empty(), area: true, min_h: line_h * o.min_lines.to_f32() + pad,
-        max_h: line_h * most.to_f32() + pad,
-    })
+    let box = ui.open_field(name, move style, FieldFrame { titled: o.titled, error: !o.error.is_empty(), area: true })
     if o.autofocus { ui.focus_new() }
     let r = ui.edit_area(mut text, most, Editing {
         hint: o.hint.clone(), read_only: o.read_only, limit: o.limit, tabs: o.tabs, text_align: align, fg,
     })
+    // How high a line is comes from the last layout
+    let id = ui.nodes[box].id
+    if ui.input.fields.find_index({ f => f.id == id }) is .Some(i) {
+        let line_h = ui.input.fields[i].area.line_h
+        let pad = ui.nodes[box].style.padding().height()
+        if ui.nodes[box].style.h is .Fit {
+            ui.nodes[box].style.min_h = or_else(ui.nodes[box].style.min_h, line_h * o.min_lines.to_f32() + pad)
+            ui.nodes[box].style.max_h = or_else(ui.nodes[box].style.max_h, line_h * most.to_f32() + pad)
+        }
+    }
     // It grows at once with what's typed
     if r.changed { ui.snap() }
     ui.shut()

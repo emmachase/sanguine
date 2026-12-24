@@ -137,7 +137,7 @@ priv fn Ui.declare_area(mut ui: Ui, mut f: EditField, mut a: AreaText, how: Edit
     let last = a.parts[seen.to - 1]
     let pin = EditPin {
         frame: ui.frame, field, area: field, reveal: f.reveal, types: !how.read_only,
-        from: a.parts[seen.from].y + pad.t, to: if seen.to == a.parts.len() { std.f32.INFINITY } else { last.y + last.h + pad.t },
+        from: if seen.from == 0 { 0.0 } else { a.parts[seen.from].y + pad.t }, to: if seen.to == a.parts.len() { std.f32.INFINITY } else { last.y + last.h + pad.t },
         // Before the first layout nobody knows how high a line is
         stale: a.shown.len() == 0,
     }

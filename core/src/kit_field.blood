@@ -111,10 +111,8 @@ pub fn Ui.field_id(ui: Ui, name: str) -> u64 { id_of(id_of(ui.id() ^ ui.scope, n
 struct FieldFrame {
     titled: bool = false
     error: bool = false
-    /// Many lines, and how high they are at least and at most
+    /// Many lines
     area: bool = false
-    min_h: f32 = UNSET
-    max_h: f32 = UNSET
 }
 
 /// How wide a field is when nobody says, in heights of a control.
@@ -138,8 +136,6 @@ fn Ui.open_field(mut ui: Ui, name: str, move style: Style, how: FieldFrame) -> u
         box.scroll_y = true
         box.pad_y = t.gap * 0.75
         box.h = if style.h is .Fit { .Fit } else { .Fill }
-        box.min_h = how.min_h
-        box.max_h = if style.h is .Fit { how.max_h } else { UNSET }
     }
     let column = Style {
         key: name.clone(), w: .Px((h * FIELD_WIDTH).round()), gap: t.gap * 0.5, size: style.size,

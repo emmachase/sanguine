@@ -50,7 +50,7 @@ priv fn settle_edit(mut ui: Ui, p: EditPin) {
     }
     if p.caret != NIL && ui.nodes[p.text].para != NIL { settle_caret(mut ui, p) }
     let at = ui.kept[k].scroll.y
-    let bare = at + 0.5 < p.from && p.from > 0.5 || at + ui.nodes[p.area].rect.h > p.to + 0.5
+    let bare = at + 0.5 < p.from || at + ui.nodes[p.area].rect.h > p.to + 0.5
     if p.stale || bare {
         if ui.passes < MOST_PASSES {
             ui.again = true
