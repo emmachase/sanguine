@@ -39,13 +39,7 @@ fn take_area_style(mut s: Style) -> Style {
     s.flow = .Column
     s.gap = 0.0
     s.gap_cross = UNSET
-    s.pad = 0.0
-    s.pad_x = UNSET
-    s.pad_y = UNSET
-    s.pad_l = UNSET
-    s.pad_t = UNSET
-    s.pad_r = UNSET
-    s.pad_b = UNSET
+    clear_padding(mut s)
     s.align = .Stretch
     s.justify = .Start
     s.wrap = false

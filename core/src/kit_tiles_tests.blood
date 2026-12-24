@@ -1,0 +1,63 @@
+namespace sg
+
+/// Tiles of at least 90 by 50 with 10 between them in 310 by 120: 3 in a row.
+priv fn tiles_view(mut ui: Ui, mut app: PickApp, w: f32 = 310.0) {
+    ui.tiles("g", app.names.len(), vec2(90.0, 50.0), reorder: true, style: .{ w: .Px(w), h: .Px(120.0), gap: 10.0 }) { ui, i =>
+        let _ = ui.pick(mut app.picked, i, many: true)
+        ui.text(app.names[i])
+    }
+    if ui.reordered("g") is .Some(m) {
+        m.apply(mut app.names)
+        app.picked.moved(m)
+        app.moves += 1
+    }
+}
+
+priv fn tile_seen(ui: Ui, n: i64) -> Rect { row_seen(ui, top_id("g"), n) }
+
+test "tiles fill rows and go to their new place when there's less room" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = pick_app()
+        for _ in 0u64..2 { let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => tiles_view(mut ui, mut app) } }
+        // (310 - 20) / 3
+        assert near_to(tile_seen(ui, 0).w, 96.67) && near_to(tile_seen(ui, 2).right(), 310.0)
+        assert near_to(tile_seen(ui, 4).x, 106.67) && tile_seen(ui, 4).y == 60.0
+        for _ in 0u64..2 { let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => tiles_view(mut ui, mut app, 200.0) } }
+        assert tile_seen(ui, 2) == rect(0.0, 60.0, 95.0, 50.0)
+        // 5 rows of 60 without the last gap, in 120
+        assert kit_at(ui, top_id("g")).max.y == 170.0
+    }
+}
+
+test "arrows go through tiles in both directions" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = pick_app()
+        for _ in 0u64..2 { let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => tiles_view(mut ui, mut app) } }
+        let _ = kit_frame(mut ui, [kit_press(10.0, 10.0), kit_let_go(10.0, 10.0)], ui.now + 0.1) { mut ui => tiles_view(mut ui, mut app) }
+        let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => tiles_view(mut ui, mut app) }
+        for s in [(Key.Right, "b"), (Key.Down, "e"), (Key.Down, "h"), (Key.Down, "h"), (Key.Left, "g"), (Key.Up, "d"), (Key.End, "j")] {
+            let _ = kit_frame(mut ui, [type_key(s.0)], ui.now + 1.0) { mut ui => tiles_view(mut ui, mut app) }
+            assert picks_of(app) == s.1
+        }
+    }
+}
+
+test "dragging a tile moves the ones between" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = pick_app()
+        for _ in 0u64..2 { let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => tiles_view(mut ui, mut app) } }
+        let _ = kit_frame(mut ui, [kit_press(10.0, 10.0)], ui.now + 0.1) { mut ui => tiles_view(mut ui, mut app) }
+        // Over e
+        let _ = kit_frame(mut ui, [.Move(vec2(120.0, 65.0))], ui.now + 0.1) { mut ui => tiles_view(mut ui, mut app) }
+        assert near_to(tile_seen(ui, 0).x, 110.0) && near_to(tile_seen(ui, 0).y, 55.0)
+        assert tile_seen(ui, 1) == rect(0.0, 0.0, tile_seen(ui, 1).w, 50.0) && near_to(tile_seen(ui, 3).x, 213.33) && tile_seen(ui, 3).y == 0.0
+        assert near_to(tile_seen(ui, 5).x, 213.33) && tile_seen(ui, 5).y == 60.0
+        let _ = kit_frame(mut ui, [kit_let_go(120.0, 65.0)], ui.now + 0.1) { mut ui => tiles_view(mut ui, mut app) }
+        let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => tiles_view(mut ui, mut app) }
+        assert app.moves == 1 && app.names[4] == "a" && app.names[3] == "e" && app.names[0] == "b" && picks_of(app) == "a"
+        assert near_to(tile_seen(ui, 4).x, 106.67) && tile_seen(ui, 4).y == 60.0
+    }
+}

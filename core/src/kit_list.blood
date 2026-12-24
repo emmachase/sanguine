@@ -66,8 +66,6 @@ struct ListKind {
     told: u64 = 0
     role: Role = .List
     row_role: Role = .ListItem
-    /// Tiles beside each other in a row, 0 for rows, and how wide the smallest is
-    tile_w: f32 = 0.0
 }
 
 /// `count` rows that are `h` high, see [[Rows]] for more. In the body the row is the open node.
@@ -102,13 +100,7 @@ fn Ui.rows_of(mut ui: Ui, key: str, count: u64, h: f32, kind: ListKind, move how
     let held = held_at(ui, st, l)
     if st.drag != NO_ROW { st.to = row_under(ui, st, l, v, held.y) }
 
-    area.pad = 0.0
-    area.pad_x = UNSET
-    area.pad_y = UNSET
-    area.pad_l = UNSET
-    area.pad_t = UNSET
-    area.pad_r = UNSET
-    area.pad_b = UNSET
+    clear_padding(mut area)
     area.stick_end = stick
     let _ = ui.start(move area)
     let _ = ui.start(.{ h: .Px(v.all), gap, pad_t: v.y, pad_l: pad.l, pad_r: pad.r, layout_motion: .None })
@@ -137,19 +129,38 @@ fn Ui.rows_of(mut ui: Ui, key: str, count: u64, h: f32, kind: ListKind, move how
     }
     ui.shut()
     ui.shut()
-    let done = ui.rolls.lists.try_pop() ?? open
-    st.picks = done.picks
-    st.single = done.single
-    st.cursor = done.cursor
-    if st.picks || how.reorder {
-        ui.nodes[w].style.focusable = true
-        let on = if st.cursor == NO_ROW { 0 } else { row_id_of(l.inner, l.scope, st.cursor) }
-        ui.describe(active: on, count: short_count(count))
-    }
-    if ui.nodes[w].style.focusable && st.cursor == NO_ROW { ui.nodes[w].style.focus = ui.theme.ring_look().under(ui.nodes[w].style.focus) }
+    end_items(mut ui, mut st, l.inner, l.scope, count, how.reorder)
     let _ = ui.scroll_of(l.area)
     ui.state(ListPlace {}) { mut s => s = st }
     ui.shut()
+}
+
+/// Once the rows are declared and the list is the open node again.
+fn end_items(mut ui: Ui, mut st: ListPlace, inner: u64, scope: u64, count: u64, reorder: bool) {
+    if ui.rolls.lists.try_pop() is .Some(done) {
+        st.picks = done.picks
+        st.cursor = done.cursor
+        st.single = done.single
+    }
+    let w = ui.here()
+    if st.picks || reorder {
+        ui.nodes[w].style.focusable = true
+        let on = if st.cursor == NO_ROW { 0 } else { row_id_of(inner, scope, st.cursor) }
+        ui.describe(active: on, count: short_count(count))
+    }
+    // Until there's a row to show it on
+    if st.cursor == NO_ROW { ui.nodes[w].style.focus = ui.theme.ring_look().under(ui.nodes[w].style.focus) }
+}
+
+/// The padding goes inside of what scrolls.
+fn clear_padding(mut s: Style) {
+    s.pad = 0.0
+    s.pad_x = UNSET
+    s.pad_y = UNSET
+    s.pad_l = UNSET
+    s.pad_t = UNSET
+    s.pad_r = UNSET
+    s.pad_b = UNSET
 }
 
 /// The same for all rows of a list in this frame.
@@ -196,29 +207,40 @@ priv fn list_row(mut ui: Ui, mut st: ListPlace, c: RowsNow, base: Style, n: i64,
         let by = st.lift.y + l.gap
         if n > st.drag && n <= st.to { style.y = -by } else if n < st.drag && n >= st.to { style.y = by }
     }
-    let scope = ui.scope
-    ui.scope = id_nth(scope, 0x11, row_bits(n))
+    let (node, dropped) = list_item(mut ui, mut st, ItemNow { n, i, count: l.count.to_u64(), told: c.told, reorder: c.reorder }, move style) { ui, i => body(mut ui, i) }
+    if dropped { drop_row(mut ui, mut st, c) }
+    if place != NIL { place } else { node }
+}
+
+/// A row or tile by number and index.
+@derive(Copy)
+struct ItemNow { n: i64, i: u64, count: u64, told: u64, reorder: bool }
+
+/// Declares a row or tile with what can happen to it. Says its node, and whether it was let go after dragging.
+fn list_item(mut ui: Ui, mut st: ListPlace, c: ItemNow, move style: Style, body: (mut Ui, u64) -> ()) -> (u32, bool) {
+    let around = ui.scope
+    ui.scope = id_nth(around, 0x11, row_bits(c.n))
     let node = ui.start(move style)
-    land(mut ui, st, n)
+    land(mut ui, st, c.n)
     let said = ui.said.len()
-    ui.said.push(Said { node, meaning: Meaning { pos: short_count(i + 1), count: short_count(l.count.to_u64()) } })
+    ui.said.push(Said { node, meaning: Meaning { pos: short_count(c.i + 1), count: short_count(c.count) } })
     let at = ui.rolls.lists.len() - 1
     ui.rolls.lists[at].row = node
     ui.rolls.lists[at].said = said.to_u32()
-    body(mut ui, i)
+    body(mut ui, c.i)
     let s = ui.signals()
     if s.double_clicked && ui.rolls.lists[at].picks {
-        ui.note(c.told, .Activated, i, 0)
+        ui.note(c.told, .Activated, c.i, 0)
         ui.declare_again()
     }
-    if ui.rolls.lists[at].lit && ui.rolls.lists[at].cursor == n {
+    if ui.rolls.lists[at].lit && ui.rolls.lists[at].cursor == c.n {
         ui.nodes[node].style.border = 2.0
         ui.nodes[node].style.border_color = ui.theme.ring
     }
-    if c.reorder && take_item(mut ui, mut st, n) { drop_row(mut ui, mut st, c) }
+    let dropped = c.reorder && take_item(mut ui, mut st, c.n)
     ui.shut()
-    ui.scope = scope
-    if place != NIL { place } else { node }
+    ui.scope = around
+    (node, dropped)
 }
 
 /// What's dragged is out of the flow, over the others.
@@ -395,8 +417,9 @@ fn Ui.take_key(mut ui: Ui, wants: (Key, Mods) -> bool) -> Option<(Key, Mods)> {
     .None
 }
 
-priv fn is_list_key(key: Key, mods: Mods, picks: bool, reorder: bool) -> bool {
+priv fn is_list_key(key: Key, mods: Mods, picks: bool, reorder: bool, beside: bool) -> bool {
     if mods.super_key { return false }
+    if key is .Left | .Right { return beside && (picks || reorder) && (reorder || !mods.alt) }
     if mods.alt { return reorder && key is .Up | .Down }
     if key == .Escape { return reorder }
     if !picks && !reorder { return false }
@@ -416,7 +439,7 @@ priv fn list_keys(mut ui: Ui, mut st: ListPlace, l: ListShape, a: Items, told: u
     open.cursor = st.cursor
     let dragging = st.drag != NO_ROW
     let picks = st.picks
-    let got = ui.take_key({ key, mods => is_list_key(key, mods, picks, reorder) && (key != .Escape || dragging) })
+    let got = ui.take_key({ key, mods => is_list_key(key, mods, picks, reorder, a.cols > 1) && (key != .Escape || dragging) })
     if picks || reorder {
         ui.input.read_focus = true
         open.lit = ui.focus == ui.id() && ui.focus_shown
