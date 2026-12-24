@@ -116,6 +116,25 @@ test "a real layout is linted in many sizes" {
     assert tell(mut k, "lint --rule overflow").contains("overflow: box #all\n  sticks out 82.4 below window #window, 282.4 high from 0 in 200\n")
 }
 
+test "a list whose text can't be copied is found" {
+    let ui = sg.Ui.new()
+    let d = Drive.new()
+    for (count, gives, found) in [(500u64, false, true), (500, true, false), (3, false, false)] {
+        let text = provide { sg.Fonts.Mono } { d.tell(mut ui, "lint --rule list-copy") { ui =>
+            ui.list("log", count, 20.0, style: .{ h: .Px(200.0), selectable: true }) { ui, i => ui.text("Row $i") }
+            if gives { ui.copy_rows("log") { i => "Row $i" } }
+        } }
+        for id in d.refs.known() { text = text.replace("${d.refs.name(id)} ", "") }
+        assert text == (if found { """
+            list-copy: list #log
+              has text to select in 500 rows, but only that of rows in view can be copied
+              fix: ui.copy_rows("..") { i => .. } beside it, with the text of row i
+            1 finding
+
+            """ } else { "nothing found\n" })
+    }
+}
+
 test "a list without a height in a page is found" {
     let ui = sg.Ui.new()
     let d = Drive.new()

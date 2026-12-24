@@ -260,7 +260,7 @@ pub struct Style {
     /// How many lines at most, 0 for all. The last one gets an ellipsis.
     pub lines: u32 = 0
     pub nowrap: bool = false
-    /// Can be selected with the pointer and copied
+    /// Can be selected with the pointer and copied. On a container all text in it together, see [[Ui.copy_rows]] for lists.
     pub selectable: bool = false
 
     // States

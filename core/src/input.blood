@@ -87,9 +87,8 @@ pub struct Input {
     reveal: Vec<u64> = []
 
     // See `input_text`
-    /// The text with something selected, and what
-    selecting: u64 = 0
-    selection: Editor
+    /// The plain text that's selected
+    pick: TextPick = .{}
     /// The button is down and changes the selection
     select_held: bool = false
     link_node: u64 = 0
@@ -111,7 +110,7 @@ pub struct Input {
     ime_node: u64 = 0
 }
 
-pub fn Input.new() -> Input { Input { signals: Map.new(), selection: Editor {} } }
+pub fn Input.new() -> Input { Input { signals: Map.new() } }
 
 /// Has the app declare again before anything is painted, or in another frame if it already did that often enough.
 pub fn Ui.declare_again(mut ui: Ui) {
@@ -176,13 +175,17 @@ fn route(mut ui: Ui, move events: Vec<Event>) {
         rest_wheel(mut ui)
         deliver(mut ui)
     }
-    if ui.input.pass == 1 { scroll_on(mut ui) }
+    if ui.input.pass == 1 {
+        scroll_on(mut ui)
+        if laid_out { scroll_selecting(mut ui) }
+    }
     // Of a tree without a layout nobody knows what's where, so what was under the pointer still is
     if laid_out { ui.input.over = drop_target_at(ui) }
     mark_states(mut ui, if laid_out { node_at(ui, ui.input.pointer) } else { ui.find_node(ui.input.hot) })
     // Those were of the last tree
     ui.input.shortcuts.clear()
     ui.input.targets.clear()
+    ui.rolls.forget_texts()
 }
 
 /// Hands out what's in the queue as far as this pass goes.

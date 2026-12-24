@@ -233,6 +233,10 @@ pub struct Rolls {
     tables: Vec<OpenTable> = []
     sorts: Vec<TableSort> = []
     trees: Vec<OpenTree> = []
+    // See `input_text_select`: lists whose text can be selected, their rows, and what the app gives the text of
+    text_lists: Vec<TextList> = []
+    text_rows: Vec<TextRow> = []
+    row_texts: Vec<u64> = []
 }
 
 @derive(Copy)
@@ -317,6 +321,12 @@ fn Rolls.forget_reads(mut r: Rolls) {
     r.scrolls.clear()
     r.rects.clear()
     r.rows.clear()
+}
+
+fn Rolls.forget_texts(mut r: Rolls) {
+    r.text_lists.clear()
+    r.text_rows.clear()
+    r.row_texts.clear()
 }
 
 priv fn close_to(a: Vec2, b: Vec2) -> bool { (a.x - b.x).abs() < 0.05 && (a.y - b.y).abs() < 0.05 }

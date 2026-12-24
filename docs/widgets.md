@@ -71,6 +71,22 @@ A list, table or grid of tiles needs a height: `h: .Px(..)`, or `h: .Fill` in so
 as high as its rows but never higher than the window, and scrolls by itself inside of what scrolls around it. `sg lint`
 finds that as `list-height`.
 
+## Selecting text
+
+- `selectable: true` on a text lets it be selected and copied by itself. On a container all text in it is one selection: a drag
+  goes from one to the next and past the edge, where it scrolls on, two and three clicks take words and lines, Shift
+  extends and Ctrl+A takes all. Buttons, fields and other things to press in it have no part in it.
+- Copied texts have a line break between them, a space when they're beside each other and a tab between cells of a table.
+- A list, table or grid of tiles is a selection of its own. Rows that aren't in view aren't declared, so the app gives their
+  text when it's needed. The selection stays with its rows when they leave the view or others are added, and also when
+  some are dropped from the start and `first` says how many.
+- `ui.copy_selected()` does what Ctrl+C does, for a menu.
+
+```blood
+ui.list("log", app.lines.len(), 20.0, first: app.dropped, style: .{ h: .Fill, selectable: true }) { ui, i => ui.text(app.lines[i]) }
+ui.copy_rows("log") { i => app.lines[i].clone() }
+```
+
 ## Cost
 
 - A widget is a function or a few. It doesn't register, and the core doesn't know it, so an app without it doesn't have it.

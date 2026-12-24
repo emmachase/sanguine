@@ -30,9 +30,9 @@ priv fn without_numbers(text: str) -> str {
 /// More than this isn't read anyway, and the first ones often cause the others.
 priv const MOST_FINDINGS: u64 = 20
 
-pub const RULES: [str; 14] = [
+pub const RULES: [str; 15] = [
     "overflow", "text-clipped", "overlap", "contrast", "target-size", "no-name", "no-alt", "no-role", "duplicate-key", "unkeyed-list",
-    "unreachable", "list-height", "impure-view", "restless",
+    "unreachable", "list-height", "list-copy", "impure-view", "restless",
 ]
 
 /// What the rules share.
@@ -111,8 +111,16 @@ priv fn lint_overflow(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
     }
 }
 
-/// A list nobody gave a height would be as high as all of its rows.
+/// A list nobody gave a height would be as high as all of its rows, and one whose text can be selected needs the app for
+/// copying it.
 priv fn lint_list(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
+    if ui.list_without_text(n.to_u32()) is .Some(rows) {
+        add(
+            mut l, ui, mut refs, "list-copy", n,
+            "has text to select in $rows rows, but only that of rows in view can be copied",
+            "ui.copy_rows(\"..\") { i => .. } beside it, with the text of row i",
+        )
+    }
     let rows = ui.list_without_height(n.to_u32()) ?? return ()
     add(
         mut l, ui, mut refs, "list-height", n,

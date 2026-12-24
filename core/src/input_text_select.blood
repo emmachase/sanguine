@@ -1,0 +1,566 @@
+/// Selecting plain text with the pointer, in one text or through many, and copying it.
+///
+/// `selectable` on a text lets it be selected by itself. On a container all text in it is one selection, from its start to
+/// its end as declared. Text on something that's pressed, and in fields, has no part in it. There's one selection in a
+/// window at a time. It goes away with a press anywhere else, except on what has `keep_focus`, like the items of menus.
+///
+/// ```
+/// ui.col(selectable: true) { ui => for p in app.report { ui.text(p) } }
+/// ```
+///
+/// A list, table or grid of tiles always is a selection of its own, also in a selectable container. It's told by the
+/// numbers of rows ([[Rows.first]] plus index), so it stays when rows leave the view, are added at the end or dropped from
+/// the start. Rows that aren't declared have no text to copy, so the app gives it, see [[Ui.copy_rows]].
+namespace sg
+
+/// A place in a selectable text.
+@derive(Copy)
+struct PickSpot {
+    /// Of a list, otherwise 0
+    row: i64 = 0
+    /// The text, or 0 for the start or the end of all that's in the row
+    id: u64 = 0
+    /// In bytes of the text. Without a text 0 is the start and [[ROW_END]] the end.
+    at: u64 = 0
+    /// What the text was, to notice when it's another one
+    len: u64 = 0
+    hash: u64 = 0
+}
+
+const ROW_END: u64 = std.u64.MAX
+
+/// The text of a list's row up to an end of the selection and after it, as it was when the row was last declared, and
+/// whether that end is at the start or the end of the row.
+struct SpotText { head: str = "", tail: str = "", at_start: bool = true, at_end: bool = true }
+
+/// What's selected.
+struct TextPick {
+    /// The text, container or list, 0 for none
+    scope: u64 = 0
+    /// What a list is asked by, 0 for others, its rows, and whether the app gives their text
+    list: u64 = 0
+    first: i64 = 0
+    count: i64 = 0
+    given: bool = false
+    /// Everything between these two. The first stays where it is while the pointer or Shift moves the other.
+    anchor: PickSpot = .{}
+    caret: PickSpot = .{}
+    /// The caret comes first
+    turned: bool = false
+    /// What was pressed: a place, a word or a line, up to byte `pivot_to` of the same text. The anchor is one of its ends.
+    pivot: PickSpot = .{}
+    pivot_to: u64 = 0
+    clicks: u32 = 1
+    /// For so many frames the selection follows what moves under the pointer
+    follows: u32 = 0
+    /// Every declared text that's selected, by node, for painting
+    chosen: Vec<ChosenText> = []
+    // For the ends when their rows aren't declared any more
+    anchor_text: SpotText = .{}
+    caret_text: SpotText = .{}
+    /// All of it when it's in one row
+    in_row: str = ""
+    /// The frame in which it should be copied, 0 for no
+    copy_at: u64 = 0
+}
+
+/// A part of a text. `past` when the selection goes on below it, which is seen as a selected line break.
+@derive(Copy)
+struct ChosenText { id: u64, node: u32, part: EditRange, past: bool = false }
+
+/// A text that can be selected, in the order they're declared.
+@derive(Copy)
+struct PickText { node: u32, row: i64 }
+
+/// A list whose text can be selected, and its declared rows. Kept in [[Rolls]] until the next tree.
+@derive(Copy)
+struct TextList { node: u32, told: u64, first: i64, count: i64, picks: bool }
+
+@derive(Copy)
+struct TextRow { node: u32, list: u32, row: i64 }
+
+// What belongs together
+
+/// Pressing it does something else, so its text can't be selected with what's around.
+priv fn blocks_text(n: Node) -> bool { n.style.pressable || (n.asks & (ASK_KEYS | ASK_ALL_KEYS)) != 0 }
+
+/// The node that says that the text in the open one can be selected, for lists.
+fn Ui.in_selectable(ui: Ui) -> bool {
+    let i = ui.open.len()
+    while i > 0 {
+        i -= 1
+        let n = ui.open[i]
+        if ui.nodes[n].style.selectable { return true }
+        if blocks_text(ui.nodes[n]) || ui.nodes[n].style.starts_layer() { return false }
+    }
+    false
+}
+
+priv fn text_list_at(ui: Ui, n: u32) -> Option<TextList> {
+    for l in ui.rolls.text_lists { if l.node == n { return .Some(l) } }
+    .None
+}
+
+/// The text, container or list whose selection node `n` belongs to, or [[NIL]].
+fn text_scope(ui: Ui, n: u32) -> u32 {
+    let found = NIL
+    let at = n
+    while at != NIL {
+        if text_list_at(ui, at) is .Some(_) { return at }
+        if ui.nodes[at].style.selectable { found = at }
+        if blocks_text(ui.nodes[at]) || ui.nodes[at].style.starts_layer() { return found }
+        at = ui.nodes[at].parent
+    }
+    found
+}
+
+/// All texts of a selection that are declared.
+priv fn texts_in(ui: Ui, scope: u32) -> Vec<PickText> {
+    let out: Vec<PickText> = []
+    if ui.nodes[scope].text_to > ui.nodes[scope].text_from {
+        out.push(PickText { node: scope, row: 0 })
+        return out
+    }
+    let end = ui.end_of(scope)
+    let row: i64 = 0
+    let next: u64 = 0
+    let i = scope + 1
+    while i < end {
+        let own = blocks_text(ui.nodes[i]) || ui.nodes[i].style.starts_layer() || text_list_at(ui, i) is .Some(_)
+        if own || ui.is_gone(i.to_u64()) {
+            i = ui.end_of(i)
+            continue
+        }
+        while next < ui.rolls.text_rows.len() && ui.rolls.text_rows[next].node < i { next += 1 }
+        if next < ui.rolls.text_rows.len() && ui.rolls.text_rows[next].node == i { row = ui.rolls.text_rows[next].row }
+        if ui.nodes[i].text_to > ui.nodes[i].text_from { out.push(PickText { node: i, row }) }
+        i += 1
+    }
+    out
+}
+
+priv fn row_is_declared(ui: Ui, scope: u32, row: i64) -> bool {
+    for r in ui.rolls.text_rows { if r.list == scope && r.row == row { return true } }
+    false
+}
+
+/// Both are on the same height, so a line break between them would be wrong.
+priv fn are_beside(ui: Ui, a: u32, b: u32) -> bool {
+    let p = ui.kept[ui.nodes[a].kept].laid
+    let q = ui.kept[ui.nodes[b].kept].laid
+    p.bottom().min(q.bottom()) - p.y.max(q.y) > p.h.min(q.h) * 0.5
+}
+
+priv fn in_cell(ui: Ui, n: u32) -> bool {
+    let at = n
+    while at != NIL && !(ui.nodes[at].style.role is .Row | .Table) {
+        if ui.nodes[at].style.role == .Cell { return true }
+        at = ui.nodes[at].parent
+    }
+    false
+}
+
+// Places
+
+priv fn same_spot(a: PickSpot, b: PickSpot) -> bool { a.row == b.row && a.id == b.id && a.at == b.at }
+
+/// Whether `a` comes before `b`. Two in the same row are only told apart while it's declared.
+priv fn comes_before(ui: Ui, a: PickSpot, b: PickSpot) -> bool {
+    if a.row != b.row { return a.row < b.row }
+    if a.id == b.id { return a.at < b.at }
+    if a.id == 0 { return a.at == 0 }
+    if b.id == 0 { return b.at != 0 }
+    ui.find_node(a.id) < ui.find_node(b.id)
+}
+
+priv fn TextPick.ends(p: TextPick) -> (PickSpot, PickSpot) { if p.turned { (p.caret, p.anchor) } else { (p.anchor, p.caret) } }
+
+priv fn TextPick.is_empty(p: TextPick) -> bool { p.scope == 0 || same_spot(p.anchor, p.caret) }
+
+priv fn spot_in(ui: Ui, t: PickText, at: u64) -> PickSpot {
+    let text: view str = ui.text_of(t.node.to_u64())
+    PickSpot { row: t.row, id: ui.nodes[t.node].id, at, len: text.len(), hash: hash_text(text, 0) }
+}
+
+/// Which bytes of `t` are between two places, if it's there at all.
+priv fn part_between(ui: Ui, t: PickText, from: PickSpot, to: PickSpot) -> Option<EditRange> {
+    let len = (ui.nodes[t.node].text_to - ui.nodes[t.node].text_from).to_u64()
+    if t.row < from.row || t.row > to.row { return .None }
+    let part = EditRange { from: 0, to: len }
+    if t.row == from.row {
+        let n = ui.find_node(from.id)
+        if (from.id == 0 && from.at != 0) || (from.id != 0 && t.node < n) { return .None }
+        if t.node == n { part.from = std.num.min(from.at, len) }
+    }
+    if t.row == to.row {
+        let n = ui.find_node(to.id)
+        if (to.id == 0 && to.at == 0) || (to.id != 0 && t.node > n) { return .None }
+        if t.node == n { part.to = std.num.min(to.at, len) }
+    }
+    .Some(part)
+}
+
+/// The text between two places in one row, or in what isn't a list. Texts beside each other get a space between them,
+/// cells of a table a tab, and those below each other a line break.
+priv fn joined_text(ui: Ui, texts: Vec<PickText>, from: PickSpot, to: PickSpot, row: i64) -> str {
+    let out: str = ""
+    let last = NIL
+    for t in texts {
+        if t.row != row { continue }
+        let part = part_between(ui, t, from, to) ?? continue
+        if last != NIL {
+            if !are_beside(ui, last, t.node) { out.push("\n") }
+            else if in_cell(ui, t.node) { out.push("\t") }
+            else if !out.ends_with(" ") { out.push(" ") }
+        }
+        out.push(ui.text_of(t.node.to_u64())[part.from..part.to])
+        last = t.node
+    }
+    out
+}
+
+/// The text the user has selected. Of a list it's only what's declared, use [[Ui.copy_selected]] to copy all of it.
+pub fn Ui.selected_text(ui: Ui) -> str {
+    let scope = ui.find_node(ui.input.pick.scope)
+    if scope == NIL || ui.input.pick.is_empty() { return "" }
+    let (from, to) = ui.input.pick.ends()
+    let texts = texts_in(ui, scope)
+    if ui.input.pick.list == 0 { return joined_text(ui, texts, from, to, 0) }
+    let out: str = ""
+    let more = false
+    for r in ui.rolls.text_rows {
+        if r.list != scope || r.row < from.row || r.row > to.row { continue }
+        if more { out.push("\n") }
+        more = true
+        out.push(joined_text(ui, texts, from, to, r.row))
+    }
+    out
+}
+
+/// Whether the user has selected text.
+pub fn Ui.has_selected_text(ui: Ui) -> bool { !ui.input.pick.is_empty() }
+
+/// Which bytes of a node's text are selected, for painting. Empty for none. `to` is one more than there are when the
+/// selection goes on below.
+pub fn Ui.selected_in(ui: Ui, n: u32) -> EditRange {
+    let lo: u64 = 0
+    let hi = ui.input.pick.chosen.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if ui.input.pick.chosen[mid].node < n { lo = mid + 1 } else { hi = mid }
+    }
+    if lo >= ui.input.pick.chosen.len() { return EditRange {} }
+    let c = ui.input.pick.chosen[lo]
+    if c.node != n || c.id != ui.nodes[n].id { return EditRange {} }
+    EditRange { from: c.part.from, to: c.part.to + (if c.past { 1u64 } else { 0 }) }
+}
+
+// The pointer
+
+/// The text nearest to a point of the window: first by height, then to the side.
+priv fn nearest_text(ui: Ui, scope: u32, at: Vec2) -> Option<PickText> {
+    let best: Option<PickText> = .None
+    let best_y = std.f32.INFINITY
+    let best_x = std.f32.INFINITY
+    for t in texts_in(ui, scope) {
+        let kept: view Kept = ui.kept[ui.nodes[t.node].kept]
+        if para_of(ui, t.node) == NIL || kept.visible.is_empty() { continue }
+        let p = ui.point_from(t.node, at)
+        let y = (p.y - p.y.clamp(0.0, kept.shown.h)).abs()
+        let x = (p.x - p.x.clamp(0.0, kept.shown.w)).abs()
+        if y < best_y || (y == best_y && x < best_x) {
+            best = .Some(t)
+            best_y = y
+            best_x = x
+        }
+    }
+    best
+}
+
+/// The place, word or line at a point, by how often it was pressed.
+priv fn unit_under(ui: Ui, n: u32, at: Vec2, clicks: u32) -> EditRange {
+    let p = in_text(ui, n, at)
+    let lines: view Para = ui.texts.paras[para_of(ui, n)]
+    let e = Editor { multiline: true }
+    e.press(lines.text, lines, lines.line_at(p.y), p.x, clicks, false)
+    e.selection()
+}
+
+/// The left button went down on `hit`. False when there's no text to select.
+fn press_selectable(mut ui: Ui, hit: u32, at: Vec2, clicks: u32, mods: Mods) -> bool {
+    let scope = text_scope(ui, hit)
+    if scope == NIL { return false }
+    if para_of(ui, hit) == NIL {
+        // Beside a text it starts there too, unless something in between wants the press
+        let other = target_of(ui, hit, ASK_PRESS)
+        if other != NIL && other != scope && is_inside(ui, other, scope) { return false }
+    }
+    let t = nearest_text(ui, scope, at) ?? return false
+    let id = ui.nodes[scope].id
+    if mods.shift && ui.input.pick.scope == id {
+        ui.input.pick.pivot = ui.input.pick.anchor
+        ui.input.pick.pivot_to = ui.input.pick.anchor.at
+        ui.input.pick.clicks = 1
+        ui.input.select_held = true
+        return drag_selection(mut ui, at)
+    }
+    let unit = unit_under(ui, t.node, at, clicks)
+    let from = spot_in(ui, t, unit.from)
+    let list = text_list_at(ui, scope)
+    ui.input.pick = TextPick {
+        scope: id, list: if list is .Some(l) { l.told } else { 0 }, anchor: from, caret: PickSpot { at: unit.to, ..from },
+        pivot: from, pivot_to: unit.to, clicks,
+    }
+    ui.input.select_held = true
+    true
+}
+
+/// `true` when the pointer is selecting, so it doesn't drag anything else.
+fn drag_selection(mut ui: Ui, to: Vec2) -> bool {
+    if !ui.input.select_held { return false }
+    let scope = ui.find_node(ui.input.pick.scope)
+    if scope == NIL { return false }
+    // Not further than what can be seen
+    let r = ui.kept[ui.nodes[scope].kept].visible
+    let at = vec2(to.x.clamp(r.x, r.right()), to.y.clamp(r.y, r.bottom()))
+    let t = nearest_text(ui, scope, at) ?? return true
+    let unit = unit_under(ui, t.node, at, ui.input.pick.clicks)
+    let pivot = ui.input.pick.pivot
+    let pivot_end = PickSpot { at: ui.input.pick.pivot_to, ..pivot }
+    let from = spot_in(ui, t, unit.from)
+    if comes_before(ui, from, pivot) {
+        ui.input.pick.anchor = pivot_end
+        ui.input.pick.caret = from
+        ui.input.pick.turned = true
+    } else {
+        let end = PickSpot { at: unit.to, ..from }
+        ui.input.pick.anchor = pivot
+        ui.input.pick.caret = if comes_before(ui, end, pivot_end) { pivot_end } else { end }
+        ui.input.pick.turned = false
+    }
+    true
+}
+
+/// Before the app declares: while the pointer selects and is outside of what the text scrolls in, that scrolls on.
+fn scroll_selecting(mut ui: Ui) {
+    if !ui.input.select_held { return }
+    let scope = ui.find_node(ui.input.pick.scope)
+    if scope == NIL { return }
+    let at = if ui.input.pick.list != 0 { ui.nodes[scope].last } else { ui.find_node(ui.input.pick.caret.id) }
+    let to = ui.input.pointer
+    let moved = false
+    while at != NIL && !moved {
+        if ui.nodes[at].style.scroll_x || ui.nodes[at].style.scroll_y { moved = scroll_past_edge(mut ui, ui.nodes[at].kept, to) }
+        if ui.nodes[at].style.starts_layer() { break }
+        at = ui.nodes[at].parent
+    }
+    // Where things are now is only known once they were painted there, so there's one more frame
+    if moved {
+        ui.input.pick.follows = 2
+        ui.awake = true
+    } else if ui.input.pick.follows > 0 { ui.input.pick.follows -= 1 }
+}
+
+// Between frames
+
+/// After layout: finds what's selected in the new tree. A selection ends with what it's in, and when a text at one of its
+/// ends becomes another one, but not when that only gets longer.
+fn settle_selection(mut ui: Ui) {
+    if ui.input.pick.scope == 0 { return }
+    let scope = ui.find_node(ui.input.pick.scope)
+    if scope == NIL || !settle_ends(mut ui, scope) {
+        ui.input.pick = TextPick {}
+        ui.input.select_held = false
+        return
+    }
+    if ui.input.pick.follows > 0 { let _ = drag_selection(mut ui, ui.input.pointer) }
+    let texts = texts_in(ui, scope)
+    let chosen = std.mem.take(mut ui.input.pick.chosen)
+    chosen.clear()
+    if !ui.input.pick.is_empty() { choose_texts(ui, texts, mut chosen) }
+    ui.input.pick.chosen = move chosen
+    if ui.input.pick.list != 0 { note_ends(mut ui, scope, texts) }
+    if ui.input.pick.copy_at != 0 && !ui.input.pick.given {
+        ui.input.pick.copy_at = 0
+        let text = ui.selected_text()
+        if !text.is_empty() { ui.copy_text(text) }
+    }
+}
+
+/// Keeps the ends inside of the rows there are. False when nothing is left of it.
+priv fn settle_ends(mut ui: Ui, scope: u32) -> bool {
+    if ui.input.pick.list != 0 {
+        let l = text_list_at(ui, scope) ?? return false
+        let last = l.first + l.count - 1
+        ui.input.pick.first = l.first
+        ui.input.pick.count = l.count
+        ui.input.pick.given = ui.rolls.row_texts.contains(l.told)
+        let (from, to) = ui.input.pick.ends()
+        if l.count <= 0 || to.row < l.first || from.row > last { return false }
+        for own in [0u64, 1, 2] {
+            let s = pick_end(ui.input.pick, own)
+            if s.row >= l.first && s.row <= last { continue }
+            let text = SpotText {}
+            let edge = if s.row < l.first { PickSpot { row: l.first } } else { PickSpot { row: last, at: ROW_END } }
+            match own {
+                0 => { ui.input.pick.anchor = edge; ui.input.pick.anchor_text = move text }
+                1 => { ui.input.pick.caret = edge; ui.input.pick.caret_text = move text }
+                _ => { ui.input.pick.pivot = edge; ui.input.pick.pivot_to = edge.at }
+            }
+        }
+    }
+    for own in [0u64, 1, 2] {
+        let s = pick_end(ui.input.pick, own)
+        if s.id == 0 || (ui.input.pick.list != 0 && !row_is_declared(ui, scope, s.row)) { continue }
+        let n = ui.find_node(s.id)
+        if n == NIL { return false }
+        let text: view str = ui.text_of(n.to_u64())
+        if text.len() < s.len || std.text.floor_char_boundary(text, s.len) != s.len || hash_text(text[..s.len], 0) != s.hash { return false }
+        if text.len() == s.len { continue }
+        let now = PickSpot { len: text.len(), hash: hash_text(text, 0), ..s }
+        match own {
+            0 => ui.input.pick.anchor = now
+            1 => ui.input.pick.caret = now
+            _ => ui.input.pick.pivot = now
+        }
+    }
+    true
+}
+
+priv fn pick_end(p: TextPick, which: u64) -> PickSpot { match which { 0 => p.anchor, 1 => p.caret, _ => p.pivot } }
+
+priv fn choose_texts(ui: Ui, texts: Vec<PickText>, mut chosen: Vec<ChosenText>) {
+    let (from, to) = ui.input.pick.ends()
+    for t in texts {
+        let part = part_between(ui, t, from, to) ?? continue
+        let n = chosen.len()
+        // The one before ends with a line break if this one isn't beside it
+        if n > 0 && !chosen[n - 1].past && !are_beside(ui, chosen[n - 1].node, t.node) { chosen[n - 1].past = true }
+        chosen.push(ChosenText { id: ui.nodes[t.node].id, node: t.node, part })
+    }
+    if chosen.len() == 0 { return }
+    // More rows follow that aren't declared
+    if texts[texts.len() - 1].node == chosen[chosen.len() - 1].node && to.row > texts[texts.len() - 1].row { chosen[chosen.len() - 1].past = true }
+}
+
+/// Remembers the text around both ends as long as their rows are there.
+priv fn note_ends(mut ui: Ui, scope: u32, texts: Vec<PickText>) {
+    let anchor = ui.input.pick.anchor
+    let caret = ui.input.pick.caret
+    if row_is_declared(ui, scope, anchor.row) {
+        // As it would be with the selection to either side
+        let pivot = ui.input.pick.pivot
+        ui.input.pick.anchor_text = around_spots(ui, texts, pivot, PickSpot { at: ui.input.pick.pivot_to, ..pivot })
+        if caret.row == anchor.row {
+            let (from, to) = ui.input.pick.ends()
+            ui.input.pick.in_row = joined_text(ui, texts, from, to, anchor.row)
+        }
+    }
+    if row_is_declared(ui, scope, caret.row) { ui.input.pick.caret_text = around_spots(ui, texts, caret, caret) }
+}
+
+/// The tail from `a` on, and the head up to `b`, both in one row.
+priv fn around_spots(ui: Ui, texts: Vec<PickText>, a: PickSpot, b: PickSpot) -> SpotText {
+    let start = PickSpot { row: a.row }
+    let end = PickSpot { row: a.row, at: ROW_END }
+    SpotText {
+        head: joined_text(ui, texts, start, b, a.row), tail: joined_text(ui, texts, a, end, a.row),
+        at_start: joined_text(ui, texts, start, a, a.row).is_empty(), at_end: joined_text(ui, texts, b, end, a.row).is_empty(),
+    }
+}
+
+// Copying
+
+const WITH_COMMAND: Mods = Mods { ctrl: true }
+
+/// Ctrl+C and Ctrl+A for selected plain text, when no field has the keyboard.
+fn copies_selection(mut ui: Ui, key: Key, mods: Mods) -> bool {
+    let scope = ui.find_node(ui.input.pick.scope)
+    if scope == NIL || !mods.fit(WITH_COMMAND) { return false }
+    if key == .A {
+        let first: i64 = 0
+        let last: i64 = 0
+        if text_list_at(ui, scope) is .Some(l) {
+            // Then it's more likely about rows
+            if l.picks && ui.input.pick.is_empty() { return false }
+            first = l.first
+            last = l.first + l.count - 1
+        }
+        ui.input.pick.anchor = PickSpot { row: first }
+        ui.input.pick.caret = PickSpot { row: last, at: ROW_END }
+        ui.input.pick.turned = false
+        ui.input.pick.pivot = ui.input.pick.anchor
+        ui.input.pick.pivot_to = 0
+        ui.input.pick.anchor_text = SpotText {}
+        ui.input.pick.caret_text = SpotText {}
+        return true
+    }
+    if !(key == .C || key == .Insert) { return false }
+    ui.copy_selected()
+}
+
+/// Puts the text the user has selected on the clipboard, as Ctrl+C does. For a button with `keep_focus` or an item of a
+/// menu. False when nothing is selected.
+pub fn Ui.copy_selected(mut ui: Ui) -> bool {
+    if ui.input.pick.is_empty() { return false }
+    // Once all is declared
+    ui.input.pick.copy_at = std.num.max(ui.frame, 1)
+    ui.declare_again()
+    true
+}
+
+/// Gives the text of a list's rows when they're copied, by index. Call it beside a list, table or tiles whose text can be
+/// selected, in the same node. Without it only rows that are declared can be copied, and the lint says so.
+/// ```
+/// ui.list("log", app.lines.len(), 20.0, style: .{ h: .Fill, selectable: true }) { ui, i => ui.text(app.lines[i]) }
+/// ui.copy_rows("log") { i => app.lines[i].clone() }
+/// ```
+/// It's only asked for rows that are selected as a whole, when they are copied. There's a line break between rows, and of
+/// the first and the last row what's selected is copied as it was seen.
+pub fn Ui.copy_rows(mut ui: Ui, key: str, text: (u64) -> str) {
+    let told = ui.id_inside(key)
+    ui.rolls.row_texts.push(told)
+    if ui.input.pick.list != told || ui.input.pick.copy_at == 0 { return }
+    let late = ui.frame - ui.input.pick.copy_at > 5
+    ui.input.pick.copy_at = 0
+    if late || ui.input.pick.is_empty() { return }
+    let first = ui.input.pick.first
+    let count = ui.input.pick.count
+    // Rows may just have been dropped or added
+    for l in ui.rolls.text_lists {
+        if l.told == told {
+            first = l.first
+            count = l.count
+        }
+    }
+    let (from, to) = ui.input.pick.ends()
+    let low = std.num.max(from.row, first)
+    let high = std.num.min(to.row, first + count - 1)
+    let turned = ui.input.pick.turned
+    let starts = if turned { ui.input.pick.caret_text.at_start } else { ui.input.pick.anchor_text.at_start }
+    let ends = if turned { ui.input.pick.anchor_text.at_end } else { ui.input.pick.caret_text.at_end }
+    let out: str = ""
+    for n in low..high + 1 {
+        if n > low { out.push("\n") }
+        let whole = (n != from.row || starts) && (n != to.row || ends)
+        if whole {
+            out.push(text((n - first).to_u64()))
+        } else if from.row == to.row {
+            out.push(ui.input.pick.in_row)
+        } else if n == from.row {
+            out.push(if turned { ui.input.pick.caret_text.tail } else { ui.input.pick.anchor_text.tail })
+        } else {
+            out.push(if turned { ui.input.pick.anchor_text.head } else { ui.input.pick.caret_text.head })
+        }
+    }
+    if !out.is_empty() { ui.copy_text(out) }
+}
+
+/// How many rows the list, table or tiles at `n` have, when their text can be selected but the app doesn't give that of rows
+/// that aren't declared. For the lint.
+pub fn Ui.list_without_text(ui: Ui, n: u32) -> Option<u32> {
+    let l = text_list_at(ui, n) ?? return .None
+    let declared: i64 = 0
+    for r in ui.rolls.text_rows { if r.list == n { declared += 1 } }
+    if l.count <= declared || ui.rolls.row_texts.contains(l.told) { .None } else { .Some(short_count(l.count.to_u64())) }
+}

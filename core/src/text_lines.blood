@@ -299,7 +299,8 @@ pub fn Para.hit_line(p: Para, line: u64, x: f32) -> TextSpot {
     best
 }
 
-/// Adds rectangles as high as their lines that cover bytes `from` to `to`, for a selection. A newline is a narrow one.
+/// Adds rectangles as high as their lines that cover bytes `from` to `to`, for a selection. A newline is a narrow one,
+/// also after the last line when `to` is past the end.
 pub fn Para.rects(p: Para, from: u32, to: u32, mut out: Vec<Rect>) {
     if from >= to { return }
     for i in p.line_of(TextSpot { at: from })..p.lines.len() {
@@ -317,7 +318,7 @@ pub fn Para.rects(p: Para, from: u32, to: u32, mut out: Vec<Rect>) {
                 out.push(rect(c.x, l.y, c.w, l.h))
             }
         }
-        let newline = i + 1 < p.lines.len() && p.lines[i + 1].start > l.tail
+        let newline = if i + 1 < p.lines.len() { p.lines[i + 1].start > l.tail } else { to > p.text.len() }
         if newline && from <= l.tail && to > l.tail {
             let w = l.h * 0.25
             let n = out.len()
