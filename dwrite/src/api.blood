@@ -1,0 +1,135 @@
+/// The parts of DirectWrite in use. Slots are from `docs/research/platforms.md`, those of `Factory5`, `FontFace5`,
+/// `FontResource` and the font set builder from the vtable layout clang gives for `dwrite_3.h`.
+namespace sg.dwrite
+
+pub shareable extern service Kernel {
+    fn VirtualAlloc(at: u64, size: u64, kind: u32, protect: u32) -> u64 = "VirtualAlloc"
+    fn VirtualFree(at: u64, size: u64, kind: u32) -> i32 = "VirtualFree"
+    fn GetUserDefaultLocaleName(name: u64, size: i32) -> i32 = "GetUserDefaultLocaleName"
+    @c_symbol("sg_dwrite_query") fn addr_query() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>
+    @c_symbol("sg_dwrite_count") fn addr_count() -> std.ffi.CFn<fn(u64) -> u32>
+    @c_symbol("sg_dwrite_text_at") fn addr_text_at() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> i32>
+    @c_symbol("sg_dwrite_text_before") fn addr_text_before() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> i32>
+    @c_symbol("sg_dwrite_direction") fn addr_direction() -> std.ffi.CFn<fn(u64) -> u32>
+    @c_symbol("sg_dwrite_locale") fn addr_locale() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> i32>
+    @c_symbol("sg_dwrite_digits") fn addr_digits() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> i32>
+    @c_symbol("sg_dwrite_set_script") fn addr_set_script() -> std.ffi.CFn<fn(u64, u32, u32, u64) -> i32>
+    @c_symbol("sg_dwrite_set_level") fn addr_set_level() -> std.ffi.CFn<fn(u64, u32, u32, u8, u8) -> i32>
+    @c_symbol("sg_dwrite_ignore") fn addr_ignore() -> std.ffi.CFn<fn(u64, u32, u32, u64) -> i32>
+}
+
+@derive(Copy)
+@repr(C)
+pub struct Rect { left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom: i32 = 0 }
+
+@derive(Copy)
+@repr(C)
+pub struct GlyphRun {
+    face: u64
+    size: f32
+    count: u32
+    ids: u64
+    advances: u64
+    offsets: u64
+    sideways: u32 = 0
+    level: u32 = 0
+}
+
+/// `DWRITE_COLOR_GLYPH_RUN`
+@derive(Copy)
+@repr(C)
+pub struct ColorRun {
+    run: GlyphRun
+    description: u64
+    x: f32
+    y: f32
+    r: f32
+    g: f32
+    b: f32
+    a: f32
+    palette: u32
+}
+
+@derive(Copy)
+@repr(C)
+pub struct Metrics {
+    em: u16 = 0, ascent: u16 = 0, descent: u16 = 0, line_gap: i16 = 0, cap: u16 = 0, x: u16 = 0,
+    underline_at: i16 = 0, underline: u16 = 0, strike_at: i16 = 0, strike: u16 = 0,
+}
+
+@derive(Copy)
+@repr(C)
+pub struct AxisValue { tag: u32 = 0, value: f32 = 0.0 }
+
+@derive(Copy)
+@repr(C)
+pub struct Script { id: u16, shapes: u32 }
+
+pub shareable extern service Dw {
+    fn create_factory(kind: u32, iid: sg.com.Guid, mut out: u64) -> i32 = "DWriteCreateFactory"
+
+    // IDWriteFactory and what followed it
+    @indirect fn system_collection(f: u64, this: u64, mut out: u64, update: i32) -> i32
+    @indirect fn create_object(f: u64, this: u64, mut out: u64) -> i32
+    @indirect fn use_object(f: u64, this: u64, object: u64) -> i32
+    @indirect fn create_from(f: u64, this: u64, object: u64, mut out: u64) -> i32
+    @indirect fn file_reference(f: u64, this: u64, @ptr path: [u16], time: u64, mut out: u64) -> i32
+    @indirect fn memory_reference(f: u64, this: u64, factory: u64, @ptr data: [u8], size: u32, owner: u64, mut out: u64) -> i32
+    @indirect fn analyze_glyph(
+        f: u64, this: u64, run: GlyphRun, transform: u64, mode: u32, measuring: u32, fit: u32, antialias: u32,
+        x: f32, y: f32, mut out: u64,
+    ) -> i32
+    @indirect fn color_layers(
+        f: u64, this: u64, x: f32, y: f32, run: GlyphRun, description: u64, measuring: u32, transform: u64,
+        palette: u32, mut out: u64,
+    ) -> i32
+
+    // Collections, families and fonts
+    @indirect fn find_family(f: u64, this: u64, @ptr name: [u16], mut index: u32, mut exists: i32) -> i32
+    @indirect fn item(f: u64, this: u64, index: u32, mut out: u64) -> i32
+    @indirect fn first_font(f: u64, this: u64, weight: u32, stretch: u32, style: u32, mut out: u64) -> i32
+    @indirect fn string_length(f: u64, this: u64, index: u32, mut length: u32) -> i32
+    @indirect fn string(f: u64, this: u64, index: u32, @ptr mut text: [u16], size: u32) -> i32
+    @indirect fn number(f: u64, this: u64) -> u32
+    @indirect fn real(f: u64, this: u64) -> f32
+    @indirect fn face_metrics(f: u64, this: u64, mut out: Metrics)
+    @indirect fn axis_values(f: u64, this: u64, @ptr mut out: [AxisValue], count: u32) -> i32
+    @indirect fn face_with_axes(f: u64, this: u64, simulations: u32, @ptr axes: [AxisValue], count: u32, mut out: u64) -> i32
+
+    // Analysis
+    @indirect fn analyze(f: u64, this: u64, source: u64, start: u32, length: u32, sink: u64) -> i32
+    @indirect fn map_characters(
+        f: u64, this: u64, source: u64, start: u32, length: u32, collection: u64, @ptr family: [u16], weight: u32,
+        style: u32, stretch: u32, mut mapped: u32, mut font: u64, mut scale: f32,
+    ) -> i32
+    @indirect fn get_glyphs(
+        f: u64, this: u64, text: u64, length: u32, face: u64, sideways: i32, rtl: i32, script: Script, locale: u64,
+        digits: u64, features: u64, feature_lengths: u64, feature_ranges: u32, room: u32, clusters: u64,
+        text_props: u64, ids: u64, glyph_props: u64, mut count: u32,
+    ) -> i32
+    @indirect fn get_placements(
+        f: u64, this: u64, text: u64, clusters: u64, text_props: u64, length: u32, ids: u64, glyph_props: u64,
+        count: u32, face: u64, size: f32, sideways: i32, rtl: i32, script: Script, locale: u64, features: u64,
+        feature_lengths: u64, feature_ranges: u32, advances: u64, offsets: u64,
+    ) -> i32
+
+    // One rasterized glyph and its color layers
+    @indirect fn bounds(f: u64, this: u64, kind: u32, mut out: Rect) -> i32
+    @indirect fn texture(f: u64, this: u64, kind: u32, bounds: Rect, @ptr mut out: [u8], size: u32) -> i32
+    @indirect fn next_layer(f: u64, this: u64, mut more: i32) -> i32
+}
+
+const IID_FACTORY5: sg.com.Guid =
+    sg.com.Guid { a: 0x958db99a, b: 0xbe2a, c: 0x4f09, d: [0xaf, 0x7d, 0x65, 0x18, 0x98, 0x03, 0xd1, 0xd3] }
+const IID_FACE2: sg.com.Guid =
+    sg.com.Guid { a: 0xd8b768ff, b: 0x64bc, c: 0x4e66, d: [0x98, 0x2b, 0xec, 0x8e, 0x87, 0xf6, 0x93, 0xf7] }
+const IID_FACE5: sg.com.Guid =
+    sg.com.Guid { a: 0x98eff3a5, b: 0xb667, c: 0x479a, d: [0xb1, 0x45, 0xe2, 0xfa, 0x5b, 0x9f, 0xdc, 0x29] }
+const IID_PARAMS1: sg.com.Guid =
+    sg.com.Guid { a: 0x94413cf4, b: 0xa6fc, c: 0x4248, d: [0x8b, 0x50, 0x66, 0x74, 0x34, 0x8f, 0xca, 0xd3] }
+const IID_SOURCE: sg.com.Guid =
+    sg.com.Guid { a: 0x688e1a58, b: 0x5094, c: 0x47c8, d: [0xad, 0xc8, 0xfb, 0xce, 0xa6, 0x0a, 0xe9, 0x2b] }
+const IID_SINK: sg.com.Guid =
+    sg.com.Guid { a: 0x5810cd44, b: 0x0ca0, c: 0x4701, d: [0xb3, 0xfa, 0xbe, 0xc5, 0x18, 0x2a, 0xe4, 0xf6] }
+const IID_UNKNOWN: sg.com.Guid =
+    sg.com.Guid { a: 0, b: 0, c: 0, d: [0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46] }

@@ -38,7 +38,9 @@ pub enum Event {
     Down { at: Vec2, button: MouseButton, clicks: u32, mods: Mods }
     Up { at: Vec2, button: MouseButton, mods: Mods }
     /// In points, positive scrolls down or right. `precise` is a touchpad, which has its own inertia.
-    Wheel { at: Vec2, dx: f32, dy: f32, precise: bool, mods: Mods }
+    Wheel { at: Vec2, dx: f32, dy: f32, precise: bool, mods: Mods, phase: Phase = .Notch }
+    /// Two fingers on a touchpad, or the wheel with Ctrl. `scale` is the change since the last one.
+    Pinch { at: Vec2, scale: f32, phase: Phase }
     KeyDown { key: Key, mods: Mods, repeat: bool }
     KeyUp { key: Key, mods: Mods }
     /// Typed or committed by an input method
@@ -57,6 +59,40 @@ pub enum Event {
     ReducedMotion(bool)
     /// The user wants to close the window
     Close
+    /// Hidden, minimized or completely covered, and back
+    Visible(bool)
+    /// To a [[Request.Ask]] with this key
+    Answer { key: str, answer: Answer }
+}
+
+/// Where a gesture is.
+@derive(Copy, Eq)
+pub enum Phase {
+    /// One click of a wheel, complete in itself
+    Notch
+    Moving
+    /// The fingers are gone and it runs out
+    Coasting
+    Ended
+}
+
+/// Something only the system can ask the user. The answer comes some frames later.
+pub enum Question {
+    OpenFile { title: str = "", kinds: Vec<FileKind> = [], many: bool = false, folder: str = "" }
+    SaveFile { title: str = "", kinds: Vec<FileKind> = [], name: str = "", folder: str = "" }
+    PickFolder { title: str = "", folder: str = "" }
+    /// A menu of the system's at the pointer or the tray icon. An empty item is a line.
+    Menu { items: Vec<str> }
+}
+
+/// `FileKind { name: "Pictures", endings: ["png", "jpg"] }`
+pub struct FileKind { pub name: str, pub endings: Vec<str> }
+
+pub enum Answer {
+    Paths(Vec<str>)
+    /// Which item of a menu
+    Item(u32)
+    Cancelled
 }
 
 /// What the tree asks of the platform after a frame.
@@ -69,4 +105,5 @@ pub enum Request {
     Ime(Option<Rect>)
     OpenUrl(str)
     Title(str)
+    Ask { key: str, question: Question }
 }
