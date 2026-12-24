@@ -23,6 +23,8 @@ pub shareable extern service Kernel {
     fn CloseHandle(h: u64) -> i32 = "CloseHandle"
     fn WaitForSingleObject(h: u64, ms: u32) -> u32 = "WaitForSingleObject"
     fn WaitForMultipleObjects(n: u32, @ptr handles: [u64], all: i32, ms: u32) -> u32 = "WaitForMultipleObjects"
+    fn CreateWaitableTimerExW(sec: u64, name: u64, flags: u32, access: u32) -> u64 = "CreateWaitableTimerExW"
+    fn SetWaitableTimer(h: u64, mut due: i64, period: i32, routine: u64, arg: u64, resume: i32) -> i32 = "SetWaitableTimer"
     fn GetCurrentThreadId() -> u32 = "GetCurrentThreadId"
     fn Sleep(ms: u32) = "Sleep"
     fn GetLastError() -> u32 = "GetLastError"

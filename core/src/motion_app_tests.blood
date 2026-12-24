@@ -195,7 +195,7 @@ test "a sequence plays once when it appears, or each time its run changes" {
     }
 }
 
-test "endless motion asks for frames at its own rate and counts as settled" {
+test "endless motion gets every frame of the screen, or as many as it asks for, and counts as settled" {
     let ui = Ui.new()
     let turn: f32 = 0.0
     let secs: f64 = 0.0
@@ -208,12 +208,26 @@ test "endless motion asks for frames at its own rate and counts as settled" {
             ui.block(rotate: turn)
         }
         run_motion(mut ui)
-        assert ui.wake_at == ui.now + 1.0 / 30.0f32.to_f64()
+        assert ui.awake && ui.wake_at == NEVER
         // The spinner's own channel is followed, not sprung
-        if i > 1 { assert !ui.unsettled && !ui.awake && near(kept_of(ui, 2).channels.now[7], turn, 0.0001) }
+        if i > 1 { assert !ui.unsettled && near(kept_of(ui, 2).channels.now[7], turn, 0.0001) }
     }
+    for _ in 0u32..2 { app_frame(mut ui, 0.016) { ui => let _ = ui.pulse(1.0) } }
+    assert ui.awake
+    // Somebody uses another window
+    ui.active = false
+    app_frame(mut ui, 0.016) { ui => let _ = ui.pulse(1.0) }
+    assert !ui.awake && ui.wake_at == ui.now + 1.0 / EASY_RATE.to_f64()
+    ui.active = true
+    // Nobody did anything for a while, and then moved the pointer
+    ui.easy_after = ui.now - ui.used_at
+    app_frame(mut ui, 0.016) { ui => let _ = ui.pulse(1.0) }
+    assert !ui.awake
+    ui.used_at = ui.now
+    for _ in 0u32..2 { app_frame(mut ui, 0.016) { ui => let _ = ui.pulse(1.0, 20.0) } }
+    assert !ui.awake && ui.wake_at == ui.now + 0.05
     ui.hidden = true
     app_frame(mut ui, 0.016) { ui => let _ = ui.pulse(1.0) }
-    assert ui.wake_at == NEVER
+    assert !ui.awake && ui.wake_at == NEVER
     assert near(secs.to_f32(), 0.45, 0.0001) && near(turn, 0.25, 0.001)
 }

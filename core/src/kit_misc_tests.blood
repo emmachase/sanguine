@@ -18,7 +18,8 @@ test "what's busy asks for frames, and hardly any with reduced motion" {
         for reduced in [false, true] {
             let ui = Ui.new()
             ui.reduced_motion = reduced
-            for i in 0u64..3 {
+            // The first two are one frame, because the bar learns its size in it
+            for i in 0u64..6 {
                 ui.begin([], i.to_f64() * 0.5)
                 ui.progress_busy("Working")
                 ui.skeleton()
@@ -27,7 +28,7 @@ test "what's busy asks for frames, and hardly any with reduced motion" {
             assert kit_said(ui, .Progress, "Working").busy
             assert !ui.unsettled
             let wait = ui.wake_at - ui.now
-            assert if reduced { wait > 0.05 && wait < 0.08 } else { wait > 0.01 && wait < 0.02 }
+            assert if reduced { !ui.awake && wait > 0.05 && wait < 0.08 } else { ui.awake }
         }
     }
 }
@@ -127,7 +128,7 @@ test "rings and spinners are named, square, and only spinners never rest" {
     assert ring.bounds.w == 48.0 && ring.bounds.h == 48.0 && kit_said(ui, .Progress, "Battery").value == "80%"
     let spin = kit_sem(ui, .Progress, "Saving")
     assert spin.bounds.w == 18.0 && spin.bounds.h == 18.0 && kit_said(ui, .Progress, "Saving").busy
-    assert ui.wake_at < ui.now + 0.02
+    assert ui.awake
     kit_run(mut ui, []) { mut ui => ui.row { ui => ui.progress_ring("Battery", 0.8, w: .Px(48.0)) } }
     assert ui.wake_at == NEVER && !ui.awake
 }

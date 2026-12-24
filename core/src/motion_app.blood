@@ -170,22 +170,30 @@ pub fn Ui.snap(mut ui: Ui) {
     ui.kept[k].snap = true
 }
 
-/// Seconds since the open node appeared. Asking for it brings `rate` frames a second for as long as you do, so don't
-/// when nothing endless is seen. None come while the window is hidden.
-pub fn Ui.elapsed(mut ui: Ui, rate: f32 = 30.0) -> f64 {
-    if rate > 0.0 && !ui.hidden { ui.wake_in(1.0 / rate.to_f64()) }
+/// Frames a second for endless animations that nobody is likely to watch closely
+pub const EASY_RATE: f32 = 30.0
+
+/// Seconds since the open node appeared. Asking for it brings every frame the screen can show for as long as you do, so
+/// don't when nothing endless is seen. With a `rate` it's about so many a second, which saves power for what changes
+/// slowly but looks jerky when something moves. While somebody uses another window, or nobody used this one for
+/// [[Ui.easy_after]] seconds, [[EASY_RATE]] is enough, and while it's hidden none come.
+pub fn Ui.elapsed(mut ui: Ui, rate: f32 = 0.0) -> f64 {
+    // Not `unsettled`: nothing that ends is on its way
+    let easy = !ui.active || ui.now - ui.used_at >= ui.easy_after
+    let rate = if easy && (rate <= 0.0 || rate > EASY_RATE) { EASY_RATE } else { rate }
+    if !ui.hidden { if rate > 0.0 { ui.wake_in(1.0 / rate.to_f64()) } else { ui.awake = true } }
     ui.now - ui.kept[ui.nodes[ui.here()].kept].since
 }
 
 /// 0 to 1, over and over, every `secs`: `rotate: ui.cycle(1.0)` for a spinner. `rate` is as for [[Ui.elapsed]].
-pub fn Ui.cycle(mut ui: Ui, secs: f32, rate: f32 = 30.0) -> f32 {
+pub fn Ui.cycle(mut ui: Ui, secs: f32, rate: f32 = 0.0) -> f32 {
     if !(secs > 0.0) { return 0.0 }
     let t = ui.elapsed(rate) / secs.to_f64()
     (t - t.floor()).to_f32()
 }
 
 /// 0 to 1 and back, softly, every `secs`.
-pub fn Ui.pulse(mut ui: Ui, secs: f32, rate: f32 = 30.0) -> f32 {
+pub fn Ui.pulse(mut ui: Ui, secs: f32, rate: f32 = 0.0) -> f32 {
     0.5 - 0.5 * (ui.cycle(secs, rate) * std.f32.TAU).cos()
 }
 

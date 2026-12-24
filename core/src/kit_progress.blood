@@ -21,13 +21,14 @@ pub fn Ui.progress_busy(mut ui: Ui, label: str, move style: Style = .{}) {
         ui.block(w: .Fill, radius: 999.0, bg: fill, opacity: faint)
     } else {
         // Its ends run at different speeds, so it gets longer on the way
-        let at = ui.cycle(1.6, 60.0)
+        let at = ui.cycle(1.6)
         let from = (at * 1.6 - 0.6).clamp(0.0, 1.0)
         let to = (at * 1.6).clamp(0.0, 1.0)
-        ui.snap()
-        ui.block(w: .Share(soft(from)))
-        ui.block(w: .Share((soft(to) - soft(from)).max(0.0)), radius: 999.0, bg: fill)
-        ui.block(w: .Share(1.0 - soft(to)))
+        // Drawn and not laid out, because boxes stand on whole pixels
+        ui.canvas(w: .Fill, h: .Fill, role: .Group) { mut p =>
+            let left = p.size.x * soft(from)
+            p.rect(rect(left, 0.0, p.size.x * soft(to) - left, p.size.y), radius: p.size.y * 0.5, color: fill, snap: false)
+        }
     }
     ui.shut()
 }
@@ -57,8 +58,8 @@ pub fn Ui.spinner(mut ui: Ui, label: str, move style: Style = .{}) {
     ui.describe(busy: true)
     // With reduced motion it only breathes
     let calm = ui.reduced_motion
-    let turn = if calm { 0.0 } else { ui.cycle(0.9, 60.0) }
-    let long = if calm { 0.75 } else { 0.25 + 0.4 * ui.pulse(1.8, 60.0) }
+    let turn = if calm { 0.0 } else { ui.cycle(0.9) }
+    let long = if calm { 0.75 } else { 0.25 + 0.4 * ui.pulse(1.8) }
     let faint = if calm { 0.4 + 0.6 * ui.pulse(2.4, 15.0) } else { 1.0 }
     ui.canvas(w: .Fill, h: .Fill, role: .Group, opacity: faint, motion: .None) { mut p =>
         let (middle, radius, width) = ring_in(p.size)

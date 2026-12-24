@@ -252,6 +252,8 @@ fn Window.show_frame(mut win: Window) needs { Native, std.Unsafe } {
     if win.showing {
         let large = !win.shown && win.options.placement is .Some(p) && p.maximized
         host_show(host, win.options.quiet && !win.shown, large)
+        // Nobody tells that a window didn't get the keyboard
+        if win.options.quiet && !win.shown { win.ui.active = false }
         win.showing = false
         win.shown = true
     }

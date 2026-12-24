@@ -70,8 +70,8 @@ test "a line is typed into, and its caret is never late" {
             xs.push(test_caret_x(ui))
         }
         assert text == "ac" && ui.focus == top_id("line")
-        // At the start it isn't moved to the left
-        assert xs == [-1.0, 10.75, 16.0, 28.0, 22.0, 16.0]
+        // The middle of the caret, which begins where the letter before it ends
+        assert xs == [-1.0, 10.75, 16.75, 28.75, 22.75, 16.75]
         assert ui.input.ime is .Some(_)
     }
 }
@@ -87,7 +87,7 @@ test "a line scrolls sideways to the caret" {
             xs.push(test_caret_x(ui))
         }
         // 16 letters are 96 wide and the caret 1.5, in 60. Home shows it from the start.
-        assert (xs[2] - 68.5).abs() < 0.01 && (xs[3] - 62.5).abs() < 0.01 && xs[4] == 10.75
+        assert (xs[2] - 69.25).abs() < 0.01 && (xs[3] - 63.25).abs() < 0.01 && xs[4] == 10.75
     }
 }
 
