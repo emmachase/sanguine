@@ -1,0 +1,57 @@
+/// What an app asks its node, the tree and the system, apart from input: sizes, time and answers.
+namespace sg
+
+/// Never, as a time in [[Ui.wake_at]].
+pub const NEVER: f64 = 1.0e18
+
+/// One more frame in `secs` seconds even if nothing happens, at the latest. Declare it for as long as it matters:
+/// a toast that goes away, a tooltip that waits, "2 minutes ago".
+pub fn Ui.wake_in(mut ui: Ui, secs: f64) { ui.wake_at = ui.wake_at.min(ui.now + secs.max(0.0)) }
+
+/// Where the open node is in the window from the last layout, without motion, and zero in its first pass. When this frame's layout
+/// comes out different the app declares again, so what depends on it is right when it's seen.
+pub fn Ui.laid(mut ui: Ui) -> Rect {
+    let k = ui.nodes[ui.here()].kept
+    ui.kept[k].laid_read = true
+    ui.kept[k].laid
+}
+
+/// Where a node is in the window, see [[Ui.laid]]. `None` when it isn't there.
+pub fn Ui.rect_of(mut ui: Ui, id: u64) -> Option<Rect> {
+    let k = ui.index.lookup(id) ?? return .None
+    if ui.kept[k].seen + 1 < ui.frame { return .None }
+    ui.kept[k].laid_read = true
+    .Some(ui.kept[k].laid)
+}
+
+/// Text in the open node was cut off, for a tooltip with all of it.
+pub fn Ui.was_cut(mut ui: Ui) -> bool {
+    let k = ui.nodes[ui.here()].kept
+    ui.kept[k].cut
+}
+
+/// Changes the pointer over the open node after the fact, for when it depends on where in the node it is.
+pub fn Ui.cursor(mut ui: Ui, cursor: Cursor) { ui.nodes[ui.here()].style.cursor = cursor }
+
+pub struct Answered { pub key: str, pub answer: Answer }
+
+/// Asks the system something. The answer comes some frames later to [[Ui.answer]] with the same key:
+/// ```
+/// if ui.button("Export") { ui.ask("export", .SaveFile { name: "data.json" }) }
+/// if ui.answer("export") is .Some(a) { .. }
+/// ```
+pub fn Ui.ask(mut ui: Ui, key: str, move question: Question) {
+    ui.requests.push(.Ask { key: key.clone(), question: move question })
+}
+
+/// Gives an answer once.
+pub fn Ui.answer(mut ui: Ui, key: str) -> Option<Answer> {
+    for i in 0..ui.answers.len() {
+        if ui.answers[i].key == key {
+            let got = ui.answers.try_remove(i) ?? return .None
+            let Answered { answer, .. } = move got
+            return .Some(move answer)
+        }
+    }
+    .None
+}

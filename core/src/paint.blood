@@ -8,7 +8,7 @@ pub enum Mark {
     Custom { shader: ShaderId, numbers: [f32; 16] }
 }
 
-/// The renderer lost its textures, so every glyph has to be sent again.
-pub fn Ui.forget_atlas(mut ui: Ui) {}
+/// Every glyph has to be sent again. Hosts call [[Ui.resend]].
+fn Ui.forget_atlas(mut ui: Ui) {}
 
 fn paint(mut ui: Ui) needs { Fonts } {}
