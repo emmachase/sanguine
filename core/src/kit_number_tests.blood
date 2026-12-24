@@ -160,3 +160,34 @@ test "a number that isn't one yet doesn't change by itself" {
         assert app.value == -5.0 && app.log == "-5 "
     }
 }
+
+test "without steps a number stays as it was typed" {
+    provide { Fonts.Mono } {
+        for (typed, value, shown) in [("3.7", 3.7f32, "3.7"), ("3.14159", 3.14159, "3.14"), ("12", 12.0, "12")] {
+            let ui = Ui.new()
+            let app = NumberTest {}
+            play_number(mut ui, mut app, range(0.0, 100.0), [[], [type_key(.Tab)], [.Text(typed.clone())], [type_key(.Enter)]])
+            assert app.value == value && number_said(ui).value == shown
+        }
+    }
+}
+
+test "a number that's disabled while its button is held stops" {
+    provide { Fonts.Mono } {
+        for off in [Style { disabled: true }, Style {}] {
+            let ui = Ui.new()
+            let app = NumberTest {}
+            let r = range(0.0, 50.0, step: 1.0)
+            play_number(mut ui, mut app, r, [[], []])
+            let more = button_at(ui, "More")
+            play_number(mut ui, mut app, r, [[press_at(more.x, more.y)]])
+            assert app.value == 6.0
+            play_number(mut ui, mut app, r, [[], [], []], read_only: !off.disabled, style: off.clone())
+            // The first of them is before anybody knows
+            assert app.value <= 7.0
+            let was = app.value
+            play_number(mut ui, mut app, r, [[], [], []], read_only: !off.disabled, style: off.clone())
+            assert app.value == was
+        }
+    }
+}

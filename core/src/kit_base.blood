@@ -322,7 +322,8 @@ pub fn Range.decimals(r: Range) -> u64 {
     std.num.max(digits, std.num.min(std.num.max(digits_after(r.from), digits_after(r.to)), 2))
 }
 
-priv fn digits_after(x: f32) -> u64 {
+/// How many digits after the point `x` has, 6 at most.
+fn digits_after(x: f32) -> u64 {
     let at = x.to_f64().abs()
     let digits: u64 = 0
     while digits < 6 && at > 0.0 && (at - at.round()).abs() > 0.001 * at.min(1.0) {

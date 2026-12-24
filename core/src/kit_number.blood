@@ -58,7 +58,7 @@ pub fn Ui.number_field(mut ui: Ui, name: str, mut value: f32, r: Range, move opt
     if !ui.focused() || !works { f.settle_number(mut value, r) }
 
     ui.field_text(o.before)
-    let shown = if f.draft is .Some(t) { t.clone() } else { r.text(value) }
+    let shown = if f.draft is .Some(t) { t.clone() } else { number_text(value, r) }
     // `edit_line` takes it again
     ui.keep_field(move f)
     let e = ui.edit_line(mut shown, Editing { read_only: o.read_only, text_align: align, fg })
@@ -87,7 +87,7 @@ pub fn Ui.number_field(mut ui: Ui, name: str, mut value: f32, r: Range, move opt
         if steps != 0.0 { f.step_number(mut value, r, steps) }
     }
     // Whoever reads the screen hears what's typed
-    let says = if f.draft is .Some(t) { t.clone() } else { r.text(value) }
+    let says = if f.draft is .Some(t) { t.clone() } else { number_text(value, r) }
     ui.keep_field(move f)
     ui.shut()
     let below = ui.field_below(o.helper, o.error, .None, 0)
@@ -97,6 +97,12 @@ pub fn Ui.number_field(mut ui: Ui, name: str, mut value: f32, r: Range, move opt
     } })
     ui.shut()
     !same_value(value, was)
+}
+
+/// Without steps any number may have been typed, so there are up to two digits more than a slider would show.
+priv fn number_text(value: f32, r: Range) -> str {
+    let digits = r.decimals()
+    if r.step > 0.0 { r.text(value) } else { fixed(value, std.num.max(digits, std.num.min(digits_after(value), digits + 2))) }
 }
 
 /// The number that was typed, if it's one of the range. A comma is a point too.
