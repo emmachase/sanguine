@@ -403,7 +403,12 @@ priv fn mark_picked(mut ui: Ui, on: bool) {
 
 /// Takes the first key that `wants` something from it, when the open node has the focus.
 fn Ui.take_key(mut ui: Ui, wants: (Key, Mods) -> bool) -> Option<(Key, Mods)> {
-    if ui.focus != ui.id() { return .None }
+    ui.take_key_of(ui.id(), { key, mods => wants(key, mods) })
+}
+
+/// The same for the node `id`, which may come later.
+fn Ui.take_key_of(mut ui: Ui, id: u64, wants: (Key, Mods) -> bool) -> Option<(Key, Mods)> {
+    if ui.focus != id { return .None }
     for i in 0..ui.input.keys.len() {
         if ui.input.keys[i] is .KeyDown { key, mods, .. } {
             let k = key

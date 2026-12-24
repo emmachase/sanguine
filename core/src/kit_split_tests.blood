@@ -1,0 +1,62 @@
+namespace sg
+
+struct SplitApp { size: f32 = 100.0, after: bool = false, lying: bool = false, changes: u64 = 0 }
+
+/// Two parts with a line of 1 between them in 300 by 200.
+priv fn split_view(mut ui: Ui, mut app: SplitApp) {
+    let len = if app.after { Len.Fill } else { Len.Px(app.size) }
+    let rest = if app.after { Len.Px(app.size) } else { Len.Fill }
+    let s = Style { w: .Px(300.0), h: .Px(200.0), flow: if app.lying { .Column } else { .Row } }
+    let _ = ui.start(move s)
+    if app.lying { ui.block(key: "one", h: len) } else { ui.block(key: "one", w: len) }
+    if ui.splitter("Side", mut app.size, range(50.0, 200.0), after: app.after) { app.changes += 1 }
+    if app.lying { ui.block(key: "two", h: rest) } else { ui.block(key: "two", w: rest) }
+    ui.shut()
+}
+
+priv fn split_run(mut ui: Ui, mut app: SplitApp, move e: Vec<Event>) needs { Fonts } {
+    let _ = kit_frame(mut ui, move e, ui.now + 0.1) { mut ui => split_view(mut ui, mut app) }
+}
+
+test "a splitter is dragged within its limits and reset by pressing twice" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        ui.reduced_motion = false
+        let app = SplitApp {}
+        split_run(mut ui, mut app, [])
+        // Beside the line is near enough
+        split_run(mut ui, mut app, [kit_press(103.0, 50.0)])
+        split_run(mut ui, mut app, [.Move(vec2(133.0, 90.0))])
+        // At once, not by a spring
+        assert app.size == 130.0 && tab_seen(ui, "two").x == 131.0 && tab_seen(ui, "one").w == 130.0
+        split_run(mut ui, mut app, [.Move(vec2(290.0, 50.0))])
+        assert app.size == 200.0
+        // Back by as much as it was beyond the limit first
+        split_run(mut ui, mut app, [.Move(vec2(193.0, 50.0)), kit_let_go(193.0, 50.0)])
+        assert app.size == 190.0
+        split_run(mut ui, mut app, [.Down { at: vec2(190.0, 50.0), button: .Left, clicks: 2, mods: .{} }])
+        split_run(mut ui, mut app, [kit_let_go(190.0, 50.0)])
+        split_run(mut ui, mut app, [])
+        assert app.size == 100.0 && app.changes >= 4
+    }
+}
+
+test "a splitter for what comes after it goes the other way" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = SplitApp { after: true, lying: true }
+        split_run(mut ui, mut app, [])
+        assert tab_seen(ui, "two").y == 100.0
+        split_run(mut ui, mut app, [kit_press(150.0, 99.0)])
+        split_run(mut ui, mut app, [.Move(vec2(150.0, 79.0)), kit_let_go(150.0, 79.0)])
+        assert app.size == 120.0 && tab_seen(ui, "two").y == 80.0
+        split_run(mut ui, mut app, [])
+        for s in [(Key.Tab, 120.0f32), (Key.Up, 128.0), (Key.Down, 120.0), (Key.Left, 120.0), (Key.Home, 200.0), (Key.End, 50.0), (Key.Enter, 100.0)] {
+            split_run(mut ui, mut app, [type_key(s.0)])
+            split_run(mut ui, mut app, [])
+            assert app.size == s.1
+        }
+        let line = named(ui, "Side")
+        assert line.role == .Separator && ui.said[line.said].meaning.now == 100.0 && ui.said[line.said].meaning.max == 200.0
+    }
+}

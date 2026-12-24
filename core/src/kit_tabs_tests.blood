@@ -1,0 +1,140 @@
+namespace sg
+
+struct TabApp { tab: u64 = 0, names: Vec<str> = ["a", "b", "c", "d"], w: f32 = 300.0, closable: bool = false, moves: u64 = 0 }
+
+/// Tabs of one letter are 8.4 wide with 12 at both sides.
+priv fn tabs_view(mut ui: Ui, mut app: TabApp) {
+    let _ = ui.tabs("t", mut app.tab, app.names, closable: app.closable, reorder: true, style: .{ w: .Px(app.w) })
+    if ui.closed("t", mut app.tab) is .Some(i) { let _ = app.names.try_remove(i) }
+    if ui.reordered("t") is .Some(m) {
+        m.apply(mut app.names)
+        app.tab = m.follow(app.tab)
+        app.moves += 1
+    }
+}
+
+priv fn tabs_run(mut ui: Ui, mut app: TabApp, move e: Vec<Event>) needs { Fonts } {
+    let _ = kit_frame(mut ui, move e, ui.now + 0.5) { mut ui => tabs_view(mut ui, mut app) }
+    let _ = kit_frame(mut ui, [], ui.now + 0.5) { mut ui => tabs_view(mut ui, mut app) }
+}
+
+/// Where the thing with this key and label is painted.
+priv fn tab_seen(ui: Ui, key: str, label: str = "") -> Rect {
+    for x in ui.nodes { if x.style.key == key && x.style.label == label { return ui.kept[x.kept].shown } }
+    rect(-1.0, -1.0, -1.0, -1.0)
+}
+
+priv const TAB_W: f32 = 32.4
+
+test "pressing a tab chooses it and the marker goes there" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = TabApp {}
+        // The first frame has the marker already
+        let _ = kit_frame(mut ui, [], 0.0) { mut ui => tabs_view(mut ui, mut app) }
+        assert near_to(tab_seen(ui, "marker").x, 8.0) && near_to(tab_seen(ui, "marker").w, TAB_W - 16.0)
+        assert near_to(tab_seen(ui, "tab", "b").x, TAB_W) && near_to(tab_seen(ui, "tab", "b").w, TAB_W)
+        tabs_run(mut ui, mut app, [kit_press(TAB_W * 2.5, 10.0), kit_let_go(TAB_W * 2.5, 10.0)])
+        assert app.tab == 2 && near_to(tab_seen(ui, "marker").x, TAB_W * 2.0 + 8.0)
+        let c = named(ui, "c")
+        assert c.role == .Tab && ui.said[c.said].meaning.selected && ui.said[c.said].meaning.pos == 3 && ui.focus == c.id
+    }
+}
+
+test "arrow keys go through tabs, and Tab only stops at the chosen one" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = TabApp { tab: 1 }
+        tabs_run(mut ui, mut app, [])
+        tabs_run(mut ui, mut app, [type_key(.Tab)])
+        assert ui.focus == named(ui, "b").id
+        for s in [(Key.Right, 2u64), (Key.Right, 3), (Key.Right, 3), (Key.Home, 0), (Key.Left, 0), (Key.End, 3), (Key.Left, 2)] {
+            tabs_run(mut ui, mut app, [type_key(s.0)])
+            assert app.tab == s.1 && ui.focus == named(ui, app.names[s.1]).id
+        }
+    }
+}
+
+test "tabs close by their cross and by Delete" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = TabApp { tab: 2, closable: true }
+        tabs_run(mut ui, mut app, [])
+        let x = tab_seen(ui, "tab", "a").right() - 16.0
+        tabs_run(mut ui, mut app, [kit_press(x, 16.0), kit_let_go(x, 16.0)])
+        // Another one closed: what's shown stays
+        assert app.names.len() == 3 && app.names[0] == "b" && app.tab == 1
+        tabs_run(mut ui, mut app, [type_key(.Tab)])
+        tabs_run(mut ui, mut app, [type_key(.Delete)])
+        assert app.names.len() == 2 && app.names[app.tab] == "d" && ui.focus == named(ui, "d").id
+        tabs_run(mut ui, mut app, [type_key(.Delete)])
+        assert app.names.len() == 1 && app.tab == 0 && ui.focus == named(ui, "b").id
+    }
+}
+
+test "tabs are dragged to another place, or moved with keys" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = TabApp {}
+        tabs_run(mut ui, mut app, [])
+        let _ = kit_frame(mut ui, [kit_press(10.0, 10.0)], ui.now + 0.5) { mut ui => tabs_view(mut ui, mut app) }
+        tabs_run(mut ui, mut app, [.Move(vec2(64.0, 10.0))])
+        // Its right edge at 86 is beyond the middle of c, which made room
+        assert near_to(tab_seen(ui, "tab", "a").x, 54.0) && near_to(tab_seen(ui, "tab", "b").x, 0.0)
+        assert near_to(tab_seen(ui, "tab", "c").x, TAB_W) && near_to(tab_seen(ui, "tab", "d").x, TAB_W * 3.0)
+        assert near_to(tab_seen(ui, "marker").x, 62.0)
+        tabs_run(mut ui, mut app, [kit_let_go(64.0, 10.0)])
+        assert app.moves == 1 && app.names[2] == "a" && app.names[0] == "b" && app.tab == 2
+        assert near_to(tab_seen(ui, "tab", "a").x, TAB_W * 2.0) && near_to(tab_seen(ui, "tab", "d").x, TAB_W * 3.0)
+        tabs_run(mut ui, mut app, [.KeyDown { key: .Left, mods: .{ ctrl: true, shift: true }, repeat: false }])
+        assert app.names[1] == "a" && app.tab == 1 && app.moves == 2
+    }
+}
+
+test "tabs that don't fit scroll, and the chosen one is in view" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = TabApp { w: 80.0, tab: 3 }
+        let _ = kit_frame(mut ui, [], 0.0) { mut ui => tabs_view(mut ui, mut app) }
+        // 129.6 in 80
+        assert near_to(tab_seen(ui, "tab", "d").right(), 80.0)
+        tabs_run(mut ui, mut app, [wheel_at(40.0, 10.0, -500.0, true)])
+        assert near_to(tab_seen(ui, "tab", "a").x, 0.0)
+        tabs_run(mut ui, mut app, [type_key(.Tab)])
+        tabs_run(mut ui, mut app, [type_key(.Home)])
+        tabs_run(mut ui, mut app, [type_key(.End)])
+        assert near_to(tab_seen(ui, "tab", "d").right(), 80.0)
+        app.names.clear()
+        app.tab = 0
+        tabs_run(mut ui, mut app, [])
+        assert tab_seen(ui, "marker").w == -1.0
+        app.names = ["", "A very long label that is much wider than all of the tabs may be"]
+        tabs_run(mut ui, mut app, [])
+        assert tab_seen(ui, "tab", app.names[1]).w > 500.0
+    }
+}
+
+priv fn pages_view(mut ui: Ui, page: u64, keep: bool, mut called: Vec<u64>) {
+    called.clear()
+    ui.pages("p", page, 3, keep: keep, style: .{ w: .Px(200.0), h: .Px(100.0) }) { ui, i =>
+        called.push(i)
+        ui.scroll(h: .Fill) { ui => ui.block(h: .Px(500.0), label: "page $i") }
+    }
+}
+
+test "pages are declared while they're shown, and kept ones stay as they were" {
+    provide { Fonts.Mono } {
+        for keep in [false, true] {
+            let ui = kit_ui()
+            let called: Vec<u64> = []
+            let _ = kit_frame(mut ui, [], 0.1) { mut ui => pages_view(mut ui, 0, keep, mut called) }
+            let _ = kit_frame(mut ui, [wheel_at(50.0, 50.0, 120.0, true)], 0.2) { mut ui => pages_view(mut ui, 0, keep, mut called) }
+            assert named(ui, "page 0").bounds.y == -120.0 && called.len() == 1
+            for _ in 0u64..3 { let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => pages_view(mut ui, 2, keep, mut called) } }
+            assert called.len() == (if keep { 2 } else { 1 }) && named(ui, "page 2").bounds == rect(0.0, 0.0, 200.0, 500.0)
+            assert !keep || (named(ui, "page 0").disabled && named(ui, "page 0").visible.w == 0.0)
+            let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => pages_view(mut ui, 0, keep, mut called) }
+            assert named(ui, "page 0").bounds == rect(0.0, if keep { -120.0 } else { 0.0 }, 200.0, 500.0)
+        }
+    }
+}

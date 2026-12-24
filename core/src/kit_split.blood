@@ -1,0 +1,120 @@
+/// The line between two parts of a window that can be dragged:
+///
+/// ```
+/// ui.row(h: .Fill) { ui =>
+///     ui.col(w: .Px(app.side)) { ui => .. }
+///     let _ = ui.splitter("Sidebar", mut app.side, range(160.0, 400.0), reset: 240.0)
+///     ui.col(w: .Fill) { ui => .. }
+/// }
+/// ```
+namespace sg
+
+/// How a splitter works, after its label, value and limits.
+pub struct Splitting {
+    /// The size is that of what comes after it, for a panel at the right or the bottom
+    pub after: bool = false
+    /// What a double click or Enter goes back to, what it was at first when it isn't set
+    pub reset: f32 = UNSET
+    pub style: Style = .{}
+}
+
+@derive(Copy, bind.Pack)
+struct SplitPlace { known: bool = false, first: f32 = 0.0, from: f32 = 0.0 }
+
+/// How far an arrow key moves it, and Page Up and Page Down
+const SPLIT_STEP: f32 = 8.0
+const SPLIT_PAGE: f32 = 64.0
+
+/// Changes `size`, in points, of the part before it, by dragging or with arrow keys, Home and End. In a row it stands,
+/// in a column it lies. True when the user changed it.
+pub fn Ui.splitter(mut ui: Ui, label: str, mut size: f32, limits: Range, move how: Splitting = .{}) -> bool {
+    let t = ui.theme
+    let beside = ui.nodes[ui.here()].style.flow == .Row
+    let line = Style { label: label.clone(), role: .Separator, z: 1, bg: t.line, self_align: .Some(Align.Stretch), focusable: true }
+    if beside { line.w = .Px(1.0) } else { line.h = .Px(1.0) }
+    let style = std.mem.replace(mut how.style, Style {})
+    if style.key.is_empty() { style.key = label.clone() }
+    let _ = ui.start(ui.dress(move line, move style))
+    let id = ui.id()
+    let was = size
+    let st = SplitPlace {}
+    ui.state(SplitPlace {}) { mut s =>
+        if !s.known { s = SplitPlace { known: true, first: size, from: size } }
+        st = s
+    }
+    let reset = or_else(how.reset, st.first)
+    split_keys(mut ui, beside, mut size, limits, reset, how.after)
+
+    // Wider than the line, or nobody could hit it
+    let zone = Style { key: "zone", place: .Absolute, keep_focus: true, cursor: if beside { .ResizeX } else { .ResizeY } }
+    let out = -(t.gap * 0.5).round()
+    if beside {
+        zone.left = out
+        zone.right = out
+        zone.top = 0.0
+        zone.bottom = 0.0
+    } else {
+        zone.top = out
+        zone.bottom = out
+        zone.left = 0.0
+        zone.right = 0.0
+    }
+    let _ = ui.start(move zone)
+    if ui.double_clicked() { size = reset }
+    let begins = ui.drag_started()
+    let step = ui.drag()
+    let total = ui.drag_total()
+    let held = ui.pressed()
+    let lit = held || ui.hovered()
+    if begins || step != vec2(0.0, 0.0) {
+        if begins { st.from = size }
+        let by = if beside { total.x } else { total.y }
+        size = st.from + (if how.after { -by } else { by })
+    }
+    ui.shut()
+    size = limits.snap(size.clamp(limits.low(), limits.high()))
+    if held {
+        // What's beside it stays at the pointer
+        let around = ui.nodes[ui.here()].parent
+        if around != NIL { ui.kept[ui.nodes[around].kept].snap = true }
+    }
+    ui.state(SplitPlace {}) { mut s => s = st }
+
+    let lit_too = lit || ui.shows_focus()
+    let thick = ui.animate("thick", if lit_too { 3.0 } else { 0.0 })
+    if thick > 0.0 {
+        let color = if ui.shows_focus() { t.ring } else { t.accent }
+        if beside {
+            ui.block(place: .Absolute, left: 0.5 - thick * 0.5, w: .Px(thick), top: 0.0, bottom: 0.0, bg: color, layout_motion: .None, ghost: true)
+        } else {
+            ui.block(place: .Absolute, top: 0.5 - thick * 0.5, h: .Px(thick), left: 0.0, right: 0.0, bg: color, layout_motion: .None, ghost: true)
+        }
+    }
+    ui.describe(now: size, min: limits.low(), max: limits.high())
+    ui.shut()
+    if size == was { return false }
+    ui.declare_again()
+    true
+}
+
+priv fn split_keys(mut ui: Ui, beside: bool, mut size: f32, limits: Range, reset: f32, after: bool) {
+    let got = ui.take_key({ key, mods =>
+        !mods.ctrl && !mods.alt && !mods.super_key
+            && (key is .Home | .End | .PageUp | .PageDown | .Enter || (if beside { key is .Left | .Right } else { key is .Up | .Down }))
+    })
+    let .Some(k) = got else { return }
+    // The way the line goes
+    let by: f32 = match k.0 {
+        .Left | .Up => -SPLIT_STEP
+        .Right | .Down => SPLIT_STEP
+        .PageUp => -SPLIT_PAGE
+        .PageDown => SPLIT_PAGE
+        _ => 0.0
+    }
+    match k.0 {
+        .Home => size = if after { limits.high() } else { limits.low() }
+        .End => size = if after { limits.low() } else { limits.high() }
+        .Enter => size = reset
+        _ => size += if after { -by } else { by }
+    }
+}

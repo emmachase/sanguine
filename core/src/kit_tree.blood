@@ -27,6 +27,8 @@ pub fn Ui.reveal(mut ui: Ui, open: bool, move style: Style = .{}, body: (mut Ui)
     if !open {
         // On its way out: nobody can use it, and it stays as high as it was
         ui.nodes[n].style.disabled = true
+        // Or what's inside would look disabled, see [[Ui.dress]]
+        ui.nodes[n].style.opacity = 0.999
         let inside = id_nth(ui.id() ^ ui.scope, style.role.hash(), 0)
         if style.key.is_empty() && ui.index.lookup(inside) is .Some(i) { style.h = .Px(ui.kept[i].laid.h) }
         // One more when it's there, to forget what's inside
