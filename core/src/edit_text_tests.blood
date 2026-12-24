@@ -59,3 +59,22 @@ test "the word around a character" {
     let marks = "cafe\u{301}s!"
     assert word_around(marks, 3) == EditRange { from: 0, to: 7 }
 }
+
+test "words are letters, and what's between them stops too" {
+    let s = "foo bar.baz, don't"
+    assert word_after(s, 0) == 4 && word_after(s, 4) == 11 && word_after(s, 11) == 13 && word_after(s, 13) == 18
+    assert word_after(s, 18) == 18 && word_after(s, 3) == 4
+    assert word_before(s, 18) == 13 && word_before(s, 13) == 11 && word_before(s, 6) == 4 && word_before(s, 0) == 0
+    assert word_around(s, 5) == EditRange { from: 4, to: 11 } && word_around(s, 11) == EditRange { from: 11, to: 12 }
+    assert word_around("漢字かな", 3) == EditRange { from: 0, to: 6 }
+    assert word_after("a\n\nb", 0) == 1 && word_after("a\n\nb", 1) == 2
+    assert caret_after("a👍🏽", 1) == 9 && caret_before("a👍🏽", 9) == 1 && caret_before("", 0) == 0
+}
+
+test "a line ends at every kind of newline" {
+    // U+2028 has 3 bytes
+    let text = "ab\u{2028}cd\r\nef"
+    assert line_around(text, 1) == EditRange { from: 0, to: 2 }
+    assert line_around(text, 6) == EditRange { from: 5, to: 7 }
+    assert line_around(text, 10) == EditRange { from: 9, to: 11 }
+}

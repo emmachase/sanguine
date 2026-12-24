@@ -14,7 +14,7 @@ enum WordClass { Break, Blank, Letters, Han, Hiragana, Katakana, Other }
 
 priv fn word_class(text: str, at: u64) -> WordClass {
     let c = std.text.decode_char(text, at).c
-    if c == '\n' || c == '\r' { return .Break }
+    if newline_len(text, at) > 0 { return .Break }
     if std.text.is_whitespace(c) { return .Blank }
     if c == '_' { return .Letters }
     if c < 0x3000 { return if std.text.is_alphanumeric(c) { .Letters } else { .Other } }
@@ -40,17 +40,17 @@ pub fn caret_near(text: str, at: u64) -> u64 {
 pub fn caret_before(text: str, at: u64) -> u64 { if at == 0 { 0 } else { std.text.prev_grapheme(text, at) } }
 pub fn caret_after(text: str, at: u64) -> u64 { if at >= text.len() { text.len() } else { std.text.next_grapheme(text, at) } }
 
-/// An apostrophe with letters on both sides is part of the word: don't.
-priv fn is_inner_apostrophe(text: str, at: u64) -> bool {
+/// An apostrophe or point with letters or digits on both sides is part of the word: don't, 3.14.
+priv fn is_inner_mark(text: str, at: u64) -> bool {
     let c = std.text.decode_char(text, at)
-    if c.c != 0x27 && c.c != 0x2019 { return false }
+    if c.c != 0x27 && c.c != 0x2019 && c.c != '.' { return false }
     let after = at + c.len
     at > 0 && after < text.len() && word_class(text, std.text.prev_grapheme(text, at)) == .Letters
         && word_class(text, after) == .Letters
 }
 
 priv fn joins_word(text: str, at: u64, class: WordClass) -> bool {
-    word_class(text, at) == class || (class == .Letters && is_inner_apostrophe(text, at))
+    word_class(text, at) == class || (class == .Letters && is_inner_mark(text, at))
 }
 
 /// The end of the run of characters like the one at `at`.
@@ -103,8 +103,14 @@ pub fn word_around(text: str, at: u64) -> EditRange {
 /// The line `at` is in as written, without what ends it.
 pub fn line_around(text: str, at: u64) -> EditRange {
     let from = at
-    while from > 0 && text.byte(from - 1) != '\n' && text.byte(from - 1) != '\r' { from -= 1 }
+    while from > 0 && !ends_line(text, from) { from -= 1 }
     let to = at
-    while to < text.len() && text.byte(to) != '\n' && text.byte(to) != '\r' { to += 1 }
+    while to < text.len() && newline_len(text, to) == 0 { to += 1 }
     EditRange { from, to }
+}
+
+/// A newline ends at byte `at`.
+priv fn ends_line(text: str, at: u64) -> bool {
+    let b = text.byte(at - 1)
+    b == '\n' || b == '\r' || (at >= 3 && (b == 0xa8 || b == 0xa9) && newline_len(text, at - 3) == 3)
 }

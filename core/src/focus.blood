@@ -28,8 +28,8 @@ struct FocusStop {
     group: u32
 }
 
-/// Gives the keyboard to a node, also to one that's declared later in this pass. It's seen only if the keyboard was
-/// used last. 0 for none.
+/// Gives the keyboard to a node, or to the first one in it when it can't have it itself. Also to one that's declared
+/// later in this pass. It's seen only if the keyboard was used last. 0 for none.
 pub fn Ui.set_focus(mut ui: Ui, id: u64) { ui.input.want_focus = .Some(id) }
 
 /// The nodes Tab stays in: all, or what's in the topmost modal one.
@@ -181,8 +181,9 @@ fn settle_focus(mut ui: Ui) {
     ui.input.want_focus = .None
     let stops = focus_stops(ui)
     let gone = ui.focus != 0 && ui.find_node(ui.focus) == NIL
-    if wanted is .Some(id) && (id == 0 || stops.find_index({ s => s.id == id }) is .Some(_)) {
-        focus_to(mut ui, id)
+    if wanted is .Some(id) && (id == 0 || first_stop(ui, stops, id) != 0) {
+        let to = first_stop(ui, stops, id)
+        focus_to(mut ui, to)
     } else if closed is .Some(opener) && (gone || ui.focus == 0) {
         focus_to(mut ui, opener)
     } else if gone {
@@ -199,6 +200,16 @@ fn settle_focus(mut ui: Ui) {
         }
     }
     ui.input.focus_order = move stops
+}
+
+/// `id` when it can have the focus, otherwise the first in it that can, or 0.
+priv fn first_stop(ui: Ui, stops: Vec<FocusStop>, id: u64) -> u64 {
+    if can_focus(stops, id) { return id }
+    let n = ui.find_node(id)
+    if n == NIL { return 0 }
+    let end = ui.end_of(n)
+    for s in stops { if s.node > n && s.node < end { return s.id } }
+    0
 }
 
 /// When a modal node opens, the focus goes into it. What's above it may have the focus too, after a press.
@@ -239,6 +250,8 @@ fn layer_id_of(ui: Ui, n: u32) -> u64 {
 }
 
 priv fn is_layer(ui: Ui, n: u32) -> bool {
+    // What the pointer goes through, like a tooltip, doesn't take the focus from anywhere
+    if ui.nodes[n].style.ghost { return false }
     ui.nodes[n].style.starts_layer() || (ui.nodes[n].asks & (ASK_OUTSIDE | ASK_ESCAPE)) != 0
 }
 
@@ -256,12 +269,19 @@ priv fn settle_layers(mut ui: Ui) -> Option<u64> {
             if ui.find_node(l.opener) != NIL { opener = .Some(l.opener) }
         }
     }
+    // One that opens as another closes, like the next menu of a bar, gives the focus back to where that one got it
+    let from = ui.focus
+    let from_layer = ui.input.focus_layer
+    if opener is .Some(o) && ui.find_node(from) == NIL {
+        from = o
+        from_layer = layer_id_of(ui, ui.find_node(o))
+    }
     let open: Vec<InputLayer> = []
     for l in ui.input.layers { if ui.find_node(l.id) != NIL { open.push(l) } }
     for i in 0..ui.nodes.len() {
         let id = ui.nodes[i].id
         if is_layer(ui, i.to_u32()) && open.find_index({ l => l.id == id }) is .None {
-            open.push(InputLayer { id, opener: ui.focus, opener_layer: ui.input.focus_layer })
+            open.push(InputLayer { id, opener: from, opener_layer: from_layer })
         }
     }
     ui.input.layers = move open

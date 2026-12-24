@@ -1,0 +1,80 @@
+/// What the tests of everything that floats use: whole frames with layout and motion, and finding things by name.
+namespace sg
+
+/// Hands out `events` and runs frames until nothing moves, the way a host does.
+fn float_go(mut ui: Ui, move events: Vec<Event>, mut now: f64, view: (mut Ui) -> ()) needs { Fonts } {
+    let first = true
+    let left = move events
+    let frames: u32 = 0
+    while first || ui.awake {
+        now += 0.016
+        ui.begin(std.mem.take(mut left), now)
+        first = false
+        view(mut ui)
+        while ui.finish() == .Again {
+            ui.begin([], now)
+            view(mut ui)
+        }
+        frames += 1
+        assert frames < 400
+    }
+}
+
+/// One frame, `secs` after the last.
+fn float_after(mut ui: Ui, secs: f64, mut now: f64, view: (mut Ui) -> ()) needs { Fonts } {
+    float_step(mut ui, [], secs, mut now, view)
+}
+
+fn float_step(mut ui: Ui, move events: Vec<Event>, secs: f64, mut now: f64, view: (mut Ui) -> ()) needs { Fonts } {
+    now += secs
+    ui.begin(move events, now)
+    view(mut ui)
+    while ui.finish() == .Again {
+        ui.begin([], now)
+        view(mut ui)
+    }
+}
+
+/// The node with this label, key or text that's declared right now, or [[NIL]].
+fn float_node(ui: Ui, name: str) -> u32 {
+    for n in 0..ui.nodes.len() {
+        if ui.is_gone(n) { continue }
+        if ui.nodes[n].style.label == name || ui.nodes[n].style.key == name || ui.text_of(n) == name { return n.to_u32() }
+    }
+    NIL
+}
+
+fn float_there(ui: Ui, name: str) -> bool { float_node(ui, name) != NIL }
+
+fn float_box(ui: Ui, name: str) -> Rect {
+    let n = float_node(ui, name)
+    assert n != NIL
+    if n == NIL { Rect {} } else { ui.kept[ui.nodes[n].kept].shown }
+}
+
+fn float_mid(ui: Ui, name: str) -> Vec2 { float_box(ui, name).center() }
+
+/// The label or text of what has the focus.
+fn float_focus(ui: Ui) -> str {
+    let n = ui.find_node(ui.focus)
+    if n == NIL { return "" }
+    if !ui.nodes[n].style.label.is_empty() { return ui.nodes[n].style.label.clone() }
+    if !ui.nodes[n].style.key.is_empty() { return ui.nodes[n].style.key.clone() }
+    ui.text_inside(n.to_u64())
+}
+
+fn float_key(key: Key, mods: Mods = .{}) -> Event { .KeyDown { key, mods, repeat: false } }
+fn float_press(at: Vec2) -> Event { .Down { at, button: .Left, clicks: 1, mods: .{} } }
+fn float_release(at: Vec2) -> Event { .Up { at, button: .Left, mods: .{} } }
+fn float_click(at: Vec2) -> Vec<Event> { [.Move(at), float_press(at), float_release(at)] }
+fn float_right(at: Vec2) -> Vec<Event> {
+    [.Move(at), .Down { at, button: .Right, clicks: 1, mods: .{} }, .Up { at, button: .Right, mods: .{} }]
+}
+
+/// A button in 100 x 30.
+fn float_button(mut ui: Ui, name: str) -> bool {
+    let _ = ui.start(Style { label: name.clone(), w: .Px(100.0), h: .Px(30.0), role: .Button, pressable: true, focusable: true })
+    let hit = ui.clicked()
+    ui.shut()
+    hit
+}

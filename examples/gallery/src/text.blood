@@ -1,0 +1,34 @@
+namespace gallery
+
+const WEIGHTS: [sg.Weight; 5] = [.Light, .Regular, .Medium, .Semibold, .Bold]
+
+fn text_page(mut ui: sg.Ui) {
+    let t = ui.theme
+    panel(mut ui, "Paragraphs") { ui =>
+        ui.rich(selectable: true, w: .Fill) { mut p =>
+            p.text("Text is shaped by the system's own engine and drawn on the graphics card. It can be ")
+            p.text("bold", weight: .Bold)
+            p.text(", ")
+            p.text("italic", italic: true)
+            p.text(", ")
+            p.text("underlined", underline: true)
+            p.text(", in ")
+            p.text("another color", fg: t.accent, weight: .Semibold)
+            p.text(" or ")
+            p.text("another font", font: sg.MONO)
+            p.text(", it wraps, and all of it can be selected and copied.")
+        }
+        ui.text("One line that is much too long for the place it has gets an ellipsis at its end instead of running out of the window, however narrow that is made by whoever holds the mouse", lines: 1, fg: t.muted)
+    }
+    ui.grid(cols: 2, gap: 24.0) { ui =>
+        panel(mut ui, "Scripts") { ui =>
+            for line in ["The quick brown fox", "Съешь же ещё этих мягких булок", "مرحبا بالعالم", "שלום עולם", "你好，世界。こんにちは", "안녕하세요 세계", "नमस्ते दुनिया", "👩‍🔬 🩸 🦇 🏴‍☠️"] {
+                ui.text(line, size: 17.0)
+            }
+        }
+        panel(mut ui, "Weights and sizes") { ui =>
+            for i in 0..WEIGHTS.len { ui.text("Weight ${i + 1}", weight: WEIGHTS[i], size: 13.0 + i.to_f32() * 5.0) }
+            ui.text("0123456789 tabular", features: "tnum")
+        }
+    }
+}

@@ -67,6 +67,8 @@ struct LBox {
     sticks: bool
     /// How many absolute children still have to be placed
     board: u32 = 0
+    /// Out of the flow and already placed
+    placed: bool = false
 }
 
 fn layout(mut ui: Ui) needs { Fonts } {
@@ -83,14 +85,7 @@ fn layout(mut ui: Ui) needs { Fonts } {
     }
     std.mem.swap(mut ui.texts.sides, mut ui.texts.old_sides)
     ui.texts.sides.clear()
-    for r in roots {
-        match ui.nodes[r].style.place {
-            .Inline => {}
-            .Absolute => place_absolute(mut ui, mut boxes, mut flex, r),
-            .Window => place_window(mut ui, mut boxes, mut flex, r),
-            _ => place_floating(mut ui, mut boxes, mut flex, r),
-        }
-    }
+    for r in roots { place_root(mut ui, mut boxes, mut flex, r) }
     for i in 0..boxes.len() {
         if boxes[i].layer == NIL { continue }
         note_place(mut ui, mut boxes, i.to_u32())

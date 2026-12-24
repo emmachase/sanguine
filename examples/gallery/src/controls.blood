@@ -1,0 +1,87 @@
+namespace gallery
+
+struct Controls {
+    clicks: u64 = 0
+    bold: bool = true
+    italic: bool = false
+    news: bool = true
+    all: sg.Checked = .Mixed
+    plan: u64 = 1
+    wifi: bool = true
+    align: u64 = 0
+    volume: f32 = 0.6
+    low: f32 = 20.0
+    high: f32 = 70.0
+    guests: f32 = 2.0
+    gain: f32 = 0.3
+    stars: u64 = 4
+    tags: Vec<str> = ["Plasma", "Platelets", "Whole"]
+    urgent: bool = true
+}
+
+const PLUS: str = "M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"
+
+fn controls_page(mut c: Controls, mut ui: sg.Ui) {
+    let t = ui.theme
+    panel(mut ui, "Buttons") { ui =>
+        ui.row(gap: 10.0, wrap: true, align: .Center) { ui =>
+            if ui.button("Donate", tone: .Accent) { c.clicks += 1 }
+            if ui.button("Plain") { c.clicks += 1 }
+            if ui.button("Good", tone: .Good) { c.clicks += 1 }
+            if ui.button("Danger", tone: .Danger) { c.clicks += 1 }
+            if ui.button("Quiet", tone: .Quiet) { c.clicks += 1 }
+            let _ = ui.button("Disabled", disabled: true)
+            if ui.icon_button("Add", PLUS) { c.clicks += 1 }
+            ui.button_group { ui =>
+                let _ = ui.toggle_button("Bold", mut c.bold)
+                let _ = ui.toggle_button("Italic", mut c.italic)
+            }
+            if ui.link("A link") { c.clicks += 1 }
+            ui.badge("${c.clicks}", tone: .Accent)
+            ui.key_hint("Ctrl+K")
+        }
+    }
+    ui.grid(cols: 2, gap: 24.0) { ui =>
+        panel(mut ui, "Choices") { ui =>
+            let _ = ui.checkbox("Send me news", mut c.news)
+            let _ = ui.checkbox_mixed("Everything", mut c.all)
+            let _ = ui.switch("Wi-Fi", mut c.wifi)
+            let _ = ui.radio_group("Plan", mut c.plan, ["Monthly", "Yearly", "For life"])
+            let _ = ui.segmented("Align", mut c.align, ["Left", "Center", "Right"])
+        }
+        panel(mut ui, "Amounts") { ui =>
+            let _ = ui.slider("Volume", mut c.volume, sg.range(0.0, 1.0))
+            let _ = ui.range_slider("Price", mut c.low, mut c.high, sg.range(0.0, 100.0, step: 5.0))
+            ui.row(gap: 24.0, align: .Center) { ui =>
+                let _ = ui.stepper("Guests", mut c.guests, sg.range(1.0, 9.0, step: 1.0))
+                let _ = ui.knob("Gain", mut c.gain, sg.range(0.0, 1.0))
+                let _ = ui.rating("Rating", mut c.stars, 5)
+            }
+        }
+        panel(mut ui, "Progress") { ui =>
+            ui.progress("Upload", c.volume)
+            ui.progress_busy("Searching")
+            ui.row(gap: 20.0, align: .Center) { ui =>
+                ui.progress_ring("Storage", c.volume)
+                ui.spinner("Loading")
+                ui.skeleton(w: .Fill, h: .Px(18.0))
+            }
+        }
+        panel(mut ui, "Small things") { ui =>
+            ui.row(gap: 8.0, wrap: true, align: .Center) { ui =>
+                let gone: Option<u64> = .None
+                for i in 0..c.tags.len() { if ui.tag(c.tags[i]) { gone = .Some(i) } }
+                if gone is .Some(i) { let _ = c.tags.try_remove(i) }
+                let _ = ui.chip("Urgent", mut c.urgent)
+            }
+            ui.separator()
+            ui.row(gap: 10.0, align: .Center) { ui =>
+                ui.avatar("Mina Harker")
+                ui.col { ui =>
+                    ui.text("Mina Harker", weight: .Semibold)
+                    ui.text("O negative", fg: t.muted, size: 12.0)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,214 @@
+/// Dialogs, questions and sheets. While a modal one is open nothing else can be used, Tab stays in it, and the focus
+/// goes back to where it was afterwards.
+///
+/// The app says whether it's open and gets back whether it still is, like with [[Ui.popover]]:
+/// ```
+/// app.editing = ui.dialog("Edit name", app.editing) { ui =>
+///     let _ = ui.text_field("Name", mut app.name)
+///     ui.dialog_buttons { ui =>
+///         if ui.button("Cancel") { ui.close() }
+///         if ui.button("Save", tone: .Accent) || ui.enter_pressed() {
+///             save(mut app)
+///             ui.close()
+///         }
+///     }
+/// }
+/// if ui.confirm("Delete it?", "It can't be brought back.", mut app.asking, yes: "Delete", tone: .Danger) is .Some(true) { .. }
+/// ```
+namespace sg
+
+pub struct DialogOptions {
+    /// Escape closes it
+    pub escape: bool = true
+    /// So does a press next to it
+    pub outside: bool = false
+    /// Leaves out the heading, the title is only told to assistive technology then
+    pub bare: bool = false
+    /// Of the box, 440 wide unless `w` says something else, and never bigger than the window
+    pub style: Style = .{}
+}
+
+pub struct ConfirmOptions {
+    pub yes: str = "OK"
+    /// Empty for a message with one button
+    pub no: str = "Cancel"
+    /// `.Danger` makes the answer red, and Enter doesn't give it by accident
+    pub tone: Tone = .Accent
+    pub style: Style = .{}
+}
+
+/// The edge of the window a sheet comes from.
+@derive(Copy, Eq)
+pub enum Edge { Left, Right, Top, Bottom }
+
+pub struct SheetOptions {
+    pub from: Edge = .Right
+    /// What's behind it is dark and can't be used. Without, it's a drawer that stays open beside the rest.
+    pub modal: bool = true
+    pub bare: bool = false
+    /// It can be pushed back to where it came from with the pointer
+    pub drag: bool = true
+    /// `w` is for sheets from the sides, 360 by default, and `h` for the others, which are as high as what's in them
+    pub style: Style = .{}
+}
+
+const DIALOG_WIDE: f32 = 440.0
+const SHEET_WIDE: f32 = 360.0
+/// So much of a sheet has to be pushed away for it to close
+const SHEET_PART: f32 = 0.35
+/// Or this fast, in points per second
+const SHEET_FAST: f32 = 700.0
+
+/// A box in the middle of the window, while `open`. Returns whether it stays open: Escape and [[Ui.close]] in it close
+/// it. What doesn't fit scrolls.
+pub fn Ui.dialog(mut ui: Ui, title: str, open: bool, move options: DialogOptions = .{}, body: (mut Ui) -> ()) -> bool {
+    if !open { return false }
+    let DialogOptions { escape, outside, bare, style } = move options
+    ui.shade(title)
+    let base = Style {
+        key: "dialog $title", label: title.clone(), role: .Dialog, place: .Center, modal: true, w: .Px(DIALOG_WIDE),
+        max_w: (ui.size.x - WINDOW_MARGIN * 2.0).max(0.0), max_h: (ui.size.y - WINDOW_MARGIN * 2.0).max(0.0),
+        clip: true, ..ui.panel_style()
+    }
+    let _ = ui.start(ui.dress(move base, move style))
+    let stays = ui.dialog_inside(title, bare, escape, outside, body)
+    ui.shut()
+    stays
+}
+
+/// What's in a dialog or sheet. Returns whether it stays open.
+priv fn Ui.dialog_inside(mut ui: Ui, title: str, bare: bool, escape: bool, outside: bool, body: (mut Ui) -> ()) -> bool {
+    let t = ui.theme
+    if ui.appears() { ui.set_focus(ui.id()) }
+    if !bare {
+        ui.text(title, role: .Heading, size: t.size * 1.2, weight: .Semibold, pad_x: 20.0, pad_t: 18.0, pad_b: 4.0)
+    }
+    let _ = ui.start(Style {
+        key: "body", scroll_y: true, w: .Fill, pad_x: 20.0, pad_t: if bare { 20.0 } else { 6.0 }, pad_b: 20.0, gap: t.gap,
+    })
+    let around = std.mem.replace(mut ui.floats.enter, false)
+    body(mut ui)
+    ui.shut()
+    if std.mem.replace(mut ui.floats.enter, around) { ui.listen_for_enter() }
+    if escape { ui.wants_input(ASK_ESCAPE) }
+    if outside { ui.wants_input(ASK_OUTSIDE) }
+    let s = ui.signals()
+    let _ = ui.used(s.outside || s.escaped)
+    let stays = !(s.escaped || s.outside)
+    if ui.take_close() { stays = false }
+    stays
+}
+
+/// Darkens what's behind a modal box.
+priv fn Ui.shade(mut ui: Ui, title: str) {
+    ui.block(
+        key: "shade $title", place: .Window, left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, bg: rgba(0x00000066),
+        enter: .{ opacity: 0.0 }, exit: .{ opacity: 0.0 }, motion: ui.theme.motion,
+    )
+}
+
+/// The row of buttons at the end of a dialog.
+pub fn Ui.dialog_buttons(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) {
+    let _ = ui.start(ui.dress(Style {
+        role: .Group, flow: .Row, wrap: true, justify: .End, gap: ui.theme.gap, pad_t: 8.0, w: .Fill,
+    }, move style))
+    body(mut ui)
+    ui.shut()
+}
+
+/// Enter, wherever the focus is in the dialog around, unless it's on a button or something else that Enter is for. For
+/// the button that stands for it: `if ui.button("Save") || ui.enter_pressed() { .. }`
+pub fn Ui.enter_pressed(mut ui: Ui) -> bool {
+    ui.floats.enter = true
+    let at = ui.here()
+    while at != 0 && ui.nodes[at].style.role != .Dialog { at = ui.nodes[at].parent }
+    let fired = if ui.input.fired is .Some(f) { f.node == ui.nodes[at].id && f.keys == Shortcut { key: .Enter } } else { false }
+    ui.used(fired)
+}
+
+/// For the open node, when all in it is declared and it's clear what has the focus.
+priv fn Ui.listen_for_enter(mut ui: Ui) {
+    ui.input.read_focus = true
+    let at = ui.find_node(ui.focus)
+    if at != NIL {
+        let s: view Style = ui.nodes[at].style
+        if s.pressable && !(s.role is .Checkbox | .Switch | .Radio) { return }
+    }
+    ui.input.shortcuts.push(InputShortcut { node: ui.id(), keys: Shortcut { key: .Enter } })
+}
+
+/// Asks something, while `open`. The answer comes once, and Escape is no. Enter gives the answer that has the focus,
+/// which is `yes` unless that's dangerous.
+/// ```
+/// if ui.confirm("Delete it?", "It can't be brought back.", mut app.asking, yes: "Delete", tone: .Danger) is .Some(true) { .. }
+/// ```
+pub fn Ui.confirm(mut ui: Ui, title: str, text: str, mut open: bool, move options: ConfirmOptions = .{}) -> Option<bool> {
+    let ConfirmOptions { yes, no, tone, style } = move options
+    let answer: Option<bool> = .None
+    if !open { return answer }
+    let stays = ui.dialog(title, true, style: move style) { ui =>
+        let new = ui.appears()
+        if !text.is_empty() { ui.text(text, w: .Fill) }
+        ui.dialog_buttons { ui =>
+            if !no.is_empty() {
+                if ui.button(no) { answer = .Some(false) }
+                if new && tone == .Danger { ui.set_focus(ui.last_id()) }
+            }
+            if ui.button(yes, tone: tone) { answer = .Some(true) }
+            if new && (tone != .Danger || no.is_empty()) { ui.set_focus(ui.last_id()) }
+        }
+    }
+    if !stays && answer is .None { answer = .Some(false) }
+    if answer is .Some(_) {
+        open = false
+        ui.declare_again()
+    }
+    answer
+}
+
+/// A panel along an edge of the window, while `open`. Returns whether it stays open: Escape, a press next to it,
+/// pushing it back and [[Ui.close]] close it. One that isn't `modal` is only closed by the last two.
+/// ```
+/// app.settings = ui.sheet("Settings", app.settings, from: .Bottom) { ui => .. }
+/// ```
+pub fn Ui.sheet(mut ui: Ui, title: str, open: bool, move options: SheetOptions = .{}, body: (mut Ui) -> ()) -> bool {
+    if !open { return false }
+    let SheetOptions { from, modal, bare, drag, style } = move options
+    if modal { ui.shade(title) }
+    let side = from == .Left || from == .Right
+    let base = Style {
+        key: "sheet $title", label: title.clone(), role: .Dialog, place: .Window, modal: modal, clip: true,
+        max_w: ui.size.x, max_h: ui.size.y, ..ui.panel_style()
+    }
+    base.radius = 0.0
+    if side { base.w = .Px(SHEET_WIDE) } else { base.w = .Fill }
+    if from != .Right { base.left = 0.0 }
+    if from != .Left { base.right = 0.0 }
+    if from != .Bottom { base.top = 0.0 }
+    if from != .Top { base.bottom = 0.0 }
+    let n = ui.start(ui.dress(move base, move style))
+    let r = ui.laid()
+    let out = match from { .Left => vec2(-r.w, 0.0), .Right => vec2(r.w, 0.0), .Top => vec2(0.0, -r.h), .Bottom => vec2(0.0, r.h) }
+    ui.nodes[n].style.enter = Look { x: out.x, y: out.y }
+    ui.nodes[n].style.exit = Look { x: out.x, y: out.y }
+    let stays = ui.dialog_inside(title, bare, modal, modal, body)
+    if drag && ui.pushed_out(from, if side { r.w } else { r.h }) { stays = false }
+    ui.shut()
+    stays
+}
+
+/// Moves the open node with the pointer toward the edge it came from, and says whether it's far or fast enough to go.
+fn Ui.pushed_out(mut ui: Ui, from: Edge, length: f32) -> bool {
+    let ends = ui.drag_ended()
+    let total = ui.drag_total()
+    let side = from == .Left || from == .Right
+    let back = if from == .Left || from == .Top { -1.0 } else { 1.0 }
+    let way = (if side { total.x } else { total.y }) * back
+    let grip: Grip = if side { .MoveX } else { .MoveY }
+    if ends {
+        let speed = ui.kept[ui.nodes[ui.here()].kept].channels.speed[if side { 4 } else { 5 }] * back
+        return way > length * SHEET_PART || (way > 0.0 && speed > SHEET_FAST)
+    }
+    if ui.input.dragging && ui.input.held == ui.id() { ui.drive_node(grip, way.max(0.0) * back) }
+    false
+}

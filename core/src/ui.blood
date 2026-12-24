@@ -72,6 +72,8 @@ pub struct Ui {
     pub theme: Theme = .{}
     /// What scrolling, lists, tables and tabs remember, see `scroll.blood` and `rows.blood`
     rolls: Rolls = .{}
+    /// What menus, toasts, tooltips and the like remember
+    pub floats: Floats = .{}
 }
 
 pub fn Ui.new() -> Ui {

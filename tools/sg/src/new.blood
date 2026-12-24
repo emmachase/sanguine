@@ -29,13 +29,29 @@ fn view(mut app: App, mut ui: sg.Ui) {
     }
 }
 
-pub fn main() {
-    provide { std.Unsafe } { provide { sg.Native } {
-        let app = App {}
-        let win = sg.open(title: "@name", w: 420.0, h: 280.0)
-        while win.frame() { view(mut app, mut win.ui) }
-    } }
+pub fn main() { provide { std.Unsafe } { provide { sg.Native } { run() } } }
+
+pub fn run() needs { sg.Native, std.Unsafe } {
+    let app = App {}
+    let win = sg.open(title: "@name", w: 420.0, h: 280.0)
+    while win.frame() { view(mut app, mut win.ui) }
 }
+"#
+
+/// The same app with the driver in it, which people don't need.
+priv const DEV_PACKAGE: str = r#"Package {
+    name: "@name.dev"
+    src: "src"
+    entry: "@name.dev.main"
+    deps: [Dep { name: "@name", allow_ffi: true }, Dep { name: "sanguine.run", allow_ffi: true }]
+    ffi: Ffi {}
+}
+"#
+
+priv const DEV_MAIN: str = r#"/// The app for agents and scripts, who drive it with `sg`.
+namespace @name.dev
+
+pub fn main() { provide { std.Unsafe } { provide { sg.Dev } { @name.run() } } }
 "#
 
 priv const TESTS: str = r#"namespace @name
@@ -70,12 +86,14 @@ priv const AGENTS: str = r##"# Working on this app
 A native window in Blood, made with Sanguine (in `sanguine/`, don't change it for the app's sake).
 
     blood test             # runs views without a window, see app/src/main_tests.blood
-    blood build            # the last line says where the program is
-    sg start <program>     # runs it without a window and shows what's in it
+    blood build @name.dev.main -o dev.exe    # with the driver in it, for sg
+    sg start dev.exe       # runs it without a window and shows what's in it
     sg click More          # answers with what changed
     sg shot out.png        # then look at the picture
     sg lint --matrix       # overflow, contrast, names and more, in many sizes and both themes
     sg stop
+    blood build @name.main -o @name.exe      # the program for people, smaller and without the driver
+    sg pack @name.exe                      # and without a console window
 
 `sg help` lists every command. After building again, `sg stop` and `sg start`.
 
@@ -111,7 +129,7 @@ pub fn app_name(folder: str) -> str {
 }
 
 pub fn workspace_text(packages: Vec<str>) -> str {
-    let members: Vec<str> = ["\"app\""]
+    let members: Vec<str> = ["\"app\"", "\"dev\""]
     for p in packages { members.push("\"sanguine/$p\"") }
     "Workspace {\n    members: [${std.text.join(members, ", ")}]\n}\n"
 }
@@ -180,12 +198,15 @@ pub fn new_app(words: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } fai
     let packages = library_packages(root)
     let name = app_name(folder)
     std.sys.Fs.make_dir_all("$folder/app/src")?
+    std.sys.Fs.make_dir_all("$folder/dev/src")?
     for p in packages { copy_folder("$root/$p", "$folder/sanguine/$p")? }
     write_text("$folder/workspace.blood", workspace_text(packages))?
     write_text("$folder/app/package.blood", filled(PACKAGE, name))?
     write_text("$folder/app/src/main.blood", filled(MAIN, name))?
     write_text("$folder/app/src/main_tests.blood", filled(TESTS, name))?
-    write_text("$folder/AGENTS.md", AGENTS)?
+    write_text("$folder/dev/package.blood", filled(DEV_PACKAGE, name))?
+    write_text("$folder/dev/src/main.blood", filled(DEV_MAIN, name))?
+    write_text("$folder/AGENTS.md", filled(AGENTS, name))?
     write_text("$folder/.gitignore", "/.blood/\n**/.blood/\n*.exe\n*.pdb\n*.ilk\n")?
     let out = "made $folder with ${std.text.join(packages, ", ")}. AGENTS.md says how to go on\n"
     if !packages.contains("run") { out.push("this Sanguine has no 'run' package, so the app can't be built yet\n") }

@@ -1,0 +1,217 @@
+namespace sg
+
+struct DialogApp { open: bool = false, asking: bool = false, name: str = "", log: str = "", danger: bool = false }
+
+priv fn dialog_view(mut app: DialogApp, mut ui: Ui) {
+    ui.col(pad: 20.0, gap: 10.0, align: .Start, w: .Fill, h: .Fill) { ui =>
+        if float_button(mut ui, "Edit") { app.open = true }
+        if float_button(mut ui, "Delete") { app.asking = true }
+        app.open = ui.dialog("Edit name", app.open) { ui =>
+            let _ = ui.start(Style { label: "Name", role: .TextField, w: .Fill, h: .Px(30.0), focusable: true })
+            if ui.focused() { for e in ui.take_keys() { if e is .Text(t) { app.name.push(t) } } }
+            ui.shut()
+            ui.dialog_buttons { ui =>
+                if ui.button("Save") || ui.enter_pressed() {
+                    app.log.push("save ")
+                    ui.close()
+                }
+                if ui.button("Cancel") {
+                    app.log.push("cancel ")
+                    ui.close()
+                }
+            }
+        }
+        let tone: Tone = if app.danger { .Danger } else { .Accent }
+        match ui.confirm("Delete it?", "It can't be brought back.", mut app.asking, yes: "Yes", no: "No", tone: tone) {
+            .Some(yes) => app.log.push(if yes { "yes " } else { "no " })
+            .None => {}
+        }
+    }
+}
+
+test "a dialog keeps the focus in it and gives it back" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = DialogApp {}
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => dialog_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.Tab), float_key(.Enter)], mut now) { ui => dialog_view(mut app, mut ui) }
+        assert app.open && float_focus(ui) == "Name"
+        for name in ["Save", "Cancel", "Name"] {
+            float_go(mut ui, [float_key(.Tab)], mut now) { ui => dialog_view(mut app, mut ui) }
+            assert float_focus(ui) == name
+        }
+        // In the middle, with a heading, and what's behind can't be pressed
+        let r = float_box(ui, "Edit name")
+        assert (r.center().x - 400.0).abs() < 1.0 && (r.center().y - 300.0).abs() < 1.0 && r.w == 440.0
+        float_go(mut ui, float_click(float_mid(ui, "Delete")), mut now) { ui => dialog_view(mut app, mut ui) }
+        assert app.open && !app.asking && float_focus(ui) == "Name"
+        float_go(mut ui, [float_key(.Escape)], mut now) { ui => dialog_view(mut app, mut ui) }
+        assert !app.open && !float_there(ui, "Edit name") && float_focus(ui) == "Edit" && app.log == ""
+        let said = ui.semantics()
+        assert !said.any({ s => s.role == .Dialog })
+    }
+}
+
+test "Enter saves from a field, and presses the button it's on" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = DialogApp { open: true }
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => dialog_view(mut app, mut ui) }
+        float_go(mut ui, [.Text("Kim"), float_key(.Enter)], mut now) { ui => dialog_view(mut app, mut ui) }
+        assert app.name == "Kim" && app.log == "save " && !app.open
+        app.open = true
+        float_go(mut ui, [], mut now) { ui => dialog_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.Tab), float_key(.Tab)], mut now) { ui => dialog_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.Enter)], mut now) { ui => dialog_view(mut app, mut ui) }
+        assert app.log == "save cancel " && !app.open
+        app.open = true
+        float_go(mut ui, [], mut now) { ui => dialog_view(mut app, mut ui) }
+        float_go(mut ui, float_click(float_mid(ui, "Save")), mut now) { ui => dialog_view(mut app, mut ui) }
+        assert app.log == "save cancel save " && !app.open
+    }
+}
+
+test "questions are answered once, and dangerous ones not by Enter" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = DialogApp {}
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => dialog_view(mut app, mut ui) }
+        let ask = float_click(float_mid(ui, "Delete"))
+        for (danger, key, answer) in [(false, Key.Enter, "yes "), (false, .Escape, "no "), (true, .Enter, "no "), (true, .Escape, "no ")] {
+            app.log = ""
+            app.danger = danger
+            float_go(mut ui, ask.clone(), mut now) { ui => dialog_view(mut app, mut ui) }
+            assert app.asking
+            float_go(mut ui, [float_key(key)], mut now) { ui => dialog_view(mut app, mut ui) }
+            assert app.log == answer && !app.asking
+        }
+        float_go(mut ui, ask.clone(), mut now) { ui => dialog_view(mut app, mut ui) }
+        float_go(mut ui, float_click(float_mid(ui, "Yes")), mut now) { ui => dialog_view(mut app, mut ui) }
+        assert app.log == "no yes "
+    }
+}
+
+test "a dialog fits into a small window and scrolls" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        ui.size = vec2(300.0, 200.0)
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui =>
+            let _ = ui.dialog("Many", true) { ui => for i in 0u64..20 { let _ = ui.button("Button $i") } }
+        }
+        let r = float_box(ui, "Many")
+        assert r.x == 8.0 && r.w == 284.0 && r.y == 8.0 && r.h == 184.0
+        let body = float_box(ui, "body")
+        assert body.bottom() <= r.bottom() && ui.kept[ui.nodes[float_node(ui, "body")].kept].scroll_max.y > 100.0
+        // The heading stays
+        float_go(mut ui, [.Wheel { at: body.center(), dx: 0.0, dy: 200.0, precise: true, mods: .{}, phase: .Moving }], mut now) { ui =>
+            let _ = ui.dialog("Many", true) { ui => for i in 0u64..20 { let _ = ui.button("Button $i") } }
+        }
+        assert ui.kept[ui.nodes[float_node(ui, "body")].kept].scroll.y > 100.0
+    }
+}
+
+test "a press next to a dialog closes it if that's wanted, and Escape doesn't if it isn't" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let now: f64 = 0.0
+        let open = true
+        float_go(mut ui, [], mut now) { ui => open = ui.dialog("A", open, outside: true, escape: false) { ui => ui.text("Hi") } }
+        float_go(mut ui, [float_key(.Escape)], mut now) { ui => open = ui.dialog("A", open, outside: true, escape: false) { ui => ui.text("Hi") } }
+        assert open
+        float_go(mut ui, float_click(float_mid(ui, "Hi")), mut now) { ui => open = ui.dialog("A", open, outside: true, escape: false) { ui => ui.text("Hi") } }
+        assert open
+        float_go(mut ui, float_click(vec2(10.0, 10.0)), mut now) { ui => open = ui.dialog("A", open, outside: true, escape: false) { ui => ui.text("Hi") } }
+        assert !open
+    }
+}
+
+test "a question in a dialog, and a menu in it, close one after the other" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let now: f64 = 0.0
+        let open = true
+        let asking = false
+        let answer: Option<bool> = .None
+        let events: [Vec<Event>; 6] = [[], [float_key(.Enter)], [float_key(.Escape)], [float_key(.Tab), float_key(.Enter)], [float_key(.Escape)], [float_key(.Escape)]]
+        let seen: str = ""
+        for i in 0..events.len() {
+            float_go(mut ui, events[i].clone(), mut now) { ui =>
+                open = ui.dialog("Outer", open) { ui =>
+                    if ui.button("Ask") { asking = true }
+                    if ui.confirm("Sure?", "", mut asking) is .Some(a) { answer = .Some(a) }
+                    ui.menu_button("Menu") { ui => let _ = ui.menu_item("One") }
+                }
+            }
+            seen.push("${float_focus(ui)}, ")
+        }
+        assert seen == "Ask, OK, Ask, One, Menu, , " && answer == .Some(false) && !open
+    }
+}
+
+priv fn sheet_view(mut open: bool, from: Edge, modal: bool, mut ui: Ui) {
+    let _ = float_button(mut ui, "behind")
+    open = ui.sheet("Side", open, from: from, modal: modal) { ui =>
+        let _ = float_button(mut ui, "in it")
+        ui.block(h: .Px(100.0))
+    }
+}
+
+test "sheets come in from any side and can be pushed back" {
+    provide { Fonts.Mono } {
+        for (from, back) in [(Edge.Left, vec2(-1.0, 0.0)), (.Right, vec2(1.0, 0.0)), (.Top, vec2(0.0, -1.0)), (.Bottom, vec2(0.0, 1.0))] {
+            let ui = Ui.new()
+            let now: f64 = 0.0
+            let open = false
+            float_go(mut ui, [], mut now) { ui => sheet_view(mut open, from, true, mut ui) }
+            open = true
+            float_step(mut ui, [], 0.016, mut now) { ui => sheet_view(mut open, from, true, mut ui) }
+            float_step(mut ui, [], 0.016, mut now) { ui => sheet_view(mut open, from, true, mut ui) }
+            // On its way in
+            let n = float_node(ui, "Side")
+            let c = ui.kept[ui.nodes[n].kept].channels.now
+            assert (c[4] * back.x + c[5] * back.y) > 10.0
+            float_go(mut ui, [], mut now) { ui => sheet_view(mut open, from, true, mut ui) }
+            let r = float_box(ui, "Side")
+            assert match from {
+                .Left => r.x == 0.0 && r.h == 600.0 && r.w == 360.0
+                .Right => r.right() == 800.0 && r.h == 600.0
+                .Top => r.y == 0.0 && r.w == 800.0 && r.h < 300.0
+                .Bottom => r.bottom() == 600.0 && r.w == 800.0
+            }
+            assert float_focus(ui) == "in it"
+            // A little, and slowly: comes back
+            let at = r.center()
+            float_go(mut ui, [.Move(at), float_press(at)], mut now) { ui => sheet_view(mut open, from, true, mut ui) }
+            float_step(mut ui, [.Move(at.add(back.scale(20.0)))], 0.5, mut now) { ui => sheet_view(mut open, from, true, mut ui) }
+            float_step(mut ui, [], 0.5, mut now) { ui => sheet_view(mut open, from, true, mut ui) }
+            float_go(mut ui, [float_release(at.add(back.scale(20.0)))], mut now) { ui => sheet_view(mut open, from, true, mut ui) }
+            assert open && float_box(ui, "Side") == r
+            float_go(mut ui, [.Move(at), float_press(at)], mut now) { ui => sheet_view(mut open, from, true, mut ui) }
+            let far = at.add(back.scale(200.0))
+            float_step(mut ui, [.Move(far)], 0.5, mut now) { ui => sheet_view(mut open, from, true, mut ui) }
+            float_go(mut ui, [float_release(far)], mut now) { ui => sheet_view(mut open, from, true, mut ui) }
+            assert !open && !float_there(ui, "Side")
+            open = true
+            float_go(mut ui, [], mut now) { ui => sheet_view(mut open, from, true, mut ui) }
+            float_go(mut ui, [float_key(.Escape)], mut now) { ui => sheet_view(mut open, from, true, mut ui) }
+            assert !open
+        }
+    }
+}
+
+test "a drawer that isn't modal leaves the rest usable" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let now: f64 = 0.0
+        let open = true
+        float_go(mut ui, [], mut now) { ui => sheet_view(mut open, .Right, false, mut ui) }
+        float_go(mut ui, float_click(float_mid(ui, "behind")), mut now) { ui => sheet_view(mut open, .Right, false, mut ui) }
+        assert open && float_focus(ui) == "behind"
+        float_go(mut ui, [float_key(.Escape)], mut now) { ui => sheet_view(mut open, .Right, false, mut ui) }
+        assert open
+    }
+}

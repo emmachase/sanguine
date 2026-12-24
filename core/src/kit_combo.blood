@@ -1,0 +1,483 @@
+/// Choosing one of many: a combo box, one with a field to search in, and suggestions for a text field.
+///
+/// The list never has the focus, that stays on the box or in the field, and keys move what's marked in the list. Only
+/// rows that can be seen are declared, so lists may be long.
+/// ```
+/// let _ = ui.combo("Language", mut app.language, ["Deutsch", "English"])
+/// ```
+namespace sg
+
+pub struct ComboOptions {
+    /// Seen while nothing is chosen, that is when the choice is past the end
+    pub hint: str = ""
+    /// How many rows are seen at most, the rest scrolls
+    pub rows: u64 = 10
+    /// What stands there when nothing fits the search
+    pub none: str = "Nothing found"
+    pub style: Style = .{}
+}
+
+/// What the open list remembers.
+@derive(Copy)
+struct ComboOpen {
+    /// The marked row
+    at: u64 = 0
+    /// The marked row has to be brought into view
+    show: bool = false
+    pointer: Vec2 = .{}
+    /// Scrolling over the closed box that wasn't enough for a step
+    wheel: f32 = 0.0
+}
+
+/// What suggestions remember about the field that has the focus.
+struct Suggesting {
+    field: u64 = 0
+    seen: u64 = 0
+    /// The text they were last made for, or that was taken from them
+    known: str = ""
+    open: bool = false
+    /// Something is marked. Until then Enter is for the field.
+    marked: bool = false
+}
+
+/// The rows of a list: all items, or some of them in another order.
+struct ListRows { count: u64, some: Option<Vec<u32>> = .None }
+
+fn ListRows.item(r: ListRows, row: u64) -> u64 { if r.some is .Some(s) { s[row].to_u64() } else { row } }
+
+/// The row of an item, or `count`.
+fn ListRows.row_of(r: ListRows, item: u64) -> u64 {
+    if r.some is .Some(s) { return s.find_index({ i => i == item }) ?? r.count }
+    std.num.min(item, r.count)
+}
+
+/// A box that opens a list. Closed, arrows, Home, End, the wheel and typing choose at once. Alt+Down, F4, Enter or a
+/// press opens it. Then they only mark a row, Enter takes it and Escape leaves everything as it was.
+/// `true` when the choice changed.
+pub fn Ui.combo(mut ui: Ui, label: str, mut chosen: u64, items: [str], move how: ComboOptions = .{}) -> bool {
+    let ComboOptions { hint, rows, none, style } = move how
+    let was = chosen
+    let id = ui.start_combo(label, chosen, items, hint, rows, move style)
+    let list = ListRows { count: items.len() }
+    // What opened it is still there in this pass and would close it again
+    let new = ui.closed_combo(id, mut chosen, items, rows)
+    if new { ui.floats.combo.at = if chosen < items.len() { chosen } else { 0 } }
+    let open = ui.is_open_for(id)
+    let marked: u64 = 0
+    if open {
+        ui.list_keys(id, list, rows, true)
+        if ui.take_typed(id) { ui.mark_row(find_typed(items, ui.floats.combo.at, ui.floats.typed.text), list) }
+        let takes = !new && ui.takes_marked(id)
+        let _ = ui.start_list(id, label)
+        let (hit, active) = ui.list_rows(items, list, chosen, "", rows, none)
+        if ui.dismissed() { ui.close_for(id) }
+        ui.shut()
+        marked = active
+        if hit < items.len() { chosen = hit }
+        if hit < items.len() || takes {
+            if takes && ui.floats.combo.at < items.len() { chosen = ui.floats.combo.at }
+            ui.close_for(id)
+        }
+    }
+    ui.end_combo(chosen, items, open, marked)
+    chosen != was
+}
+
+/// A combo box whose list has a field on top. The app declares the field and keeps its text, and the list has what fits:
+/// ```
+/// let _ = ui.combo_search("Country", mut app.country, COUNTRIES, mut app.query) { ui, mut query =>
+///     let _ = ui.search_field("Search", mut query)
+/// }
+/// ```
+pub fn Ui.combo_search(
+    mut ui: Ui, label: str, mut chosen: u64, items: [str], mut query: str, move how: ComboOptions = .{},
+    field: (mut Ui, mut str) -> (),
+) -> bool {
+    let ComboOptions { hint, rows, none, style } = move how
+    let was = chosen
+    let id = ui.start_combo(label, chosen, items, hint, rows, move style)
+    let new = ui.closed_combo(id, mut chosen, items, rows)
+    if new {
+        query = ""
+        ui.floats.combo.at = if chosen < items.len() { chosen } else { 0 }
+    }
+    let open = ui.is_open_for(id)
+    if open {
+        if ui.start_list(id, label) { ui.set_focus(ui.id()) }
+        let before = query.clone()
+        ui.col(pad: 4.0) { ui => field(mut ui, mut query) }
+        let list = rows_for(items, query)
+        // The best one is marked while typing
+        if query != before { ui.mark_row(0, list) }
+        let panel = ui.id()
+        ui.list_keys(panel, list, rows, false)
+        let takes = !new && ui.plain_key(.Enter)
+        let (hit, _) = ui.list_rows(items, list, chosen, query, rows, none)
+        if ui.dismissed() { ui.close_for(id) }
+        if !new && (ui.plain_key(.F4) || ui.shortcut("Alt+Up") || ui.plain_key(.Tab)) { ui.close_for(id) }
+        ui.shut()
+        if hit < items.len() { chosen = hit }
+        if takes && ui.floats.combo.at < list.count { chosen = list.item(ui.floats.combo.at) }
+        if hit < items.len() || takes { ui.close_for(id) }
+    }
+    ui.end_combo(chosen, items, open, 0)
+    chosen != was
+}
+
+/// Suggests how a text could go on, in a list below the text field with the id `field`, which keeps the focus.
+/// Declare it after the field. `true` when one was taken, and then `text` is that one.
+/// ```
+/// let _ = ui.text_field("City", mut app.city)
+/// if ui.suggest(ui.field_id("City"), mut app.city, CITIES) { .. }
+/// ```
+/// It opens while typing, or with Down. Down and Up mark a suggestion, Enter takes it, Escape closes the list until the
+/// text changes.
+pub fn Ui.suggest(mut ui: Ui, field: u64, mut text: str, items: [str], move how: ComboOptions = .{}) -> bool {
+    ui.input.read_focus = true
+    if field == 0 || ui.focus != field { return false }
+    if ui.floats.suggest.field != field || ui.floats.suggest.seen + 1 < ui.frame {
+        ui.floats.suggest = Suggesting { field, known: text.clone() }
+    }
+    ui.floats.suggest.seen = ui.frame
+    if ui.floats.suggest.known != text {
+        ui.floats.suggest.known = text.clone()
+        ui.floats.suggest.open = !text.is_empty()
+        ui.floats.suggest.marked = false
+        ui.floats.combo.at = 0
+    }
+    if !ui.floats.suggest.open {
+        if ui.shortcut_on(field, Shortcut { key: .Down }) || ui.shortcut_on(field, ALT_DOWN) {
+            ui.floats.suggest.open = true
+            ui.floats.suggest.marked = false
+            ui.floats.combo.at = 0
+        }
+        if !ui.floats.suggest.open { return false }
+    }
+    let list = rows_for(items, text)
+    // Nothing to add
+    if list.count == 0 || (list.count == 1 && items[list.item(0)] == text) { return false }
+
+    let marked = ui.floats.suggest.marked
+    if !marked {
+        if ui.shortcut_on(field, Shortcut { key: .Down }) { ui.floats.suggest.marked = true }
+        if ui.shortcut_on(field, Shortcut { key: .Up }) {
+            ui.mark_row(list.count - 1, list)
+            ui.floats.suggest.marked = true
+        }
+    } else if ui.floats.combo.at == 0 && ui.shortcut_on(field, Shortcut { key: .Up }) {
+        // Back to what was typed
+        ui.floats.suggest.marked = false
+    } else { ui.list_keys(field, list, how.rows, false) }
+    let taken = items.len()
+    if ui.floats.suggest.marked && ui.shortcut_on(field, Shortcut { key: .Enter }) && ui.floats.combo.at < list.count {
+        taken = list.item(ui.floats.combo.at)
+    }
+    let _ = ui.start_list(field, "Suggestions")
+    let list_id = ui.id()
+    let before = ui.floats.combo.at
+    let none = if ui.floats.suggest.marked { items.len() } else { items.len() + 1 }
+    let (hit, active) = ui.list_rows(items, list, none, text, how.rows, "")
+    // The pointer marks too
+    if ui.floats.combo.at != before { ui.floats.suggest.marked = true }
+    ui.wants_input(ASK_ESCAPE)
+    let escaped = ui.signals().escaped
+    if ui.used(escaped) { ui.floats.suggest.open = false }
+    ui.shut()
+    ui.tell_list_of(field, list_id, active)
+    if hit < items.len() { taken = hit }
+    if taken >= items.len() { return false }
+    text = items[taken].clone()
+    ui.floats.suggest.known = text.clone()
+    ui.floats.suggest.open = false
+    ui.declare_again()
+    true
+}
+
+const ALT_DOWN: Shortcut = Shortcut { key: .Down, mods: Mods { alt: true } }
+const ALT_UP: Shortcut = Shortcut { key: .Up, mods: Mods { alt: true } }
+
+// The box
+
+/// Starts the box and gives its id. It's as wide as its longest item, so it stays the same when the choice changes.
+priv fn Ui.start_combo(mut ui: Ui, label: str, chosen: u64, items: [str], hint: str, rows: u64, move style: Style) -> u64 {
+    let t = ui.theme
+    let c = t.colors(style.tone)
+    let size = ui.text_size(style.size)
+    let s = ui.dress(Style {
+        flow: .Row, align: .Center, gap: 8.0, pad_l: 12.0, pad_r: 8.0, h: .Px(t.height(size)), min_w: 80.0, role: .Combo,
+        label: label.clone(), bg: c.bg, fg: c.fg, border: 1.0, border_color: c.line, radius: t.radius, hover: .{ bg: c.hover },
+        press: .{ bg: c.press }, focus: t.ring_look(), pressable: true, focusable: true,
+    }, move style)
+    let _ = ui.start(move s)
+    ui.col(w: .Fill) { ui =>
+        if chosen < items.len() {
+            ui.text(items[chosen], lines: 1, nowrap: true)
+        } else { ui.text(hint, fg: t.muted, lines: 1, nowrap: true) }
+        let longest = items.len()
+        let most = hint.len()
+        for i in 0..items.len() {
+            if items[i].len() > most {
+                most = items[i].len()
+                longest = i
+            }
+        }
+        ui.make_room_for(if longest < items.len() { items[longest] } else { hint })
+    }
+    ui.menu_mark(DOWN_ICON, (size * 0.9).round())
+    ui.id()
+}
+
+/// As wide as `text`, and nothing else: it isn't seen, and isn't told to anyone either.
+priv fn Ui.make_room_for(mut ui: Ui, text: str) {
+    let n = ui.start(Style { h: .Px(0.0), opacity: 0.0, nowrap: true, clip: true, lines: 1, ghost: true })
+    ui.nodes[n].text_from = ui.text_pool.len().to_u32()
+    ui.text_pool.push(text)
+    ui.nodes[n].text_to = ui.text_pool.len().to_u32()
+    ui.shut()
+}
+
+priv fn Ui.end_combo(mut ui: Ui, chosen: u64, items: [str], open: bool, active: u64) {
+    let value: str = if chosen < items.len() { items[chosen].clone() } else { "" }
+    ui.describe(value: move value, expanded: if open { .Open } else { .Closed }, active: active)
+    ui.shut()
+}
+
+/// Input for the open node, a closed box. True when it opens now.
+priv fn Ui.closed_combo(mut ui: Ui, id: u64, mut chosen: u64, items: [str], rows: u64) -> bool {
+    if ui.is_open_for(id) { return false }
+    // Like the system's, it opens when the button goes down
+    let opens = ui.press_started()
+    let typing = ui.is_typing(id)
+    if ui.clicked() && ui.input.by_keyboard && !typing { opens = true }
+    if !ui.focused() || items.len() == 0 {
+        if opens { ui.open_list(id) }
+        return opens
+    }
+    if ui.shortcut_of(ALT_DOWN) || ui.shortcut_of(ALT_UP) || ui.plain_key(.F4) { opens = true }
+    if opens {
+        ui.open_list(id)
+        return true
+    }
+    let last = items.len() - 1
+    // Past the end stands for nothing, and any key goes to the first or last
+    let at = chosen
+    let to = at
+    if ui.plain_key(.Down) { to = if at > last { 0 } else { at + 1 } }
+    if ui.plain_key(.Up) { to = if at > last { last } else if at == 0 { 0 } else { at - 1 } }
+    if ui.plain_key(.PageDown) { to = if at > last { 0 } else { at + rows } }
+    if ui.plain_key(.PageUp) { to = if at > last || at < rows { 0 } else { at - rows } }
+    if ui.plain_key(.Home) { to = 0 }
+    if ui.plain_key(.End) { to = last }
+    if ui.take_typed(id) {
+        let hit = find_typed(items, at, ui.floats.typed.text)
+        if hit <= last { to = hit }
+    }
+    let steps = ui.wheel_steps()
+    if steps > 0 { to = if at > last { 0 } else { at + 1 } }
+    if steps < 0 { to = if at > last { last } else if at == 0 { 0 } else { at - 1 } }
+    if to != at { chosen = std.num.min(to, last) }
+    false
+}
+
+priv fn Ui.open_list(mut ui: Ui, id: u64) {
+    ui.open_for(id)
+    ui.floats.typed.text = ""
+    ui.floats.combo.pointer = ui.pointer()
+    ui.floats.combo.show = false
+}
+
+/// Whether the wheel wants to go down (1) or up (-1) over the open node.
+priv fn Ui.wheel_steps(mut ui: Ui) -> i32 {
+    let w = ui.wheel()
+    if w.delta.y == 0.0 { return 0 }
+    if w.phase == .Notch { return if w.delta.y > 0.0 { 1 } else { -1 } }
+    // Fingers have to go some way for a step
+    let sum = ui.floats.combo.wheel + w.delta.y
+    ui.floats.combo.wheel = if sum.abs() >= 30.0 { 0.0 } else { sum }
+    if sum >= 30.0 { 1 } else if sum <= -30.0 { -1 } else { 0 }
+}
+
+/// Enter, Space, Tab and what opened it take the marked row.
+priv fn Ui.takes_marked(mut ui: Ui, id: u64) -> bool {
+    let typing = ui.is_typing(id)
+    if ui.clicked() && ui.input.by_keyboard && !(typing && ui.input.mods.is_plain() && ui.floats.typed.at == ui.now) { return true }
+    ui.shortcut_of(ALT_UP) || ui.shortcut_of(ALT_DOWN) || ui.plain_key(.F4) || !ui.focused()
+}
+
+// The list
+
+/// Starts the panel of a list next to `anchor`. Says whether it's new.
+priv fn Ui.start_list(mut ui: Ui, anchor: u64, label: str) -> bool {
+    let base = Style {
+        key: "list", role: .Group, label: label.clone(), place: .Below, anchor, self_align: .Some(.Stretch), pad: 4.0,
+        keep_focus: true, ..ui.panel_style()
+    }
+    ui.start_float(ui.dress(move base, .{}))
+}
+
+/// Keys that move the marked row, on `node`. Home and End belong to the text when there's a field.
+priv fn Ui.list_keys(mut ui: Ui, node: u64, list: ListRows, rows: u64, ends: bool) {
+    if list.count == 0 { return }
+    let at = ui.floats.combo.at
+    let to = at
+    if ui.shortcut_on(node, Shortcut { key: .Down }) { to = at + 1 }
+    if ui.shortcut_on(node, Shortcut { key: .Up }) { to = if at == 0 { 0 } else { at - 1 } }
+    if ui.shortcut_on(node, Shortcut { key: .PageDown }) { to = at + rows }
+    if ui.shortcut_on(node, Shortcut { key: .PageUp }) { to = if at < rows { 0 } else { at - rows } }
+    if ends {
+        if ui.shortcut_on(node, Shortcut { key: .Home }) { to = 0 }
+        if ui.shortcut_on(node, Shortcut { key: .End }) { to = list.count - 1 }
+    }
+    if to != at { ui.mark_row(std.num.min(to, list.count - 1), list) }
+}
+
+/// Marks a row and brings it into view.
+priv fn Ui.mark_row(mut ui: Ui, row: u64, list: ListRows) {
+    if row >= list.count { return }
+    ui.floats.combo.at = row
+    ui.floats.combo.show = true
+}
+
+/// Declares the rows that can be seen. Gives the item that was pressed, or one past the last, and the id of the marked row.
+/// `chosen` has a tick, and with one more than there are items there's no marked row either.
+priv fn Ui.list_rows(
+    mut ui: Ui, items: [str], list: ListRows, chosen: u64, find: str, rows: u64, none: str,
+) -> (u64, u64) {
+    let t = ui.theme
+    let hit = items.len()
+    let active: u64 = 0
+    if list.count == 0 {
+        ui.text(none, fg: t.muted, pad_x: 8.0, pad_y: 6.0)
+        return (hit, active)
+    }
+    let row = t.height(ui.text_size(UNSET)) - 4.0
+    let all = row * list.count.to_f32()
+    let most = row * std.num.max(rows, 1).to_f32()
+    let _ = ui.start(Style { key: "rows", role: .List, max_h: most, scroll_y: true })
+    let k = ui.nodes[ui.here()].kept
+    let room = ui.laid().h
+    if room <= 0.0 { room = all.min(most) }
+    let end = (all - room).max(0.0)
+    let at = std.num.min(ui.floats.combo.at, list.count - 1)
+    ui.floats.combo.at = at
+    if ui.appears() {
+        // Opens with the choice in the middle
+        let to = (row * at.to_f32() - (room - row) * 0.5).clamp(0.0, end)
+        ui.kept[k].scroll.y = to
+        ui.kept[k].scroll_to.y = to
+    } else if ui.floats.combo.show {
+        let to = ui.kept[k].scroll_to.y
+        let top = row * at.to_f32()
+        if top < to { to = top } else if top + row > to + room { to = top + row - room }
+        ui.kept[k].scroll_to.y = to.clamp(0.0, end)
+        if ui.kept[k].scroll_to.y != ui.kept[k].scroll.y { ui.awake = true }
+    }
+    ui.floats.combo.show = false
+
+    let from = ui.kept[k].scroll.y.min(end)
+    let first = (from / row).floor().to_u64()
+    let last = std.num.min(((from + room) / row).ceil().to_u64() + 1, list.count)
+    if first > 0 { ui.block(key: "above", h: .Px(row * first.to_f32())) }
+    let pointer = ui.pointer()
+    let moved = pointer != ui.floats.combo.pointer
+    ui.floats.combo.pointer = pointer
+    let marks = chosen <= items.len()
+    let ticks = chosen < items.len()
+    for r in first..last {
+        let item = list.item(r)
+        let before = ui.scope
+        ui.scope = id_nth(before, 0x11, item)
+        let n = ui.start(Style {
+            key: "row", label: items[item].clone(), role: .ListItem, flow: .Row, align: .Center, gap: 8.0, pad_x: 8.0,
+            h: .Px(row), radius: (t.radius - 3.0).max(0.0), pressable: true, motion: .None,
+        })
+        ui.scope = before
+        if ui.hovered() && moved && ui.floats.combo.at != r {
+            ui.floats.combo.at = r
+            marks = true
+            ui.declare_again()
+        }
+        if marks && ui.floats.combo.at == r {
+            ui.nodes[n].style.bg = t.hover
+            active = ui.id()
+        }
+        if ui.clicked() { hit = item }
+        ui.describe(selected: item == chosen, pos: r.to_u32() + 1, count: list.count.to_u32())
+        ui.found_text(items[item], find)
+        if item == chosen { ui.menu_mark(TICK_ICON, 14.0) } else if ticks { ui.block(w: .Px(14.0)) }
+        ui.shut()
+    }
+    if last < list.count { ui.block(key: "below", h: .Px(row * (list.count - last).to_f32())) }
+    ui.shut()
+    (hit, active)
+}
+
+/// A row's text with the part that was searched for in bold.
+priv fn Ui.found_text(mut ui: Ui, text: str, find: str) {
+    let at = if find.is_empty() { text.len() } else { std.text.find_fold_from(text, find, 0) ?? text.len() }
+    let end = at + find.len()
+    // Folding can change how long something is
+    if at >= text.len() || end > text.len() || caret_near(text, at) != at || caret_near(text, end) != end {
+        ui.text(text, w: .Fill, lines: 1, nowrap: true)
+        return
+    }
+    ui.rich(w: .Fill, lines: 1, nowrap: true) { mut p =>
+        if at > 0 { p.text(text[..at]) }
+        p.text(text[at..end], weight: .Bold)
+        if end < text.len() { p.text(text[end..]) }
+    }
+}
+
+/// Items with `query` in them: first those that start with it, then where a word does, then the others.
+fn rows_for(items: [str], query: str) -> ListRows {
+    let wanted = query.trim().clone()
+    if wanted.is_empty() { return ListRows { count: items.len() } }
+    let found: Vec<u32> = []
+    let words: Vec<u32> = []
+    let others: Vec<u32> = []
+    for i in 0..items.len() {
+        match fit_of(items[i], wanted) {
+            0 => found.push(i.to_u32())
+            1 => words.push(i.to_u32())
+            2 => others.push(i.to_u32())
+            _ => {}
+        }
+    }
+    found.append_copy(words)
+    found.append_copy(others)
+    ListRows { count: found.len(), some: .Some(move found) }
+}
+
+/// 0 when `text` starts with `query`, 1 when a word in it does, 2 when it's somewhere else in it, 3 when it isn't.
+fn fit_of(text: str, query: str) -> u32 {
+    let best: u32 = 3
+    let from: u64 = 0
+    while from < text.len() {
+        let at = std.text.find_fold_from(text, query, from) ?? return best
+        if at == 0 { return 0 }
+        let c = text.byte(at - 1)
+        // Between two letters it isn't a word's start. Bytes from 0x80 on are parts of letters, mostly.
+        let inside = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c >= 0x80
+        if !inside { return 1 }
+        best = 2
+        from = std.text.next_grapheme(text, at)
+    }
+    best
+}
+
+/// Says on a field that a list belongs to it, and which row is marked.
+priv fn Ui.tell_list_of(mut ui: Ui, field: u64, list: u64, active: u64) {
+    let n = ui.find_node(field)
+    if n == NIL { return }
+    let i = ui.said_of(n)
+    ui.said[i].meaning.expanded = .Open
+    ui.said[i].meaning.controls = list
+    ui.said[i].meaning.active = active
+}
+
+/// Where in [[Ui.said]] the meaning of a node is that counts, to add to it. Makes one if there's none.
+fn Ui.said_of(mut ui: Ui, n: u32) -> u64 {
+    for back in 1..=ui.said.len() { if ui.said[ui.said.len() - back].node == n { return ui.said.len() - back } }
+    ui.said.push(Said { node: n, meaning: .{} })
+    ui.said.len() - 1
+}

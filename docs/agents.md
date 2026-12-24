@@ -1,7 +1,9 @@
 # Seeing and using an app from a shell
 
 `sg` runs an app made with Sanguine without a window and hands it commands. It never touches the real mouse, keyboard,
-clipboard or screen. Build the app and the tool first: `blood build`, `blood build sg.tool.main -o sg.exe`.
+clipboard or screen. The program needs the driver in it, which costs 700 KB, so it's a package of its own next to the app:
+`provide { sg.Dev }` instead of `sg.Native`, see `examples/counter/dev`. `sg new` makes both. Build that one and the tool
+first: `blood build counter.dev.main -o counter.exe`, `blood build sg.tool.main -o sg.exe`.
 
 ```
 $ sg start tasks.exe

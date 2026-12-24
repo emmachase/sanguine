@@ -1,0 +1,60 @@
+/// Text of many lines.
+namespace sg
+
+pub struct AreaOptions {
+    /// Seen while it's empty
+    pub hint: str = ""
+    /// Shows the name above it
+    pub titled: bool = false
+    /// Below it. An error takes the helper's place and makes the box red.
+    pub helper: str = ""
+    pub error: str = ""
+    /// It grows with its text from so many lines to so many, then it scrolls. With a height in `style` it has that.
+    pub min_lines: u32 = 3
+    pub max_lines: u32 = 12
+    /// Tab makes a tab. Shift+Tab leaves, and so does Tab after Escape.
+    pub tabs: bool = false
+    /// The most characters, 0 for any number, and whether to show how many there are
+    pub limit: u64 = 0
+    pub counter: bool = false
+    pub read_only: bool = false
+    pub required: bool = false
+    /// Takes the focus when it appears
+    pub autofocus: bool = false
+    pub style: Style = .{}
+}
+
+/// Text of many lines that wraps: `if ui.text_area("Notes", mut app.notes) { .. }` is `true` when the user changed it.
+/// Ctrl+Enter shows up in [[Ui.submitted]]. Only what can be seen costs anything, so the text can be long.
+pub fn Ui.text_area(mut ui: Ui, name: str, mut text: str, move options: AreaOptions = .{}) -> bool {
+    let o = move options
+    let style = std.mem.replace(mut o.style, Style {})
+    let align = style.text_align
+    let fg = style.fg
+    let most = std.num.max(o.max_lines, o.min_lines)
+    let box = ui.open_field(name, move style, FieldFrame { titled: o.titled, error: !o.error.is_empty(), area: true })
+    if o.autofocus { ui.focus_new() }
+    let r = ui.edit_area(mut text, most, Editing {
+        hint: o.hint.clone(), read_only: o.read_only, limit: o.limit, tabs: o.tabs, text_align: align, fg,
+    })
+    // How high a line is comes from the last layout
+    let id = ui.nodes[box].id
+    if ui.input.fields.find_index({ f => f.id == id }) is .Some(i) {
+        let line_h = ui.input.fields[i].area.line_h
+        let pad = ui.nodes[box].style.padding().height()
+        if ui.nodes[box].style.h is .Fit {
+            ui.nodes[box].style.min_h = or_else(ui.nodes[box].style.min_h, line_h * o.min_lines.to_f32() + pad)
+            ui.nodes[box].style.max_h = or_else(ui.nodes[box].style.max_h, line_h * most.to_f32() + pad)
+        }
+    }
+    // It grows at once with what's typed
+    if r.changed { ui.snap() }
+    ui.shut()
+    let below = ui.field_below(o.helper, o.error, if o.counter { .Some(std.text.grapheme_count(text)) } else { .None }, o.limit)
+    ui.said.push(Said { node: box, meaning: Meaning {
+        edited: true, placeholder: o.hint.clone(), read_only: o.read_only, required: o.required,
+        invalid: !o.error.is_empty(), described_by: below,
+    } })
+    ui.shut()
+    r.changed
+}

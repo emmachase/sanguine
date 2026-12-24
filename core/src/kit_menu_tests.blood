@@ -1,0 +1,322 @@
+namespace sg
+
+struct MenuApp { log: str = "", grid: bool = false }
+
+priv fn menu_things(mut app: MenuApp, mut ui: Ui) {
+    if ui.menu_item("Copy", keys: "Ctrl+C") { app.log.push("copy ") }
+    if ui.menu_item("Paste", disabled: true, keys: "Ctrl+V") { app.log.push("paste ") }
+    let _ = ui.menu_check("Show grid", mut app.grid)
+    ui.menu_line()
+    ui.submenu("Export") { ui =>
+        if ui.menu_item("PNG") { app.log.push("png ") }
+        if ui.menu_item("PDF", keys: "Ctrl+P") { app.log.push("pdf ") }
+        ui.submenu("More") { ui => if ui.menu_item("SVG") { app.log.push("svg ") } }
+    }
+    if ui.menu_item("Close") { app.log.push("close ") }
+}
+
+priv fn menu_view(mut app: MenuApp, mut ui: Ui) {
+    ui.col(pad: 20.0, gap: 10.0, align: .Start, w: .Fill, h: .Fill) { ui =>
+        if float_button(mut ui, "before") { app.log.push("before ") }
+        ui.menu_button("Options") { ui => menu_things(mut app, mut ui) }
+    }
+}
+
+priv fn menu_open_by_pointer(mut ui: Ui, mut app: MenuApp, mut now: f64) needs { Fonts } {
+    float_go(mut ui, [], mut now) { ui => menu_view(mut app, mut ui) }
+    let at = float_mid(ui, "Options")
+    float_go(mut ui, float_click(at), mut now) { ui => menu_view(mut app, mut ui) }
+    assert float_there(ui, "Copy")
+}
+
+test "a menu opens with a click and closes with the choice" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = MenuApp {}
+        let now: f64 = 0.0
+        menu_open_by_pointer(mut ui, mut app, mut now)
+        // Nothing is chosen in advance with the pointer
+        assert ui.nodes[ui.find_node(ui.focus)].style.role == .Menu
+        let at = float_mid(ui, "Close")
+        float_go(mut ui, [.Move(at)], mut now) { ui => menu_view(mut app, mut ui) }
+        assert float_focus(ui) == "Close"
+        let t = ui.theme
+        assert ui.nodes[float_node(ui, "Close")].style.bg.pack() == t.hover.pack()
+        float_go(mut ui, float_click(at), mut now) { ui => menu_view(mut app, mut ui) }
+        assert app.log == "close " && !float_there(ui, "Copy")
+        assert float_focus(ui) == "Options"
+        // A disabled one does nothing and leaves it open
+        menu_open_by_pointer(mut ui, mut app, mut now)
+        float_go(mut ui, float_click(float_mid(ui, "Paste")), mut now) { ui => menu_view(mut app, mut ui) }
+        assert app.log == "close " && float_there(ui, "Copy")
+        // Next to the menu, and on a button: only closes it
+        float_go(mut ui, float_click(float_mid(ui, "before")), mut now) { ui => menu_view(mut app, mut ui) }
+        assert app.log == "close " && !float_there(ui, "Copy")
+    }
+}
+
+test "arrow keys go through a menu, around its ends and into submenus" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = MenuApp {}
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => menu_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.Tab), float_key(.Tab), float_key(.Space)], mut now) { ui => menu_view(mut app, mut ui) }
+        assert float_focus(ui) == "Copy"
+        let steps: [(Key, str); 13] = [
+            (Key.Down, "Show grid"), (.Down, "Export"), (.Down, "Close"), (.Down, "Copy"), (.Up, "Close"), (.Home, "Copy"),
+            (.End, "Close"), (.Up, "Export"), (.Right, "PNG"), (.Up, "More"), (.Right, "SVG"), (.Left, "More"), (.Escape, "Export"),
+        ]
+        for i in 0..steps.len() {
+            float_go(mut ui, [float_key(steps[i].0)], mut now) { ui => menu_view(mut app, mut ui) }
+            assert float_focus(ui) == steps[i].1
+        }
+        assert !float_there(ui, "PNG") && float_there(ui, "Copy")
+        float_go(mut ui, [float_key(.Enter)], mut now) { ui => menu_view(mut app, mut ui) }
+        assert float_focus(ui) == "PNG"
+        float_go(mut ui, [float_key(.Enter)], mut now) { ui => menu_view(mut app, mut ui) }
+        assert app.log == "png " && !float_there(ui, "Copy") && float_focus(ui) == "Options"
+        // Alt+Down opens it as well, Escape closes all of it from the first menu
+        float_go(mut ui, [float_key(.Down, Mods { alt: true })], mut now) { ui => menu_view(mut app, mut ui) }
+        assert float_focus(ui) == "Copy"
+        float_go(mut ui, [float_key(.Escape)], mut now) { ui => menu_view(mut app, mut ui) }
+        assert !float_there(ui, "Copy") && float_focus(ui) == "Options"
+    }
+}
+
+test "typing finds an item, and items are switched on" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = MenuApp {}
+        let now: f64 = 0.0
+        menu_open_by_pointer(mut ui, mut app, mut now)
+        assert !(ui.semantics().any({ s => s.role == .Image && s.parent != NIL && s.depth == 0 }))
+        float_go(mut ui, [float_key(.S), .Text("s")], mut now) { ui => menu_view(mut app, mut ui) }
+        assert float_focus(ui) == "Show grid"
+        float_go(mut ui, [float_key(.Enter)], mut now) { ui => menu_view(mut app, mut ui) }
+        assert app.grid
+        menu_open_by_pointer(mut ui, mut app, mut now)
+        let n = float_node(ui, "Show grid")
+        let said = ui.said.find_index { s => s.node == n }
+        assert said is .Some(i) && ui.said[i].meaning.checked == .On
+        // "c" twice goes on to the next, "cl" finds it at once
+        float_go(mut ui, [float_key(.C), .Text("c"), float_key(.C), .Text("c")], mut now) { ui => menu_view(mut app, mut ui) }
+        assert float_focus(ui) == "Close"
+    }
+}
+
+test "keys of items work while the menu is closed, if the focus is where it belongs" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = MenuApp {}
+        let now: f64 = 0.0
+        let ctrl = Mods { ctrl: true }
+        float_go(mut ui, [], mut now) { ui => menu_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.C, ctrl)], mut now) { ui => menu_view(mut app, mut ui) }
+        assert app.log == ""
+        ui.set_focus(ui.nodes[float_node(ui, "Options")].id)
+        float_go(mut ui, [], mut now) { ui => menu_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.C, ctrl), float_key(.V, ctrl), float_key(.P, ctrl)], mut now) { ui => menu_view(mut app, mut ui) }
+        assert app.log == "copy pdf "
+        // Nothing but the box for them was declared
+        assert !float_there(ui, "Copy") && float_there(ui, "keys")
+        // Open, they choose and close
+        float_go(mut ui, [float_key(.Enter)], mut now) { ui => menu_view(mut app, mut ui) }
+        assert float_there(ui, "Copy")
+        float_go(mut ui, [float_key(.C, ctrl)], mut now) { ui => menu_view(mut app, mut ui) }
+        assert app.log == "copy pdf copy " && !float_there(ui, "Copy")
+    }
+}
+
+test "submenus open after a moment under the pointer, and forgive a diagonal way" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = MenuApp {}
+        let now: f64 = 0.0
+        menu_open_by_pointer(mut ui, mut app, mut now)
+        let export = float_mid(ui, "Export")
+        float_step(mut ui, [.Move(export)], 0.016, mut now) { ui => menu_view(mut app, mut ui) }
+        assert !float_there(ui, "PNG") && ui.wake_at < now + 0.13
+        float_after(mut ui, 0.2, mut now) { ui => menu_view(mut app, mut ui) }
+        assert float_there(ui, "PNG")
+        float_go(mut ui, [], mut now) { ui => menu_view(mut app, mut ui) }
+        // The focus stays in the first menu
+        assert float_focus(ui) == "Export"
+        let last = float_box(ui, "More")
+        let close = float_box(ui, "Close")
+        // Down and to the right, over "Close"
+        let way = vec2(close.right() - 12.0, close.y + 6.0)
+        let from = vec2(close.right() - 30.0, export.y)
+        float_step(mut ui, [.Move(from)], 0.016, mut now) { ui => menu_view(mut app, mut ui) }
+        float_step(mut ui, [.Move(way)], 0.016, mut now) { ui => menu_view(mut app, mut ui) }
+        assert float_there(ui, "PNG") && float_focus(ui) == "Export"
+        float_step(mut ui, [.Move(last.center())], 0.016, mut now) { ui => menu_view(mut app, mut ui) }
+        assert float_there(ui, "PNG") && float_focus(ui) == "More"
+        // Staying there means it's wanted
+        float_step(mut ui, [.Move(from)], 0.016, mut now) { ui => menu_view(mut app, mut ui) }
+        float_step(mut ui, [.Move(way)], 0.016, mut now) { ui => menu_view(mut app, mut ui) }
+        assert float_there(ui, "PNG") && ui.wake_at < now + 0.31
+        float_after(mut ui, 0.35, mut now) { ui => menu_view(mut app, mut ui) }
+        assert !float_there(ui, "PNG")
+        // Straight down closes it at once
+        float_step(mut ui, [.Move(export)], 0.016, mut now) { ui => menu_view(mut app, mut ui) }
+        float_after(mut ui, 0.2, mut now) { ui => menu_view(mut app, mut ui) }
+        assert float_there(ui, "PNG")
+        float_step(mut ui, [.Move(vec2(export.x - 60.0, close.y + 14.0))], 0.016, mut now) { ui => menu_view(mut app, mut ui) }
+        assert !float_there(ui, "PNG") && float_focus(ui) == "Close"
+    }
+}
+
+test "choosing in a submenu closes all of them" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = MenuApp {}
+        let now: f64 = 0.0
+        menu_open_by_pointer(mut ui, mut app, mut now)
+        // A click doesn't wait
+        float_go(mut ui, float_click(float_mid(ui, "Export")), mut now) { ui => menu_view(mut app, mut ui) }
+        assert float_there(ui, "PNG")
+        float_go(mut ui, float_click(float_mid(ui, "PDF")), mut now) { ui => menu_view(mut app, mut ui) }
+        assert app.log == "pdf " && !float_there(ui, "Copy") && !float_there(ui, "PDF")
+    }
+}
+
+priv fn context_view(mut app: MenuApp, mut ui: Ui) {
+    ui.col(key: "page", w: .Fill, h: .Fill) { ui =>
+        let _ = float_button(mut ui, "thing")
+        ui.context_menu { ui => menu_things(mut app, mut ui) }
+    }
+}
+
+test "a context menu opens at the pointer, on the other side of it near the edge, and by key" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = MenuApp {}
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => context_view(mut app, mut ui) }
+        float_go(mut ui, float_right(vec2(300.0, 200.0)), mut now) { ui => context_view(mut app, mut ui) }
+        let r = float_box(ui, "menu")
+        // 4 points of offset below
+        assert r.x == 300.0 && r.y == 204.0
+        float_go(mut ui, [float_key(.Escape)], mut now) { ui => context_view(mut app, mut ui) }
+        assert !float_there(ui, "menu")
+        float_go(mut ui, float_right(vec2(780.0, 580.0)), mut now) { ui => context_view(mut app, mut ui) }
+        let far = float_box(ui, "menu")
+        assert far.right() == 780.0 && far.bottom() == 576.0
+        float_go(mut ui, [float_key(.Escape), float_key(.Tab), float_key(.F10, Mods { shift: true })], mut now) { ui => context_view(mut app, mut ui) }
+        let near = float_box(ui, "menu")
+        assert near.x == 8.0 && near.y == 34.0 && float_focus(ui) == "Copy"
+        float_go(mut ui, [float_key(.Enter)], mut now) { ui => context_view(mut app, mut ui) }
+        assert app.log == "copy " && float_focus(ui) == "thing"
+    }
+}
+
+priv fn bar_view(mut app: MenuApp, mut ui: Ui) {
+    ui.col(w: .Fill, h: .Fill) { ui =>
+        ui.menu_bar { ui =>
+            ui.bar_menu("File") { ui =>
+                if ui.menu_item("Save", keys: "Ctrl+S") { app.log.push("save ") }
+                ui.submenu("Recent") { ui => if ui.menu_item("One") { app.log.push("one ") } }
+            }
+            ui.bar_menu("Edit") { ui => if ui.menu_item("Undo", keys: "Ctrl+Z") { app.log.push("undo ") } }
+            ui.bar_menu("Find") { ui => if ui.menu_item("Next", keys: "F3") { app.log.push("next ") } }
+        }
+        let _ = float_button(mut ui, "page")
+    }
+}
+
+const ALT_HELD: Mods = Mods { alt: true }
+
+test "a menu bar goes on to the next menu by pointer and arrows" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = MenuApp {}
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => bar_view(mut app, mut ui) }
+        ui.set_focus(ui.nodes[float_node(ui, "page")].id)
+        float_go(mut ui, [], mut now) { ui => bar_view(mut app, mut ui) }
+        let file = float_mid(ui, "File")
+        let edit = float_mid(ui, "Edit")
+        // Hovering alone opens nothing, pressing does before the button is up
+        float_go(mut ui, [.Move(file)], mut now) { ui => bar_view(mut app, mut ui) }
+        assert !float_there(ui, "Save")
+        float_go(mut ui, [float_press(file)], mut now) { ui => bar_view(mut app, mut ui) }
+        assert float_there(ui, "Save")
+        float_go(mut ui, [float_release(file)], mut now) { ui => bar_view(mut app, mut ui) }
+        assert float_there(ui, "Save")
+        float_go(mut ui, [.Move(edit)], mut now) { ui => bar_view(mut app, mut ui) }
+        assert !float_there(ui, "Save") && float_there(ui, "Undo")
+        float_go(mut ui, [float_key(.Right)], mut now) { ui => bar_view(mut app, mut ui) }
+        assert float_focus(ui) == "Next"
+        float_go(mut ui, [float_key(.Right)], mut now) { ui => bar_view(mut app, mut ui) }
+        assert float_focus(ui) == "Save"
+        // Into the submenu first, and back out of it before the bar gets Left
+        float_go(mut ui, [float_key(.Down), float_key(.Right)], mut now) { ui => bar_view(mut app, mut ui) }
+        assert float_focus(ui) == "One"
+        float_go(mut ui, [float_key(.Left)], mut now) { ui => bar_view(mut app, mut ui) }
+        assert float_focus(ui) == "Recent"
+        float_go(mut ui, [float_key(.Left)], mut now) { ui => bar_view(mut app, mut ui) }
+        assert float_focus(ui) == "Next"
+        float_go(mut ui, [float_key(.Enter)], mut now) { ui => bar_view(mut app, mut ui) }
+        assert app.log == "next " && float_focus(ui) == "page"
+        // Pressing the open one closes it
+        float_go(mut ui, float_click(file), mut now) { ui => bar_view(mut app, mut ui) }
+        assert float_there(ui, "Save")
+        float_go(mut ui, float_click(file), mut now) { ui => bar_view(mut app, mut ui) }
+        assert !float_there(ui, "Save") && float_focus(ui) == "page"
+    }
+}
+
+test "Alt goes to the menu bar and back, and with a letter it opens a menu" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = MenuApp {}
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => bar_view(mut app, mut ui) }
+        ui.set_focus(ui.nodes[float_node(ui, "page")].id)
+        float_go(mut ui, [], mut now) { ui => bar_view(mut app, mut ui) }
+        let tap: Vec<Event> = [float_key(.Unknown, ALT_HELD), .KeyUp { key: .Unknown, mods: .{} }]
+        float_go(mut ui, tap.clone(), mut now) { ui => bar_view(mut app, mut ui) }
+        assert float_focus(ui) == "File"
+        float_go(mut ui, tap.clone(), mut now) { ui => bar_view(mut app, mut ui) }
+        assert float_focus(ui) == "page"
+        float_go(mut ui, tap.clone(), mut now) { ui => bar_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.Right), float_key(.Down)], mut now) { ui => bar_view(mut app, mut ui) }
+        assert float_focus(ui) == "Undo"
+        float_go(mut ui, [float_key(.Escape)], mut now) { ui => bar_view(mut app, mut ui) }
+        assert float_focus(ui) == "Edit"
+        float_go(mut ui, [float_key(.Escape)], mut now) { ui => bar_view(mut app, mut ui) }
+        assert float_focus(ui) == "page"
+        // F is taken by File, so Find has the next one
+        float_go(mut ui, [float_key(.Unknown, ALT_HELD), float_key(.I, ALT_HELD), .KeyUp { key: .I, mods: ALT_HELD }, .KeyUp { key: .Unknown, mods: .{} }], mut now) { ui => bar_view(mut app, mut ui) }
+        assert float_focus(ui) == "Next"
+        float_go(mut ui, [float_key(.Enter)], mut now) { ui => bar_view(mut app, mut ui) }
+        assert app.log == "next " && float_focus(ui) == "page"
+        // Alt with something else isn't a tap
+        float_go(mut ui, [float_key(.Unknown, ALT_HELD), float_key(.X, ALT_HELD), .KeyUp { key: .X, mods: ALT_HELD }, .KeyUp { key: .Unknown, mods: .{} }], mut now) { ui => bar_view(mut app, mut ui) }
+        assert float_focus(ui) == "page"
+        // Keys of closed menus work everywhere
+        float_go(mut ui, [float_key(.Z, Mods { ctrl: true }), float_key(.S, Mods { ctrl: true })], mut now) { ui => bar_view(mut app, mut ui) }
+        assert app.log == "next undo save "
+    }
+}
+
+test "menus in a small window scroll, and very long labels are cut" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        ui.size = vec2(200.0, 120.0)
+        let now: f64 = 0.0
+        let long = "A very long label that goes on and on until it can't fit into any window like this one"
+        float_go(mut ui, [], mut now) { ui =>
+            let stays = ui.menu(true) { ui =>
+                let _ = ui.menu_item(long, keys: "Ctrl+Shift+L")
+                for i in 0u64..20 { let _ = ui.menu_item("Item $i") }
+                let _ = ui.menu_item("")
+            }
+            assert stays
+        }
+        let r = float_box(ui, "menu")
+        assert r.x >= 8.0 && r.y >= 8.0 && r.right() <= 192.0 && r.bottom() <= 112.0
+        assert ui.kept[ui.nodes[float_node(ui, "menu")].kept].scroll_max.y > 300.0
+    }
+}

@@ -5,7 +5,7 @@ namespace sg
 pub fn Place.floats(p: Place) -> bool { !(p is .Inline | .Absolute) }
 
 /// Fills [[Ui.order]]: parents before what's inside, siblings by `z` and then by declaration, and floating nodes after
-/// everything else. A float inside a float comes after it.
+/// everything else. A float inside a float comes after it. One with a higher `z` comes after all others and theirs.
 fn arrange(mut ui: Ui) {
     let order = std.mem.take(mut ui.order)
     order.clear()
@@ -16,7 +16,14 @@ fn arrange(mut ui: Ui) {
     let floats: Vec<u32> = [0]
     let next: u64 = 0
     while next < floats.len() {
-        let root = floats[next]
+        let first = next
+        for i in (next + 1)..floats.len() { if ui.nodes[floats[i]].style.z < ui.nodes[floats[first]].style.z { first = i } }
+        let root = floats[first]
+        // The others stay in order
+        while first > next {
+            floats[first] = floats[first - 1]
+            first -= 1
+        }
         next += 1
         arrange_from(ui, root, mut order, mut floats)
     }

@@ -1,0 +1,53 @@
+namespace sg
+
+test "a long text that changes has the same parts as if it was new" {
+    for seed in 0u64..60 {
+        let rng = std.rand.seeded(seed)
+        let pieces: [str; 9] = ["a", "\n", "\r", "\r\n", "bc\nd", "\u{2028}", "日", "\n\n", "words here"]
+        let text: str = if seed % 3 == 0 { "" } else { "one\r\ntwo\n\nthree\u{2028}four\n" }
+        let a = AreaText {}
+        assert a.update(text) && !a.update(text)
+        for i in 0u64..60 {
+            let from = std.text.floor_char_boundary(text, rng.below(text.len() + 1))
+            let to = std.num.max(from, std.text.floor_char_boundary(text, std.num.min(from + rng.below(6), text.len())))
+            let with: str = if rng.below(4) == 0 { "" } else { pieces[rng.below(9)].clone() }
+            text = "${text[..from]}$with${text[to..]}"
+            let _ = a.update(text)
+            let b = AreaText {}
+            let _ = b.update(text)
+            assert a.text == text && a.parts.len() == b.parts.len()
+            for j in 0..a.parts.len() {
+                assert a.parts[j].from == b.parts[j].from && a.parts[j].to == b.parts[j].to && a.parts[j].first == j
+            }
+        }
+    }
+}
+
+test "the lines of an area are those of its text in one piece" {
+    provide { Fonts.Mono } {
+        let text = "aaaa bbbb cccc\n\nddddddddddddddd e\nlast 日本 one\n"
+        let whole = test_para(text, 60.0)
+        let ui = Ui.new()
+        let area = AreaText {}
+        let _ = area.update(text)
+        area.w = 60.0
+        test_layout(mut ui) { ui =>
+            for i in 0..area.parts.len() {
+                let n = ui.start_text(text[area.parts[i].from..area.parts[i].to], .{}, Style { role: .Text, w: .Px(60.0), key: "p$i" })
+                area.shown.push(AreaShown { part: i, id: ui.nodes[n].id })
+                ui.shut()
+            }
+        }
+        area.learn(ui)
+        assert area.height() == whole.h && whole.lines.len() == 8
+        let lines = AreaLines { area: move area, texts: std.mem.replace(mut ui.texts, Texts.new()) }
+        assert lines.total() == whole.total()
+        for i in 0..whole.lines.len() {
+            assert lines.bytes(i) == whole.bytes(i) && lines.line_at(i.to_f32() * 12.0 + 1.0) == i
+            for x in 0u64..80 { assert lines.at_x(i, x.to_f32()) == whole.at_x(i, x.to_f32()) }
+            for at in whole.bytes(i).from..=whole.bytes(i).to {
+                assert lines.x_at(i, at) == whole.x_at(i, at)
+            }
+        }
+    }
+}

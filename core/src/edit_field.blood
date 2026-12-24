@@ -1,0 +1,293 @@
+/// Editing text in a node: what all fields are made of. The text belongs to the app. Caret, selection and what can be
+/// undone are kept here for every field that had the focus, as long as its node is there.
+///
+/// ```
+/// let _ = ui.start(.{ key: "name", role: .TextField, focusable: true, cursor: .Text, pad: 6.0 })
+/// if ui.edit_line(mut app.name, hint: "Ada").changed { .. }
+/// ui.shut()
+/// ```
+namespace sg
+
+/// How [[Ui.edit_line]] and [[Ui.edit_area]] behave.
+pub struct Editing {
+    /// Seen while there's no text
+    pub hint: str = ""
+    /// Shows dots
+    pub secret: bool = false
+    /// Can be selected and copied, but not changed
+    pub read_only: bool = false
+    /// The most characters, 0 for any number
+    pub limit: u64 = 0
+    /// Tab makes a tab, only in an area. Shift+Tab leaves it, and so does Tab after Escape.
+    pub tabs: bool = false
+    /// Tab into a line selects all of it
+    pub select: bool = true
+    pub text_align: Align = .Start
+    /// Of the caret, the theme's text color when it isn't set
+    pub fg: Color = NO_COLOR
+}
+
+/// What's kept for a node that edits text.
+struct EditField {
+    id: u64 = 0
+    editor: Editor = .{}
+    /// It had the focus in the last pass
+    focused: bool = false
+    /// When the caret last had something to do. It doesn't blink right after.
+    woke: f64 = 0.0
+    /// The pointer went down in it and selects
+    held: bool = false
+    reveal: bool = false
+    /// Escape was pressed, so Tab leaves
+    leaving: bool = false
+    /// The text node of a line, and what holds the text of an area
+    text_id: u64 = 0
+    /// Longer texts, see `edit_area`
+    area: AreaText = .{}
+
+    // For the widgets
+    /// A password can be read
+    plain: bool = false
+    /// What was typed for a value, while that's being typed
+    draft: Option<str> = .None
+    draft_of: f32 = 0.0
+    /// When a button that's held down does it again, 0 while none is
+    again_at: f64 = 0.0
+    /// Scrolled, but not enough for a step yet
+    rolled: f32 = 0.0
+    /// The next key is a shortcut
+    listening: bool = false
+}
+
+/// How long the caret is on, and then off, in seconds
+const BLINK: f64 = 0.53
+
+/// The field of node `id`, taken out while something works on it. Give it back with [[Ui.keep_field]].
+fn Ui.take_field(mut ui: Ui, id: u64) -> EditField {
+    let found = ui.input.fields.find_index { f => f.id == id }
+    if found is .Some(i) {
+        if ui.input.fields.try_remove(i) is .Some(f) { return f }
+    }
+    // A new one is a good time to forget those whose node is gone
+    let all = std.mem.take(mut ui.input.fields)
+    for f in move all { if ui.index.contains(f.id) { ui.input.fields.push(move f) } }
+    EditField { id }
+}
+
+fn Ui.keep_field(mut ui: Ui, move f: EditField) { ui.input.fields.push(move f) }
+
+/// The para that node `id` had in the last layout, if it was for this text, or [[NIL]].
+fn Ui.para_seen(ui: Ui, id: u64, text: str) -> u32 {
+    let k = ui.index.lookup(id) ?? return NIL
+    if k >= ui.texts.memo.len() { return NIL }
+    let p = ui.texts.memo[k]
+    if p == NIL || ui.texts.paras[p].lines.len() == 0 { return NIL }
+    let a: [u8] = ui.texts.paras[p].text
+    let b: [u8] = text
+    if a.len() == b.len() && a == b { p } else { NIL }
+}
+
+/// Edits one line of text in the open node, which has to be `focusable`. The text takes the width that's left.
+pub fn Ui.edit_line(mut ui: Ui, mut text: str, move how: Editing = .{}) -> EditReply {
+    let id = ui.id()
+    let field = ui.here()
+    let f = ui.take_field(id)
+    let off = is_disabled(ui, field)
+    f.editor.multiline = false
+    f.editor.secret = how.secret && !f.plain
+    f.editor.read_only = how.read_only
+    f.editor.max = how.limit
+    let _ = f.editor.sync(text)
+    let focused = f.take_focus(mut ui, off)
+    if focused == .Gained && how.select && ui.focus_shown { f.editor.select_all(text) }
+
+    // Where things were before this pass
+    let seen = f.editor.view(text)
+    let para = ui.para_seen(f.text_id, seen.text)
+    let r = EditReply {}
+    if !off {
+        let keys = ui.take_keys()
+        if para == NIL {
+            r = f.type_in(mut ui, mut text, move keys, OneLine { len: seen.text.len() })
+        } else {
+            let lines = std.mem.replace(mut ui.texts.paras[para], Para {})
+            r = f.type_in(mut ui, mut text, move keys, lines)
+            ui.texts.paras[para] = move lines
+        }
+        let at = f.point_in(ui, f.text_id)
+        let press = f.take_press(mut ui)
+        if para != NIL && press == .Down {
+            let s = ui.signals_here()
+            f.editor.press(text, ui.texts.paras[para], 0, at.x, s.clicks, ui.input.mods.shift)
+        } else if para != NIL && press == .Held {
+            f.editor.drag(text, ui.texts.paras[para], 0, at.x)
+        }
+    }
+
+    let look = f.editor.view(text)
+    let area = ui.start(Style {
+        flow: .Row, w: .Fill, min_w: 0.0, scroll_x: true, motion: .None, layout_motion: .None,
+    })
+    if f.held { let _ = scroll_past_edge(mut ui, ui.nodes[area].kept, ui.input.pointer) }
+    let _ = ui.start(Style { w: .Fill })
+    let shown = ui.focus == id && !off
+    let stale = false
+    if shown && !look.selected.is_empty() {
+        let now = ui.para_seen(f.text_id, look.text)
+        stale = now == NIL
+        if now != NIL { ui.show_selected(now, look.selected, false) }
+    }
+    if look.text.is_empty() { ui.show_hint(how.hint, how.text_align, true) }
+    let n = ui.start_text(look.text, look.composed, Style {
+        nowrap: true, pad_r: CARET_W, text_align: how.text_align, role: if look.text.is_empty() { .Text } else { .None },
+    })
+    f.text_id = ui.nodes[n].id
+    ui.shut()
+    let pin = EditPin { frame: ui.frame, field, area, reveal: f.reveal, stale, types: !how.read_only }
+    if shown && ui.active && !how.read_only {
+        pin.caret = f.show_caret(mut ui, how.fg)
+        pin.text = n
+        pin.spot = TextSpot { at: look.caret.to_u32(), upstream: f.editor.at_line_end }
+    }
+    ui.shut()
+    ui.shut()
+    ui.input.pins.push(pin)
+    ui.keep_field(move f)
+    r
+}
+
+@derive(Copy, Eq)
+enum FocusTurn { Away, Gained, Has }
+
+/// Notices the focus coming and going.
+fn EditField.take_focus(mut f: EditField, mut ui: Ui, off: bool) -> FocusTurn {
+    let has = ui.focused() && !off
+    let had = std.mem.replace(mut f.focused, has)
+    if !has {
+        f.editor.end_compose()
+        f.leaving = false
+        return .Away
+    }
+    if had { return .Has }
+    f.woke = ui.now
+    if ui.focus_shown { f.reveal = true }
+    .Gained
+}
+
+/// Gives the editor what was typed and does what it says. What it has no use for can be read with [[Ui.key]] after.
+fn EditField.type_in<L: EditLines>(mut f: EditField, mut ui: Ui, mut text: str, move keys: Vec<Event>, lines: L) -> EditReply {
+    let all = EditReply {}
+    for e in move keys {
+        let was = f.editor.is_composing()
+        let r = f.editor.handle(mut text, e, lines, ui.now)
+        if r.copy is .Some(t) { ui.copy_text(t) }
+        if r.paste { ui.paste() }
+        all.changed = all.changed || r.changed
+        all.submitted = all.submitted || r.submitted
+        if r.used || r.submitted {
+            all.used = true
+            f.woke = ui.now
+            f.reveal = true
+        } else if !was { ui.input.keys.push(move e) }
+    }
+    if all.submitted { ui.say_submitted() }
+    all
+}
+
+@derive(Copy, Eq)
+enum PressTurn { None, Down, Held }
+
+/// Whether the pointer selects text in the open node.
+fn EditField.take_press(mut f: EditField, mut ui: Ui) -> PressTurn {
+    // Dragging too, so what the field is in doesn't move
+    ui.wants_input(ASK_PRESS | ASK_DRAG)
+    let s = ui.signals_here()
+    if s.press_started {
+        f.held = true
+        f.woke = ui.now
+        f.leaving = false
+        ui.declare_again()
+        return .Down
+    }
+    f.held = f.held && s.pressed
+    if f.held { .Held } else { .None }
+}
+
+/// The pointer, from the top left of a node of the last layout.
+fn EditField.point_in(f: EditField, ui: Ui, id: u64) -> Vec2 {
+    let k = ui.index.lookup(id) ?? return vec2(0.0, 0.0)
+    ui.input.pointer.sub(vec2(ui.kept[k].shown.x, ui.kept[k].shown.y))
+}
+
+/// Declares the caret of the open node, and when to look again. [[settle_edits]] puts it in its place.
+fn EditField.show_caret(f: EditField, mut ui: Ui, fg: Color) -> u32 {
+    let since = (ui.now - f.woke).max(0.0)
+    let turns = (since / BLINK).floor()
+    ui.wake_in((turns + 1.0) * BLINK - since + 0.001)
+    let on = turns.to_u64() % 2 == 0
+    let n = ui.start(Style {
+        place: .Absolute, left: 0.0, top: 0.0, w: .Px(CARET_W), h: .Px(1.0), ghost: true, bg: fg.or_else(ui.theme.text),
+        opacity: if on { 1.0 } else { 0.0 }, motion: .None, layout_motion: ui.theme.motion,
+    })
+    ui.shut()
+    n
+}
+
+/// Opens a node with text that isn't told to screen readers, as the field tells it, with a line under `composed`.
+fn Ui.start_text(mut ui: Ui, text: str, composed: EditRange, move style: Style) -> u32 {
+    let n = ui.start(move style)
+    let from = ui.text_pool.len().to_u32()
+    ui.text_pool.push(text)
+    ui.nodes[n].text_from = from
+    ui.nodes[n].text_to = ui.text_pool.len().to_u32()
+    if composed.is_empty() { return n }
+    ui.nodes[n].spans_from = ui.spans.len().to_u32()
+    let a = from + composed.from.to_u32()
+    let b = from + composed.to.to_u32()
+    if a > from { ui.spans.push(Span { from, to: a }) }
+    ui.spans.push(Span { from: a, to: b, underline: true })
+    if b < ui.nodes[n].text_to { ui.spans.push(Span { from: b, to: ui.nodes[n].text_to }) }
+    ui.nodes[n].spans_to = ui.spans.len().to_u32()
+    n
+}
+
+fn Ui.show_hint(mut ui: Ui, hint: str, align: Align, one_line: bool) {
+    if hint.is_empty() { return }
+    let _ = ui.start_text(hint, .{}, Style {
+        place: .Absolute, left: 0.0, right: 0.0, top: 0.0, ghost: true, fg: ui.theme.muted, text_align: align,
+        lines: if one_line { 1 } else { 0 },
+    })
+    ui.shut()
+}
+
+/// Rectangles behind a text that comes right after in the open node, at its top left. `past`: its newline too.
+fn Ui.show_selected(mut ui: Ui, para: u32, s: EditRange, past: bool) {
+    let t = ui.theme
+    let bg = if ui.active { t.accent.alpha(0.4) } else { t.muted.alpha(0.3) }
+    for r in ui.texts.paras[para].selected_rects(s, past) {
+        ui.block(place: .Absolute, left: r.x, top: r.y, w: .Px(r.w), h: .Px(r.h), ghost: true, bg: bg)
+    }
+}
+
+fn Ui.say_submitted(mut ui: Ui) {
+    ui.input.submitted_in = ui.frame
+    ui.input.submitted_path.clear()
+    for n in ui.open { ui.input.submitted_path.push(ui.nodes[n].id) }
+}
+
+/// Enter was pressed in a field inside the open node, or Ctrl+Enter in an area. Ask after the fields:
+/// ```
+/// let _ = ui.text_field("Name", mut app.name)
+/// if ui.button("Save") || ui.submitted() { .. }
+/// ```
+pub fn Ui.submitted(mut ui: Ui) -> bool {
+    let yes = ui.input.submitted_in == ui.frame && ui.frame > 0 && ui.input.submitted_path.contains(ui.id())
+    ui.used(yes)
+}
+
+/// A copy that shares nothing with what it's of.
+fn own_text(text: str) -> str {
+    let own = std.text.with_capacity(text.len())
+    own.push(text)
+    own
+}

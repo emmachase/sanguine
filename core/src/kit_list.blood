@@ -502,8 +502,8 @@ priv fn list_keys(mut ui: Ui, mut st: ListPlace, l: ListShape, a: Items, told: u
 // Dragging rows
 
 /// How near to an edge the pointer scrolls while dragging, and points per second for each point nearer
-const EDGE: f32 = 32.0
-const EDGE_SPEED: f32 = 20.0
+const DRAG_EDGE: f32 = 32.0
+const DRAG_EDGE_SPEED: f32 = 20.0
 
 /// Before the rows are found: scrolls while something is dragged to an edge, and ends what moving it left behind.
 fn settle_drag(mut ui: Ui, mut st: ListPlace, l: ListShape, told: u64) {
@@ -524,10 +524,10 @@ fn settle_drag(mut ui: Ui, mut st: ListPlace, l: ListShape, told: u64) {
     let k = ui.index.lookup(l.area) ?? return ()
     let r = ui.kept[k].shown
     let y = ui.input.pointer.y
-    let edge = EDGE.min(r.h * 0.25)
+    let edge = DRAG_EDGE.min(r.h * 0.25)
     let by = if y < r.y + edge { y - r.y - edge } else if y > r.bottom() - edge { y - r.bottom() + edge } else { 0.0 }
     let max = ui.kept[k].scroll_max.y
-    let to = (ui.kept[k].scroll.y + by.clamp(-EDGE, EDGE) * EDGE_SPEED * ui.dt).clamp(0.0, max)
+    let to = (ui.kept[k].scroll.y + by.clamp(-DRAG_EDGE, DRAG_EDGE) * DRAG_EDGE_SPEED * ui.dt).clamp(0.0, max)
     if by == 0.0 || (by < 0.0 && ui.kept[k].scroll.y <= 0.0) || (by > 0.0 && ui.kept[k].scroll.y >= max) { return }
     ui.awake = true
     ui.kept[k].scroll.y = to

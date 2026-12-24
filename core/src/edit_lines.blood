@@ -1,0 +1,34 @@
+/// Where the lines of a laid out text are, for [[Editor]].
+namespace sg
+
+impl EditLines for Para {
+    fn total(p: Para) -> u64 { p.lines.len() }
+    fn bytes(p: Para, line: u64) -> EditRange {
+        EditRange { from: p.lines[line].start.to_u64(), to: p.lines[line].end.to_u64() }
+    }
+    fn x_at(p: Para, line: u64, at: u64) -> f32 {
+        let spot = TextSpot { at: at.to_u32() }
+        // The end of this line can be the start of the next
+        if p.line_of(spot) != line { spot.upstream = true }
+        p.caret(spot).x
+    }
+    fn at_x(p: Para, line: u64, x: f32) -> u64 {
+        let l = p.lines[line]
+        let at = p.hit_line(line, x).at
+        // After the spaces it was wrapped at, the caret would be on the next line
+        let wrapped = line + 1 < p.lines.len() && p.lines[line + 1].start == l.tail
+        if wrapped && at == l.tail { l.end.to_u64() } else { at.to_u64() }
+    }
+}
+
+/// [[Para.rects]] for a text whose newline isn't in it: `past` when that is selected too.
+fn Para.selected_rects(p: Para, s: EditRange, past: bool) -> Vec<Rect> {
+    let out: Vec<Rect> = []
+    p.rects(s.from.to_u32(), s.to.to_u32(), mut out)
+    if past && p.lines.len() > 0 {
+        let l = p.lines[p.lines.len() - 1]
+        let w = l.h * 0.25
+        out.push(rect(if l.rtl { l.x - w } else { l.x + l.w }, l.y, w, l.h))
+    }
+    out
+}

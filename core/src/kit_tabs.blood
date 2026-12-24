@@ -253,9 +253,9 @@ priv fn tab_held(mut ui: Ui, st: TabsPlace, area: u64) -> f32 {
     let k = ui.index.lookup(area) ?? return 0.0
     let r = ui.kept[k].shown
     let x = ui.input.pointer.x
-    let edge = EDGE.min(r.w * 0.25)
+    let edge = DRAG_EDGE.min(r.w * 0.25)
     let by = if x < r.x + edge { x - r.x - edge } else if x > r.right() - edge { x - r.right() + edge } else { 0.0 }
-    let to = (ui.kept[k].scroll.x + by.clamp(-EDGE, EDGE) * EDGE_SPEED * ui.dt).clamp(0.0, ui.kept[k].scroll_max.x)
+    let to = (ui.kept[k].scroll.x + by.clamp(-DRAG_EDGE, DRAG_EDGE) * DRAG_EDGE_SPEED * ui.dt).clamp(0.0, ui.kept[k].scroll_max.x)
     if to != ui.kept[k].scroll.x {
         ui.awake = true
         ui.kept[k].scroll.x = to

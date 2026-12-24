@@ -55,6 +55,9 @@ pub struct Input {
     /// The node with the focus and all around it
     focus_path: Vec<u64> = []
 
+    /// Alt is down and nothing else happened since, and it was let go like that
+    alt_alone: bool = false
+    alt_tapped: bool = false
     shortcuts: Vec<InputShortcut> = []
     fired: Option<InputShortcut> = .None
 
@@ -88,6 +91,13 @@ pub struct Input {
     link_held: u32 = 0
     link_clicked: u32 = 0
     link_path: Vec<u64> = []
+
+    // See `edit_field`
+    fields: Vec<EditField> = []
+    pins: Vec<EditPin> = []
+    /// Where Enter was pressed in a field: the pass, the field and all around it
+    submitted_in: u64 = 0
+    submitted_path: Vec<u64> = []
 
     // What the platform was told
     cursor: Cursor = .Default
@@ -124,6 +134,7 @@ fn route(mut ui: Ui, move events: Vec<Event>) {
     ui.input.signals.clear()
     ui.input.keys.clear()
     ui.input.fired = .None
+    ui.input.alt_tapped = false
     ui.input.landed = .None
     ui.input.files.clear()
     ui.input.files_on = 0
@@ -200,6 +211,7 @@ fn give_event(mut ui: Ui, move event: Event) {
         }
         .Down { at, button, clicks, mods } => {
             ui.input.mods = mods
+            ui.input.alt_alone = false
             ui.input.by_keyboard = false
             pointer_moved(mut ui, at)
             pointer_down(mut ui, at, button, clicks, mods)
@@ -221,10 +233,19 @@ fn give_event(mut ui: Ui, move event: Event) {
         }
         .KeyDown { key, mods, repeat } => {
             ui.input.mods = mods
+            // Alt itself is no key of [[Key]]
+            ui.input.alt_alone = key == .Unknown && mods == (Mods { alt: true }) && (!repeat || ui.input.alt_alone)
             ui.input.by_keyboard = true
             key_down(mut ui, key, mods, repeat)
         }
-        .KeyUp { key, mods } => ui.input.mods = mods
+        .KeyUp { key, mods } => {
+            ui.input.mods = mods
+            if ui.input.alt_alone && key == .Unknown && !mods.alt {
+                ui.input.alt_tapped = true
+                ui.input.by_keyboard = true
+            }
+            ui.input.alt_alone = false
+        }
         .Text(text) => {
             // Enter, Backspace and the like come as keys
             if text.len() > 0 && !(text.byte(0) < 0x20 || text.byte(0) == 0x7f) { keep_key(mut ui, Event.Text(move text)) }
@@ -260,6 +281,7 @@ fn let_go(mut ui: Ui) {
     ui.input.select_held = false
     ui.input.link_held = 0
     ui.input.carry = .None
+    ui.input.alt_alone = false
     ui.input.mods = .{}
 }
 
@@ -288,7 +310,7 @@ fn pointer_moved(mut ui: Ui, to: Vec2) {
 fn pointer_down(mut ui: Ui, at: Vec2, button: MouseButton, clicks: u32, mods: Mods) {
     let hit = node_at(ui, at)
     let popover = top_popover(ui, ASK_OUTSIDE)
-    if popover != NIL && !is_inside(ui, hit, popover) {
+    if popover != NIL && !is_inside(ui, hit, popover) && !is_above(ui, hit, popover) {
         // Only closes it. Otherwise pressing the button that opened a menu would close it and open it again.
         ui.input.signal(ui.nodes[popover].id) { mut s => s.outside = true }
         return

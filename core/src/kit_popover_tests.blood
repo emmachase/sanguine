@@ -1,0 +1,184 @@
+namespace sg
+
+struct PopApp { open: bool = false, inner: bool = false, place: Place = .Below, log: str = "", top: f32 = 100.0, close: bool = false }
+
+priv fn pop_view(mut app: PopApp, mut ui: Ui) {
+    ui.col(pad_t: app.top, pad_l: 100.0, align: .Start, w: .Fill, h: .Fill) { ui =>
+        if float_button(mut ui, "before") { app.log.push("before ") }
+        if float_button(mut ui, "opener") { app.open = !app.open }
+        app.open = ui.popover(app.open, anchor: ui.last_id(), place: app.place) { ui =>
+            if float_button(mut ui, "one") { app.log.push("one ") }
+            if float_button(mut ui, "two") { app.inner = true }
+            app.inner = ui.popover(app.inner, anchor: ui.last_id(), place: .RightOf, style: .{ label: "inner" }) { ui =>
+                if float_button(mut ui, "deep") { ui.close() }
+            }
+        }
+        if float_button(mut ui, "after") { app.log.push("after ") }
+    }
+}
+
+test "a popover opens below its anchor, closes by pressing anywhere else, and that press does nothing else" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = PopApp {}
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => pop_view(mut app, mut ui) }
+        assert !float_there(ui, "popover")
+        float_go(mut ui, float_click(vec2(110.0, 140.0)), mut now) { ui => pop_view(mut app, mut ui) }
+        assert app.open
+        // The opener is at 100, 130 and 30 high, the offset is 4
+        let r = float_box(ui, "popover")
+        assert r.x == 100.0 && r.y == 164.0
+        // Two buttons of 30, a gap of 8 and 12 around
+        assert r.w == 124.0 && r.h == 92.0
+        assert float_focus(ui) == "one"
+        assert !ui.focus_shown
+        float_go(mut ui, float_click(vec2(110.0, 110.0)), mut now) { ui => pop_view(mut app, mut ui) }
+        assert !app.open && app.log == ""
+        assert !float_there(ui, "popover")
+        assert float_focus(ui) == "opener"
+        // On the opener too: it doesn't open again
+        float_go(mut ui, float_click(vec2(110.0, 140.0)), mut now) { ui => pop_view(mut app, mut ui) }
+        assert app.open
+        float_go(mut ui, float_click(vec2(110.0, 140.0)), mut now) { ui => pop_view(mut app, mut ui) }
+        assert !app.open
+    }
+}
+
+test "popovers in popovers close from the top, and the focus goes back step by step" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = PopApp {}
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => pop_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.Tab), float_key(.Tab), float_key(.Enter)], mut now) { ui => pop_view(mut app, mut ui) }
+        assert app.open && float_focus(ui) == "one" && ui.focus_shown
+        float_go(mut ui, [float_key(.Tab), float_key(.Enter)], mut now) { ui => pop_view(mut app, mut ui) }
+        assert app.inner && float_focus(ui) == "deep"
+        let two = float_box(ui, "two")
+        let deep = float_box(ui, "inner")
+        assert deep.x == two.right() + 4.0 && deep.y == two.y
+        // Pressing in the outer one closes only the inner one
+        float_go(mut ui, float_click(float_mid(ui, "one")), mut now) { ui => pop_view(mut app, mut ui) }
+        assert app.open && !app.inner && app.log == ""
+        float_go(mut ui, [float_key(.Tab)], mut now) { ui => pop_view(mut app, mut ui) }
+        assert float_focus(ui) == "after"
+        app.inner = true
+        float_go(mut ui, [], mut now) { ui => pop_view(mut app, mut ui) }
+        assert float_focus(ui) == "deep"
+        // Closed from inside
+        float_go(mut ui, [float_key(.Space)], mut now) { ui => pop_view(mut app, mut ui) }
+        assert app.open && !app.inner
+        app.inner = true
+        float_go(mut ui, [], mut now) { ui => pop_view(mut app, mut ui) }
+        float_go(mut ui, [float_key(.Escape)], mut now) { ui => pop_view(mut app, mut ui) }
+        assert app.open && !app.inner
+        float_go(mut ui, [float_key(.Escape)], mut now) { ui => pop_view(mut app, mut ui) }
+        assert !app.open
+    }
+}
+
+test "a popover flips where there's no room, and grows out of the side it's on" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = PopApp { top: 500.0, open: true }
+        let now: f64 = 0.0
+        app.open = false
+        float_go(mut ui, [], mut now) { ui => pop_view(mut app, mut ui) }
+        app.open = true
+        float_after(mut ui, 0.016, mut now) { ui => pop_view(mut app, mut ui) }
+        // The opener is at 530 of 600, so it goes above, ending 4 points over it
+        let k = ui.nodes[float_node(ui, "popover")].kept
+        let to = ui.kept[k].laid
+        assert to.y == 530.0 - 4.0 - 92.0
+        // While it grows, its lower edge stays where it is
+        let scale = ui.kept[k].channels.now[6]
+        assert scale >= 0.95 && scale < 1.0
+        let shown = ui.kept[k].shown
+        let bottom = shown.center().y + shown.h * 0.5 * scale
+        assert (bottom - to.bottom()).abs() < 0.05
+    }
+}
+
+test "a popover hides when its anchor scrolls away and comes back with it" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let now: f64 = 0.0
+        for step in 0u64..3 {
+            let events: Vec<Event> = if step == 0 { [] } else {
+                let dy: f32 = if step == 1 { 200.0 } else { -200.0 }
+                [.Wheel { at: vec2(10.0, 90.0), dx: 0.0, dy, precise: true, mods: .{} }]
+            }
+            float_go(mut ui, move events, mut now) { ui =>
+                ui.col(key: "area", w: .Px(300.0), h: .Px(100.0), scroll_y: true) { ui =>
+                    let _ = float_button(mut ui, "anchor")
+                    let stays = ui.popover(true, anchor: ui.last_id()) { ui => let _ = float_button(mut ui, "inside") }
+                    assert stays
+                    ui.block(h: .Px(600.0))
+                }
+            }
+            let n = float_node(ui, "popover")
+            assert ui.nodes[n].style.opacity == (if step == 1 { 0.0f32 } else { 1.0 })
+            // Hidden, it isn't in the way either
+            let hit = node_at(ui, vec2(20.0, 60.0))
+            assert is_inside(ui, hit, n) == (step != 1)
+        }
+    }
+}
+
+test "something next to a node in a popover that's declared later finds it" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let now: f64 = 0.0
+        let anchor: u64 = 0
+        for _ in 0..2 { float_go(mut ui, [], mut now) { ui =>
+            ui.block(key: "hint", place: .RightOf, anchor: anchor, w: .Px(20.0), h: .Px(10.0))
+            ui.col(key: "panel", place: .Window, left: 200.0, top: 100.0, pad: 10.0) { ui =>
+                ui.block(key: "there", w: .Px(50.0), h: .Px(30.0))
+                anchor = ui.last_id()
+            }
+        } }
+        assert float_box(ui, "hint") == rect(260.0, 110.0, 20.0, 10.0)
+    }
+}
+
+test "typing finds names" {
+    let names: Vec<str> = ["Apple", "Banana", "Blueberry", "blackberry", "Cherry"]
+    assert find_typed(names, 5, "b") == 1
+    // The next one with each press, around the end
+    assert find_typed(names, 1, "b") == 2
+    assert find_typed(names, 3, "b") == 1
+    assert find_typed(names, 1, "bb") == 2
+    // More letters stay where they fit
+    assert find_typed(names, 2, "bl") == 2
+    assert find_typed(names, 2, "BLA") == 3
+    assert find_typed(names, 0, "x") == 5
+    assert find_typed([], 0, "x") == 0
+}
+
+test "an arrow points at the middle of the anchor from any side" {
+    provide { Fonts.Mono } {
+        for side in [Place.Below, .Above, .LeftOf, .RightOf] {
+            let ui = Ui.new()
+            let now: f64 = 0.0
+            float_go(mut ui, [], mut now) { ui =>
+                ui.block(key: "anchor", place: .Absolute, left: 300.0, top: 300.0, w: .Px(40.0), h: .Px(40.0))
+                let _ = ui.popover(true, anchor: ui.last_id(), place: side, arrow: true) { ui => ui.block(w: .Px(100.0), h: .Px(60.0)) }
+            }
+            let n = float_node(ui, "popover")
+            let r = float_box(ui, "popover")
+            // Between the two are the offset of 4 and the arrow of 7
+            let tip = match side {
+                .Below => vec2(320.0, r.y - 5.0)
+                .Above => vec2(320.0, r.bottom() + 5.0)
+                .LeftOf => vec2(r.right() + 5.0, 320.0)
+                _ => vec2(r.x - 5.0, 320.0)
+            }
+            assert ui.inside_outline(n, tip) && ui.inside_outline(n, r.center())
+            assert !ui.inside_outline(n, tip.add(vec2(6.0, 6.0))) || !ui.inside_outline(n, tip.sub(vec2(6.0, 6.0)))
+            let gap = if side == .Below { r.y - 340.0 } else if side == .Above { 300.0 - r.bottom() }
+                else if side == .LeftOf { 300.0 - r.right() } else { r.x - 340.0 }
+            assert gap == 11.0
+        }
+    }
+}
