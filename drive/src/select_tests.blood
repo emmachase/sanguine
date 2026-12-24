@@ -1,0 +1,102 @@
+namespace sg.drive
+
+priv fn selected(ui: sg.Ui, text: str) -> str {
+    let refs = Refs.new()
+    page_of(ui, false).learn(mut refs)
+    let sems = ui.semantics()
+    try {
+        let i = pick(ui, sems, mut refs, text)?
+        describe_sem(ui, sems[i], mut refs)[5..].clone()
+    } catch { Refused { why } => why }
+}
+
+priv fn some_rows() -> sg.Ui {
+    let ui = sg.Ui.new()
+    hand_made(mut ui) { ui =>
+        ui.col(key: "tasks", role: .List, label: "Tasks") { ui =>
+            for i in 0u64..2 {
+                ui.row(key: "t$i", role: .ListItem, label: "Task $i") { ui =>
+                    ui.text("$i left")
+                    ui.row(role: .Button, pressable: true, label: "Delete") { _ => }
+                }
+            }
+        }
+        ui.row(key: "save", role: .Button, pressable: true) { ui => ui.text("Save all") }
+    }
+    ui
+}
+
+test "selectors find by key, role, name, pattern and place" {
+    let ui = some_rows()
+    assert selected(ui, "#save") == "button \"Save all\" #save"
+    assert selected(ui, "save") == "button \"Save all\" #save"
+    assert selected(ui, "button \"Save all\"") == "button \"Save all\" #save"
+    assert selected(ui, "\"Save all\"") == "button \"Save all\" #save"
+    assert selected(ui, "button /^save/i") == "button \"Save all\" #save"
+    assert selected(ui, "button#save") == "button \"Save all\" #save"
+    assert selected(ui, "#t1 button") == "button \"Delete\""
+    assert selected(ui, "list listitem nth=2") == "listitem \"Task 1\" #t1"
+    assert selected(ui, "text /1 left/") == "text \"1 left\""
+}
+
+test "more than one match lists them with what's around" {
+    let refs = Refs.new()
+    let ui = some_rows()
+    let sems = ui.semantics()
+    let why = try {
+        let _ = pick(ui, sems, mut refs, "button \"Delete\"")?
+        ""
+    } catch { Refused { why } => why }
+    let a = describe_sem(ui, sems[4], mut refs)
+    let b = describe_sem(ui, sems[7], mut refs)
+    let in_a = describe_sem(ui, sems[2], mut refs)
+    let in_b = describe_sem(ui, sems[5], mut refs)
+    assert why == "2 nodes match button \"Delete\". Use a ref or a key, or add nth=1:\n  $a in $in_a\n  $b in $in_b"
+}
+
+test "a miss says what's near" {
+    let ui = some_rows()
+    let why = selected(ui, "#sav")
+    // selected() leaves out the first letters
+    let refs = Refs.new()
+    page_of(ui, false).learn(mut refs)
+    let sems = ui.semantics()
+    let full = try { let _ = pick(ui, sems, mut refs, "#sav")?; "" } catch { Refused { why } => why }
+    assert full.starts_with("nothing matches #sav. Near:\n  e") && full.ends_with("button \"Save all\" #save")
+    assert why == full
+    assert selected(ui, "#qqqqqqq") == "nothing matches #qqqqqqq. snap shows what's there."
+}
+
+test "broken selectors say what's broken" {
+    let ui = some_rows()
+    assert selected(ui, "button \"Save") == "selector button \"Save: the \" isn't closed"
+    assert selected(ui, "text /(a)/") == "selector text /(a)/: groups and counts aren't supported, write a|b"
+    assert selected(ui, "") == "the selector is empty. In a shell quote it: '#save'"
+    assert selected(ui, "button nth=0") == "selector button nth=0: nth counts from 1, like nth=2"
+}
+
+test "patterns" {
+    assert pattern_fits("^\\d+ left$", "12 left", false) && !pattern_fits("^\\d+ left$", "x12 left", false)
+    assert pattern_fits("a|b$", "xb", false) && !pattern_fits("a|b$", "bx", false)
+    assert pattern_fits("[a-c]x?z", "bz", false) && !pattern_fits("[^a-c]z", "bz", false)
+    assert pattern_fits("SAVE", "save it", true) && pattern_fits("", "anything", false)
+    assert pattern_fault("[a") == "[ without ]" && pattern_fault("a[]]b*") == ""
+}
+
+test "a ref stays with its node and says what it was when the node is gone" {
+    let ui = some_rows()
+    let refs = Refs.new()
+    page_of(ui, false).learn(mut refs)
+    let sems = ui.semantics()
+    let save = refs.name(sems[pick(ui, sems, mut refs, "#save")?].id)
+    hand_made(mut ui) { ui =>
+        ui.text("Saved")
+        ui.row(key: "save", role: .Button, pressable: true) { ui => ui.text("Save again") }
+    }
+    let again = ui.semantics()
+    assert describe_sem(ui, again[pick(ui, again, mut refs, save)?], mut refs) == "$save button \"Save again\" #save"
+    hand_made(mut ui) { ui => ui.text("Saved") }
+    let after = ui.semantics()
+    let why = try { let _ = pick(ui, after, mut refs, save)?; "" } catch { Refused { why } => why }
+    assert why.starts_with("$save is gone. It was button \"Save all\" #save.")
+}

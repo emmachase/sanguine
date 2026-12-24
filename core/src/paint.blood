@@ -235,10 +235,7 @@ priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
         if node.para != NIL {
             let pad = style.padding()
             let at = shown.offset(vec2(pad.l, pad.t))
-            let para = ui.texts.paras[node.para]
-            if node.spans_to > node.spans_from {
-                paint_rich(mut b, inner, para, at, ui.spans.view_of()[node.spans_from.to_u64()..node.spans_to.to_u64()], node.text_from)
-            } else { paint_para(mut b, inner, para, at) }
+            paint_text(ui, mut b, inner, n, ui.texts.paras[node.para], at)
         }
         if node.marks_to > node.marks_from {
             paint_marks(ui, mut b, node.marks_from, node.marks_to, Spot { tx: r.x, ty: r.y, ..inner }, within)
@@ -299,7 +296,7 @@ priv fn collect_painted(ui: Ui, mut b: Brush, n: u32) -> bool {
     let shadow = now[NOW_SHADOW + 3] > 0.0
     // A picture over a background, and text over its own
     if style.image.n != 0 && now[NOW_BG + 3] > 0.0 { return true }
-    if node.spans_to > node.spans_from { return true }
+    if node.spans_to > node.spans_from || !ui.selected_in(n).is_empty() { return true }
     if now[NOW_BG + 3] > 0.0 || edge || style.image.n != 0 || style.gradient.kind != .None || style.backdrop > 0.0 || shadow {
         let more = if shadow {
             now[NOW_SHADOW + 6] * 1.5 + now[NOW_SHADOW + 7].max(0.0) + now[NOW_SHADOW + 4].abs().max(now[NOW_SHADOW + 5].abs())

@@ -1,0 +1,195 @@
+/// Pictures as RGBA bytes: cutting, enlarging, putting on one sheet, comparing.
+namespace sg.drive
+
+/// Rows from the top, four bytes a pixel, not premultiplied.
+pub struct Picture { pub w: u64 = 0, pub h: u64 = 0, pub rgba: Vec<u8> = [] }
+
+pub fn picture(w: u64, h: u64, color: u32) -> Picture {
+    let rgba: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for i in 0..w * h { rgba.push_u32_be(color) }
+    Picture { w, h, rgba }
+}
+
+/// The pixel as 0xrrggbbaa.
+pub fn Picture.at(p: Picture, x: u64, y: u64) -> u32 {
+    let i = (y * p.w + x) * 4
+    (p.rgba[i].to_u32() << 24) | (p.rgba[i + 1].to_u32() << 16) | (p.rgba[i + 2].to_u32() << 8) | p.rgba[i + 3].to_u32()
+}
+
+pub fn Picture.set(mut p: Picture, x: u64, y: u64, color: u32) {
+    if x < p.w && y < p.h { p.rgba.put_u32_be((y * p.w + x) * 4, color) }
+}
+
+/// The part from `x`, `y`, as far as there is one.
+pub fn Picture.crop(p: Picture, x: u64, y: u64, w: u64, h: u64) -> Picture {
+    let left = std.num.min(x, p.w)
+    let top = std.num.min(y, p.h)
+    let out = Picture { w: std.num.min(w, p.w - left), h: std.num.min(h, p.h - top) }
+    for row in top..top + out.h {
+        let from = (row * p.w + left) * 4
+        out.rgba.push_bytes(p.rgba.view_of()[from..from + out.w * 4])
+    }
+    out
+}
+
+/// Every pixel `n` times as wide and high, so small things can be looked at.
+pub fn Picture.enlarge(p: Picture, n: u64) -> Picture {
+    let out = Picture { w: p.w * n, h: p.h * n, rgba: Vec.with_capacity(p.rgba.len() * n * n) }
+    for y in 0..out.h {
+        if y % n > 0 {
+            // The same as the row before
+            let from = out.rgba.len() - out.w * 4
+            for i in 0..out.w * 4 { out.rgba.push(out.rgba[from + i]) }
+            continue
+        }
+        for x in 0..p.w {
+            let c = p.at(x, y / n)
+            for i in 0..n { out.rgba.push_u32_be(c) }
+        }
+    }
+    out
+}
+
+/// Every `n` by `n` pixels as one, their average.
+pub fn Picture.shrink(p: Picture, n: u64) -> Picture {
+    let out = Picture { w: p.w / n, h: p.h / n }
+    for y in 0..out.h {
+        for x in 0..out.w {
+            for c in 0u64..4 {
+                let sum: u64 = 0
+                for sy in 0..n {
+                    for sx in 0..n { sum += p.rgba[((y * n + sy) * p.w + x * n + sx) * 4 + c].to_u64() }
+                }
+                out.rgba.push((sum / (n * n)).to_u8())
+            }
+        }
+    }
+    out
+}
+
+/// Copies `from` onto `p` with its top left at `x`, `y`.
+pub fn Picture.paste(mut p: Picture, from: Picture, x: u64, y: u64) {
+    for sy in 0..from.h { for sx in 0..from.w { p.set(x + sx, y + sy, from.at(sx, sy)) } }
+}
+
+/// The digits 0 to 9, 3 by 5, one row after the other from the highest bit.
+priv const DIGITS: [u32; 10] = [
+    0b111_101_101_101_111, 0b010_110_010_010_111, 0b111_001_111_100_111, 0b111_001_111_001_111, 0b101_101_111_001_001,
+    0b111_100_111_001_111, 0b111_100_111_101_111, 0b111_001_001_001_001, 0b111_101_111_101_111, 0b111_101_111_001_111,
+]
+
+/// Writes a number, 12 pixels high.
+pub fn Picture.write_number(mut p: Picture, n: u64, x: u64, y: u64, color: u32) {
+    let text = "$n"
+    for i in 0..text.len() {
+        let glyph = DIGITS[(text.byte(i) - '0').to_u64()]
+        for bit in 0u64..15 {
+            if (glyph >> (14 - bit).to_u32()) & 1 == 0 { continue }
+            let px = x + i * 8 + bit % 3 * 2
+            let py = y + bit / 3 * 2
+            p.set(px, py, color)
+            p.set(px + 1, py, color)
+            p.set(px, py + 1, color)
+            p.set(px + 1, py + 1, color)
+        }
+    }
+}
+
+/// All pictures on one sheet, `numbers` above them. Shrunk until the sheet is at most `max_w` wide.
+pub fn contact_sheet(pictures: Vec<Picture>, numbers: Vec<u64>, max_w: u64) -> Picture {
+    if pictures.len() == 0 { return Picture {} }
+    let w: u64 = 0
+    let h: u64 = 0
+    for p in pictures {
+        w = std.num.max(w, p.w)
+        h = std.num.max(h, p.h)
+    }
+    // Wide frames below each other, narrow ones side by side
+    let columns: u64 = 1
+    while columns < pictures.len() && (columns + 1) * w <= 3 * (h + 20) * rows_for(pictures.len(), columns + 1) { columns += 1 }
+    let by: u64 = 1
+    while columns * (w / by + 8) + 8 > max_w && by < 8 { by += 1 }
+    let cell_w = w / by + 8
+    let cell_h = h / by + 24
+    let sheet = picture(columns * cell_w + 8, rows_for(pictures.len(), columns) * cell_h + 8, 0x808080ff)
+    for i in 0..pictures.len() {
+        let x = 8 + i % columns * cell_w
+        let y = 8 + i / columns * cell_h
+        if i < numbers.len() { sheet.write_number(numbers[i], x, y, 0xffffffff) }
+        if by == 1 { sheet.paste(pictures[i], x, y + 16) } else { sheet.paste(pictures[i].shrink(by), x, y + 16) }
+    }
+    sheet
+}
+
+priv fn rows_for(n: u64, columns: u64) -> u64 { (n + columns - 1) / columns }
+
+/// How two pictures differ.
+@derive(Copy)
+pub struct Difference {
+    pub same_size: bool = true
+    pub pixels: u64 = 0
+    /// The biggest step in any channel, 0 to 255
+    pub most: u64 = 0
+    /// Around all pixels that differ
+    pub x: u64 = 0
+    pub y: u64 = 0
+    pub w: u64 = 0
+    pub h: u64 = 0
+}
+
+/// Compares what both have. Steps up to `tolerance` don't count.
+pub fn Picture.compare(a: Picture, b: Picture, tolerance: u64) -> Difference {
+    let d = Difference { same_size: a.w == b.w && a.h == b.h }
+    let right: u64 = 0
+    let bottom: u64 = 0
+    let left = a.w
+    let top = a.h
+    for y in 0..std.num.min(a.h, b.h) {
+        for x in 0..std.num.min(a.w, b.w) {
+            let step = channel_step(a, b, x, y)
+            if step <= tolerance { continue }
+            d.pixels += 1
+            d.most = std.num.max(d.most, step)
+            left = std.num.min(left, x)
+            top = std.num.min(top, y)
+            right = std.num.max(right, x + 1)
+            bottom = std.num.max(bottom, y + 1)
+        }
+    }
+    if d.pixels > 0 {
+        d.x = left
+        d.y = top
+        d.w = right - left
+        d.h = bottom - top
+    }
+    d
+}
+
+priv fn channel_step(a: Picture, b: Picture, x: u64, y: u64) -> u64 {
+    let i = (y * a.w + x) * 4
+    let k = (y * b.w + x) * 4
+    let most: u64 = 0
+    for c in 0u64..4 {
+        let p = a.rgba[i + c].to_u64()
+        let q = b.rgba[k + c].to_u64()
+        most = std.num.max(most, if p > q { p - q } else { q - p })
+    }
+    most
+}
+
+/// `a` faded, with what's different from `b` in red.
+pub fn Picture.differences(a: Picture, b: Picture, tolerance: u64) -> Picture {
+    let out = Picture { w: std.num.min(a.w, b.w), h: std.num.min(a.h, b.h) }
+    for y in 0..out.h {
+        for x in 0..out.w {
+            if channel_step(a, b, x, y) > tolerance {
+                out.rgba.push_u32_be(0xff0033ff)
+            } else {
+                let i = (y * a.w + x) * 4
+                for c in 0u64..3 { out.rgba.push((a.rgba[i + c].to_u32() / 4 + 170).to_u8()) }
+                out.rgba.push(255)
+            }
+        }
+    }
+    out
+}

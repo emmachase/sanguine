@@ -130,7 +130,7 @@ pub fn Sdf.ellipse(mut s: Sdf, center: Vec2, radii: Vec2, join: SdfJoin = .{}) {
     s.add(SDF_ELLIPSE, join, [center.x, center.y, radii.x, radii.y], [0.0f32; 4], false)
 }
 
-/// `turn` is in turns, 0 has a point at the top.
+/// `turn` is in turns, clockwise. 0 has a point on the right, -0.25 one at the top.
 pub fn Sdf.star(mut s: Sdf, center: Vec2, outer: f32, inner: f32, points: u32, turn: f32, join: SdfJoin = .{}) {
     s.add(SDF_STAR, join, [center.x, center.y, outer, inner], [points.to_f32(), turn, 0.0f32, 0.0], false)
 }

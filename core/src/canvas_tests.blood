@@ -19,10 +19,10 @@ test "a canvas draws from its top left in the text color" {
         assert size == vec2(100.0, 50.0)
         let q = ui.scene.quads
         assert q[0].rect == rect(11.0, 12.0, 10.0, 5.0) && q[0].color == BLUE_PACKED && q[0].a == 0
-        assert q[1].rect == rect(25.0, 25.0, 10.0, 10.0) && same4(entry(ui, q[1].a), [5.0, 5.0, 5.0, 5.0])
+        assert q[1].rect == rect(25.0, 25.0, 10.0, 10.0) && same_entry(entry(ui, q[1].a), [5.0, 5.0, 5.0, 5.0])
         // Half the width of the line on each side
         assert q[2].rect == rect(19.0, 19.0, 12.0, 12.0) && q[2].color == 0
-        assert same4(entry(ui, q[2].a), [4.0, 4.0, 4.0, 4.0]) && same4(entry(ui, q[2].a + 1), [2.0, 2.0, 2.0, 2.0])
+        assert same_entry(entry(ui, q[2].a), [4.0, 4.0, 4.0, 4.0]) && same_entry(entry(ui, q[2].a + 1), [2.0, 2.0, 2.0, 2.0])
         assert q[3].shape == .Box && q[3].rect == rect(10.0, 15.0, 100.0, 1.0)
     }
 }
@@ -37,13 +37,13 @@ test "a polyline knows its neighbors and how far along it is" {
         let q = ui.scene.quads
         assert q.len() == 5 && q[0].shape == .Segment
         assert q[0].rect == rect(8.0, 8.0, 34.0, 44.0)
-        assert same4(entry(ui, 1), [10.0, 10.0, 40.0, 50.0]) && same4(entry(ui, 2), [10.0, 10.0, 50.0, 50.0])
-        assert same4(entry(ui, 3), [1.0, 1.0, 4.0, 0.0])
-        assert same4(entry(ui, 4), [40.0, 50.0, 50.0, 50.0]) && same4(entry(ui, 5), [10.0, 10.0, 50.0, 50.0])
-        assert same4(entry(ui, 6), [1.0, 1.0, 4.0, 50.0])
+        assert same_entry(entry(ui, 1), [10.0, 10.0, 40.0, 50.0]) && same_entry(entry(ui, 2), [10.0, 10.0, 50.0, 50.0])
+        assert same_entry(entry(ui, 3), [1.0, 1.0, 4.0, 0.0])
+        assert same_entry(entry(ui, 4), [40.0, 50.0, 50.0, 50.0]) && same_entry(entry(ui, 5), [10.0, 10.0, 50.0, 50.0])
+        assert same_entry(entry(ui, 6), [1.0, 1.0, 4.0, 50.0])
         // Around the triangle: before the first comes the last point, and after the last the second
-        assert same4(entry(ui, 8), [10.0, 20.0, 10.0, 20.0])
-        assert same4(entry(ui, 13), [10.0, 20.0, 10.0, 10.0]) && same4(entry(ui, 14), [20.0, 10.0, 20.0, 10.0])
+        assert same_entry(entry(ui, 8), [10.0, 20.0, 10.0, 20.0])
+        assert same_entry(entry(ui, 13), [10.0, 20.0, 10.0, 10.0]) && same_entry(entry(ui, 14), [20.0, 10.0, 20.0, 10.0])
     }
 }
 
@@ -61,8 +61,8 @@ test "dashes with their own space are cut here" {
         paint_canvas(mut ui) { p => p.polyline([vec2(0.0, 5.0), vec2(6.0, 5.0), vec2(20.0, 5.0)], dash: 8.0, space: 3.0) }
         // 0 to 8 around the point at 6, 11 to 19
         assert ui.scene.quads.len() == 3
-        assert same4(entry(ui, 1), [10.0, 15.0, 16.0, 15.0]) && same4(entry(ui, 4), [16.0, 15.0, 18.0, 15.0])
-        assert same4(entry(ui, 7), [21.0, 15.0, 29.0, 15.0])
+        assert same_entry(entry(ui, 1), [10.0, 15.0, 16.0, 15.0]) && same_entry(entry(ui, 4), [16.0, 15.0, 18.0, 15.0])
+        assert same_entry(entry(ui, 7), [21.0, 15.0, 29.0, 15.0])
     }
 }
 
@@ -74,8 +74,8 @@ test "arcs and pies are around the middle of their quad" {
             p.pie(vec2(20.0, 20.0), 10.0, 0.5, -0.25)
         }
         assert ui.scene.quads[0].rect == rect(17.0, 17.0, 26.0, 26.0)
-        assert same4(entry(ui, 1), [10.0, 2.0, 0.25, 0.5]) && entry(ui, 2)[0] == 1.0
-        assert same4(entry(ui, 3), [10.0, 0.0, 0.25, 0.25]) && ui.scene.quads[1].rect == rect(19.0, 19.0, 22.0, 22.0)
+        assert same_entry(entry(ui, 1), [10.0, 2.0, 0.25, 0.5]) && entry(ui, 2)[0] == 1.0
+        assert same_entry(entry(ui, 3), [10.0, 0.0, 0.25, 0.25]) && ui.scene.quads[1].rect == rect(19.0, 19.0, 22.0, 22.0)
     }
 }
 
@@ -91,11 +91,11 @@ test "a filled path is written in bands as the scene describes them" {
         let q = ui.scene.quads[0]
         assert q.shape == .Path && q.rect == rect(9.0, 9.0, 12.0, 14.0) && q.c == 1 && q.a == 1
         // Two curves, so two bands of 6 from 10 on. The level line on top isn't one.
-        assert same4(entry(ui, 1), [10.0, 6.0, 2.0, 2.0])
-        assert same4(entry(ui, 2), [0.0, 2.0, 0.0, 0.0]) && same4(entry(ui, 3), [2.0, 2.0, 0.0, 0.0])
-        assert same4(entry(ui, 4), [0.0, 1.0, 0.0, 1.0])
-        assert same4(entry(ui, 5), [20.0, 10.0, 20.0, 16.0]) && same4(entry(ui, 6), [20.0, 22.0, 0.0, 0.0])
-        assert same4(entry(ui, 7), [20.0, 22.0, 15.0, 16.0]) && same4(entry(ui, 8), [10.0, 10.0, 0.0, 0.0])
+        assert same_entry(entry(ui, 1), [10.0, 6.0, 2.0, 2.0])
+        assert same_entry(entry(ui, 2), [0.0, 2.0, 0.0, 0.0]) && same_entry(entry(ui, 3), [2.0, 2.0, 0.0, 0.0])
+        assert same_entry(entry(ui, 4), [0.0, 1.0, 0.0, 1.0])
+        assert same_entry(entry(ui, 5), [20.0, 10.0, 20.0, 16.0]) && same_entry(entry(ui, 6), [20.0, 22.0, 0.0, 0.0])
+        assert same_entry(entry(ui, 7), [20.0, 22.0, 15.0, 16.0]) && same_entry(entry(ui, 8), [10.0, 10.0, 0.0, 0.0])
         assert ui.scene.data.len() == 9
     }
 }
@@ -129,11 +129,11 @@ test "text goes where its alignment says" {
             p.text(vec2(50.0, 20.0), "ab", size: 10.0, align: .Center, valign: .Center, color: RED)
             p.text(vec2(50.0, 20.0), "ab", size: 10.0, align: .End, valign: .End)
         }
-        // 12 wide, 8 above and 2 below the baseline, 7 of it drawn
+        // 12 wide and 12 high with the baseline at 9, 7 above it are drawn
         let q = ui.scene.quads
-        assert q[0].rect == rect(60.0, 31.0, 5.0, 7.0) && q[1].rect.x == 66.0
+        assert q[0].rect == rect(60.0, 32.0, 5.0, 7.0) && q[1].rect.x == 66.0
         assert q[2].rect == rect(54.0, 26.0, 5.0, 7.0) && q[2].color == RED_PACKED
-        assert q[4].rect == rect(48.0, 21.0, 5.0, 7.0)
+        assert q[4].rect == rect(48.0, 20.0, 5.0, 7.0)
     }
 }
 
@@ -148,9 +148,9 @@ test "sdf shapes keep their joins and one quad covers them" {
         let q = ui.scene.quads[0]
         assert q.shape == .Sdf && q.a == 1 && q.b == 3 && q.c == 0 && q.flags == 0
         assert q.rect == rect(19.0, 19.0, 39.0, 22.0)
-        assert same4(entry(ui, 2), [30.0, 30.0, 10.0, 0.0])
-        assert same4(entry(ui, 4), [1.0, 0.0, 8.0, 0.0]) && same4(entry(ui, 5), [45.0, 30.0, 10.0, 5.0]) && entry(ui, 6)[0] == 2.0
-        assert same4(entry(ui, 7), [0.0, 1.0, 0.0, 0.0])
+        assert same_entry(entry(ui, 2), [30.0, 30.0, 10.0, 0.0])
+        assert same_entry(entry(ui, 4), [1.0, 0.0, 8.0, 0.0]) && same_entry(entry(ui, 5), [45.0, 30.0, 10.0, 5.0]) && entry(ui, 6)[0] == 2.0
+        assert same_entry(entry(ui, 7), [0.0, 1.0, 0.0, 0.0])
     }
 }
 
@@ -163,7 +163,7 @@ test "a shader gets its box and 16 numbers in a step of its own" {
         }
         assert ui.scene.steps.len() == 2
         assert ui.scene.steps[1] == .Custom { quad: 1, shader: ShaderId { n: 3 }, data: 1 }
-        assert same4(entry(ui, 1), [1.0, 2.0, 3.0, 4.0]) && same4(entry(ui, 2), [5.0, 0.0, 0.0, 0.0]) && ui.scene.data.len() == 5
+        assert same_entry(entry(ui, 1), [1.0, 2.0, 3.0, 4.0]) && same_entry(entry(ui, 2), [5.0, 0.0, 0.0, 0.0]) && ui.scene.data.len() == 5
     }
 }
 
@@ -198,45 +198,6 @@ test "a canvas that keeps its drawing isn't run again until version or size chan
     }
 }
 
-test "a canvas is drawn again when layout gave it another size" {
-    provide { Fonts.Mono } {
-        let ui = Ui.new()
-        let seen = Vec2 {}
-        paint_view(mut ui) { ui => ui.canvas(w: .Fill) { p => seen = p.size } }
-        assert seen == (Vec2 {})
-        ui.nodes[1].rect = rect(0.0, 0.0, 70.0, 30.0)
-        check_canvases(mut ui)
-        assert ui.again
-        ui.begin([], 0.0)
-        ui.canvas(w: .Fill) { p => seen = p.size }
-        assert seen == vec2(70.0, 30.0)
-        ui.nodes[1].rect = rect(0.0, 0.0, 70.0, 30.0)
-        check_canvases(mut ui)
-        assert !ui.again
-    }
-}
-
-test "marks and outlines of a node that's leaving are kept" {
-    provide { Fonts.Mono } {
-        let ui = Ui.new()
-        paint_view(mut ui) { ui =>
-            let o = ui.outline { s => s.fill(3.0) }
-            ui.canvas(outline: o, w: .Px(50.0), h: .Px(50.0)) { p => p.path() { d => d.svg("M0 0L9 9H0z") } }
-        }
-        for _ in 0u32..3 {
-            ui.begin([], 0.0)
-            ui.canvas(key: "new") { p => p.path() { d => d.svg("M0 0H5V5z") } }
-            // What retire does: the old node comes back as it was
-            let ghost = ui.old_nodes[if ui.old_nodes.len() == 2 { 1u64 } else { 2 }].clone()
-            ui.nodes.push(move ghost)
-            keep_old_marks(mut ui)
-        }
-        let n = ui.nodes[2]
-        assert n.marks_to - n.marks_from == 1 && n.style.outline.n == 1 && ui.outlines.len() == 1
-        assert ui.marks[n.marks_from] is .Path { from, .. } && ui.brush.pool.ops[from + 1].c == vec2(9.0, 9.0)
-    }
-}
-
 test "a large drawing that's kept is a layer the renderer can keep too" {
     provide { Fonts.Mono } {
         let ui = Ui.new()
@@ -261,6 +222,6 @@ test "a picture in a canvas is cut to its corners" {
         paint_canvas(mut ui) { p => p.image(pic, rect(5.0, 5.0, 20.0, 20.0), radius: 4.0, fit: .Cover) }
         let q = ui.scene.quads[0]
         assert q.shape == .Image && q.b == pic.n && q.rect == rect(15.0, 15.0, 20.0, 20.0)
-        assert same4(entry(ui, q.a), [4.0, 4.0, 4.0, 4.0]) && same4(entry(ui, q.c), [0.25, 0.0, 0.5, 1.0])
+        assert same_entry(entry(ui, q.a), [4.0, 4.0, 4.0, 4.0]) && same_entry(entry(ui, q.c), [0.25, 0.0, 0.5, 1.0])
     }
 }

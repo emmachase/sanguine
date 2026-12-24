@@ -14,6 +14,12 @@ pub struct Theme {
     pub accent_text: Color = WHITE
     pub danger: Color = rgb(0xff5c5c)
     pub good: Color = rgb(0x4cc38a)
+    /// Around what has the focus from the keyboard
+    pub ring: Color = rgb(0xff8a99)
+    /// What's behind a dialog
+    pub shade: Color = rgba(0x000000a0)
+    /// Height of buttons, fields and the like
+    pub control: f32 = 32.0
     pub size: f32 = 14.0
     pub radius: f32 = 8.0
     pub gap: f32 = 8.0
@@ -21,4 +27,30 @@ pub struct Theme {
     pub layout_motion: Motion = .Spring { response: 0.35, bounce: 0.0 }
     /// Everything else
     pub motion: Motion = .Spring { response: 0.18, bounce: 0.0 }
+}
+
+pub fn Theme.dark() -> Theme { Theme {} }
+
+pub fn Theme.light() -> Theme {
+    Theme {
+        bg: rgb(0xfaf6f7), panel: rgb(0xffffff), raised: rgb(0xf3ecee), hover: rgb(0xe9dfe2), line: rgb(0xdccfd3),
+        text: rgb(0x231a1d), muted: rgb(0x75646a), accent: rgb(0xb5152f), danger: rgb(0xc62828), good: rgb(0x1f7a4d),
+        ring: rgb(0xd11f3a), shade: rgba(0x20101660),
+    }
+}
+
+/// Its colors made around another accent, with text on it that can be read.
+pub fn Theme.with_accent(t: Theme, accent: Color) -> Theme {
+    let k = accent.to_oklch()
+    Theme { accent, accent_text: accent.readable(), ring: oklch(0.75, k.c.min(0.12), k.h), ..t }
+}
+
+/// The color a tone stands for, for text and borders on the background.
+pub fn Theme.of(t: Theme, tone: Tone) -> Color {
+    match tone {
+        .Accent => t.accent
+        .Danger => t.danger
+        .Good => t.good
+        _ => t.text
+    }
 }

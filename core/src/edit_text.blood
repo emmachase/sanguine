@@ -1,0 +1,110 @@
+/// Where a caret may stand in a text and how far a word goes.
+namespace sg
+
+/// Bytes `from..to` of a text.
+@derive(Copy, Eq)
+pub struct EditRange { pub from: u64 = 0, pub to: u64 = 0 }
+
+pub fn EditRange.is_empty(r: EditRange) -> bool { r.from >= r.to }
+
+/// What belongs together when moving by words. Chinese and Japanese have no spaces, so there a run of one script
+/// counts as a word.
+@derive(Copy, Eq)
+enum WordClass { Break, Blank, Letters, Han, Hiragana, Katakana, Other }
+
+priv fn word_class(text: str, at: u64) -> WordClass {
+    let c = std.text.decode_char(text, at).c
+    if c == '\n' || c == '\r' { return .Break }
+    if std.text.is_whitespace(c) { return .Blank }
+    if c == '_' { return .Letters }
+    if c < 0x3000 { return if std.text.is_alphanumeric(c) { .Letters } else { .Other } }
+    if c >= 0x3041 && c <= 0x309f { return .Hiragana }
+    if (c >= 0x30a1 && c <= 0x30ff) || (c >= 0x31f0 && c <= 0x31ff) || (c >= 0xff66 && c <= 0xff9f) { return .Katakana }
+    if (c >= 0x3400 && c <= 0x9fff) || c == 0x3005 || (c >= 0xf900 && c <= 0xfaff) || (c >= 0x20000 && c <= 0x3ffff) {
+        return .Han
+    }
+    if std.text.is_alphanumeric(c) { .Letters } else { .Other }
+}
+
+/// `at` itself, or the end of the character it's in the middle of.
+pub fn caret_near(text: str, at: u64) -> u64 {
+    if at >= text.len() { return text.len() }
+    let whole = std.text.floor_char_boundary(text, at)
+    if whole == 0 { return if at == 0 { 0 } else { std.text.next_grapheme(text, 0) } }
+    // What's before `whole` decides where its character starts, whatever comes after
+    let start = std.text.prev_grapheme(text, whole)
+    let end = std.text.next_grapheme(text, start)
+    if end == whole && at > whole { std.text.next_grapheme(text, whole) } else { end }
+}
+
+pub fn caret_before(text: str, at: u64) -> u64 { if at == 0 { 0 } else { std.text.prev_grapheme(text, at) } }
+pub fn caret_after(text: str, at: u64) -> u64 { if at >= text.len() { text.len() } else { std.text.next_grapheme(text, at) } }
+
+/// An apostrophe with letters on both sides is part of the word: don't.
+priv fn is_inner_apostrophe(text: str, at: u64) -> bool {
+    let c = std.text.decode_char(text, at)
+    if c.c != 0x27 && c.c != 0x2019 { return false }
+    let after = at + c.len
+    at > 0 && after < text.len() && word_class(text, std.text.prev_grapheme(text, at)) == .Letters
+        && word_class(text, after) == .Letters
+}
+
+priv fn joins_word(text: str, at: u64, class: WordClass) -> bool {
+    word_class(text, at) == class || (class == .Letters && is_inner_apostrophe(text, at))
+}
+
+/// The end of the run of characters like the one at `at`.
+priv fn run_end(text: str, at: u64) -> u64 {
+    let class = word_class(text, at)
+    let to = std.text.next_grapheme(text, at)
+    while to < text.len() && joins_word(text, to, class) { to = std.text.next_grapheme(text, to) }
+    to
+}
+
+/// The start of the run of characters like the one before `at`.
+priv fn run_start(text: str, at: u64) -> u64 {
+    let from = std.text.prev_grapheme(text, at)
+    let class = word_class(text, from)
+    while from > 0 {
+        let p = std.text.prev_grapheme(text, from)
+        if !joins_word(text, p, class) { break }
+        from = p
+    }
+    from
+}
+
+/// The start of the next word, stopping at the end of the line on the way.
+pub fn word_after(text: str, at: u64) -> u64 {
+    if at >= text.len() { return text.len() }
+    let class = word_class(text, at)
+    if class == .Break { return std.text.next_grapheme(text, at) }
+    let to = if class == .Blank { at } else { run_end(text, at) }
+    if to < text.len() && word_class(text, to) == .Blank { run_end(text, to) } else { to }
+}
+
+/// The start of the word before, stopping at the start of the line on the way.
+pub fn word_before(text: str, at: u64) -> u64 {
+    if at == 0 { return 0 }
+    let before = std.text.prev_grapheme(text, at)
+    let class = word_class(text, before)
+    if class == .Break { return before }
+    if class != .Blank { return run_start(text, at) }
+    let from = run_start(text, at)
+    if from == 0 || word_class(text, std.text.prev_grapheme(text, from)) == .Break { from } else { run_start(text, from) }
+}
+
+/// The word the character at `at` is in.
+pub fn word_around(text: str, at: u64) -> EditRange {
+    if at >= text.len() || word_class(text, at) == .Break { return EditRange { from: at, to: at } }
+    let to = run_end(text, at)
+    EditRange { from: run_start(text, std.text.next_grapheme(text, at)), to }
+}
+
+/// The line `at` is in as written, without what ends it.
+pub fn line_around(text: str, at: u64) -> EditRange {
+    let from = at
+    while from > 0 && text.byte(from - 1) != '\n' && text.byte(from - 1) != '\r' { from -= 1 }
+    let to = at
+    while to < text.len() && text.byte(to) != '\n' && text.byte(to) != '\r' { to += 1 }
+    EditRange { from, to }
+}

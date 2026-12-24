@@ -94,3 +94,29 @@ test "a new page comes before throwing out what was just used" {
         assert a.slots[s].page == 1 && a.find(glyph_key(1, 'A', 320, 0)) != NIL
     }
 }
+
+/// Can't make glyphs higher than 100 px, and gives a picture of half the size instead.
+priv layer Fonts.Halving: Fonts {
+    fn shape(text: str, spec: TextSpec, mut out: Shaped) {}
+    fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: GlyphImage) {
+        out.scale = if px > 100.0 { 2.0 } else { 1.0 }
+        out.w = (px / out.scale).to_u32()
+        out.h = out.w
+        out.pixels = Vec.zeroed_u8((out.w * out.h).to_u64())
+    }
+    fn add(file: [u8]) -> bool { false }
+}
+
+test "what the system or a page has no room for is made smaller and drawn larger" {
+    provide { Fonts.Halving } {
+        let a = Atlas {}
+        let s = a.slots[put(mut a, 'a', 200)]
+        assert s.w == 100.0 && s.grow == 2.0
+        let small = Atlas { side: 64 }
+        // 200 and 100 don't fit on a page of 64, 50 does
+        let t = small.slots[put(mut small, 'a', 200)]
+        assert t.w == 50.0 && t.grow == 4.0
+        // It's back to normal for the next
+        assert a.slots[put(mut a, 'b', 20)].grow == 1.0
+    }
+}

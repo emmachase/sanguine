@@ -1,0 +1,156 @@
+/// Scrolling: the wheel, and bringing nodes into view.
+///
+/// [[Kept.scroll]] is where an area is and [[Kept.scroll_to]] where it's going, both from 0 to [[Kept.scroll_max]].
+/// A touchpad moves both at once, everything else moves `scroll_to` and [[scroll_on]] follows. Layout sets `scroll_max`.
+namespace sg
+
+/// While the wheel keeps turning, it stays with an area for this many seconds after the last turn, also at its end.
+const WHEEL_STAYS: f64 = 0.15
+/// Unless the pointer moved this far
+const WHEEL_LEAVES: f32 = 8.0
+/// Two thirds of the way in this many seconds, so a notch takes about 0.15
+const SCROLL_TIME: f32 = 0.05
+/// Space around a node that's brought into view
+const REVEAL_SPACE: f32 = 8.0
+
+/// Scrolls everything around a node so that it can be seen. It can be one that's declared for the first time.
+pub fn Ui.scroll_to(mut ui: Ui, id: u64) { ui.input.reveal.push(id) }
+
+/// The nearest scroll area that can still move this way takes the wheel, or a node that reads it, whichever comes first
+/// going outward from the pointer. What's left at the end of an area goes to the nearest node around it that reads it.
+fn wheel_turned(mut ui: Ui, at: Vec2, move by: Vec2, precise: bool, mods: Mods, phase: Phase) {
+    // Shift turns it sideways, unless the system did that already
+    if mods.shift && by.x == 0.0 { by = vec2(by.y, 0.0) }
+    if phase == .Ended {
+        ui.input.wheel_area = 0
+        if ui.find_node(ui.input.wheel_reader) != NIL { tell_wheel(mut ui, ui.input.wheel_reader, by, phase) }
+        ui.input.wheel_reader = 0
+        return
+    }
+    let area = ui.find_node(ui.input.wheel_area)
+    let stays = ui.now - ui.input.wheel_time < WHEEL_STAYS && at.sub(ui.input.wheel_at).length() < WHEEL_LEAVES
+    if area == NIL || !stays {
+        area = wheel_target(ui, node_at(ui, at), by)
+        ui.input.wheel_area = if area == NIL { 0 } else { ui.nodes[area].id }
+        ui.input.wheel_at = at
+    }
+    ui.input.wheel_time = ui.now
+    if area == NIL { return }
+    if wants(ui.nodes[area], ASK_WHEEL) && !(ui.nodes[area].style.scroll_x || ui.nodes[area].style.scroll_y) {
+        tell_wheel(mut ui, ui.nodes[area].id, by, phase)
+        return
+    }
+    let rest = scroll_by(mut ui, area, by, precise)
+    if rest == vec2(0.0, 0.0) { return }
+    let reader = wheel_reader_at(ui, area)
+    if reader != NIL { tell_wheel(mut ui, ui.nodes[reader].id, rest, phase) }
+}
+
+priv fn tell_wheel(mut ui: Ui, id: u64, by: Vec2, phase: Phase) {
+    ui.input.wheel_reader = id
+    ui.input.wheel_told = id
+    ui.input.signal(id) { mut s => s.wheel = Wheel { delta: s.wheel.delta.add(by), phase } }
+}
+
+/// Moves an area and returns what didn't fit.
+fn scroll_by(mut ui: Ui, area: u32, by: Vec2, precise: bool) -> Vec2 {
+    let k = ui.nodes[area].kept
+    // What's left of a smooth scroll is given up for a finger
+    let from = if precise { ui.kept[k].scroll } else { ui.kept[k].scroll_to }
+    let wanted = from
+    if ui.nodes[area].style.scroll_x { wanted.x += by.x }
+    if ui.nodes[area].style.scroll_y { wanted.y += by.y }
+    let to = within_scroll(wanted, ui.kept[k].scroll_max)
+    if precise { ui.kept[k].scroll = to }
+    ui.kept[k].scroll_to = to
+    by.sub(to.sub(from))
+}
+
+fn wheel_target(ui: Ui, n: u32, by: Vec2) -> u32 {
+    let sideways = by.x.abs() > by.y.abs()
+    let at = n
+    while at != NIL {
+        let k = ui.nodes[at].kept
+        let to = ui.kept[k].scroll_to
+        let max = ui.kept[k].scroll_max
+        let moves = if sideways {
+            ui.nodes[at].style.scroll_x && can_scroll(to.x, max.x, by.x)
+        } else {
+            ui.nodes[at].style.scroll_y && can_scroll(to.y, max.y, by.y)
+        }
+        if moves || wants(ui.nodes[at], ASK_WHEEL) { return at }
+        if ui.nodes[at].style.starts_layer() { return NIL }
+        at = ui.nodes[at].parent
+    }
+    NIL
+}
+
+/// `area` itself or the nearest around it that reads the wheel.
+priv fn wheel_reader_at(ui: Ui, area: u32) -> u32 {
+    let at = area
+    while at != NIL {
+        if wants(ui.nodes[at], ASK_WHEEL) { return at }
+        if ui.nodes[at].style.starts_layer() { return NIL }
+        at = ui.nodes[at].parent
+    }
+    NIL
+}
+
+priv fn can_scroll(at: f32, max: f32, by: f32) -> bool { if by < 0.0 { at > 0.5 } else { by > 0.0 && at < max - 0.5 } }
+
+fn within_scroll(at: Vec2, max: Vec2) -> Vec2 { vec2(at.x.min(max.x).max(0.0), at.y.min(max.y).max(0.0)) }
+
+/// Moves every area on toward where it's going, by [[Ui.dt]].
+fn scroll_on(mut ui: Ui) {
+    let left = if ui.reduced_motion { 0.0f32 } else { std.f32.exp(-ui.dt / SCROLL_TIME) }
+    for i in 0..ui.nodes.len() {
+        if !(ui.nodes[i].style.scroll_x || ui.nodes[i].style.scroll_y) { continue }
+        let k = ui.nodes[i].kept
+        let to = within_scroll(ui.kept[k].scroll_to, ui.kept[k].scroll_max)
+        ui.kept[k].scroll_to = to
+        let rest = to.sub(ui.kept[k].scroll)
+        // Less than half a point is nothing to see
+        ui.kept[k].scroll = if rest.length() * left < 0.5 { to } else { to.sub(rest.scale(left)) }
+    }
+}
+
+fn is_scrolling(ui: Ui) -> bool {
+    for n in ui.nodes {
+        if (n.style.scroll_x || n.style.scroll_y) && ui.kept[n.kept].scroll != ui.kept[n.kept].scroll_to { return true }
+    }
+    false
+}
+
+/// Does what [[Ui.scroll_to]] asked for, now that layout knows where everything goes.
+fn scroll_to_wanted(mut ui: Ui) {
+    let ids = std.mem.take(mut ui.input.reveal)
+    for id in ids { bring_into_view(mut ui, ui.find_node(id)) }
+}
+
+fn bring_into_view(mut ui: Ui, n: u32) {
+    if n == NIL { return }
+    // Where it is in what's around it, going outward
+    let r = ui.nodes[n].rect
+    let at = n
+    while ui.nodes[at].parent != NIL && !ui.nodes[at].style.place.floats() {
+        at = ui.nodes[at].parent
+        let area = ui.nodes[at].rect
+        let k = ui.nodes[at].kept
+        let to = ui.kept[k].scroll_to
+        if ui.nodes[at].style.scroll_x { to.x = scroll_showing(to.x, area.w, r.x, r.w) }
+        if ui.nodes[at].style.scroll_y { to.y = scroll_showing(to.y, area.h, r.y, r.h) }
+        if ui.nodes[at].style.scroll_x || ui.nodes[at].style.scroll_y {
+            to = within_scroll(to, ui.kept[k].scroll_max)
+            ui.kept[k].scroll_to = to
+            r = r.offset(vec2(-to.x, -to.y))
+        }
+        r = r.offset(vec2(area.x, area.y))
+    }
+}
+
+/// The nearest scroll position to `now` where `size` points at `at` are visible, or their start when there's no room.
+fn scroll_showing(now: f32, room: f32, at: f32, size: f32) -> f32 {
+    let first = at - REVEAL_SPACE
+    let last = at + size + REVEAL_SPACE - room
+    if now > first || last > first { first } else if now < last { last } else { now }
+}

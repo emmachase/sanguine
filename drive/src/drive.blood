@@ -1,0 +1,895 @@
+/// Uses an app the way a person would, on command. This is what a host needs:
+///
+/// ```blood
+/// // In win.frame(), after `ui.finish()` said `.Painted`:
+/// loop {
+///     match move drive.turn(mut ui) {
+///         .Listen => if read_line() is .Some(line) { drive.hear(line) } else { return false }
+///         .Frame { events, secs, real } => {
+///             if real { sleep(secs) }
+///             now += secs
+///             ui.begin(move events, now)
+///             return true // the app declares, then `ui.finish()` and here again
+///         }
+///         .Look => { let p = draw_offscreen(ui.scene); drive.see(p.w, p.h, move p.rgba) }
+///         .Say(line) => write_line(line)
+///         .Quit => return false
+///     }
+/// }
+/// ```
+///
+/// - While `ui.finish()` says `.Again` the host does what it always does, [[Drive.turn]] isn't asked.
+/// - Time is the host's `now`, and only moves by `secs`: a 60th of a second or less, or more to jump to
+///   [[sg.Ui.wake_at]]. A driven app never wakes up for that by itself.
+/// - The host leaves [[sg.Ui.requests]] alone: copying, pasting, links, file dialogs and menus are told and answered here.
+/// - A host that can't draw calls [[Drive.blind]] instead of [[Drive.see]].
+/// - [[Drive.took]] is optional and only feeds `perf`.
+namespace sg.drive
+
+/// What the host does next, before it asks again.
+pub enum Turn {
+    /// Wait for a line, as long as it takes, and give it to [[Drive.hear]]
+    Listen
+    /// Begin a frame with these events after this much time. With `real` really wait that long, because something
+    /// outside of the window is awaited.
+    Frame { events: Vec<sg.Event>, secs: f64, real: bool }
+    /// Draw the scene as it is and give the pixels to [[Drive.see]]
+    Look
+    /// Write this line to who asked
+    Say(str)
+    Quit
+}
+
+pub const TICK: f32 = 1.0 / 60.0
+/// How long animations may take before something counts as endless
+priv const PATIENCE: f32 = 3.0
+
+/// One step of a command. `slot` 0 is what it's about, 1 where a drag goes.
+priv enum Step {
+    Feed(sg.Event)
+    Find { slot: u64, sel: str }
+    Enabled(u64)
+    Reveal(u64)
+    Point { slot: u64, at: Option<sg.Vec2> }
+    OnTop(u64)
+    Down { button: sg.MouseButton, clicks: u32 }
+    Up(sg.MouseButton)
+    /// A part of the way from slot 0 to slot 1, or by this much
+    Toward { by: Option<sg.Vec2>, part: f32 }
+    Wheel(sg.Vec2)
+    Pinch(f32)
+    /// To the time the app waits for
+    Jump
+    Reply(Vec<str>)
+    ClickInto(u64)
+    HasFocus
+    GiveFocus(u64)
+    Time(f32)
+    Settle(f32)
+    Until { sel: str, gone: bool, max: f32 }
+    Look
+    Film { every: f32, count: u64 }
+    /// The window's size and scale, the rest stays
+    Size { w: Option<f32>, h: Option<f32>, scale: Option<f32> }
+    Still
+    LintHere
+    /// Lints in 3 widths, 2 scales and both themes, then goes back
+    Matrix
+    /// Answers with what changed
+    Answer
+    /// Answers a question about the tree as it is
+    Tell
+    ReplayStart
+}
+
+/// What a step came to.
+priv enum Did { Next, Stay(Turn), Then(Turn) }
+
+/// A finding and in which windows of a matrix it was there.
+priv struct Seen { finding: Finding, at: Vec<u64> }
+
+@derive(Copy)
+priv struct Setting { w: f32, scale: f32, dark: bool }
+
+pub struct Drive {
+    refs: Refs
+    /// What who asks knows of the window
+    last: Page = .{}
+    /// Counts the changes that were told
+    pub rev: u64 = 0
+    started: bool = false
+    quitting: bool = false
+    /// The first page, to see whether a recording fits
+    start: str = ""
+
+    // The command at work
+    ask_id: u64 = 0
+    command: Command = .{}
+    input: str = ""
+    todo: Vec<Step> = []
+    at: u64 = 0
+    /// Seconds and turns in the current step
+    spent: f32 = 0.0
+    count: u64 = 0
+    quiet: u64 = 0
+    nodes: [u64; 2] = [0u64, 0]
+    points: [sg.Vec2; 2] = [sg.Vec2 {}, sg.Vec2 {}]
+    /// Lines to tell before what changed
+    notes: Vec<str> = []
+    pictures: Vec<Picture> = []
+    times: Vec<u64> = []
+    blind_why: str = ""
+
+    // What the app asked of the system
+    seen_frame: u64 = 0
+    clipboard: str = ""
+    paste_due: bool = false
+    open: Vec<Open> = []
+
+    // Lint
+    lists: Lists
+    unkeyed: Vec<(u64, u64)> = []
+    restless: str = ""
+    seen: Vec<Seen> = []
+    settings: Vec<Setting> = []
+
+    out: Vec<str> = []
+    /// The last answer as plain text, and whether it was a good one
+    pub text: str = ""
+    pub ok: bool = true
+
+    // Actions and their answers since the app started
+    log: Vec<(str, str)> = []
+    replay: Vec<(str, str)> = []
+    replay_at: u64 = 0
+    replaying: bool = false
+
+    frames: u64 = 0
+    took_view: f64 = 0.0
+    took_finish: f64 = 0.0
+    took_draw: f64 = 0.0
+    took_most: f64 = 0.0
+    took_frames: u64 = 0
+}
+
+pub fn Drive.new() -> Drive { Drive { refs: Refs.new(), lists: Lists.new() } }
+
+/// A line from who asks: `{"id":1,"do":["click","#save"]}`, or just `click '#save'`.
+pub fn Drive.hear(mut d: Drive, line: str) {
+    if line.trim().is_empty() { return }
+    let r = Asked.parse(line) catch { Refused { why } => {
+        d.ask_id = 0
+        d.finish(false, move why, [])
+        return
+    } }
+    d.ask_id = r.id
+    d.input = r.input.clone()
+    d.ask(r.words)
+}
+
+/// Starts a command, given as words.
+pub fn Drive.ask(mut d: Drive, words: Vec<str>) {
+    d.pictures = []
+    d.times = []
+    d.seen = []
+    d.notes = []
+    d.restless = ""
+    let c = Command.parse(words) catch { Refused { why } => {
+        d.command = Command {}
+        d.finish(false, move why, [])
+        return
+    } }
+    d.command = move c
+    d.begin_command()
+}
+
+priv fn Drive.begin_command(mut d: Drive) {
+    d.at = 0
+    d.new_step()
+    let todo = plan_all(d.command) catch { Refused { why } => {
+        d.todo = []
+        d.finish(false, move why, [])
+        return
+    } }
+    d.todo = move todo
+}
+
+/// The picture that `.Look` asked for: rows from the top, RGBA.
+pub fn Drive.see(mut d: Drive, w: u64, h: u64, move rgba: Vec<u8>) {
+    if rgba.len() != w * h * 4 || w * h == 0 {
+        d.blind_why = "the picture has ${rgba.len()} bytes, not $w x $h x 4"
+        return
+    }
+    d.pictures.push(Picture { w, h, rgba })
+}
+
+pub fn Drive.blind(mut d: Drive, why: str) { d.blind_why = why.clone() }
+
+/// How many milliseconds the last frame took to declare, to finish and to draw.
+pub fn Drive.took(mut d: Drive, view: f64, finish: f64, draw: f64) {
+    d.took_frames += 1
+    d.took_view += view
+    d.took_finish += finish
+    d.took_draw += draw
+    d.took_most = d.took_most.max(view + finish + draw)
+}
+
+/// What the host has to do now. Ask with the tree as [[sg.Ui.finish]] left it.
+pub fn Drive.turn(mut d: Drive, mut ui: sg.Ui) -> Turn {
+    d.watch(ui)
+    if !d.started {
+        if d.settle(ui, PATIENCE) is .Some(t) { return d.frame([], TICK, false) }
+        d.started = true
+        d.new_step()
+        d.last = d.page(ui, false)
+        d.last.learn(mut d.refs)
+        d.lists = lists_of(ui)
+        d.start = d.last.text(mut d.refs, Show {})
+    }
+    loop {
+        if d.out.len() > 0 {
+            let line = std.mem.take(mut d.out[0])
+            d.out.drop_front(1)
+            return .Say(move line)
+        }
+        if d.at >= d.todo.len() { return if d.quitting { Turn.Quit } else { Turn.Listen } }
+        let step = d.todo[d.at].clone()
+        let did = d.run(mut ui, move step) catch { Refused { why } => {
+            d.todo = []
+            d.at = 0
+            d.finish(false, move why, [])
+            continue
+        } }
+        match move did {
+            .Next => d.next_step(),
+            .Stay(t) => return t,
+            .Then(t) => {
+                d.next_step()
+                return t
+            }
+        }
+    }
+}
+
+priv fn Drive.new_step(mut d: Drive) {
+    d.spent = 0.0
+    d.count = 0
+    d.quiet = 0
+}
+
+priv fn Drive.next_step(mut d: Drive) {
+    // Answering may have started the next command of a replay
+    d.at += 1
+    d.new_step()
+}
+
+priv fn Drive.frame(mut d: Drive, move events: Vec<sg.Event>, secs: f32, real: bool) -> Turn {
+    if d.paste_due {
+        d.paste_due = false
+        events.push(.Paste(d.clipboard.clone()))
+    }
+    .Frame { events: move events, secs: secs.to_f64(), real }
+}
+
+/// Once for every frame: what the app asked of the system.
+priv fn Drive.watch(mut d: Drive, ui: sg.Ui) {
+    if d.seen_frame == ui.frame { return }
+    d.seen_frame = ui.frame
+    d.frames += 1
+    for r in ui.requests {
+        match r {
+            .Copy(text) => {
+                d.clipboard = text.clone()
+                d.notes.push("copied ${quote(text, LONG_TEXT)}")
+            }
+            .Paste => d.paste_due = true,
+            .OpenUrl(url) => d.notes.push("wants to open $url"),
+            .Title(title) => d.notes.push("window title ${quote(title, LONG_TEXT)}"),
+            .Cursor(_) => {}
+            .Ime(_) => {}
+            .Ask { key, question } => {
+                let at = d.open.find_index { o => o.key == key }
+                if at is .Some(i) { let _ = d.open.try_remove(i) }
+                d.open.push(Open { key: key.clone(), question: question.clone() })
+            }
+        }
+    }
+}
+
+/// The page with what only the driver knows.
+priv fn Drive.page(d: Drive, ui: sg.Ui, all: bool) -> Page {
+    let page = page_of(ui, all)
+    for o in d.open { page.asks.push((o.key.clone(), "${o.text()}. ${o.how()}, or cancel")) }
+    page
+}
+
+/// Puts steps right after the current one.
+priv fn Drive.insert_steps(mut d: Drive, move steps: Vec<Step>) {
+    for i in d.at + 1..d.todo.len() { steps.push(d.todo[i].clone()) }
+    d.todo.truncate(d.at + 1)
+    d.todo.append_move(move steps)
+}
+
+priv fn matrix_steps(ui: sg.Ui) -> Vec<Step> {
+    let steps: Vec<Step> = []
+    let at = ui.size.x
+    let wide = [(at * 0.6).round().max(320.0), at, (at * 1.6).round()]
+    for w in wide {
+        for scale in [1.0f32, 1.5] {
+            for dark in [true, false] {
+                steps.push(.Size { w: .Some(w), h: .None, scale: .Some(scale) })
+                steps.push(.Feed(.Dark(dark)))
+                steps.push(.Settle(PATIENCE))
+                steps.push(.LintHere)
+            }
+        }
+    }
+    steps.push(.Size { w: .Some(at), h: .None, scale: .Some(ui.scale) })
+    steps.push(.Feed(.Dark(ui.dark)))
+    steps.push(.Settle(PATIENCE))
+    steps
+}
+
+/// `.Some` while another frame is needed until nothing moves. A caret that blinks doesn't count as moving.
+priv fn Drive.settle(mut d: Drive, ui: sg.Ui, limit: f32) -> Option<()> {
+    if d.count > 0 {
+        let moving = false
+        for k in ui.kept { if k.moving { moving = true } }
+        if !ui.awake && !moving && !d.paste_due { return .None }
+        d.quiet = if moving { 0 } else { d.quiet + 1 }
+        if d.quiet >= 20 { return .None }
+        if d.spent >= limit {
+            d.restless = still_moving(ui, mut d.refs)
+            d.notes.push("still moving after ${num(limit * 1000.0)} ms: ${d.restless}")
+            return .None
+        }
+    }
+    d.count += 1
+    d.spent += TICK
+    .Some(())
+}
+
+priv fn still_moving(ui: sg.Ui, mut refs: Refs) -> str {
+    let sems = ui.semantics()
+    let names: Vec<str> = []
+    for n in 0..ui.nodes.len() {
+        if !ui.kept[ui.nodes[n].kept].moving { continue }
+        let who = whereabouts(ui, sems, n.to_u32(), mut refs)
+        if !names.contains(who) && names.len() < 3 { names.push(move who) }
+    }
+    if names.len() == 0 { "something without a node" } else { std.text.join(names, ", ") }
+}
+
+/// Index of the node with this id, as long as it's declared.
+priv fn node_of(ui: sg.Ui, id: u64) -> Option<u32> {
+    if ui.index.lookup(id) is .Some(k) {
+        let n = ui.kept[k].node
+        if n != sg.NIL && n < ui.nodes.len() && ui.nodes[n].id == id && !ui.is_gone(n.to_u64()) { return .Some(n) }
+    }
+    .None
+}
+
+priv fn node_or_refuse(ui: sg.Ui, id: u64, refs: Refs) -> u32 fails { Refused } {
+    if node_of(ui, id) is .Some(n) { return n }
+    fail Refused { why: "it went away while this was done. It was ${refs.who(id)}" }
+}
+
+priv fn Drive.run(mut d: Drive, mut ui: sg.Ui, move step: Step) -> Did fails { Refused } {
+    match move step {
+        .Feed(e) => .Then(d.frame([move e], TICK, false)),
+        .Find { slot, sel } => {
+            let sems = ui.semantics()
+            let i = pick(ui, sems, mut d.refs, sel)?
+            d.nodes[slot] = sems[i].id
+            d.refs.remember(sems[i].id, title_of(ui, sems[i]))
+            .Next
+        }
+        .Enabled(slot) => {
+            for s in ui.semantics() {
+                if s.id == d.nodes[slot] && s.disabled { fail Refused { why: "${describe_sem(ui, s, mut d.refs)} is disabled" } }
+            }
+            .Next
+        }
+        .Reveal(slot) => d.reveal(mut ui, slot)?,
+        .Point { slot, at } => {
+            let n = node_or_refuse(ui, d.nodes[slot], d.refs)?
+            let k = ui.nodes[n].kept
+            let bounds = ui.kept[k].shown
+            let visible = ui.kept[k].visible
+            let p = if visible.contains(bounds.center()) { bounds.center() } else { visible.center() }
+            if at is .Some(offset) { p = sg.vec2(bounds.x + offset.x, bounds.y + offset.y) }
+            d.points[slot] = p
+            .Then(d.frame([.Move(p)], TICK, false))
+        }
+        .OnTop(slot) => {
+            d.check_on_top(ui, slot)?
+            .Next
+        }
+        .Down { button, clicks } => .Then(d.frame([.Down { at: d.points[0], button, clicks, mods: .{} }], TICK, false)),
+        .Up(button) => {
+            let at = if d.command.verb == "drag" { d.points[1] } else { d.points[0] }
+            .Then(d.frame([.Up { at, button, mods: .{} }], TICK, false))
+        }
+        .Toward { by, part } => {
+            let from = d.points[0]
+            let to = d.points[1]
+            if by is .Some(v) { to = from.add(v) } else if node_of(ui, d.nodes[1]) is .Some(n) {
+                to = ui.kept[ui.nodes[n].kept].shown.center()
+            }
+            d.points[1] = to
+            .Then(d.frame([.Move(from.add(to.sub(from).scale(part)))], TICK, false))
+        }
+        .Wheel(v) => .Then(d.frame([.Wheel { at: d.points[0], dx: v.x, dy: v.y, precise: true, mods: .{} }], TICK, false)),
+        .Pinch(scale) => .Then(d.frame([.Pinch { at: d.points[0], scale, phase: .Moving }, .Pinch { at: d.points[0], scale: 1.0, phase: .Ended }], TICK, false)),
+        .Jump => {
+            if ui.wake_at >= sg.NEVER { fail Refused { why: "no timer is waiting" } }
+            .Then(d.frame([], (ui.wake_at - ui.now).to_f32().max(0.0), false))
+        }
+        .Reply(words) => {
+            let (i, answer) = answer_to(d.open, words)?
+            let key = d.open[i].key.clone()
+            let _ = d.open.try_remove(i)
+            .Then(d.frame([.Answer { key, answer }], TICK, false))
+        }
+        .ClickInto(slot) => {
+            let n = node_or_refuse(ui, d.nodes[slot], d.refs)?
+            if node_of(ui, ui.focus) is .Some(f) && is_inside(ui, f, n) { return .Next }
+            let rest: Vec<Step> = [.Reveal(slot), .Point { slot, at: .None }, .OnTop(slot), .Down { button: .Left, clicks: 1 }, .Up(.Left)]
+            d.insert_steps(move rest)
+            .Next
+        }
+        .HasFocus => {
+            if ui.focus == 0 { fail Refused { why: "nothing has the focus. Name the field: type '#name' 'text'" } }
+            if d.command.verb == "type" && d.command.words.len() > 1 {
+                let n = node_or_refuse(ui, d.nodes[0], d.refs)?
+                let ok = if node_of(ui, ui.focus) is .Some(f) { is_inside(ui, f, n) } else { false }
+                if !ok {
+                    fail Refused { why: "clicking ${d.refs.who(d.nodes[0])} didn't give it the focus, so there's nowhere to type. Is it a text field?" }
+                }
+            }
+            .Next
+        }
+        .GiveFocus(slot) => {
+            let n = node_or_refuse(ui, d.nodes[slot], d.refs)?
+            if !ui.nodes[n].style.focusable {
+                fail Refused { why: "${d.refs.who(d.nodes[slot])} can't take the focus, it needs focusable: true" }
+            }
+            ui.focus = d.nodes[slot]
+            ui.focus_shown = true
+            .Then(d.frame([], TICK, false))
+        }
+        .Time(secs) => {
+            let left = secs - d.spent
+            if left <= 0.0001 { return .Next }
+            let dt = left.min(TICK)
+            d.spent += dt
+            .Stay(d.frame([], dt, false))
+        }
+        .Settle(limit) => if d.settle(ui, limit) is .Some(_) { .Stay(d.frame([], TICK, false)) } else { .Next },
+        .Until { sel, gone, max } => {
+            let there = Selector.parse(sel, d.refs)?.all(ui, ui.semantics(), d.refs).len() > 0
+            if there != gone { return .Next }
+            if d.spent >= max {
+                let page = d.page(ui, false)
+                page.learn(mut d.refs)
+                fail Refused {
+                    why: "$sel is ${if gone { "still there" } else { "not there" }} after ${num(max * 1000.0)} ms. --max ms waits longer, snap shows what's there",
+                }
+            }
+            d.spent += TICK
+            .Stay(d.frame([], TICK, true))
+        }
+        .Look => {
+            d.blind_why = ""
+            .Then(.Look)
+        }
+        .Film { every, count } => {
+            if !d.blind_why.is_empty() { fail Refused { why: "no picture: ${d.blind_why}" } }
+            // `count` of the step is the next picture, `spent` the time since the last one
+            if d.pictures.len() >= count { return .Next }
+            if d.pictures.len() == d.count {
+                d.count += 1
+                d.times.push((d.count - 1) * (every * 1000.0).round().to_u64())
+                d.spent = 0.0
+                return .Stay(.Look)
+            }
+            if every - d.spent <= 0.0001 { fail Refused { why: "no picture came from the app" } }
+            let dt = (every - d.spent).min(TICK)
+            d.spent += dt
+            .Stay(d.frame([], dt, false))
+        }
+        .Still => d.check_still(ui),
+        .Size { w, h, scale } => .Then(d.frame([.Resize { w: w ?? ui.size.x, h: h ?? ui.size.y, scale: scale ?? ui.scale }], TICK, false)),
+        .LintHere => {
+            d.lint_pass(ui)
+            .Next
+        }
+        .Matrix => {
+            d.insert_steps(matrix_steps(ui))
+            .Next
+        }
+        .Answer => {
+            d.answer(ui)
+            .Next
+        }
+        .Tell => {
+            d.tell_about(ui)?
+            .Next
+        }
+        .ReplayStart => {
+            d.start_replay(ui)?
+            .Next
+        }
+    }
+}
+
+/// Scrolls everything around the node until its middle can be seen.
+priv fn Drive.reveal(mut d: Drive, mut ui: sg.Ui, slot: u64) -> Did fails { Refused } {
+    let n = node_or_refuse(ui, d.nodes[slot], d.refs)?
+    let k = ui.nodes[n].kept
+    let bounds = ui.kept[k].shown
+    let who = d.refs.who(d.nodes[slot])
+    if bounds.is_empty() { fail Refused { why: "$who is ${num(bounds.w)}x${num(bounds.h)}, so there's nothing to point at. why explains its size" } }
+    if ui.kept[k].visible.contains(bounds.center()) { return .Next }
+    let changed = false
+    let target = bounds
+    let at = ui.nodes[n].parent
+    while at != sg.NIL && d.count < 8 {
+        if ui.nodes[at].style.scroll_x || ui.nodes[at].style.scroll_y {
+            let a = ui.nodes[at].kept
+            let area = ui.kept[a].shown
+            let was = ui.kept[a].scroll
+            let to = sg.vec2(
+                (was.x + into_view(target.x, target.w, area.x, area.w)).clamp(0.0, ui.kept[a].scroll_max.x.max(0.0)),
+                (was.y + into_view(target.y, target.h, area.y, area.h)).clamp(0.0, ui.kept[a].scroll_max.y.max(0.0)),
+            )
+            if to != was {
+                ui.kept[a].scroll = to
+                ui.kept[a].scroll_to = to
+                target = target.offset(was.sub(to))
+                changed = true
+            }
+        }
+        at = ui.nodes[at].parent
+    }
+    if changed {
+        d.count += 1
+        return .Stay(d.frame([], TICK, false))
+    }
+    let big = "${num(ui.size.x)}x${num(ui.size.y)}"
+    if !ui.kept[k].visible.is_empty() { return .Next }
+    fail Refused { why: "$who can't be seen: it's at ${rect_text(bounds)} in the $big window, and scrolling doesn't bring it in. Try resize, or lint --rule unreachable" }
+}
+
+/// How far to scroll so that `size` from `at` is in the area, with a little room around it.
+priv fn into_view(at: f32, size: f32, area: f32, area_size: f32) -> f32 {
+    if at < area || size > area_size { return at - area - 8.0 }
+    if at + size > area + area_size { at + size - area - area_size + 8.0 } else { 0.0 }
+}
+
+/// Whether the pointer really is over the node now, as the app's own hit testing sees it.
+priv fn Drive.check_on_top(mut d: Drive, ui: sg.Ui, slot: u64) fails { Refused } {
+    let n = node_or_refuse(ui, d.nodes[slot], d.refs)?
+    let who = d.refs.who(d.nodes[slot])
+    let p = d.points[slot]
+    let place = "${num(p.x)},${num(p.y)}"
+    let pressable = ui.nodes[n].style.pressable || ui.nodes[n].style.focusable
+    if node_of(ui, ui.input.hot) is .Some(hot) {
+        // Text in a button presses the button. But when the node itself should react, what's around it isn't enough.
+        if is_inside(ui, hot, n) || (!pressable && is_inside(ui, n, hot)) { return }
+        let sems = ui.semantics()
+        let other = whereabouts(ui, sems, hot, mut d.refs)
+        fail Refused { why: "$who is covered by $other at $place. Close or move that first, or use --at x,y" }
+    }
+    if d.command.verb == "hover" { return }
+    if !pressable { fail Refused { why: "$who doesn't react to the mouse, and nothing around it does. snap shows what can be pressed" } }
+    fail Refused { why: "nothing reacts at $place, where $who is. Is it ghost: true, or behind something modal?" }
+}
+
+/// Declares once more without any time or input: a view that isn't the same then has effects.
+priv fn Drive.check_still(mut d: Drive, ui: sg.Ui) -> Did {
+    let page = d.page(ui, true)
+    if d.count == 0 {
+        page.learn(mut d.refs)
+        d.last = move page
+        d.count = 1
+        return .Stay(d.frame([], 0.0, false))
+    }
+    let diff = changes(d.last, page, mut d.refs)
+    if !diff.is_empty() {
+        let first: str = std.text.lines(diff)[0].clone()
+        d.seen.push(Seen {
+            finding: Finding {
+                rule: "impure-view", id: 0, who: "the view", what: "is different when it's declared twice without input: $first",
+                fix: "change state only after ui.button(..), ui.clicked() and the like, or outside of the view",
+            },
+            at: [],
+        })
+    }
+    d.last = d.page(ui, false)
+    .Next
+}
+
+priv fn Drive.lint_pass(mut d: Drive, ui: sg.Ui) {
+    let nth = d.settings.len()
+    d.settings.push(Setting { w: ui.size.x, scale: ui.scale, dark: ui.dark })
+    let found = lint(ui, mut d.refs)
+    if !d.restless.is_empty() {
+        found.push(Finding {
+            rule: "restless", id: 0, who: d.restless.clone(), what: "still moves after ${num(PATIENCE * 1000.0)} ms without input",
+            fix: "an animation that ends, unless it's meant to run for as long as it's shown",
+        })
+        d.restless = ""
+    }
+    d.notes = []
+    for f in move found {
+        let known = d.seen.find_index { s => s.finding.rule == f.rule && s.finding.id == f.id && s.finding.who == f.who }
+        // The same rule can complain twice about a node in one pass, that's two findings
+        if known is .Some(i) && !d.seen[i].at.contains(nth) { d.seen[i].at.push(nth) } else { d.seen.push(Seen { finding: move f, at: [nth] }) }
+    }
+}
+
+/// In which windows something was found, empty for all.
+priv fn where_seen(all: Vec<Setting>, at: Vec<u64>) -> str {
+    if at.len() == all.len() || at.len() == 0 { return "" }
+    let parts: Vec<str> = []
+    let widths: Vec<str> = []
+    let scales: Vec<str> = []
+    let every_w: Vec<str> = []
+    let every_scale: Vec<str> = []
+    let dark: u64 = 0
+    for i in 0..all.len() {
+        let here = at.contains(i)
+        let w = num(all[i].w)
+        let s = num(all[i].scale)
+        if here && !widths.contains(w) { widths.push(w.clone()) }
+        if here && !scales.contains(s) { scales.push(s.clone()) }
+        if !every_w.contains(w) { every_w.push(move w) }
+        if !every_scale.contains(s) { every_scale.push(move s) }
+        if here && all[i].dark { dark += 1 }
+    }
+    if widths.len() < every_w.len() { parts.push("${std.text.join(widths, ", ")} wide") }
+    if scales.len() < every_scale.len() { parts.push("scale ${std.text.join(scales, ", ")}") }
+    if dark == at.len() { parts.push("dark") } else if dark == 0 { parts.push("light") }
+    if parts.len() == 0 { "sometimes" } else { "only ${std.text.join(parts, ", ")}" }
+}
+
+/// Answers with what's different from what was told last.
+priv fn Drive.answer(mut d: Drive, ui: sg.Ui) {
+    let page = d.page(ui, false)
+    page.learn(mut d.refs)
+    let lists = lists_of(ui)
+    d.unkeyed.append_copy(d.lists.moved(lists))
+    d.lists = move lists
+    let diff = changes(d.last, page, mut d.refs)
+    let text: str = ""
+    for n in d.notes { text.push("$n\n") }
+    if diff.is_empty() { text.push("no change\n") } else {
+        d.rev += 1
+        text.push(diff)
+    }
+    d.last = move page
+    d.finish(true, move text, [])
+}
+
+/// Sends an answer, or when replaying compares it and goes on.
+priv fn Drive.finish(mut d: Drive, ok: bool, move text: str, save: [u8]) {
+    if d.replaying {
+        let i = d.replay_at
+        if ok && text == d.replay[i].1 {
+            d.replay_at += 1
+            if d.replay_at < d.replay.len() {
+                d.notes = []
+                d.begin_replayed()
+                return
+            }
+            d.replaying = false
+            d.say(true, "${d.replay.len()} actions, all as recorded\n", [])
+            return
+        }
+        d.replaying = false
+        d.say(false, "action ${i + 1} of ${d.replay.len()} came out different: ${d.replay[i].0}\nrecorded:\n${d.replay[i].1}now:\n$text", [])
+        return
+    }
+    if ok && is_action(d.command.verb) { d.log.push((join_words(d.command.to_words()), text.clone())) }
+    d.say(ok, move text, save)
+}
+
+priv fn Drive.say(mut d: Drive, ok: bool, move text: str, save: [u8]) {
+    d.out.push(answer_line(d.ask_id, ok, d.rev, text, save))
+    d.text = move text
+    d.ok = ok
+}
+
+priv fn Drive.begin_replayed(mut d: Drive) {
+    let words = split_words(d.replay[d.replay_at].0)
+    let c = Command.parse(words) catch { Refused { why } => {
+        d.replaying = false
+        d.say(false, move why, [])
+        return
+    } }
+    d.command = move c
+    d.begin_command()
+    // The step that's done now is counted after this
+    d.todo = Vec.from_fn(d.todo.len() + 1) { i => if i == 0 { Step.Time(0.0) } else { d.todo[i - 1].clone() } }
+}
+
+priv fn Drive.start_replay(mut d: Drive, ui: sg.Ui) fails { Refused } {
+    let (start, log) = parse_recording(d.input)?
+    if log.len() == 0 { fail Refused { why: "nothing is recorded in that file" } }
+    let page = d.page(ui, false)
+    let now = page.text(mut d.refs, Show {})
+    if now != start { fail Refused { why: "the app isn't where the recording began. Start it anew: sg stop, sg start <app>. At its start there was:\n$start" } }
+    d.last = move page
+    d.lists = lists_of(ui)
+    d.replay = move log
+    d.replay_at = 0
+    d.replaying = true
+    d.begin_replayed()
+}
+
+/// Answers everything that only looks.
+priv fn Drive.tell_about(mut d: Drive, ui: sg.Ui) fails { Refused } {
+    let verb = d.command.verb.clone()
+    match verb {
+        "snap" => {
+            let all = d.command.has("all")
+            let show = Show { depth: d.command.number("depth", 99.0)?.max(0.0).to_u32(), rects: d.command.has("rects"), full: d.command.has("full") || all }
+            if d.command.words.len() > 0 {
+                show.root = d.nodes[0]
+                // What's folded away shows itself when it's asked for
+                if d.page(ui, false).find(show.root) is .None { all = true }
+            }
+            let page = d.page(ui, all)
+            page.learn(mut d.refs)
+            let text: str = ""
+            for n in d.notes { text.push("$n\n") }
+            text.push(page.text(mut d.refs, show))
+            if !(d.page(ui, false).same_as(d.last)) { d.rev += 1 }
+            d.last = d.page(ui, false)
+            d.finish(true, move text, [])
+        }
+        "find" => d.finish(true, d.find_text(ui)?, []),
+        "get" | "why" => {
+            let sems = ui.semantics()
+            let i = sems.find_index({ s => s.id == d.nodes[0] }) ?? 0
+            let text = if verb == "get" { get_text(ui, sems, i, mut d.refs) } else { why_text(ui, sems, i, mut d.refs) }
+            d.finish(true, move text, [])
+        }
+        "shot" => d.tell_shot(ui)?,
+        "strip" => d.tell_strip(ui)?,
+        "lint" => d.tell_lint(ui),
+        "perf" => {
+            let text = d.perf_text(ui)
+            d.finish(true, move text, [])
+        }
+        "record" => {
+            let file = recording(d.start, d.log)
+            d.finish(true, "${d.log.len()} actions\n", file)
+        }
+        "help" => d.finish(true, help_text(), []),
+        "quit" => {
+            d.quitting = true
+            d.finish(true, "bye\n", [])
+        }
+        _ => d.finish(false, "$verb can't be told", []),
+    }
+}
+
+priv fn Drive.find_text(mut d: Drive, ui: sg.Ui) -> str fails { Refused } {
+    let want = std.text.ascii_lower_str(std.text.join(d.command.words, " "))
+    let page = d.page(ui, false)
+    page.learn(mut d.refs)
+    let out: str = ""
+    let count: u64 = 0
+    for i in 0..page.entries.len() {
+        let all = std.text.ascii_lower_str("${page.entries[i].name} #${page.entries[i].key} ${page.entries[i].value}")
+        if !all.contains(want) { continue }
+        count += 1
+        if count > 20 { continue }
+        out.push(page.entries[i].line(mut d.refs))
+        if page.entries[i].depth > 1 && page.find(page.entries[i].parent) is .Some(p) {
+            out.push(" in ${d.refs.name(page.entries[p].id)} ${page.entries[p].title()}")
+        }
+        out.push("\n")
+    }
+    if count == 0 { fail Refused { why: "'${std.text.join(d.command.words, " ")}' is in no name, key or value. snap shows what's there" } }
+    if count > 20 { out.push("… ${count - 20} more\n") }
+    out
+}
+
+/// The part of the window in pixels that `--of` asks for, or all of it.
+priv fn Drive.cut(d: Drive, ui: sg.Ui, p: Picture) -> Picture fails { Refused } {
+    if d.command.value("of") is .None { return p.crop(0, 0, p.w, p.h) }
+    let n = node_or_refuse(ui, d.nodes[0], d.refs)?
+    let r = ui.kept[ui.nodes[n].kept].shown.inset(-d.command.number("pad", 0.0)?)
+    let x = (r.x * ui.scale).floor().max(0.0)
+    let y = (r.y * ui.scale).floor().max(0.0)
+    let c = p.crop(x.to_u64(), y.to_u64(), ((r.right() * ui.scale).ceil() - x).max(0.0).to_u64(), ((r.bottom() * ui.scale).ceil() - y).max(0.0).to_u64())
+    if c.w == 0 || c.h == 0 { fail Refused { why: "${d.refs.who(d.nodes[0])} isn't in the picture" } }
+    c
+}
+
+priv fn Drive.tell_shot(mut d: Drive, ui: sg.Ui) fails { Refused } {
+    if d.pictures.len() == 0 { fail Refused { why: "no picture: ${if d.blind_why.is_empty() { "none came from the app" } else { d.blind_why }}" } }
+    let zoom = d.command.number("zoom", 1.0)?.round().clamp(1.0, 16.0).to_u64()
+    let p = d.cut(ui, d.pictures[0])?
+    if zoom > 1 { p = p.enlarge(zoom) }
+    let png = p.to_png()
+    d.finish(true, "${p.w}x${p.h} pixels\n", png)
+}
+
+priv fn Drive.tell_strip(mut d: Drive, ui: sg.Ui) fails { Refused } {
+    let cuts: Vec<Picture> = []
+    for i in 0..d.pictures.len() { cuts.push(d.cut(ui, d.pictures[i])?) }
+    let sheet = contact_sheet(cuts, d.times, 1600)
+    let png = sheet.to_png()
+    let text = "${cuts.len()} pictures on ${sheet.w}x${sheet.h} pixels, with their milliseconds\n"
+    let page = d.page(ui, false)
+    page.learn(mut d.refs)
+    text.push(changes(d.last, page, mut d.refs))
+    d.last = move page
+    d.finish(true, move text, png)
+}
+
+priv fn Drive.tell_lint(mut d: Drive, ui: sg.Ui) {
+    let wanted = d.command.value("rule") ?? ""
+    let found: Vec<Finding> = []
+    for s in d.seen {
+        let f = s.finding.clone()
+        let only = where_seen(d.settings, s.at)
+        if !only.is_empty() { f.what.push(" ($only)") }
+        found.push(move f)
+    }
+    for i in 0..d.unkeyed.len() {
+        let (parent, count) = d.unkeyed[i]
+        if found.find_index({ f => f.rule == "unkeyed-list" && f.id == parent }) is .Some(_) { continue }
+        found.push(unkeyed_finding(ui, mut d.refs, parent, count))
+    }
+    let n = d.settings.len()
+    let text = findings_text(found, wanted)
+    if n > 1 { text.push("in $n windows: 3 widths, 2 scales, dark and light\n") }
+    d.settings = []
+    d.finish(true, move text, [])
+}
+
+priv fn Drive.perf_text(d: Drive, ui: sg.Ui) -> str {
+    let out = "nodes ${ui.nodes.len()}, kept ${ui.kept.len()}, texts ${ui.texts.paras.len()}\n"
+    out.push("quads ${ui.scene.quads.len()}, draw steps ${ui.scene.steps.len()}, clips ${ui.scene.clips.len()}\n")
+    out.push("frames ${d.frames}, awake now: ${if ui.awake { "yes, something moves" } else { "no" }}\n")
+    if d.took_frames > 0 {
+        let n = d.took_frames.to_f64()
+        out.push("ms a frame: view ${ms(d.took_view / n)}, layout to paint ${ms(d.took_finish / n)}, draw ${ms(d.took_draw / n)}, slowest ${ms(d.took_most)}\n")
+    }
+    out
+}
+
+priv fn ms(x: f64) -> str { std.text.fmt_f64_fixed(x, 3) }
+
+/// Runs one command to its end with a view, for tests: `d.tell(mut ui, "click '#save'") { ui => view(mut app, mut ui) }`.
+/// Gives what it answers, [[Drive.ok]] says whether it worked. There are no pictures.
+pub fn Drive.tell(mut d: Drive, mut ui: sg.Ui, line: str, view: (mut sg.Ui) -> ()) -> str needs { sg.Fonts } {
+    if ui.frame == 0 { one_frame(mut ui, [], 0.0, view) }
+    d.input = ""
+    d.ask(split_words(line))
+    loop {
+        match move d.turn(mut ui) {
+            .Listen => return d.text.clone(),
+            .Quit => return d.text.clone(),
+            .Frame { events, secs, real: _ } => one_frame(mut ui, move events, ui.now + secs, view),
+            .Look => d.blind("tests have no renderer"),
+            .Say(_) => {}
+        }
+    }
+}
+
+priv fn one_frame(mut ui: sg.Ui, move events: Vec<sg.Event>, now: f64, view: (mut sg.Ui) -> ()) needs { sg.Fonts } {
+    ui.begin(move events, now)
+    view(mut ui)
+    let passes: u64 = 0
+    while ui.finish() == .Again && passes < 8 {
+        passes += 1
+        ui.begin([], now)
+        view(mut ui)
+    }
+}

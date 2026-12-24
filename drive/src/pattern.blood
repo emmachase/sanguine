@@ -1,0 +1,110 @@
+/// The small part of regular expressions that finding names needs: `.` `*` `+` `?` `[a-z]` `\d` `\w` `\s` `^` `$` `|`.
+namespace sg.drive
+
+/// What's wrong with a pattern, empty when nothing is.
+pub fn pattern_fault(p: str) -> str {
+    let at: u64 = 0
+    while at < p.len() {
+        let c = p.byte(at)
+        if c == '(' || c == ')' || c == '{' { return "groups and counts aren't supported, write a|b" }
+        if c == '\\' && at + 1 == p.len() { return "nothing after the last \\" }
+        if c == '[' && set_end(p, at) == p.len() + 1 { return "[ without ]" }
+        at = atom_end(p, at)
+    }
+    ""
+}
+
+/// Whether some part of `text` fits. `/save/i` ignores case.
+pub fn pattern_fits(pattern: str, text: str, any_case: bool) -> bool {
+    let p = if any_case { std.text.ascii_lower_str(pattern) } else { pattern.clone() }
+    let t = if any_case { std.text.ascii_lower_str(text) } else { text.clone() }
+    let from: u64 = 0
+    loop {
+        let to = branch_end(p, from)
+        if branch_fits(p[from..to], t) { return true }
+        if to >= p.len() { return false }
+        from = to + 1
+    }
+}
+
+priv fn branch_end(p: str, from: u64) -> u64 {
+    let at = from
+    while at < p.len() && p.byte(at) != '|' { at = atom_end(p, at) }
+    std.num.min(at, p.len())
+}
+
+priv fn branch_fits(p: str, t: str) -> bool {
+    if p.starts_with("^") { return fits_here(p, 1, t, 0) }
+    for start in 0..t.len() + 1 { if fits_here(p, 0, t, start) { return true } }
+    false
+}
+
+/// Just past the `]`, or past the end plus one when there's none.
+priv fn set_end(p: str, at: u64) -> u64 {
+    // A ] right at the start stands for itself
+    let i = if at + 1 < p.len() && p.byte(at + 1) == '^' { at + 3 } else { at + 2 }
+    while i < p.len() && p.byte(i) != ']' { i += 1 }
+    if i < p.len() { i + 1 } else { p.len() + 1 }
+}
+
+priv fn atom_end(p: str, at: u64) -> u64 {
+    match p.byte(at) {
+        '\\' => at + 2,
+        '[' => set_end(p, at),
+        _ => at + 1,
+    }
+}
+
+priv fn fits_here(p: str, at: u64, t: str, from: u64) -> bool {
+    if at >= p.len() { return true }
+    if p.byte(at) == '$' && at + 1 == p.len() { return from == t.len() }
+    let next = atom_end(p, at)
+    let count: u8 = if next < p.len() { p.byte(next) } else { 0 }
+    if count == '*' || count == '+' || count == '?' {
+        let least: u64 = if count == '+' { 1 } else { 0 }
+        let most: u64 = if count == '?' { 1 } else { t.len() }
+        let n: u64 = 0
+        while n < most && from + n < t.len() && atom_fits(p, at, next, t.byte(from + n)) { n += 1 }
+        loop {
+            if n >= least && fits_here(p, next + 1, t, from + n) { return true }
+            if n <= least { return false }
+            n -= 1
+        }
+    }
+    from < t.len() && atom_fits(p, at, next, t.byte(from)) && fits_here(p, next, t, from + 1)
+}
+
+priv fn atom_fits(p: str, at: u64, end: u64, c: u8) -> bool {
+    match p.byte(at) {
+        '.' => true,
+        '\\' => class_fits(p.byte(at + 1), c),
+        '[' => {
+            let not = p.byte(at + 1) == '^'
+            let i = if not { at + 2 } else { at + 1 }
+            let found = false
+            while i < end - 1 {
+                if p.byte(i) == '\\' && i + 1 < end - 1 {
+                    found = found || class_fits(p.byte(i + 1), c)
+                    i += 2
+                } else if i + 2 < end - 1 && p.byte(i + 1) == '-' {
+                    found = found || (c >= p.byte(i) && c <= p.byte(i + 2))
+                    i += 3
+                } else {
+                    found = found || c == p.byte(i)
+                    i += 1
+                }
+            }
+            found != not
+        }
+        x => x == c,
+    }
+}
+
+priv fn class_fits(class: u8, c: u8) -> bool {
+    match class {
+        'd' => c >= '0' && c <= '9',
+        'w' => c >= 128 || c == '_' || std.text.is_ascii_alnum(c),
+        's' => std.text.is_ascii_space(c),
+        x => x == c,
+    }
+}

@@ -1,0 +1,61 @@
+namespace sg
+
+/// A family of three joined by zero-width joiners (18 bytes), one character to the user.
+const FAMILY: str = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
+
+test "a caret inside a character moves to its end" {
+    // e and a combining acute, 3 bytes
+    let text = "e\u{301}x"
+    assert caret_near(text, 0) == 0
+    assert caret_near(text, 1) == 3
+    assert caret_near(text, 2) == 3
+    assert caret_near(text, 3) == 3
+    assert caret_near(text, 9) == 4
+    assert FAMILY.len() == 18
+    for i in 1u64..19 { assert caret_near(FAMILY, i) == 18 }
+    // Two flags of two letters of 4 bytes each
+    let flags = "\u{1F1E9}\u{1F1EA}\u{1F1EB}\u{1F1F7}"
+    assert caret_near(flags, 4) == 8
+    assert caret_near(flags, 8) == 8
+    assert caret_near(flags, 12) == 16
+}
+
+test "words go to the start of the next one and back" {
+    let text = "don't stop, now"
+    assert word_after(text, 0) == 6
+    assert word_after(text, 6) == 10
+    assert word_after(text, 10) == 12
+    assert word_after(text, 12) == 15
+    assert word_before(text, 15) == 12
+    assert word_before(text, 12) == 10
+    assert word_before(text, 10) == 6
+    assert word_before(text, 6) == 0
+}
+
+test "words stop at the ends of lines" {
+    let text = "ab \n  cd"
+    assert word_after(text, 0) == 3
+    assert word_after(text, 3) == 4
+    assert word_after(text, 4) == 6
+    assert word_before(text, 6) == 4
+    assert word_before(text, 4) == 3
+}
+
+test "a script is a word where there are no spaces" {
+    // Three Han, three Hiragana, two Katakana, 3 bytes each
+    let text = "日本語をよむテス"
+    assert word_after(text, 0) == 9
+    assert word_after(text, 9) == 18
+    assert word_after(text, 18) == 24
+    assert word_before(text, 24) == 18
+    assert word_around(text, 12) == EditRange { from: 9, to: 18 }
+}
+
+test "the word around a character" {
+    let text = "one two"
+    assert word_around(text, 5) == EditRange { from: 4, to: 7 }
+    assert word_around(text, 0) == EditRange { from: 0, to: 3 }
+    assert word_around(text, 3) == EditRange { from: 3, to: 4 }
+    let marks = "cafe\u{301}s!"
+    assert word_around(marks, 3) == EditRange { from: 0, to: 7 }
+}

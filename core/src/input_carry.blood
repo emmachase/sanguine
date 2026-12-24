@@ -1,0 +1,79 @@
+/// Dragging something onto something else. What's carried is only named, the app knows what it is.
+namespace sg
+
+/// What is being carried.
+@derive(Eq)
+pub struct Payload {
+    /// What sort of thing, like `"card"`
+    pub kind: str
+    pub id: u64
+}
+
+/// A node that takes a kind of payload.
+struct DropTarget { node: u64, kind: str }
+
+/// Dragging the open node carries this. `true` while it does, to fade it for example. To show something under the
+/// pointer, declare a node with `ghost: true` at [[Ui.pointer]] while [[Ui.carried]] says something.
+pub fn Ui.carry(mut ui: Ui, kind: str, id: u64) -> bool {
+    ui.wants_input(ASK_DRAG)
+    let node = ui.id()
+    if ui.used(ui.signals().drag_started) {
+        ui.input.carry = .Some(Payload { kind: kind.clone(), id })
+        ui.input.carry_from = node
+    }
+    ui.input.carry is .Some(_) && ui.input.carry_from == node
+}
+
+pub fn Ui.carried(ui: Ui) -> Option<Payload> { ui.input.carry.clone() }
+
+/// The open node takes this kind, and one is held over it right now.
+pub fn Ui.drop_over(mut ui: Ui, kind: str) -> bool {
+    let node = ui.id()
+    ui.input.targets.push(DropTarget { node, kind: kind.clone() })
+    if ui.input.over != node { return false }
+    if ui.input.carry is .Some(p) { p.kind == kind } else { false }
+}
+
+/// The open node takes this kind, and one was dropped on it: its id.
+pub fn Ui.dropped(mut ui: Ui, kind: str) -> Option<u64> {
+    let node = ui.id()
+    ui.input.targets.push(DropTarget { node, kind: kind.clone() })
+    if ui.input.landed_on != node { return .None }
+    let id = if ui.input.landed is .Some(p) && p.kind == kind { Option<u64>.Some(p.id) } else { Option<u64>.None }
+    let _ = ui.used(id is .Some(_))
+    id
+}
+
+/// Paths of files that were dropped on the open node.
+pub fn Ui.dropped_files(mut ui: Ui) -> Vec<str> {
+    ui.wants_input(ASK_FILES)
+    if ui.input.files_on != ui.id() { return [] }
+    let _ = ui.used(ui.input.files.len() > 0)
+    ui.input.files.clone()
+}
+
+/// The nearest node around the pointer that takes what's carried, 0 for none.
+fn drop_target_at(ui: Ui) -> u64 {
+    let .Some(p) = ui.input.carry.clone() else { return 0 }
+    let at = node_at(ui, ui.input.pointer)
+    while at != NIL {
+        let id = ui.nodes[at].id
+        if ui.input.targets.find_index({ t => t.node == id && t.kind == p.kind }) is .Some(_) && !is_disabled(ui, at) {
+            return id
+        }
+        if ui.nodes[at].style.starts_layer() { return 0 }
+        at = ui.nodes[at].parent
+    }
+    0
+}
+
+/// The button went up.
+fn drop_carried(mut ui: Ui) {
+    if ui.input.carry is .None { return }
+    let on = drop_target_at(ui)
+    let what = std.mem.replace(mut ui.input.carry, Option<Payload>.None)
+    if on != 0 {
+        ui.input.landed = move what
+        ui.input.landed_on = on
+    }
+}

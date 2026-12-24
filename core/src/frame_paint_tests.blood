@@ -1,0 +1,188 @@
+/// Whole frames without a window: declared, laid out, moved, reached by the pointer and painted.
+namespace sg
+
+/// What a host does for one frame. Returns how many passes it took.
+fn play_frame(mut ui: Ui, move events: Vec<Event>, now: f64, view: (mut Ui) -> ()) -> u32 needs { Fonts } {
+    let passes: u32 = 1
+    ui.begin(move events, now)
+    loop {
+        view(mut ui)
+        if ui.finish() == .Painted { break }
+        assert passes < 10
+        passes += 1
+        ui.begin([], now)
+    }
+    passes
+}
+
+/// A window of 200 x 100 at 100% with text of 10 points.
+fn play_window() -> Ui {
+    let ui = Ui.new()
+    ui.size = vec2(200.0, 100.0)
+    ui.theme.size = 10.0
+    ui
+}
+
+/// The first quad with a color, or an empty one.
+fn quad_of(ui: Ui, color: u32) -> Quad {
+    for q in ui.scene.quads { if q.color == color { return q } }
+    Quad { rect: Rect {}, color: 0, shape: .Box }
+}
+
+/// Where a point of a quad is in the window.
+fn painted_at(ui: Ui, q: Quad, at: Vec2) -> Vec2 {
+    let m = ui.scene.xforms[q.xform]
+    if q.xform == 0 { at } else { vec2(m.a * at.x + m.c * at.y + m.tx, m.b * at.x + m.d * at.y + m.ty) }
+}
+
+fn press_on(at: Vec2) -> Vec<Event> { [.Move(at), .Down { at, button: .Left, clicks: 1, mods: .{} }] }
+fn release_on(at: Vec2) -> Vec<Event> { [.Up { at, button: .Left, mods: .{} }] }
+
+const TENTH: Motion = .Ease { secs: 0.1, x1: 0.0, y1: 0.0, x2: 1.0, y2: 1.0 }
+
+fn switch_view(mut ui: Ui, mut on: bool) {
+    ui.col(pad: 10.0, gap: 10.0) { mut ui =>
+        ui.row(key: "switch", w: .Px(50.0), h: .Px(20.0), bg: BLUE, pressable: true) { mut ui =>
+            if ui.clicked() { on = !on }
+            ui.text("go", fg: WHITE)
+        }
+        ui.block(key: "knob", w: .Px(20.0), h: .Px(20.0), bg: RED, x: if on { 41.0 } else { 0.0 }, motion: TENTH)
+    }
+}
+
+test "a press found by its place in the scene moves something, and then all is still" {
+    provide { Fonts.Mono } {
+        let ui = play_window()
+        let on = false
+        let _ = play_frame(mut ui, [], 0.0) { mut ui => switch_view(mut ui, mut on) }
+        let button = quad_of(ui, BLUE_PACKED)
+        assert button.rect == rect(10.0, 10.0, 50.0, 20.0)
+        assert quad_of(ui, RED_PACKED).rect == rect(10.0, 40.0, 20.0, 20.0)
+        // The button, two letters in it, the knob
+        assert ui.scene.quads.len() == 4 && ui.scene.quads[1].shape == .Glyph && ui.scene.quads[1].rect.x == 10.0
+        ui.sent()
+
+        let at = button.rect.center()
+        let _ = play_frame(mut ui, press_on(at), 0.02) { mut ui => switch_view(mut ui, mut on) }
+        assert !on
+        ui.sent()
+        // The click counts in the frame it happens in. That one takes the first step too.
+        let _ = play_frame(mut ui, release_on(at), 0.04) { mut ui => switch_view(mut ui, mut on) }
+        assert on && ui.awake
+        ui.sent()
+        let _ = play_frame(mut ui, [], 0.06) { mut ui => switch_view(mut ui, mut on) }
+        let first = quad_of(ui, RED_PACKED).rect
+        assert !ui.scene.same && ui.awake
+        ui.sent()
+        let _ = play_frame(mut ui, [], 0.08) { mut ui => switch_view(mut ui, mut on) }
+        let second = quad_of(ui, RED_PACKED).rect
+        // A fifth of the way in each frame, and between pixels
+        assert (second.x - first.x - 8.2).abs() < 0.01 && first.x > 10.0 && second.x < 51.0 && second.x.fract() != 0.0
+        assert second.y == 40.0 && second.w == 20.0
+        assert quad_of(ui, BLUE_PACKED).rect == button.rect
+        ui.sent()
+        for i in 0u32..6 {
+            let _ = play_frame(mut ui, [], 0.1 + i.to_f64() * 0.02) { mut ui => switch_view(mut ui, mut on) }
+            if i < 5 { ui.sent() }
+        }
+        assert quad_of(ui, RED_PACKED).rect == rect(51.0, 40.0, 20.0, 20.0)
+        assert ui.scene.same && !ui.awake
+    }
+}
+
+fn turned_view(mut ui: Ui, mut clicks: u32, mut at: Vec2) {
+    ui.col(place: .Absolute, left: 50.0, top: 10.0, w: .Px(100.0), h: .Px(80.0), scale: 0.5, clip: true) { mut ui =>
+        ui.block(key: "still", place: .Absolute, left: 0.0, top: 0.0, w: .Px(10.0), h: .Px(10.0), bg: BLUE)
+        ui.row(
+            key: "turned", place: .Absolute, left: 40.0, top: 30.0, w: .Px(50.0), h: .Px(20.0), scale: 0.8, rotate: 0.25, bg: RED,
+            pressable: true,
+        ) { mut ui =>
+            if ui.clicked() {
+                clicks += 1
+                at = ui.at()
+            }
+        }
+    }
+}
+
+test "a turned and scaled button in a scaled parent is pressed where it's painted" {
+    provide { Fonts.Mono } {
+        let ui = play_window()
+        let clicks: u32 = 0
+        let at = Vec2 {}
+        let _ = play_frame(mut ui, [], 0.0) { mut ui => turned_view(mut ui, mut clicks, mut at) }
+        let q = quad_of(ui, RED_PACKED)
+        // The parent's middle is 100, 50 and the button's 115, 50, so half as far. It's 50 * 0.5 * 0.8 wide.
+        assert q.rect == rect(97.5, 46.0, 20.0, 8.0) || q.rect == snap_rect(rect(97.5, 46.0, 20.0, 8.0))
+        assert q.xform != 0
+        // 2 px in from its left end is above its middle now, where nothing would be without the turn
+        let near_end = painted_at(ui, q, vec2(q.rect.x + 2.0, 50.0))
+        assert (near_end.x - 107.5).abs() < 0.6 && (near_end.y - 42.0).abs() < 0.6
+        let _ = play_frame(mut ui, press_on(near_end), 0.02) { mut ui => turned_view(mut ui, mut clicks, mut at) }
+        let _ = play_frame(mut ui, release_on(near_end), 0.04) { mut ui => turned_view(mut ui, mut clicks, mut at) }
+        // 2 px are 5 points at 0.5 * 0.8, and it's 10 points down to the middle
+        assert clicks == 1 && (at.x - 5.0).abs() < 1.5 && (at.y - 10.0).abs() < 1.5
+        // In the button's box if it was neither turned nor scaled
+        let beside = vec2(93.0, 50.0)
+        let _ = play_frame(mut ui, press_on(beside), 1.0) { mut ui => turned_view(mut ui, mut clicks, mut at) }
+        let _ = play_frame(mut ui, release_on(beside), 1.02) { mut ui => turned_view(mut ui, mut clicks, mut at) }
+        assert clicks == 1
+        // What the parent cuts off can't be pressed
+        assert node_at(ui, vec2(74.0, 32.0)) == 0 && node_at(ui, vec2(76.0, 31.0)) == 2
+    }
+}
+
+test "a canvas is drawn again in the same frame when layout gave it another size" {
+    provide { Fonts.Mono } {
+        let ui = play_window()
+        let sizes: Vec<Vec2> = []
+        for i in 0u32..2 {
+            let _ = play_frame(mut ui, [], i.to_f64()) { mut ui =>
+                ui.canvas(keep: 1, w: .Fill, h: .Px(30.0)) { p =>
+                    sizes.push(p.size)
+                    p.rect(rect(0.0, 0.0, p.size.x, p.size.y), color: RED)
+                }
+            }
+        }
+        // The first guess is from the style, and the second frame keeps what's there
+        assert sizes.len() == 2 && sizes[1] == vec2(200.0, 30.0)
+        assert ui.scene.quads[0].rect == rect(0.0, 0.0, 200.0, 30.0)
+    }
+}
+
+test "a canvas with an outline is still painted while it leaves" {
+    provide { Fonts.Mono } {
+        let ui = play_window()
+        for i in 0u32..5 {
+            let _ = play_frame(mut ui, [], i.to_f64() * 0.04) { mut ui =>
+                ui.canvas(key: "new", w: .Px(20.0), h: .Px(20.0)) { p => p.path(color: BLUE) { d => d.svg("M0 0H5V5z") } }
+                if i == 0 {
+                    let o = ui.outline { s => s.fill(3.0) }
+                    ui.canvas(outline: o, bg: WHITE, w: .Px(50.0), h: .Px(50.0), motion: TENTH, exit: .{ opacity: 0.0 }) { p =>
+                        p.path(color: RED) { d => d.svg("M0 0L9 9H0z") }
+                    }
+                }
+            }
+            let paths: u32 = 0
+            for q in ui.scene.quads { if q.shape == .Path { paths += 1 } }
+            assert paths == (if i < 3 { 2 } else { 1 })
+            if i == 1 || i == 2 { assert ui.outlines.len() == 1 && ui.brush.pool.ops.len() == 8 }
+        }
+    }
+}
+
+test "what's selected has the accent color under it" {
+    provide { Fonts.Mono } {
+        let ui = play_window()
+        for i in 0u32..3 {
+            let events: Vec<Event> = if i == 1 { press_on(vec2(7.0, 5.0)) } else if i == 2 {
+                [.Move(vec2(19.0, 5.0))]
+            } else { [] }
+            let _ = play_frame(mut ui, move events, i.to_f64()) { mut ui => ui.text("abcdef", selectable: true, fg: RED) }
+        }
+        // From b to c
+        let q = ui.scene.quads[0]
+        assert q.shape == .Box && q.rect.x == 6.0 && q.rect.w == 12.0
+        assert q.color == ui.theme.accent.alpha(SELECTION_ALPHA).pack() && ui.scene.quads.len() == 7
+    }
+}

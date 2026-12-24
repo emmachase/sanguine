@@ -21,6 +21,11 @@ pub fn rgb(hex: u32) -> Color {
     }
 }
 
+/// `rgba(0x11223380)`, alpha last
+pub fn rgba(hex: u32) -> Color {
+    Color { a: (hex & 255).to_f32() / 255.0, ..rgb(hex >> 8) }
+}
+
 pub fn Color.is_set(c: Color) -> bool { !c.a.is_nan() }
 pub fn Color.alpha(c: Color, a: f32) -> Color { Color { a: c.a * a, ..c } }
 pub fn Color.or_else(c: Color, fallback: Color) -> Color { if c.a.is_nan() { fallback } else { c } }
@@ -109,6 +114,9 @@ pub fn Color.to_oklch(k: Color) -> Oklch {
     let v = 0.025904037 * x + 0.78277177 * y - 0.80867577 * z
     Oklch { l, c: (u * u + v * v).sqrt(), h: (v.atan2(u) / 6.2831855 + 1.0).fract() }
 }
+
+/// Black or white, whichever is easier to read on it.
+pub fn Color.readable(c: Color) -> Color { if contrast(c, WHITE) >= contrast(c, BLACK) { WHITE } else { BLACK } }
 
 /// Outside of sRGB it's cut off.
 pub fn linear_to_srgb(x: f32) -> f32 {

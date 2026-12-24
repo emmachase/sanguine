@@ -1,0 +1,36 @@
+namespace sg.drive
+
+priv fn refused(line: str) -> str {
+    try { let _ = Command.parse(split_words(line))?; "" } catch { Refused { why } => why }
+}
+
+test "words and flags are told apart" {
+    let c = Command.parse(split_words("shot out.png --of 'button \"Save\"' --zoom=3"))?
+    assert c.verb == "shot" && c.words == ["out.png"] && c.value("of") == .Some("button \"Save\"")
+    assert c.number("zoom", 1.0)? == 3.0 && c.number("pad", 4.0)? == 4.0
+}
+
+test "strip leaves the flags of its action alone" {
+    let c = Command.parse(split_words("strip a.png --every 50 click '#x' --double"))?
+    assert c.words == ["a.png", "click", "#x", "--double"] && c.value("every") == .Some("50")
+}
+
+test "mistakes in commands say what's right" {
+    assert refused("clik '#a'") == "there's no 'clik'. Did you mean click? help lists everything"
+    assert refused("click '#a' --triple") == "click has no --triple: click <sel> [--double] [--right] [--at x,y]"
+    assert refused("shot a.png --zoom") == "--zoom needs a value: shot <out.png> [--of sel] [--pad n] [--zoom n]"
+    assert refused("click") == "click needs more: click <sel> [--double] [--right] [--at x,y]\n# starts a comment in most shells, quote selectors: '#save'"
+}
+
+test "words survive being joined and split" {
+    let words: Vec<str> = ["type", "#name", "it's", "say \"hi\"", "it's \"it\"", "", "ä b"]
+    assert split_words(join_words(words)) == words
+}
+
+test "keys know their modifiers and what they type" {
+    let s = Stroke.parse("ctrl+Shift+s")?
+    assert s.key == .S && s.mods == sg.Mods { ctrl: true, shift: true } && s.text == ""
+    assert Stroke.parse("shift+a")?.text == "A" && Stroke.parse("7")?.key == .D7 && Stroke.parse("space")?.text == " "
+    let why = try { let _ = Stroke.parse("hello")?; "" } catch { Refused { why } => why }
+    assert why.starts_with("there's no key 'hello'.")
+}

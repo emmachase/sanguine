@@ -1,0 +1,298 @@
+namespace sg.drive
+
+/// One app for a whole test, so refs and state stay.
+priv struct Bench { app: Pretend = .{}, ui: sg.Ui, d: Drive }
+
+priv fn bench() -> Bench { Bench { ui: small_window(), d: Drive.new() } }
+
+priv fn say(mut b: Bench, line: str) -> str { b.app.says(mut b.d, mut b.ui, line) }
+
+test "a snapshot is the tree in a few lines" {
+    let b = bench()
+    assert say(mut b, "snap") == """
+        window 400x300 dark
+        e9wj text "0" #count
+        e7rm box #bar
+          ef3k button "Less" #less [disabled]
+          eqz2 button "More" #more
+          e8zx button "Ask" #ask
+        e0q8 textfield "Name" #name = ""
+        en6r list "Lines" #list [scroll 0 of 100]
+          e4ry listitem "Line 0" #l0
+          eh0n listitem "Line 1" #l1
+          ef02 listitem "Line 2" #l2
+          e6f2 listitem "Line 3" #l3 (offscreen)
+          ecyk listitem "Line 4" #l4 (offscreen)
+
+        """
+    assert say(mut b, "snap --depth 0") == """
+        window 400x300 dark
+        e9wj text "0" #count
+        e7rm box #bar (+3 inside)
+        e0q8 textfield "Name" #name = ""
+        en6r list "Lines" #list [scroll 0 of 100] (+5 inside)
+
+        """
+    assert say(mut b, "snap '#bar' --rects") == """
+        window 400x300 dark
+        e7rm box #bar 300x32 at 20,70
+          ef3k button "Less" #less [disabled] 80x32 at 20,70
+          eqz2 button "More" #more 80x32 at 110,70
+          e8zx button "Ask" #ask 80x32 at 200,70
+
+        """
+}
+
+test "a click is answered with what it changed" {
+    let b = bench()
+    assert say(mut b, "click '#more'") == """
+        ~ e9wj text "1" #count (was "0")
+        ~ ef3k button "Less" #less (was [disabled])
+        focus eqz2 button "More" #more
+
+        """
+    assert b.app.heard == "down1 up "
+    // By ref, and back
+    assert say(mut b, "click ef3k") == """
+        ~ e9wj text "0" #count (was "1")
+        ~ ef3k button "Less" #less [disabled] (was [])
+        focus ef3k button "Less" #less
+
+        """
+}
+
+test "a double click says so with its second press" {
+    let b = bench()
+    let _ = say(mut b, "click '#more' --double")
+    assert b.app.heard == "down1 up down2 up " && b.app.count == 2
+}
+
+test "what's disabled, covered or dead isn't clicked" {
+    let b = bench()
+    assert say(mut b, "click '#less'") == "refused: ef3k button \"Less\" #less is disabled"
+    assert say(mut b, "click '#count'")
+        == "refused: e9wj text \"0\" #count doesn't react to the mouse, and nothing around it does. snap shows what can be pressed"
+    assert say(mut b, "click '#ask'") == """
+        + e5xz dialog "Sure?" #dlg
+        +   eqhg button "Yes" #yes
+        focus e8zx button "Ask" #ask
+
+        """
+    // It waited until the dialog had slid in
+    assert b.app.slide == 0.0
+    assert say(mut b, "click '#more'")
+        == "refused: eqz2 button \"More\" #more is covered by e5xz dialog \"Sure?\" #dlg at 150,86. Close or move that first, or use --at x,y"
+    assert b.app.count == 0
+    let gone = say(mut b, "click '#yes'")
+    assert gone.starts_with("- e5xz dialog \"Sure?\" #dlg (+1 inside)\n")
+    assert say(mut b, "click eqhg") == "refused: eqhg is gone. It was button \"Yes\" #yes. snap shows what's there."
+}
+
+test "a click scrolls there first" {
+    let b = bench()
+    assert say(mut b, "click '#l4'") == """
+        ~ en6r list "Lines" #list [scroll 100 of 100] (was [scroll 0 of 100])
+
+        """
+    assert b.app.heard == "down1 up "
+}
+
+test "typing goes to the end of a field, or where the focus is" {
+    let b = bench()
+    assert say(mut b, "type 'x'") == "refused: nothing has the focus. Name the field: type '#name' 'text'"
+    assert say(mut b, "type '#name' 'Ann'") == """
+        ~ e0q8 textfield "Name" #name = "Ann" (was = "")
+        focus e0q8 textfield "Name" #name
+
+        """
+    assert b.app.heard == "down1 up ctrl+key 'Ann' "
+    b.app.heard = ""
+    // It has the focus already, so there's no click
+    assert say(mut b, "type '#name' ' B' --replace --enter") == "~ e0q8 textfield \"Name\" #name = \"Ann B\" (was = \"Ann\")\n"
+    assert b.app.heard == "ctrl+key ' B' key "
+    b.app.heard = ""
+    let _ = say(mut b, "key ctrl+s a")
+    assert b.app.heard == "ctrl+key key 'a' "
+}
+
+test "scrolling and dragging happen where the node is" {
+    let b = bench()
+    assert say(mut b, "scroll '#list' 30") == "~ en6r list \"Lines\" #list [scroll 30 of 100] (was [scroll 0 of 100])\n"
+    let _ = say(mut b, "drag '#l1' --by 10,-20")
+    // Line 1 is at 170 + 40 - 30 and 40 high
+    assert b.app.dragged == sg.vec2(130.0, 180.0)
+    let _ = say(mut b, "drag '#l1' '#more'")
+    assert b.app.dragged == sg.vec2(150.0, 86.0)
+}
+
+test "the window can be changed" {
+    let b = bench()
+    assert say(mut b, "resize 500 300") == "window 500x300 dark\n"
+    assert say(mut b, "scale 1.5") == "window 500x300 scale 1.5 dark\n"
+    assert say(mut b, "theme light") == "window 500x300 scale 1.5 light\n"
+    assert say(mut b, "theme pink") == "refused: theme is dark or light"
+}
+
+test "time passes only when asked, and exactly that much" {
+    let b = bench()
+    let _ = say(mut b, "snap")
+    let before = b.ui.now
+    let _ = say(mut b, "snap")
+    assert b.ui.now == before
+    let _ = say(mut b, "step 100")
+    assert (b.ui.now - before - 0.1).abs() < 0.000001
+}
+
+test "what never stands still is named" {
+    let b = bench()
+    let _ = say(mut b, "snap")
+    // Awake without anything moving, like a caret that blinks
+    b.app.spin = true
+    assert say(mut b, "idle") == "no change\n"
+    let list = b.ui.index.lookup(b.ui.nodes[4].id) ?? 0
+    b.ui.kept[list].moving = true
+    assert say(mut b, "idle --max 200") == "still moving after 200 ms: the text in ef3k button \"Less\" #less\nno change\n"
+}
+
+test "waiting gives up in time" {
+    let b = bench()
+    assert say(mut b, "wait '#dlg' --max 100")
+        == "refused: #dlg is not there after 100 ms. --max ms waits longer, snap shows what's there"
+    assert say(mut b, "wait '#dlg' gone") == "no change\n"
+    b.app.dialog = true
+    assert say(mut b, "wait '#dlg'").starts_with("+ e5xz dialog \"Sure?\" #dlg\n")
+}
+
+test "pictures are cut to a node and enlarged" {
+    let b = bench()
+    let a = Answered.parse(b.app.does(mut b.d, mut b.ui, "shot --of '#more' --pad 5 --zoom 2"))?
+    assert a.text == "180x84 pixels\n"
+    let p = from_png(a.save)?
+    assert p.w == 180 && p.h == 84 && p.at(0, 0) == 0x204060ff
+}
+
+test "a strip shows an action as it goes on" {
+    let b = bench()
+    let text = say(mut b, "strip --every 50 --count 3 --of '#bar' click '#ask'")
+    // 3 pictures of 300x32: below each other, 8 around and 16 for the numbers
+    assert text == """
+        3 pictures on 316x176 pixels, with their milliseconds
+        + e5xz dialog "Sure?" #dlg
+        +   eqhg button "Yes" #yes
+        focus e8zx button "Ask" #ask
+
+        """
+    assert b.app.pictures == 3
+}
+
+test "a host that can't draw says why" {
+    let ui = sg.Ui.new()
+    let d = Drive.new()
+    let text = provide { sg.Fonts.Mono } { d.tell(mut ui, "shot") { ui => ui.text("hi", key: "a") } }
+    assert !d.ok && text == "no picture: tests have no renderer"
+}
+
+test "a view can be driven in a test" {
+    let ui = sg.Ui.new()
+    let d = Drive.new()
+    let text = provide { sg.Fonts.Mono } { d.tell(mut ui, "find hi") { ui => ui.text("hi", key: "a") } }
+    assert d.ok && text.ends_with("text \"hi\" #a\n")
+}
+
+test "a recording does the same again and stops where it doesn't" {
+    let b = bench()
+    let _ = say(mut b, "click '#more'")
+    let _ = say(mut b, "type '#name' 'its Ann'")
+    let _ = say(mut b, "click '#nope'")
+    let r = Answered.parse(b.app.does(mut b.d, mut b.ui, "record"))?
+    assert r.text == "2 actions\n"
+    let file = r.save.to_str()?
+    let ask = ask_line(9, ["replay"], file)
+
+    let again = bench()
+    let same = Answered.parse(again.app.does(mut again.d, mut again.ui, ask))?
+    assert same.id == 9 && same.ok && same.text == "2 actions, all as recorded\n"
+    assert again.app.count == 1 && again.app.name == "its Ann"
+
+    let other = bench()
+    other.app.count = 1
+    let start = Answered.parse(other.app.does(mut other.d, mut other.ui, ask))?
+    assert !start.ok && start.text.starts_with("the app isn't where the recording began.")
+
+    let changed = bench()
+    let edited = ask_line(9, ["replay"], file.replace("= \\\"its Ann\\\"", "= \\\"Bob\\\""))
+    let diff = Answered.parse(changed.app.does(mut changed.d, mut changed.ui, edited))?
+    assert !diff.ok && diff.text.starts_with("action 2 of 2 came out different: type '#name' 'its Ann'\nrecorded:\n~ e0q8 textfield \"Name\" #name = \"Bob\"")
+}
+
+test "copying is told and pasted back" {
+    let b = bench()
+    let _ = say(mut b, "snap")
+    b.app.asks = true
+    assert say(mut b, "step 1") == "copied \"abc\"\nno change\n"
+    let _ = say(mut b, "step 1")
+    assert b.app.heard == "paste 'abc' "
+}
+
+test "commands come as JSON or as words" {
+    let a = Asked.parse("{\"id\": 3, \"do\": [\"click\", \"#a b\"]}")?
+    assert a.id == 3 && a.words == ["click", "#a b"]
+    assert Asked.parse("click '#a b'")?.words == ["click", "#a b"]
+    assert Asked.parse(ask_line(4, ["x", "ä\n\""], "in"))?.words == ["x", "ä\n\""]
+    let line = answer_line(4, false, 2, "no\n", b"abc")
+    assert line == "{\"id\":4,\"ok\":false,\"rev\":2,\"text\":\"no\\n\",\"save\":\"YWJj\"}"
+    let back = Answered.parse(line)?
+    assert back.id == 4 && !back.ok && back.text == "no\n" && back.save == b"abc"
+}
+
+test "a timer is told, not waited for, and can be jumped to" {
+    let b = bench()
+    let _ = say(mut b, "snap")
+    b.app.toast_until = b.ui.now + 5.0
+    let text = say(mut b, "idle")
+    assert text.contains("a timer waits, due in ") && text.contains("status \"Saved\" #toast")
+    // Calm long before the toast goes
+    assert b.ui.now + 4.0 < b.app.toast_until
+    assert say(mut b, "snap '#toast'").contains(" ms, timer jumps there\n")
+    let gone = say(mut b, "timer")
+    assert gone.starts_with("- ") && gone.contains("status \"Saved\" #toast")
+    assert b.ui.now >= b.app.toast_until && b.ui.now < b.app.toast_until + 0.1
+    assert say(mut b, "timer") == "refused: no timer is waiting"
+}
+
+test "questions to the system are listed and answered" {
+    let b = bench()
+    let _ = say(mut b, "snap")
+    assert say(mut b, "answer cancel") == "refused: the app doesn't ask anything. snap lists open questions"
+    b.app.question = .Some(.SaveFile { name: "a.json", kinds: [sg.FileKind { name: "JSON", endings: ["json"] }] })
+    assert say(mut b, "idle") == "asks 'file': save a file as \"a.json\" (json). answer 'file' <path>, or cancel\n"
+    assert say(mut b, "snap '#count'").contains("\nasks 'file': save a file")
+    assert say(mut b, "answer a b") == "refused: it takes one path, quote it when it has spaces: answer 'file' <path>"
+    assert say(mut b, "answer file 'C:/x y.json'") == "no change\n"
+    assert b.app.heard == "file: C:/x y.json "
+    assert !say(mut b, "snap '#count'").contains("asks")
+}
+
+test "a menu is answered by item or number" {
+    let b = bench()
+    let _ = say(mut b, "snap")
+    let menu: sg.Question = .Menu { items: ["Open", "", "Quit now"] }
+    b.app.question = .Some(menu.clone())
+    assert say(mut b, "idle") == "asks 'file': menu 0 \"Open\" 2 \"Quit now\". answer 'file' <item or number>, or cancel\n"
+    assert say(mut b, "answer 1") == "refused: there's no item 1 in this menu 0 \"Open\" 2 \"Quit now\""
+    let _ = say(mut b, "answer 'Quit now'")
+    b.app.question = .Some(menu.clone())
+    let _ = say(mut b, "idle")
+    let _ = say(mut b, "answer file 0")
+    b.app.question = .Some(move menu)
+    let _ = say(mut b, "idle")
+    let _ = say(mut b, "answer cancel")
+    assert b.app.heard == "file: item 2 file: item 0 file: cancelled "
+}
+
+test "pinching goes to where the node is" {
+    let b = bench()
+    let _ = say(mut b, "pinch '#list' 1.5")
+    assert b.app.heard == "pinch 1.5 "
+    assert say(mut b, "pinch '#list' 0") == "refused: pinch takes a selector and a factor, 2 makes things twice as big"
+}

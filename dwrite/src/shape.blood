@@ -58,20 +58,28 @@ fn is_rtl(c: u32) -> bool {
 
 fn shape_text(mut e: Engine, text: str, spec: sg.TextSpec, mut out: sg.Shaped)
     needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
-    let choice = choose(mut e, spec)?
+    // They come out of the engine so that one can be in use while the rest of it changes.
+    let choices = std.mem.take(mut e.choices)
+    defer std.mem.swap(mut e.choices, mut choices)
+    let choice = choose(mut e, mut choices, spec)?
+    shape_with(mut e, mut choices[choice], text, spec.size, mut out)?
+}
+
+fn shape_with(mut e: Engine, mut choice: FontChoice, text: str, size: f32, mut out: sg.Shaped)
+    needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
     let ascii = load_text(mut e, text)
-    let base = e.choices[choice].base
     if e.length == 0 {
-        out.runs.push(run_of(e.faces[base.to_u64()], base, spec.size))
+        out.runs.push(run_of(e.faces[choice.base.to_u64()], choice.base, size))
         return
     }
     analyze(mut e, ascii)?
     e.fonts.clear()
-    if ascii && e.choices[choice].ascii {
-        for i in 0..e.length { e.fonts.push(base) }
+    if ascii && choice.ascii {
+        for i in 0..e.length { e.fonts.push(choice.base) }
     } else {
-        find_fonts(mut e, choice, spec)?
+        find_fonts(mut e, mut choice, text)?
     }
+    give_features(e, choice.given)
     let props = std.ffi.Ptr.from_raw<u32>(e.text.props)
     let units = std.ffi.Ptr.from_raw<u16>(e.text.text)
     let start: u64 = 0
@@ -82,9 +90,19 @@ fn shape_text(mut e: Engine, text: str, spec: sg.TextSpec, mut out: sg.Shaped)
             end = start + LONGEST_RUN
             if std.utf16.is_low_surrogate(units.read_at(end)) { end -= 1 }
         }
-        shape_run(mut e, start, end, props.read_at(start), text.len(), spec.size, mut out)?
+        shape_run(mut e, start, end, props.read_at(start), text.len(), size, choice.given.len() > 0, mut out)?
         start = end
     }
+}
+
+/// Puts the features where `GetGlyphs` reads them: a list of one list, how much text it's for, and the features.
+fn give_features(e: Engine, given: Vec<Feature>) needs { std.Unsafe } {
+    if given.len() == 0 { return }
+    let at = std.ffi.MutPtr.from_raw<u64>(e.page + FEATURES_AT)
+    at.write_at(0, e.page + FEATURES_AT + 8)
+    at.write_at(1, e.page + FEATURES_AT + 32)
+    at.write_at(2, given.len())
+    for i in 0..given.len() { std.ffi.MutPtr.from_raw<Feature>(e.page + FEATURES_AT + 32).write_at(i, given[i]) }
 }
 
 /// Fills in script and level of every unit.
@@ -97,15 +115,75 @@ fn analyze(mut e: Engine, ascii: bool) needs { Dw, std.Unsafe } fails { sg.com.F
     if !ascii { sg.com.check(Dw.analyze(sg.com.slot(a, 4), a, source, 0, length, sink), "AnalyzeBidi")? }
 }
 
-fn find_fonts(mut e: Engine, choice: u64, spec: sg.TextSpec)
+/// Clusters remembered for each choice before it starts over
+const MOST_CLUSTERS: u64 = 5000
+
+/// Which font draws which unit. DirectWrite decides for each grapheme cluster by itself, so what it said about one is
+/// right wherever that comes up again. The exceptions are characters nobody sees, and spaces and signs when the family
+/// itself lacks some of ASCII, as icon fonts do: both follow what's around them and are asked for each time.
+fn find_fonts(mut e: Engine, mut choice: FontChoice, text: str)
     needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
-    let name = e.choices[choice].name.clone()
-    let collection = e.choices[choice].collection
-    let base = e.choices[choice].base
-    while e.fonts.len() < e.length {
-        let (count, font) = map_font(mut e, e.fonts.len(), collection, name.view_of(), spec, base)?
-        for i in 0..count { e.fonts.push(font) }
+    let bytes: [u8] = text
+    let at: u64 = 0
+    while at < bytes.len {
+        // Nothing in ASCII joins with what's before it, but what follows may join with it.
+        let alone = at + 1 == bytes.len || bytes[at + 1] < 128
+        let end = if bytes[at] < 128 && alone { at + 1 } else { std.text.next_grapheme(text, at) }
+        if choice.ascii && bytes[at] < 128 && end == at + 1 {
+            e.fonts.push(choice.base)
+            at = end
+            continue
+        }
+        let cluster: view str = text[at..end]
+        if (choice.ascii || (at == 0 && end == bytes.len)) && choice.fallback.get_view_str(cluster) is .Some(font) {
+            fill_fonts(mut e, end, bytes.len, font.to_owned())
+            at = end
+            continue
+        }
+        at = ask_font(mut e, mut choice, text, at)?
     }
+}
+
+/// Has DirectWrite find the font for the text from byte `at` on and remembers it. Returns where to go on.
+fn ask_font(mut e: Engine, mut choice: FontChoice, text: str, at: u64) -> u64
+    needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    let start = e.fonts.len()
+    let (count, font) = map_font(mut e, start, choice.collection, choice.name.view_of(), choice.look, choice.base)?
+    let mapped = if start + count < e.length { e.bytes[start + count].to_u64() } else { text.len() }
+    if choice.fallback.len() > MOST_CLUSTERS { choice.fallback.clear() }
+    let done = at
+    while done < mapped {
+        let end = std.text.next_grapheme(text, done)
+        if end > mapped { break }
+        let whole = done == 0 && end == text.len()
+        if whole || (choice.ascii && !is_unseen(std.text.scalar_at(text, done))) {
+            choice.fallback.insert(text[done..end].clone(), font)
+        }
+        done = end
+    }
+    if done > at {
+        fill_fonts(mut e, done, text.len(), font)
+        return done
+    }
+    // One cluster from several fonts, which isn't remembered
+    let end = std.text.next_grapheme(text, at)
+    fill_fonts(mut e, mapped, text.len(), font)
+    while e.fonts.len() < e.length && e.bytes[e.fonts.len()].to_u64() < end {
+        let (more, other) = map_font(mut e, e.fonts.len(), choice.collection, choice.name.view_of(), choice.look, choice.base)?
+        for i in 0..more { if e.fonts.len() < e.length && e.bytes[e.fonts.len()].to_u64() < end { e.fonts.push(other) } }
+    }
+    end
+}
+
+/// Joiners, marks for direction, selectors and the like
+fn is_unseen(c: u32) -> bool {
+    c == 0xad || (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f)
+        || (c >= 0xfe00 && c <= 0xfe0f) || c == 0xfeff
+}
+
+/// Gives the units up to byte `end` a font.
+fn fill_fonts(mut e: Engine, end: u64, text_end: u64, font: u32) {
+    while e.fonts.len() < e.length && (end == text_end || e.bytes[e.fonts.len()].to_u64() < end) { e.fonts.push(font) }
 }
 
 /// A run without glyphs yet
@@ -116,14 +194,19 @@ fn run_of(face: Face, font: u32, size: f32) -> sg.TextRun {
     }
 }
 
-fn shape_run(mut e: Engine, start: u64, end: u64, props: u32, text_end: u64, size: f32, mut out: sg.Shaped)
+fn shape_run(mut e: Engine, start: u64, end: u64, props: u32, text_end: u64, size: f32, features: bool, mut out: sg.Shaped)
     needs { Dw, Kernel, std.Unsafe } fails { sg.com.Failed } {
     let font = e.fonts[start]
     let face = e.faces[font.to_u64()]
     let script = Script { id: (props & 0xffff).to_u16(), shapes: (props >> 16) & 0xff }
     let level = (props >> 24).to_u8()
-    let rtl: i32 = if level % 2 == 1 { 1 } else { 0 }
     let length = end - start
+    // Features count for the whole run.
+    let lists = if features { e.page + FEATURES_AT } else { 0u64 }
+    let lengths = if features { lists + 24 } else { 0u64 }
+    let ranges: u32 = if features { 1 } else { 0 }
+    if features { std.ffi.MutPtr.from_raw<u32>(lengths).write(length.to_u32()) }
+    let rtl: i32 = if level % 2 == 1 { 1 } else { 0 }
     let text = e.text.text + start * 2
     let locale = e.page + LOCALE_AT
     let a = e.analyzer
@@ -131,7 +214,8 @@ fn shape_run(mut e: Engine, start: u64, end: u64, props: u32, text_end: u64, siz
     reserve_glyphs(mut e, length * 3 / 2 + 16)
     loop {
         let code = Dw.get_glyphs(
-            sg.com.slot(a, 7), a, text, length.to_u32(), face.face, 0, rtl, script, locale, 0, 0, 0, 0,
+            sg.com.slot(a, 7), a, text, length.to_u32(), face.face, 0, rtl, script, locale, 0,
+            lists, lengths, ranges,
             e.glyphs.room.to_u32(), e.text.clusters, e.text.shaping, e.glyphs.ids, e.glyphs.shaping, mut count,
         )
         if code != MORE_ROOM {
@@ -143,7 +227,8 @@ fn shape_run(mut e: Engine, start: u64, end: u64, props: u32, text_end: u64, siz
     }
     let code = Dw.get_placements(
         sg.com.slot(a, 8), a, text, e.text.clusters, e.text.shaping, length.to_u32(), e.glyphs.ids, e.glyphs.shaping,
-        count, face.face, size * face.scale, 0, rtl, script, locale, 0, 0, 0, e.glyphs.advances, e.glyphs.offsets,
+        count, face.face, size * face.scale, 0, rtl, script, locale,
+        lists, lengths, ranges, e.glyphs.advances, e.glyphs.offsets,
     )
     sg.com.check(code, "GetGlyphPlacements")?
     let first = out.glyphs.len()

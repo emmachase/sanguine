@@ -209,12 +209,12 @@ struct StrokeLook { half: f32, cap: Cap, dash: f32, color: u32, gradient: u32 }
 /// Closer than this, points are one.
 const SAME_POINT: f32 = 0.02
 
-priv fn near(a: Vec2, b: Vec2) -> bool { (a.x - b.x).abs() < SAME_POINT && (a.y - b.y).abs() < SAME_POINT }
+priv fn same_point(a: Vec2, b: Vec2) -> bool { (a.x - b.x).abs() < SAME_POINT && (a.y - b.y).abs() < SAME_POINT }
 
 priv fn Brush.segments(mut b: Brush, s: Spot, look: StrokeLook, points: Vec<Vec2>, part: PathPart) {
     // The last one that isn't the same as the first, for closed ones
     let last = part.to - 1
-    while part.closed && last > part.from && near(points[last], points[part.from]) { last -= 1 }
+    while part.closed && last > part.from && same_point(points[last], points[part.from]) { last -= 1 }
     if last == part.from {
         // A dot is only seen with caps
         if look.cap != .Butt {
@@ -231,10 +231,10 @@ priv fn Brush.segments(mut b: Brush, s: Spot, look: StrokeLook, points: Vec<Vec2
     loop {
         // The next point that's somewhere else
         let j = i + 1
-        while j <= last && near(points[j], from) { j += 1 }
+        while j <= last && same_point(points[j], from) { j += 1 }
         let to = if j <= last { points[j] } else if closed { points[part.from] } else { break }
         let k = j + 1
-        while k <= last && near(points[k], to) { k += 1 }
+        while k <= last && same_point(points[k], to) { k += 1 }
         let after = if j > last {
             // Closing: what follows is the second point
             points[next_apart(points, part.from, last)]
@@ -250,7 +250,7 @@ priv fn Brush.segments(mut b: Brush, s: Spot, look: StrokeLook, points: Vec<Vec2
 
 priv fn next_apart(points: Vec<Vec2>, at: u32, last: u32) -> u32 {
     let j = at + 1
-    while j < last && near(points[j], points[at]) { j += 1 }
+    while j < last && same_point(points[j], points[at]) { j += 1 }
     j
 }
 
@@ -347,7 +347,7 @@ fn put_bands(mut b: Brush, bands: Bands) -> u32 {
 // Text
 
 /// One line of shaped text of a canvas.
-struct Label { key: u64, shaped: Shaped, w: f32, ascent: f32, descent: f32, used: u64 }
+struct Label { key: u64, para: Para, used: u64 }
 
 struct Labels { index: Map<u64, u32>, items: Vec<Label> = [] }
 
@@ -371,18 +371,13 @@ fn Labels.find(mut l: Labels, text: str, size: f32, weight: u32, italic: bool, n
         l.items[i].used = now
         return i
     }
-    let shaped = Shaped {}
-    Fonts.shape(text, TextSpec { size, weight, italic }, mut shaped)
-    let w: f32 = 0.0
-    for g in shaped.glyphs { w += g.advance }
-    let ascent: f32 = 0.0
-    let descent: f32 = 0.0
-    for r in shaped.runs {
-        ascent = ascent.max(r.ascent)
-        descent = descent.max(r.descent)
-    }
+    let own: str = ""
+    own.push(text)
+    let para = Para { text: move own, spec: TextSpec { size, weight, italic } }
+    shape_para(mut para, [])
+    wrap_para(mut para, ParaFit { w: std.f32.INFINITY, lines: 0, nowrap: false, align: .Start })
     let i = l.items.len().to_u32()
-    l.items.push(Label { key, shaped: move shaped, w, ascent, descent, used: now })
+    l.items.push(Label { key, para: move para, used: now })
     l.index.insert(key, i)
     i
 }
@@ -402,28 +397,23 @@ priv fn paint_label(mut b: Brush, s: Spot, text: str, at: Vec2, ink: TextInk) ne
     let now = b.atlas.now
     let l = b.labels.find(text, size, weight, ink.italic, now)
     let labels = std.mem.replace(mut b.labels.items, [])
-    paint_shaped_label(mut b, s, labels[l], at, ink, glyph_look(s, size, color), size)
+    paint_lines_label(mut b, Spot { fg: color, ..s }, labels[l].para, at, ink)
     b.labels.items = move labels
 }
 
-priv fn paint_shaped_label(mut b: Brush, s: Spot, l: Label, at: Vec2, ink: TextInk, look: GlyphLook, size: f32) needs { Fonts } {
-    let p = s.px(at)
-    let x = p.x - l.w * s.k * (match ink.align {
+priv fn paint_lines_label(mut b: Brush, s: Spot, para: Para, at: Vec2, ink: TextInk) needs { Fonts } {
+    let part: f32 = match ink.align {
+        .Center => 0.5
+        .End => 1.0
+        _ => 0.0
+    }
+    let y = at.y - para.h * (match ink.valign {
         .Center => 0.5f32
         .End => 1.0
         _ => 0.0
     })
-    let base = p.y + s.k * (match ink.valign {
-        .Center => (l.ascent - l.descent) * 0.5
-        .End => 0.0 - l.descent
-        _ => l.ascent
-    })
-    if !s.moving { base = base.round() }
-    let area = rect(x, base - l.ascent * s.k, l.w * s.k, (l.ascent + l.descent) * s.k).inset(0.0 - size * s.k)
-    if !touches(area, s.cut) { return }
-    let how = GlyphLook { inside: area.intersect(s.cut) == area, clip: b.clip_of(s, area), ..look }
-    let pen = x
-    for run in l.shaped.runs {
-        pen = paint_glyphs(mut b, s, how, l.shaped, run.font, run.first, run.first + run.count, pen, base)
+    for i in 0..para.lines.len() {
+        let shift = para.lines[i].w * part
+        paint_lines(mut b, s, para, rect(at.x - shift, y, para.w, para.h), i, i + 1)
     }
 }

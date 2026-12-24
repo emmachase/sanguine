@@ -1,0 +1,238 @@
+/// Building trees by hand for the tests of this package: what layout, motion and input fill in is given.
+namespace sg.drive
+
+/// Declares one frame. Everything after declaring is left out: the body gives nodes their place with [[put]].
+priv fn hand_made(mut ui: sg.Ui, body: (mut sg.Ui) -> ()) {
+    ui.begin([], ui.now + 0.016)
+    put_open(mut ui, 0.0, 0.0, ui.size.x, ui.size.y)
+    body(mut ui)
+    ui.open.clear()
+    sg.arrange(mut ui)
+    ui.again = false
+}
+
+/// Puts the node declared last at a place in the window, all of it visible.
+priv fn put(mut ui: sg.Ui, x: f32, y: f32, w: f32, h: f32) { put_node(mut ui, ui.nodes.len() - 1, sg.rect(x, y, w, h)) }
+
+/// Puts the open node somewhere.
+priv fn put_open(mut ui: sg.Ui, x: f32, y: f32, w: f32, h: f32) { put_node(mut ui, ui.here().to_u64(), sg.rect(x, y, w, h)) }
+
+priv fn put_node(mut ui: sg.Ui, n: u64, r: sg.Rect) {
+    let parent = ui.nodes[n].parent
+    let origin = if parent == sg.NIL { sg.vec2(0.0, 0.0) } else {
+        let p = ui.kept[ui.nodes[parent].kept].shown
+        sg.vec2(p.x, p.y)
+    }
+    ui.nodes[n].rect = sg.rect(r.x - origin.x, r.y - origin.y, r.w, r.h)
+    let k = ui.nodes[n].kept
+    ui.kept[k].shown = r
+    ui.kept[k].laid = r
+    ui.kept[k].visible = r
+}
+
+/// The part of a node that isn't cut off.
+priv fn cut_to(mut ui: sg.Ui, visible: sg.Rect) {
+    let k = ui.nodes[ui.here()].kept
+    ui.kept[k].visible = visible
+}
+
+/// An app with everything the driver has to deal with, and the parts of a host and a router it needs.
+struct Pretend {
+    count: u64 = 0
+    dialog: bool = false
+    name: str = ""
+    /// Slides in from this far left
+    slide: f32 = 0.0
+    spin: bool = false
+    /// The view changes something each time
+    dirty: bool = false
+    clicked: u64 = 0
+    down: u64 = 0
+    typed: str = ""
+    /// Events in short
+    heard: str = ""
+    dragged: sg.Vec2 = .{}
+    pictures: u64 = 0
+    /// Copies something and wants it back
+    asks: bool = false
+    question: Option<sg.Question> = .None
+    /// A toast that goes away at this time, 0 for none
+    toast_until: f64 = 0.0
+}
+
+fn Pretend.view(mut app: Pretend, mut ui: sg.Ui) {
+    if app.dirty { app.count += 1 }
+    ui.text("${app.count}", key: "count", size: 48.0)
+    put(mut ui, 20.0, 10.0, 60.0, 50.0)
+    ui.row(key: "bar", gap: 8.0) { ui =>
+        put_open(mut ui, 20.0, 70.0, 300.0, 32.0)
+        if app.button(mut ui, "less", "Less", 20.0, 70.0, app.count == 0) { app.count -= 1 }
+        if app.button(mut ui, "more", "More", 110.0, 70.0, false) { app.count += 1 }
+        if app.button(mut ui, "ask", "Ask", 200.0, 70.0, false) {
+            app.dialog = true
+            app.slide = 60.0
+        }
+    }
+    ui.row(key: "name", label: "Name", role: .TextField, focusable: true, pressable: true) { ui =>
+        put_open(mut ui, 20.0, 120.0, 200.0, 30.0)
+        app.name.push(app.typed)
+        app.typed = ""
+        ui.describe(value: app.name.clone(), placeholder: "Your name")
+    }
+    let scrolled = pretend_scroll(ui)
+    ui.col(key: "list", role: .List, label: "Lines", scroll_y: true) { ui =>
+        put_open(mut ui, 20.0, 170.0, 200.0, 100.0)
+        ui.kept[ui.nodes[ui.here()].kept].scroll_max.y = 100.0
+        for i in 0u64..5 {
+            ui.row(key: "l$i", role: .ListItem, label: "Line $i", pressable: true) { ui =>
+                let r = sg.rect(20.0, 170.0 + i.to_f32() * 40.0 - scrolled, 200.0, 40.0)
+                put_open(mut ui, r.x, r.y, r.w, r.h)
+                cut_to(mut ui, r.intersect(sg.rect(20.0, 170.0, 200.0, 100.0)))
+            }
+        }
+    }
+    if app.dialog {
+        ui.col(key: "dlg", role: .Dialog, label: "Sure?", modal: true, pressable: true, place: .Center) { ui =>
+            put_open(mut ui, 100.0 - app.slide, 50.0, 200.0, 100.0)
+            ui.kept[ui.nodes[ui.here()].kept].moving = app.slide > 0.0
+            if app.button(mut ui, "yes", "Yes", 120.0, 100.0, false) { app.dialog = false }
+        }
+    }
+    if app.toast_until > ui.now {
+        ui.text("Saved", key: "toast", role: .Status)
+        put(mut ui, 300.0, 270.0, 80.0, 20.0)
+        ui.wake_in(app.toast_until - ui.now)
+    }
+    app.slide = (app.slide - 10.0).max(0.0)
+    ui.awake = app.slide > 0.0 || app.spin
+}
+
+priv fn pretend_scroll(ui: sg.Ui) -> f32 {
+    for k in ui.kept { if k.scroll_max.y > 0.0 { return k.scroll.y } }
+    0.0
+}
+
+fn Pretend.button(app: Pretend, mut ui: sg.Ui, key: str, label: str, x: f32, y: f32, disabled: bool) -> bool {
+    ui.row(key: key.clone(), role: .Button, pressable: true, focusable: true, disabled: disabled) { ui =>
+        put_open(mut ui, x, y, 80.0, 32.0)
+        ui.text(label)
+        put(mut ui, x + 10.0, y + 8.0, 40.0, 16.0)
+    }
+    ui.nodes[ui.nodes.len() - 2].id == app.clicked
+}
+
+/// What's on top there and reacts, the last one declared.
+priv fn pretend_hit(ui: sg.Ui, p: sg.Vec2) -> u32 {
+    let hit = sg.NIL
+    for n in 0..ui.nodes.len() {
+        if ui.nodes[n].style.pressable && ui.kept[ui.nodes[n].kept].visible.contains(p) { hit = n.to_u32() }
+    }
+    hit
+}
+
+fn Pretend.route(mut app: Pretend, mut ui: sg.Ui, events: Vec<sg.Event>) {
+    app.clicked = 0
+    for e in events {
+        match e {
+            .Move(p) => ui.input.pointer = p,
+            .Down { at: _, button: _, clicks, mods: _ } => {
+                let n = pretend_hit(ui, ui.input.pointer)
+                app.down = if n == sg.NIL { 0 } else { ui.nodes[n].id }
+                if n != sg.NIL { ui.focus = if ui.nodes[n].style.focusable { app.down } else { 0 } }
+                app.heard.push("down$clicks ")
+            }
+            .Up { at, button: _, mods: _ } => {
+                let n = pretend_hit(ui, at)
+                app.dragged = at
+                if n != sg.NIL && ui.nodes[n].id == app.down { app.clicked = app.down }
+                app.heard.push("up ")
+            }
+            .KeyDown { key: _, mods, repeat: _ } => app.heard.push(if mods.ctrl { "ctrl+key " } else { "key " }),
+            .Text(t) => {
+                app.typed.push(t)
+                app.heard.push("'$t' ")
+            }
+            .Wheel { at: _, dx: _, dy, precise: _, mods: _, phase: _ } => {
+                for k in mut ui.kept {
+                    if k.scroll_max.y > 0.0 {
+                        k.scroll.y = (k.scroll.y + dy).clamp(0.0, k.scroll_max.y)
+                        k.scroll_to = k.scroll
+                    }
+                }
+            }
+            .Resize { w, h, scale } => {
+                ui.size = sg.vec2(w, h)
+                ui.scale = scale
+            }
+            .Dark(on) => ui.dark = on,
+            .Answer { key, answer } => app.heard.push(match answer {
+                .Paths(p) => "$key: ${std.text.join(p, "|")} ",
+                .Item(i) => "$key: item $i ",
+                .Cancelled => "$key: cancelled ",
+            }),
+            .Pinch { at: _, scale, phase } => if phase == .Moving { app.heard.push("pinch ${num(scale)} ") },
+            .Paste(t) => app.heard.push("paste '$t' "),
+            _ => {}
+        }
+    }
+    let hot = pretend_hit(ui, ui.input.pointer)
+    ui.input.hot = if hot == sg.NIL { 0 } else { ui.nodes[hot].id }
+}
+
+fn Pretend.frame(mut app: Pretend, mut ui: sg.Ui, events: Vec<sg.Event>, secs: f64) {
+    app.route(mut ui, events)
+    let hot = ui.input.hot
+    ui.begin([], ui.now + secs)
+    ui.input.hot = hot
+    put_open(mut ui, 0.0, 0.0, ui.size.x, ui.size.y)
+    app.view(mut ui)
+    if app.asks {
+        ui.requests.push(.Copy("abc"))
+        ui.requests.push(.Paste)
+        app.asks = false
+    }
+    if app.question is .Some(q) { ui.requests.push(.Ask { key: "file", question: q.clone() }) }
+    app.question = .None
+    ui.open.clear()
+    ui.again = false
+    // What the click changed is declared again before anything is told
+    if app.clicked != 0 {
+        app.clicked = 0
+        app.frame(mut ui, [], 0.0)
+    }
+}
+
+/// Plays the host until the command is answered, and gives the answer.
+fn Pretend.does(mut app: Pretend, mut d: Drive, mut ui: sg.Ui, line: str) -> str {
+    if ui.frame == 0 { app.frame(mut ui, [], 0.0) }
+    let answer: str = ""
+    let asked = false
+    loop {
+        match move d.turn(mut ui) {
+            .Listen => {
+                if asked { return answer }
+                asked = true
+                d.hear(line)
+            }
+            .Quit => return "quit"
+            .Say(text) => answer = move text,
+            .Look => {
+                app.pictures += 1
+                d.see((ui.size.x * ui.scale).to_u64(), (ui.size.y * ui.scale).to_u64(), picture((ui.size.x * ui.scale).to_u64(), (ui.size.y * ui.scale).to_u64(), 0x204060ff).rgba.clone())
+            }
+            .Frame { events, secs, real: _ } => app.frame(mut ui, events, secs),
+        }
+    }
+}
+
+/// The text of the answer, or `refused: ` and why.
+fn Pretend.says(mut app: Pretend, mut d: Drive, mut ui: sg.Ui, line: str) -> str {
+    let a = Answered.parse(app.does(mut d, mut ui, line)) catch { Refused { why } => return "not an answer: $why" }
+    if a.ok { a.text.clone() } else { "refused: ${a.text}" }
+}
+
+priv fn small_window() -> sg.Ui {
+    let ui = sg.Ui.new()
+    ui.size = sg.vec2(400.0, 300.0)
+    ui
+}

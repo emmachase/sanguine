@@ -44,11 +44,12 @@ pub fn Ui.ask(mut ui: Ui, key: str, move question: Question) {
     ui.requests.push(.Ask { key: key.clone(), question: move question })
 }
 
-/// Gives an answer once.
+/// Gives an answer once. The app declares again after it, so everything is painted with what it changed.
 pub fn Ui.answer(mut ui: Ui, key: str) -> Option<Answer> {
     for i in 0..ui.answers.len() {
         if ui.answers[i].key == key {
             let got = ui.answers.try_remove(i) ?? return .None
+            ui.declare_again()
             let Answered { answer, .. } = move got
             return .Some(move answer)
         }

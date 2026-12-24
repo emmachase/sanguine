@@ -1,0 +1,200 @@
+/// The pointer on plain text: links in it, and selecting it with `selectable`. One text at a time has a selection. It
+/// goes away with a press anywhere else, except on what has `keep_focus`.
+namespace sg
+
+/// The lines of a node's text from its [[Para]], left to right.
+struct NodeLines { text: str, glyphs: Vec<Glyph>, lines: Vec<ParaLine> }
+
+impl EditLines for NodeLines {
+    fn total(l: NodeLines) -> u64 { l.lines.len() }
+    fn bytes(l: NodeLines, line: u64) -> EditRange {
+        EditRange { from: l.lines[line].start.to_u64(), to: l.lines[line].end.to_u64() }
+    }
+    fn x_at(l: NodeLines, line: u64, at: u64) -> f32 {
+        let x = l.lines[line].x
+        for g in l.glyphs { if g.cluster >= l.lines[line].start && g.cluster < at { x += g.advance } }
+        x
+    }
+    fn at_x(l: NodeLines, line: u64, x: f32) -> u64 {
+        let range = l.bytes(line)
+        let left = l.lines[line].x
+        let at = range.from
+        while at < range.to {
+            let next = std.text.next_grapheme(l.text, at)
+            let right = left
+            for g in l.glyphs { if g.cluster >= at && g.cluster < next { right += g.advance } }
+            if x < (left + right) * 0.5 { break }
+            left = right
+            at = next
+        }
+        at
+    }
+}
+
+
+/// `None` when the node has no text or no layout yet.
+fn node_lines(ui: Ui, n: u32) -> Option<NodeLines> {
+    let node = ui.nodes[n]
+    if node.text_to <= node.text_from || node.para >= ui.texts.paras.len() { return .None }
+    let para = ui.texts.paras[node.para]
+    if para.lines.len() == 0 { return .None }
+    .Some(NodeLines { text: ui.text_of(n.to_u64()).to_owned(), glyphs: para.shaped.glyphs.clone(), lines: para.lines.clone() })
+}
+
+/// From a point in the window to one in the text.
+fn in_text(ui: Ui, n: u32, at: Vec2) -> Vec2 {
+    let pad = ui.nodes[n].style.padding()
+    ui.point_from(n, at).sub(vec2(pad.l, pad.t))
+}
+
+fn text_line_at(lines: NodeLines, y: f32) -> u64 {
+    let line: u64 = 0
+    while line + 1 < lines.lines.len() && lines.lines[line + 1].y <= y { line += 1 }
+    line
+}
+
+/// The link under a point, 0 for none.
+fn link_at(ui: Ui, n: u32, at: Vec2) -> u32 {
+    if n == NIL || ui.nodes[n].spans_from >= ui.nodes[n].spans_to { return 0 }
+    let has_link = false
+    for i in ui.nodes[n].spans_from..ui.nodes[n].spans_to { if ui.spans[i].link != 0 { has_link = true } }
+    if !has_link { return 0 }
+    let .Some(lines) = node_lines(ui, n) else { return 0 }
+    let p = in_text(ui, n, at)
+    let line = text_line_at(lines, p.y)
+    let l = lines.lines[line]
+    if p.y < l.y || p.y >= l.y + l.h || p.x < l.x || p.x >= l.x + l.w { return 0 }
+    let byte = lines.at_x(line, p.x)
+    // That's the nearer side of the character, which may be its end
+    if byte > l.start && p.x < lines.x_at(line, byte) { byte = std.text.prev_grapheme(lines.text, byte) }
+    for i in ui.nodes[n].spans_from..ui.nodes[n].spans_to {
+        let s = ui.spans[i]
+        let from = (s.from - ui.nodes[n].text_from).to_u64()
+        let to = (s.to - ui.nodes[n].text_from).to_u64()
+        if s.link != 0 && byte >= from && byte < to { return s.link }
+    }
+    0
+}
+
+/// The [[Span.link]] that was pressed in the open node or a text in it, 0 for none:
+/// `ui.rich { mut p => p.text("the docs", link: 1) }; if ui.clicked_span() == 1 { .. }`
+pub fn Ui.clicked_span(mut ui: Ui) -> u32 {
+    let link = ui.input.link_clicked
+    if link == 0 || !ui.input.link_path.contains(ui.id()) { return 0 }
+    let _ = ui.used(true)
+    link
+}
+
+/// Which bytes of a node's text are selected, for painting. Empty for none.
+pub fn Ui.selected_in(ui: Ui, n: u32) -> EditRange {
+    if ui.input.selecting == 0 || ui.nodes[n].id != ui.input.selecting { return EditRange {} }
+    let s = ui.input.selection.selection()
+    let len = (ui.nodes[n].text_to - ui.nodes[n].text_from).to_u64()
+    if s.to > len { EditRange {} } else { s }
+}
+
+/// The plain text the user has selected.
+pub fn Ui.selected_text(ui: Ui) -> str {
+    let n = ui.find_node(ui.input.selecting)
+    if n == NIL { return "" }
+    ui.input.selection.selected(ui.text_of(n.to_u64()).to_owned())
+}
+
+/// The left button went down. `true` when a link took the press, so nothing around it gets it.
+fn press_text(mut ui: Ui, hit: u32, at: Vec2, clicks: u32, mods: Mods) -> bool {
+    ui.input.select_held = false
+    ui.input.link_held = 0
+    if is_disabled(ui, hit) { return false }
+    let link = link_at(ui, hit, at)
+    if link != 0 {
+        ui.input.link_held = link
+        ui.input.link_node = ui.nodes[hit].id
+    }
+    if ui.nodes[hit].style.selectable && node_lines(ui, hit) is .Some(lines) {
+        let id = ui.nodes[hit].id
+        let extend = mods.shift && ui.input.selecting == id
+        if ui.input.selecting != id {
+            ui.input.selecting = id
+            ui.input.selection = Editor { multiline: true }
+        }
+        let p = in_text(ui, hit, at)
+        ui.input.selection.press(lines.text, lines, text_line_at(lines, p.y), p.x, clicks, extend)
+        ui.input.select_held = true
+    } else if !keeps_focus(ui, hit) {
+        ui.input.selecting = 0
+    }
+    link != 0
+}
+
+priv fn keeps_focus(ui: Ui, n: u32) -> bool {
+    let at = n
+    while at != NIL {
+        if ui.nodes[at].style.keep_focus { return true }
+        at = ui.nodes[at].parent
+    }
+    false
+}
+
+/// `true` when the pointer is selecting, so it doesn't drag anything else.
+fn drag_selection(mut ui: Ui, to: Vec2) -> bool {
+    if !ui.input.select_held { return false }
+    let n = ui.find_node(ui.input.selecting)
+    if n == NIL { return false }
+    if node_lines(ui, n) is .Some(lines) {
+        let p = in_text(ui, n, to)
+        ui.input.selection.drag(lines.text, lines, text_line_at(lines, p.y), p.x)
+    }
+    true
+}
+
+/// The left button went up. `true` when something was selected, so it wasn't a click.
+fn release_text(mut ui: Ui, hit: u32, at: Vec2) -> bool {
+    let selected = ui.input.select_held && ui.input.selection.has_selection()
+    let link = ui.input.link_held
+    ui.input.select_held = false
+    ui.input.link_held = 0
+    if link != 0 && !selected && hit != NIL && ui.nodes[hit].id == ui.input.link_node && link_at(ui, hit, at) == link {
+        ui.input.link_clicked = link
+        let n = hit
+        while n != NIL {
+            ui.input.link_path.push(ui.nodes[n].id)
+            n = ui.nodes[n].parent
+        }
+    }
+    selected
+}
+
+/// Ctrl+C and Ctrl+A for selected plain text, when no field has the keyboard.
+fn copies_selection(mut ui: Ui, key: Key, mods: Mods) -> bool {
+    let n = ui.find_node(ui.input.selecting)
+    if n == NIL || !mods.fit(WITH_COMMAND) { return false }
+    let text = ui.text_of(n.to_u64()).to_owned()
+    if key == .A {
+        ui.input.selection.select_all(text)
+        return true
+    }
+    let selected = ui.input.selection.selected(text)
+    if !(key == .C || key == .Insert) || selected.is_empty() { return false }
+    ui.copy_text(selected)
+    true
+}
+
+const WITH_COMMAND: Mods = Mods { ctrl: true }
+
+/// After layout: a selection ends with its node, and when the text becomes another one.
+fn settle_selection(mut ui: Ui) {
+    if ui.input.selecting == 0 { return }
+    let n = ui.find_node(ui.input.selecting)
+    if n != NIL {
+        let text = ui.text_of(n.to_u64()).to_owned()
+        if !ui.input.selection.sync(text) { return }
+    }
+    ui.input.selecting = 0
+    ui.input.select_held = false
+}
+
+/// What the pointer looks like over plain text, when its style doesn't say.
+fn text_cursor(ui: Ui, n: u32) -> Cursor {
+    if link_at(ui, n, ui.input.pointer) != 0 { return .Pointer }
+    if ui.nodes[n].style.selectable && ui.nodes[n].text_to > ui.nodes[n].text_from { .Text } else { .Default }
+}

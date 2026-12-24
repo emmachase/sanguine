@@ -82,6 +82,7 @@ test "an answer is given once, to its key" {
     ui.answers.push(Answered { key: "other", answer: .Cancelled })
     ui.answers.push(Answered { key: "export", answer: .Item(3) })
     assert ui.answer("export") is .Some(.Item(3))
+    assert ui.again
     assert ui.answer("export") is .None
     assert ui.answers.len() == 1
 }
@@ -114,4 +115,35 @@ test "oklch and back" {
     assert (red.l - 0.628).abs() < 0.001 && (red.c - 0.2577).abs() < 0.001 && (red.h * 360.0 - 29.23).abs() < 0.1
     let c = oklch(red.l, red.c, red.h)
     assert (c.r - 1.0).abs() < 0.002 && c.g < 0.01 && c.b < 0.01
+}
+
+test "text can be read in both themes" {
+    for t in [Theme.dark(), Theme.light(), Theme.dark().with_accent(rgb(0x3b82f6)), Theme.light().with_accent(rgb(0xffd400))] {
+        for behind in [t.bg, t.panel, t.raised, t.hover] {
+            assert contrast(t.text, behind) >= 7.0
+        }
+        for behind in [t.bg, t.panel, t.raised] {
+            assert contrast(t.muted, behind) >= 4.5
+        }
+        assert contrast(t.accent_text, t.accent) >= 4.5
+        assert contrast(t.danger, t.bg) >= 4.5 && contrast(t.good, t.bg) >= 4.5
+    }
+}
+
+test "a text that leaves keeps its lines" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        for i in 0u64..4 {
+            ui.begin([], i.to_f64() * 0.016)
+            if i < 2 { ui.text("going away", key: "t", exit: .{ opacity: 0.0 }) }
+            ui.text("stays")
+            let _ = ui.finish()
+        }
+        let ghost: u64 = 0
+        for n in 1..ui.nodes.len() {
+            if ui.text_of(n) == "going away" { ghost = n }
+        }
+        assert ghost != 0
+        assert ui.texts.paras[ui.nodes[ghost].para].lines.len() == 1
+    }
 }

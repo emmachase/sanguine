@@ -149,9 +149,17 @@ fn measure() needs { sg.Fonts, std.sys.Stdio } {
     let words = ["Save", "Open file", "Cancel", "Preferences", "Zoom in", "Undo typing", "Close tab", "New window"]
     let plain = Vec.from_fn(1000, { i => "${words[i % 8]} $i" })
     let mixed = Vec.from_fn(1000, { i => "${words[i % 8]} \u{2192} \u{4f60}\u{597d} \u{1f600} $i" })
-    time_shaping("first 1000 labels", plain, 1)
-    time_shaping("1000 labels", plain, 20)
-    time_shaping("1000 labels with CJK and emoji", mixed, 20)
+    time_shaping("first 1000 labels", plain, .{}, 1)
+    time_shaping("1000 labels", plain, .{}, 20)
+    time_shaping("1000 labels with tnum", plain, .{ features: "tnum" }, 20)
+    time_shaping("1000 labels with CJK and emoji", mixed, .{}, 20)
+    // Each is another optical size of the interface font.
+    let start = std.perf.now_ns()
+    for size in 15u32..45 {
+        let s = sg.Shaped {}
+        sg.Fonts.shape("Save", .{ size: size.to_f32() }, mut s)
+    }
+    std.sys.Stdio.eprintln("a label in 30 new sizes: ${(std.perf.now_ns() - start) / 1000} us")
     let s = sg.Shaped {}
     let text = Vec.from_fn(126, { i => (i + 33).to_u8() })
     text.truncate(94)
@@ -164,14 +172,14 @@ fn measure() needs { sg.Fonts, std.sys.Stdio } {
     time_glyphs("500 emoji at 28 px", faces, faces.runs[0].font, 28.0)
 }
 
-fn time_shaping(what: str, labels: Vec<str>, rounds: u64) needs { sg.Fonts, std.sys.Stdio } {
+fn time_shaping(what: str, labels: Vec<str>, spec: sg.TextSpec, rounds: u64) needs { sg.Fonts, std.sys.Stdio } {
     let best: u64 = 0xffffffffffff
     let glyphs: u64 = 0
     for round in 0..rounds {
         let start = std.perf.now_ns()
         for label in labels {
             let s = sg.Shaped {}
-            sg.Fonts.shape(label, .{}, mut s)
+            sg.Fonts.shape(label, spec, mut s)
             glyphs += s.glyphs.len()
         }
         best = std.num.min(best, std.perf.now_ns() - start)

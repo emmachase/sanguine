@@ -1,25 +1,304 @@
 /// Sizes and places every node: [[Node.rect]], [[Node.content]] and [[Node.para]].
+///
+/// Widths never depend on heights, so nothing is solved twice. For the tree, and then for each placed node:
+///   1. from the leaves up, how wide everything wants to be and how narrow it can get ([[measure]])
+///   2. from the root down, how wide it is and where ([[arrange_inside]])
+///   3. and 4. the same for heights, with texts wrapped to their width in between
+/// All of it runs over [[LBox]], a small copy of what matters in a [[Style]], with 0 for x and 1 for y.
 namespace sg
 
-/// Shaped and wrapped texts, kept from frame to frame.
-pub struct Texts { pub paras: Vec<Para> = [] }
+/// A node while it's laid out. Arrays are for x and y.
+struct LBox {
+    parent: u32
+    /// Children in the flow only
+    first: u32 = NIL
+    last: u32 = NIL
+    next: u32 = NIL
+    /// Where its descendants end
+    end: u32
+    /// The root of the tree it's laid out with: a node that isn't in a flow, or [[NIL]] for one that plays its `exit`
+    layer: u32
+    para: u32 = NIL
+    kept: u32
+    lines: u32
+    nowrap: bool
+    text_align: Align
 
-pub fn Texts.new() -> Texts { Texts {} }
+    flow: Flow
+    align: Align
+    justify: Justify
+    /// Across its parent
+    own: Align
+    wrap: bool
+    /// The first of its line in a wrapping row
+    breaks: bool = false
+    scrolls: [bool; 2]
+    len: [Len; 2]
+    min: [f32; 2]
+    max: [f32; 2]
+    aspect: f32
+    gap: f32
+    gap_cross: f32
+    before: [f32; 2]
+    after: [f32; 2]
+    cols: u32
+    col_min: f32
 
-/// One text wrapped to a width.
-pub struct Para { pub shaped: Shaped, pub lines: Vec<ParaLine> = [], pub w: f32 = 0.0, pub h: f32 = 0.0 }
-
-@derive(Copy)
-pub struct ParaLine {
-    /// Range of bytes, without the spaces the line was broken at
-    pub start: u32
-    pub end: u32
-    /// Top and baseline from the top of the text
-    pub y: f32
-    pub base: f32
-    pub h: f32
-    pub x: f32
-    pub w: f32
+    /// The smallest and the preferred size
+    low: [f32; 2] = [0.0f32; 2]
+    fit: [f32; 2] = [0.0f32; 2]
+    at: [f32; 2] = [0.0f32; 2]
+    size: [f32; 2] = [0.0f32; 2]
+    content: [f32; 2] = [0.0f32; 2]
+    /// In the window
+    win: [f32; 2] = [0.0f32; 2]
+    /// From its top to where its first line of text stands, not set without text. Only when something is aligned to it.
+    base: f32 = UNSET
+    /// A picture in its own size, which shrinks but doesn't stretch
+    natural: bool = false
+    /// Scrolled to the end, it stays there
+    sticks: bool
+    /// How many absolute children still have to be placed
+    board: u32 = 0
 }
 
-fn layout(mut ui: Ui) needs { Fonts } {}
+fn layout(mut ui: Ui) needs { Fonts } {
+    // Out of `ui` while it's worked on, for the borrow checker
+    let boxes = std.mem.take(mut ui.texts.boxes)
+    let flex = std.mem.take(mut ui.texts.flex)
+    let roots = std.mem.take(mut ui.texts.roots)
+    gather(mut ui, mut boxes, mut roots)
+    measure(mut boxes, 0, 0, boxes.len(), NIL, false)
+    for r in roots {
+        if ui.nodes[r].style.place != .Inline { continue }
+        layer_widths(mut ui, mut boxes, mut flex, r, root_size(boxes[r], 0, ui.size.x))
+        layer_heights(mut ui, mut boxes, mut flex, r, root_size(boxes[r], 1, ui.size.y))
+    }
+    std.mem.swap(mut ui.texts.sides, mut ui.texts.old_sides)
+    ui.texts.sides.clear()
+    for r in roots {
+        match ui.nodes[r].style.place {
+            .Inline => {}
+            .Absolute => place_absolute(mut ui, mut boxes, mut flex, r),
+            .Window => place_window(mut ui, mut boxes, mut flex, r),
+            _ => place_floating(mut ui, mut boxes, mut flex, r),
+        }
+    }
+    for i in 0..boxes.len() {
+        if boxes[i].layer == NIL { continue }
+        note_place(mut ui, mut boxes, i.to_u32())
+        ui.nodes[i].rect = Rect { x: boxes[i].at[0], y: boxes[i].at[1], w: boxes[i].size[0], h: boxes[i].size[1] }
+        ui.nodes[i].content = Vec2 { x: boxes[i].content[0], y: boxes[i].content[1] }
+        ui.nodes[i].para = boxes[i].para
+    }
+    ui.texts.boxes = move boxes
+    ui.texts.flex = move flex
+    ui.texts.roots = move roots
+    ui.texts.sweep()
+}
+
+/// Works out where a node is in the window for [[Kept.laid]], whose parent has been here. When the app has read
+/// another place in this pass it declares again, but not forever.
+priv fn note_place(mut ui: Ui, mut boxes: Vec<LBox>, n: u32) {
+    let parent = boxes[n].parent
+    let p = vec2(boxes[n].at[0], boxes[n].at[1])
+    if parent != NIL { p = p.add(vec2(boxes[parent].win[0], boxes[parent].win[1])).sub(scroll_of(ui, boxes, parent)) }
+    boxes[n].win = [p.x, p.y]
+    let k = boxes[n].kept
+    let laid = rect(p.x, p.y, boxes[n].size[0], boxes[n].size[1])
+    if ui.kept[k].laid_read {
+        ui.kept[k].laid_read = false
+        if !ui.kept[k].laid.is_close(laid) && ui.passes < MOST_PASSES { ui.again = true }
+    }
+    ui.kept[k].laid = laid
+    ui.kept[k].cut = false
+    if boxes[n].para == NIL || !ui.texts.paras[boxes[n].para].cut { return }
+    // What's around it is asked, as texts can't be open
+    let at = n
+    while at != NIL && !ui.kept[boxes[at].kept].cut {
+        ui.kept[boxes[at].kept].cut = true
+        at = boxes[at].parent
+    }
+}
+
+/// How often the app declares for one frame at most, also when it never settles.
+pub const MOST_PASSES: u32 = 3
+
+priv fn Rect.is_close(a: Rect, b: Rect) -> bool {
+    (a.x - b.x).abs() < 0.01 && (a.y - b.y).abs() < 0.01 && (a.w - b.w).abs() < 0.01 && (a.h - b.h).abs() < 0.01
+}
+
+/// Fills `boxes`, finds every text and its style, and collects what isn't in a flow in `roots`.
+priv fn gather(mut ui: Ui, mut boxes: Vec<LBox>, mut roots: Vec<u32>) needs { Fonts } {
+    boxes.clear()
+    roots.clear()
+    ui.texts.looks.clear()
+    ui.texts.look_of.clear()
+    ui.texts.scrollers.clear()
+    ui.texts.baselines = false
+    let base = theme_look(ui.theme)
+    ui.texts.looks.push(base)
+    for i in 0..ui.nodes.len() {
+        let n = i.to_u32()
+        let parent = ui.nodes[i].parent
+        let look = if parent == NIL { 0 } else { ui.texts.look_of[parent] }
+        if own_look(ui.nodes[i].style, ui.texts.looks[look], n, ui.nodes) is .Some(own) {
+            look = ui.texts.looks.len().to_u32()
+            ui.texts.looks.push(own)
+        }
+        ui.texts.look_of.push(look)
+        let above = if parent == NIL { Align.Start } else { boxes[parent].align }
+        let b = to_box(ui.nodes[i].style, parent, n, ui.nodes[i].kept, above)
+        if ui.kept[b.kept].node != n || (parent != NIL && boxes[parent].layer == NIL) {
+            b.layer = NIL
+            boxes.push(move b)
+            continue
+        }
+        if parent == NIL || ui.nodes[i].style.place != .Inline {
+            roots.push(n)
+            if parent != NIL && ui.nodes[i].style.place == .Absolute { boxes[parent].board += 1 }
+        } else {
+            b.layer = boxes[parent].layer
+            let last = boxes[parent].last
+            if last == NIL { boxes[parent].first = n } else { boxes[last].next = n }
+            boxes[parent].last = n
+        }
+        if b.scrolls[0] || b.scrolls[1] { ui.texts.scrollers.push(n) }
+        if b.own == .Baseline { ui.texts.baselines = true }
+        if ui.nodes[i].style.image.n != 0 && ui.nodes[i].first == NIL {
+            b.use_picture(ui.images.size(ui.nodes[i].style.image))
+        }
+        let is_text = ui.nodes[i].text_to > ui.nodes[i].text_from || ui.nodes[i].style.role is .Text | .Heading
+        if is_text && ui.nodes[i].first == NIL {
+            let from = ui.nodes[i].text_from.to_u64()
+            let to = ui.nodes[i].text_to.to_u64()
+            let l = ui.texts.looks[look]
+            let key = spans_key(ui.spans, ui.nodes[i], l.key)
+            b.para = find_para(mut ui.texts, ui.text_pool[from..to], key, b.kept)
+            if b.para == NIL {
+                let spec = l.spec(ui.nodes)
+                let parts = text_parts(ui.spans, ui.nodes[i], spec)
+                b.para = make_para(mut ui.texts, ui.text_pool[from..to], key, l, move spec, parts, b.kept)
+            }
+            b.fit[0] = ui.texts.paras[b.para].natural_w
+            // A line that ends with dots can get very short
+            let dots = b.lines == 1 || (b.lines > 0 && b.nowrap)
+            b.low[0] = if dots { b.fit[0].min(l.size) }
+                else if b.nowrap { b.fit[0] }
+                else { ui.texts.paras[b.para].word_w }
+        }
+        boxes.push(move b)
+    }
+    for k in 0..boxes.len() {
+        let i = boxes.len() - 1 - k
+        let parent = boxes[i].parent
+        if parent == NIL || boxes[i].layer == NIL { continue }
+        boxes[parent].end = std.num.max(boxes[parent].end, boxes[i].end)
+    }
+}
+
+priv fn to_box(s: Style, parent: u32, n: u32, kept: u32, above: Align) -> LBox {
+    let pad = s.padding()
+    LBox {
+        parent, end: n + 1, layer: n, kept, lines: s.lines, nowrap: s.nowrap, text_align: s.text_align,
+        flow: s.flow, align: s.align, justify: s.justify, own: s.self_align ?? above,
+        wrap: s.wrap && s.flow == .Row && !s.scroll_x,
+        scrolls: [s.scroll_x, s.scroll_y],
+        len: [s.w, s.h],
+        min: [s.min_w, s.min_h],
+        max: [or_else(s.max_w, std.f32.INFINITY), or_else(s.max_h, std.f32.INFINITY)],
+        sticks: s.stick_end, aspect: s.aspect, gap: s.gap, gap_cross: or_else(s.gap_cross, s.gap),
+        before: [pad.l, pad.t], after: [pad.r, pad.b],
+        cols: s.cols, col_min: s.col_min,
+    }
+}
+
+/// Gives a node without children the size of its picture, where the style leaves it open.
+priv fn LBox.use_picture(mut b: LBox, size: Vec2) {
+    if size.x <= 0.0 || size.y <= 0.0 { return }
+    if !is_set(b.aspect) { b.aspect = size.x / size.y }
+    if !(b.len[0] is .Fit) || b.len[1] is .Px(_) { return }
+    b.natural = true
+    let w = size.x.min(b.max[1] * b.aspect)
+    b.low[0] = w
+    b.fit[0] = w
+}
+
+priv fn root_size(b: LBox, a: u64, room: f32) -> f32 {
+    let size = match b.len[a] {
+        .Fit => b.fit[a],
+        .Fill | .Share(_) => room,
+        .Px(v) => v,
+        .Part(p) => p * room,
+    }
+    b.limit(a, size)
+}
+
+/// Lays out what's inside root `r` for a width, up to how high everything wants to be.
+fn layer_widths(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: u32, w: f32) needs { Fonts } {
+    boxes[r].size[0] = w
+    for i in r..boxes[r].end {
+        if boxes[i].layer == r { arrange_inside(mut boxes, mut flex, 0, i) }
+    }
+    for i in r..boxes[r].end {
+        if boxes[i].para != NIL && boxes[i].layer == r { wrap_node(mut ui, mut boxes[i]) }
+    }
+    measure(mut boxes, 1, r.to_u64(), boxes[r].end.to_u64(), r, ui.texts.baselines)
+}
+
+/// Lays out what's inside root `r` for a height, after [[layer_widths]].
+fn layer_heights(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: u32, h: f32) {
+    boxes[r].size[1] = h
+    for i in r..boxes[r].end {
+        if boxes[i].layer == r { arrange_inside(mut boxes, mut flex, 1, i) }
+    }
+    for i in 0..ui.texts.scrollers.len() {
+        let n = ui.texts.scrollers[i]
+        // With absolute children it isn't known yet how far
+        if boxes[n].layer == r && boxes[n].board == 0 { keep_scroll(mut ui, boxes[n]) }
+    }
+}
+
+/// Wraps the text of a node to its width, which says how high it is.
+priv fn wrap_node(mut ui: Ui, mut b: LBox) needs { Fonts } {
+    let room = (b.size[0] - b.before[0] - b.after[0]).max(0.0)
+    let fit = ParaFit { w: room, lines: b.lines, nowrap: b.nowrap, align: b.text_align }
+    b.para = fit_para(mut ui.texts, b.para, fit, b.kept)
+    b.content = [
+        ui.texts.paras[b.para].w + b.before[0] + b.after[0],
+        ui.texts.paras[b.para].h + b.before[1] + b.after[1],
+    ]
+    b.low[1] = ui.texts.paras[b.para].h
+    b.fit[1] = ui.texts.paras[b.para].h
+    b.base = b.before[1] + ui.texts.paras[b.para].lines[0].base
+}
+
+/// Notes how far a node can scroll, and keeps it inside.
+fn keep_scroll(mut ui: Ui, b: LBox) {
+    let k = b.kept
+    let max = Vec2 { x: scroll_room(b, 0), y: scroll_room(b, 1) }
+    if b.sticks {
+        let old = ui.kept[k].scroll_max
+        if b.flow == .Row {
+            if b.scrolls[0] && ui.kept[k].scroll_to.x >= old.x - 0.5 { ui.kept[k].stick(vec2(max.x, ui.kept[k].scroll.y)) }
+        } else if b.scrolls[1] && ui.kept[k].scroll_to.y >= old.y - 0.5 {
+            ui.kept[k].stick(vec2(ui.kept[k].scroll.x, max.y))
+        }
+    }
+    ui.kept[k].scroll_max = max
+    ui.kept[k].scroll = clamp_to(ui.kept[k].scroll, max)
+    ui.kept[k].scroll_to = clamp_to(ui.kept[k].scroll_to, max)
+}
+
+priv fn Kept.stick(mut k: Kept, to: Vec2) {
+    k.scroll = to
+    k.scroll_to = to
+}
+
+priv fn scroll_room(b: LBox, a: u64) -> f32 {
+    let over = b.content[a] - b.size[a]
+    // Less is rounding
+    if b.scrolls[a] && over > 0.01 { over } else { 0.0 }
+}
+
+priv fn clamp_to(v: Vec2, max: Vec2) -> Vec2 { Vec2 { x: v.x.clamp(0.0, max.x), y: v.y.clamp(0.0, max.y) } }

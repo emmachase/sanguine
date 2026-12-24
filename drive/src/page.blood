@@ -1,0 +1,372 @@
+/// What an agent reads: the tree as a few short lines, and what changed since it last looked.
+namespace sg.drive
+
+/// One line of a snapshot.
+pub struct Entry {
+    pub id: u64
+    /// The entry around it, 0 for none
+    pub parent: u64
+    pub depth: u32
+    pub role: str
+    pub name: str = ""
+    pub key: str = ""
+    pub value: str = ""
+    /// With commas between
+    pub states: str = ""
+    pub bounds: sg.Rect = .{}
+    /// Nothing of it can be seen right now
+    pub offscreen: bool = false
+}
+
+pub struct Page {
+    pub entries: Vec<Entry> = []
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub scale: f32 = 1.0
+    pub dark: bool = true
+    pub focus: u64 = 0
+    /// Milliseconds until the app wants a frame although nothing happens, less than 0 for never
+    pub wakes: f64 = -1.0
+    /// Key and text of each question to the system that's open
+    pub asks: Vec<(str, str)> = []
+}
+
+/// How much of a page to write.
+@derive(Copy)
+pub struct Show {
+    /// Only this node and what's in it, 0 for all
+    pub root: u64 = 0
+    /// How many levels below the root
+    pub depth: u32 = 99
+    pub rects: bool = false
+    /// Every item and the whole of long texts
+    pub full: bool = false
+}
+
+pub const LONG_TEXT: u64 = 80
+
+/// A number without needless zeros.
+pub fn num(x: f32) -> str {
+    if x.is_nan() { return "unset" }
+    let s: str = ""
+    let y = (x * 100.0).round() / 100.0
+    s.push_f64_trimmed((if y == 0.0 { 0.0f32 } else { y }).to_f64(), 2)
+    if s.ends_with(".0") { s[0..s.len() - 2].clone() } else { s }
+}
+
+/// In quotes, on one line, cut after `max` bytes.
+pub fn quote(s: str, max: u64) -> str {
+    let out = "\""
+    let end = s.len()
+    if end > max {
+        end = max
+        while !s.is_char_boundary(end) { end -= 1 }
+    }
+    let cut: str = s[0..end].clone()
+    out.push(cut.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", ""))
+    if end < s.len() { out.push("…") }
+    out.push("\"")
+    out
+}
+
+pub fn page_of(ui: sg.Ui, all: bool) -> Page {
+    let sems = ui.semantics()
+    let page = Page { w: ui.size.x, h: ui.size.y, scale: ui.scale, dark: ui.dark, focus: ui.focus }
+    if ui.wake_at < sg.NEVER { page.wakes = ((ui.wake_at - ui.now) * 1000.0).round().max(0.0) }
+    // For each one the entry it belongs to
+    let entry: Vec<u32> = []
+    for s in sems {
+        let above = if s.parent == sg.NIL { sg.NIL } else { entry[s.parent] }
+        let plain = s.role is .Group | .None | .Row && s.name.is_empty() && !s.active && !s.scrolls
+            && s.said == sg.NIL && ui.nodes[s.node].style.key.is_empty() && s.parent != sg.NIL
+        let empty = s.role == .Text && s.name.is_empty() && ui.nodes[s.node].style.key.is_empty()
+        if !all && (s.folded || plain || empty) {
+            entry.push(above)
+            continue
+        }
+        entry.push(page.entries.len().to_u32())
+        page.entries.push(Entry {
+            id: s.id,
+            parent: if above == sg.NIL { 0 } else { page.entries[above].id },
+            depth: if above == sg.NIL { 0 } else { page.entries[above].depth + 1 },
+            role: s.role.name(), name: s.name.clone(), key: ui.nodes[s.node].style.key.clone(),
+            value: value_text(ui, s), states: states_text(ui, s),
+            bounds: s.bounds, offscreen: s.visible.is_empty(),
+        })
+    }
+    page
+}
+
+/// `= "text"` or `= 40 [0..100]`
+priv fn value_text(ui: sg.Ui, s: sg.Sem) -> str {
+    let out: str = ""
+    if s.said != sg.NIL {
+        let now = ui.said[s.said].meaning.now
+        if sg.is_set(now) {
+            out.push(num(now))
+            if !s.value.is_empty() { out.push(" ${quote(s.value, LONG_TEXT)}") }
+            let min = ui.said[s.said].meaning.min
+            let max = ui.said[s.said].meaning.max
+            if sg.is_set(min) && sg.is_set(max) { out.push(" [${num(min)}..${num(max)}]") }
+            return out
+        }
+        if ui.said[s.said].meaning.secret { return "(secret)" }
+    }
+    if !s.value.is_empty() || s.role is .TextField | .TextArea { out.push(quote(s.value, LONG_TEXT)) }
+    out
+}
+
+priv fn add_state(mut out: str, on: bool, what: str) {
+    if !on { return }
+    if !out.is_empty() { out.push(", ") }
+    out.push(what)
+}
+
+priv fn states_text(ui: sg.Ui, s: sg.Sem) -> str {
+    let out: str = ""
+    add_state(mut out, s.disabled, "disabled")
+    add_state(mut out, ui.kept[ui.nodes[s.node].kept].cut, "cut off")
+    if s.scrolls {
+        let k = ui.nodes[s.node].kept
+        let max = ui.kept[k].scroll_max
+        if max.y > 0.0 { add_state(mut out, true, "scroll ${num(ui.kept[k].scroll.y)} of ${num(max.y)}") }
+        if max.x > 0.0 { add_state(mut out, true, "scroll x ${num(ui.kept[k].scroll.x)} of ${num(max.x)}") }
+    }
+    if s.said == sg.NIL { return out }
+    let checked = ui.said[s.said].meaning.checked
+    add_state(mut out, checked == .On, "checked")
+    add_state(mut out, checked == .Off, "unchecked")
+    add_state(mut out, checked == .Mixed, "mixed")
+    let expanded = ui.said[s.said].meaning.expanded
+    add_state(mut out, expanded == .Open, "open")
+    add_state(mut out, expanded == .Closed, "closed")
+    add_state(mut out, ui.said[s.said].meaning.selected, "selected")
+    add_state(mut out, ui.said[s.said].meaning.required, "required")
+    add_state(mut out, ui.said[s.said].meaning.read_only, "read only")
+    add_state(mut out, ui.said[s.said].meaning.invalid, "invalid")
+    add_state(mut out, ui.said[s.said].meaning.busy, "busy")
+    let count = ui.said[s.said].meaning.count
+    if count > 0 { add_state(mut out, true, "${ui.said[s.said].meaning.pos} of $count") }
+    out
+}
+
+/// `button "Save" #save`
+pub fn Entry.title(e: Entry) -> str {
+    let out = e.role.clone()
+    if !e.name.is_empty() { out.push(" ${quote(e.name, LONG_TEXT)}") }
+    if !e.key.is_empty() { out.push(" #${e.key}") }
+    out
+}
+
+/// `ek3f button "Save" #save [disabled]`
+pub fn Entry.line(e: Entry, mut refs: Refs) -> str {
+    let out = "${refs.name(e.id)} ${e.title()}"
+    if !e.value.is_empty() { out.push(" = ${e.value}") }
+    if !e.states.is_empty() { out.push(" [${e.states}]") }
+    out
+}
+
+pub fn rect_text(r: sg.Rect) -> str { "${num(r.w)}x${num(r.h)} at ${num(r.x)},${num(r.y)}" }
+
+/// Longer runs of entries with the same parent and role are cut to the first few.
+priv const RUN: u64 = 20
+priv const RUN_SHOWN: u64 = 12
+
+pub fn Page.text(page: Page, mut refs: Refs, show: Show) -> str {
+    let out = page.head(mut refs)
+    let base: u32 = 0
+    let inside = show.root == 0
+    // While in something too deep or left out: its depth
+    let skip: u32 = 0xffff
+    let runs = run_places(page)
+    for i in 0..page.entries.len() {
+        let depth = page.entries[i].depth
+        if show.root != 0 {
+            if page.entries[i].id == show.root {
+                inside = true
+                base = depth
+            } else if inside && depth <= base { break }
+        }
+        if !inside || (i == 0 && show.root == 0) { continue }
+        let level = if show.root == 0 { depth - 1 } else { depth - base }
+        if skip < depth { continue }
+        skip = 0xffff
+        let left = if show.full { 0 } else { runs[i] }
+        if left > 0 {
+            if left & 1 == 1 {
+                indent(mut out, level)
+                out.push("… ${left >> 1} more ${page.entries[i].role}, --full shows them\n")
+            }
+            skip = depth
+            continue
+        }
+        indent(mut out, level)
+        out.push(page.entries[i].line(mut refs))
+        if page.entries[i].offscreen { out.push(" (offscreen)") }
+        if show.rects { out.push(" ${rect_text(page.entries[i].bounds)}") }
+        if level >= show.depth {
+            let n = page.inside(i)
+            if n > 0 { out.push(" (+$n inside)") }
+            skip = depth
+        }
+        out.push("\n")
+    }
+    out
+}
+
+priv fn indent(mut out: str, level: u32) { for i in 0u32..level { out.push("  ") } }
+
+/// 0 for entries to show. For the ones cut from a long run how many there are times 2, plus 1 for the first of them.
+priv fn run_places(page: Page) -> Vec<u64> {
+    let out: Vec<u64> = Vec.filled(page.entries.len(), 0u64)
+    let size: Map<(u64, str), u64> = Map.new()
+    for e in page.entries {
+        let k = (e.parent, e.role.clone())
+        let n = size.lookup(k) ?? 0
+        size.insert(move k, n + 1)
+    }
+    let seen: Map<(u64, str), u64> = Map.new()
+    for i in 0..page.entries.len() {
+        let k = (page.entries[i].parent, page.entries[i].role.clone())
+        let total = size.lookup(k) ?? 0
+        let n = seen.lookup(k) ?? 0
+        if total > RUN && n >= RUN_SHOWN {
+            out[i] = (total - RUN_SHOWN) * 2 + (if n == RUN_SHOWN { 1 } else { 0 })
+        }
+        seen.insert(move k, n + 1)
+    }
+    out
+}
+
+/// How many entries are inside entry `i`.
+pub fn Page.inside(page: Page, i: u64) -> u64 {
+    let n: u64 = 0
+    while i + n + 1 < page.entries.len() && page.entries[i + n + 1].depth > page.entries[i].depth { n += 1 }
+    n
+}
+
+pub fn Page.find(page: Page, id: u64) -> Option<u64> { page.entries.find_index { e => e.id == id } }
+
+pub fn Page.head(page: Page, mut refs: Refs) -> str {
+    let out = "window ${num(page.w)}x${num(page.h)}"
+    if page.scale != 1.0 { out.push(" scale ${num(page.scale)}") }
+    out.push(if page.dark { " dark" } else { " light" })
+    if page.focus != 0 { out.push(" focus=${refs.name(page.focus)}") }
+    out.push("\n")
+    if page.wakes >= 0.0 { out.push("${page.timer_line()}\n") }
+    for a in page.asks { out.push("asks '${a.0}': ${a.1}\n") }
+    out
+}
+
+priv fn Page.timer_line(page: Page) -> str { "a timer waits, due in ${num(page.wakes.to_f32())} ms, timer jumps there" }
+
+/// Gives every entry its ref, and keeps what it looks like for when it's gone.
+pub fn Page.learn(page: Page, mut refs: Refs) {
+    for e in page.entries { refs.remember(e.id, e.title()) }
+}
+
+priv const DIFF_LINES: u64 = 40
+
+/// What's different in `new`, empty when nothing is. `-` is gone, `+` is new, `~` changed, `*` has its items in
+/// another order.
+pub fn changes(old: Page, new: Page, mut refs: Refs) -> str {
+    let lines: Vec<str> = []
+    let before: Map<u64, u64> = Map.new()
+    for i in 0..old.entries.len() { before.insert(old.entries[i].id, i) }
+    let after: Map<u64, u64> = Map.new()
+    for i in 0..new.entries.len() { after.insert(new.entries[i].id, i) }
+
+    if old.w != new.w || old.h != new.h || old.scale != new.scale || old.dark != new.dark {
+        lines.push(Page { w: new.w, h: new.h, scale: new.scale, dark: new.dark }.head(mut refs).trim())
+    }
+    if old.wakes < 0.0 && new.wakes >= 0.0 { lines.push(new.timer_line()) }
+    for a in new.asks { if !old.asks.contains(a) { lines.push("asks '${a.0}': ${a.1}") } }
+    for i in 0..old.entries.len() {
+        if after.contains(old.entries[i].id) || (old.entries[i].parent != 0 && !after.contains(old.entries[i].parent)) { continue }
+        let n = old.inside(i)
+        lines.push("- ${old.entries[i].line(mut refs)}${if n > 0 { " (+$n inside)" } else { "" }}")
+    }
+    let added_depth: u32 = 0
+    for i in 0..new.entries.len() {
+        let was = before.lookup(new.entries[i].id)
+        if was is .Some(k) {
+            let change = what_changed(old.entries[k], new.entries[i])
+            if !change.is_empty() { lines.push("~ ${new.entries[i].line(mut refs)} (was $change)") }
+            continue
+        }
+        let line = "+ "
+        let parent = new.entries[i].parent
+        if parent == 0 || before.contains(parent) {
+            added_depth = new.entries[i].depth
+            line.push(new.entries[i].line(mut refs))
+            if new.entries[i].depth > 1 {
+                if after.lookup(parent) is .Some(p) { line.push(" in ${refs.name(parent)} ${new.entries[p].title()}") }
+            }
+        } else {
+            indent(mut line, new.entries[i].depth - added_depth)
+            line.push(new.entries[i].line(mut refs))
+        }
+        lines.push(move line)
+    }
+    add_reordered(old, new, before, after, mut refs, mut lines)
+    if old.focus != new.focus {
+        if new.focus == 0 {
+            lines.push("focus on nothing")
+        } else {
+            let title = if new.find(new.focus) is .Some(i) { new.entries[i].title() } else { refs.last_seen(new.focus) }
+            lines.push("focus ${refs.name(new.focus)} $title${if after.contains(new.focus) { "" } else { ", which isn't there" }}")
+        }
+    }
+    let out: str = ""
+    for i in 0..std.num.min(lines.len(), DIFF_LINES) { out.push("${lines[i]}\n") }
+    if lines.len() > DIFF_LINES { out.push("… ${lines.len() - DIFF_LINES} more changes, snap shows all\n") }
+    out
+}
+
+/// Whether nothing worth telling is different.
+pub fn Page.same_as(a: Page, b: Page) -> bool {
+    if a.entries.len() != b.entries.len() || a.focus != b.focus || a.dark != b.dark || a.w != b.w || a.h != b.h || a.asks != b.asks { return false }
+    for i in 0..a.entries.len() {
+        if a.entries[i].id != b.entries[i].id || !what_changed(a.entries[i], b.entries[i]).is_empty() { return false }
+    }
+    true
+}
+
+/// The old parts that aren't the same anymore.
+priv fn what_changed(a: Entry, b: Entry) -> str {
+    let parts: Vec<str> = []
+    if a.role != b.role { parts.push(a.role.clone()) }
+    if a.name != b.name { parts.push(quote(a.name, LONG_TEXT)) }
+    if a.value != b.value { parts.push("= ${a.value}") }
+    if a.states != b.states { parts.push("[${a.states}]") }
+    std.text.join(parts, " ")
+}
+
+priv fn add_reordered(
+    old: Page, new: Page, before: Map<u64, u64>, after: Map<u64, u64>, mut refs: Refs, mut lines: Vec<str>,
+) {
+    // The last place in the old page of each parent's items, to see one that went back
+    let last: Map<u64, u64> = Map.new()
+    let told: Map<u64, bool> = Map.new()
+    for e in new.entries {
+        if before.lookup(e.id) is .Some(k) {
+            if old.entries[k].parent != e.parent || told.contains(e.parent) { continue }
+            let prev = last.lookup(e.parent)
+            if prev is .Some(p) && p > k {
+                told.insert(e.parent, true)
+                let line = "* ${refs.name(e.parent)}"
+                if after.lookup(e.parent) is .Some(p) { line.push(" ${new.entries[p].title()}") }
+                line.push(" order now")
+                let n: u64 = 0
+                for x in new.entries {
+                    if x.parent != e.parent { continue }
+                    n += 1
+                    if n <= 12 { line.push(" ${refs.name(x.id)}") }
+                }
+                if n > 12 { line.push(" …") }
+                lines.push(move line)
+            }
+            last.insert(e.parent, k)
+        }
+    }
+}

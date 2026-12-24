@@ -1,0 +1,233 @@
+/// What can be asked, and how it's written: words like in a shell, `click '#save' --double`.
+namespace sg.drive
+
+priv struct Verb {
+    name: str
+    /// Words it needs at least
+    least: u64
+    /// Its flags with commas between, `=` after those that take a value
+    flags: str
+    usage: str
+    what: str
+}
+
+priv const VERBS: [Verb; 28] = [
+    Verb { name: "snap", least: 0, flags: "depth=,rects,full,all", usage: "snap [sel] [--depth n] [--rects] [--full] [--all]", what: "what's in the window" },
+    Verb { name: "find", least: 1, flags: "", usage: "find <text>", what: "nodes with that text in their name, key or value" },
+    Verb { name: "get", least: 1, flags: "", usage: "get <sel>", what: "one node: place, states, style, what moves" },
+    Verb { name: "why", least: 1, flags: "", usage: "why <sel>", what: "how its size and place came about" },
+    Verb { name: "click", least: 1, flags: "double,right,at=", usage: "click <sel> [--double] [--right] [--at x,y]", what: "presses it with the mouse" },
+    Verb { name: "hover", least: 1, flags: "at=", usage: "hover <sel> [--at x,y]", what: "moves the pointer there" },
+    Verb { name: "type", least: 1, flags: "replace,enter", usage: "type [sel] <text> [--replace] [--enter]", what: "types into it, or where the focus is" },
+    Verb { name: "key", least: 1, flags: "", usage: "key <ctrl+s> [more keys]", what: "presses keys" },
+    Verb { name: "scroll", least: 1, flags: "", usage: "scroll <sel> [down] [right]", what: "turns the wheel over it by points, or brings it into view" },
+    Verb { name: "pinch", least: 2, flags: "", usage: "pinch <sel> <1.5>", what: "zooms over it with two fingers" },
+    Verb { name: "drag", least: 1, flags: "by=", usage: "drag <from> <to> | drag <sel> --by x,y", what: "drags with the mouse" },
+    Verb { name: "focus", least: 1, flags: "", usage: "focus <sel>", what: "gives it the keyboard" },
+    Verb { name: "resize", least: 2, flags: "", usage: "resize <w> <h>", what: "the window's inner size in points" },
+    Verb { name: "theme", least: 1, flags: "", usage: "theme dark|light", what: "the system's theme" },
+    Verb { name: "scale", least: 1, flags: "", usage: "scale <1.5>", what: "pixels per point" },
+    Verb { name: "step", least: 1, flags: "", usage: "step <ms>", what: "lets exactly this much time pass" },
+    Verb { name: "idle", least: 0, flags: "max=", usage: "idle [--max ms]", what: "lets time pass until nothing moves" },
+    Verb { name: "timer", least: 0, flags: "", usage: "timer", what: "jumps to the time the app waits for, which snap shows" },
+    Verb { name: "answer", least: 1, flags: "", usage: "answer [key] <path ..|item|cancel>", what: "answers a file dialog or menu, which snap lists" },
+    Verb { name: "wait", least: 1, flags: "max=", usage: "wait <sel> [gone] [--max ms]", what: "waits for a node in real time, for work outside the window" },
+    Verb { name: "shot", least: 0, flags: "of=,pad=,zoom=", usage: "shot <out.png> [--of sel] [--pad n] [--zoom n]", what: "a picture" },
+    Verb { name: "strip", least: 0, flags: "every=,count=,of=", usage: "strip <out.png> [--every ms] [--count n] [--of sel] [action ..]", what: "an animation as one sheet of pictures" },
+    Verb { name: "lint", least: 0, flags: "rule=,matrix", usage: "lint [--rule name] [--matrix]", what: "what's wrong with layout, contrast, names and keys" },
+    Verb { name: "perf", least: 0, flags: "", usage: "perf", what: "how much work a frame is" },
+    Verb { name: "record", least: 0, flags: "", usage: "record <file>", what: "saves everything done since the app started" },
+    Verb { name: "replay", least: 0, flags: "", usage: "replay <file>", what: "does it again and stops at the first difference" },
+    Verb { name: "help", least: 0, flags: "", usage: "help", what: "this list" },
+    Verb { name: "quit", least: 0, flags: "", usage: "quit", what: "ends the app" },
+]
+
+pub struct Command {
+    pub verb: str = ""
+    pub words: Vec<str> = []
+    priv flags: Vec<(str, str)> = []
+}
+
+pub fn help_text() -> str {
+    let out: str = ""
+    for i in 0..VERBS.len() { out.push("${VERBS[i].usage}\n    ${VERBS[i].what}\n") }
+    out
+}
+
+/// Whether it changes something, so it's answered with the difference and recorded.
+pub fn is_action(verb: str) -> bool {
+    for a in split_words("click hover type key scroll drag focus resize theme scale step idle wait pinch timer answer") { if a == verb { return true } }
+    false
+}
+
+pub fn Command.parse(args: Vec<str>) -> Command fails { Refused } {
+    if args.len() == 0 { fail Refused { why: "say what to do, help lists everything" } }
+    let which: u64 = VERBS.len()
+    for i in 0..VERBS.len() { if VERBS[i].name == args[0] { which = i } }
+    if which == VERBS.len() { fail Refused { why: "there's no '${args[0]}'.${near_verb(args[0])} help lists everything" } }
+    let out = Command { verb: args[0].clone() }
+    // What follows the options of strip is another command with options of its own
+    let nested = false
+    let i: u64 = 1
+    while i < args.len() {
+        let word = args[i].clone()
+        i += 1
+        if nested || !word.starts_with("--") || word.len() == 2 {
+            nested = nested || (out.verb == "strip" && is_action(word))
+            out.words.push(move word)
+            continue
+        }
+        let name = word[2..].clone()
+        let value: Option<str> = .None
+        if name.contains("=") {
+            let cut = name.find("=") ?? 0
+            value = .Some(name[cut + 1..].clone())
+            name = name[0..cut].clone()
+        }
+        let known: Vec<str> = VERBS[which].flags.split(",")
+        if known.contains("$name=") {
+            if value is .None {
+                if i >= args.len() { fail Refused { why: "--$name needs a value: ${VERBS[which].usage}" } }
+                value = .Some(args[i].clone())
+                i += 1
+            }
+            out.flags.push((move name, value ?? ""))
+        } else if known.contains(name) {
+            out.flags.push((move name, ""))
+        } else {
+            fail Refused { why: "${out.verb} has no --$name: ${VERBS[which].usage}" }
+        }
+    }
+    if out.words.len() < VERBS[which].least {
+        fail Refused { why: "${out.verb} needs more: ${VERBS[which].usage}\n# starts a comment in most shells, quote selectors: '#save'" }
+    }
+    out
+}
+
+/// The words it was made from, with the flags at the end.
+pub fn Command.to_words(c: Command) -> Vec<str> {
+    let out: Vec<str> = [c.verb.clone()]
+    for w in c.words { out.push(w.clone()) }
+    for f in c.flags { out.push(if f.1.is_empty() { "--${f.0}" } else { "--${f.0}=${f.1}" }) }
+    out
+}
+
+priv fn near_verb(word: str) -> str {
+    for i in 0..VERBS.len() {
+        if std.text.damerau_levenshtein(VERBS[i].name, word, 2) is .Some(_) { return " Did you mean ${VERBS[i].name}?" }
+    }
+    ""
+}
+
+pub fn Command.has(c: Command, name: str) -> bool { c.flags.find_index({ f => f.0 == name }) is .Some(_) }
+
+pub fn Command.value(c: Command, name: str) -> Option<str> {
+    if c.flags.find_index({ f => f.0 == name }) is .Some(i) { .Some(c.flags[i].1.clone()) } else { .None }
+}
+
+pub fn Command.number(c: Command, name: str, fallback: f32) -> f32 fails { Refused } {
+    if c.value(name) is .Some(v) { to_number(v, "--$name")? } else { fallback }
+}
+
+/// A number, or a complaint that names `what`.
+pub fn to_number(text: str, what: str) -> f32 fails { Refused } {
+    let x = std.num.parse_f64(text) catch { _ => fail Refused { why: "$what has to be a number, not '$text'" } }
+    if !x.is_finite() { fail Refused { why: "$what has to be a number, not '$text'" } }
+    x.to_f32()
+}
+
+/// `12,-8`
+pub fn pair(text: str, what: str) -> sg.Vec2 fails { Refused } {
+    let parts: Vec<str> = text.split(",")
+    if parts.len() != 2 { fail Refused { why: "$what has to be two numbers like 12,-8, not '$text'" } }
+    sg.vec2(to_number(parts[0].trim(), what)?, to_number(parts[1].trim(), what)?)
+}
+
+/// Splits a line like a shell. Quotes of one kind keep the other kind.
+pub fn split_words(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word: str = ""
+    let open = false
+    let quote_by: u8 = 0
+    let at: u64 = 0
+    while at < line.len() {
+        let c = std.text.decode_char(line, at)
+        at += c.len
+        if quote_by != 0 {
+            if c.c == quote_by.to_u32() { quote_by = 0 } else { word.push_scalar(c.c) }
+        } else if c.c == '"' || c.c == '\'' {
+            quote_by = c.c.to_u8()
+            open = true
+        } else if c.c == ' ' || c.c == '\t' || c.c == '\r' || c.c == '\n' {
+            if open { out.push(std.mem.replace(mut word, "")) }
+            open = false
+        } else {
+            word.push_scalar(c.c)
+            open = true
+        }
+    }
+    if open { out.push(move word) }
+    out
+}
+
+/// The words as a line that [[split_words]] takes apart again.
+pub fn join_words(words: Vec<str>) -> str {
+    let out: str = ""
+    for w in words {
+        if !out.is_empty() { out.push(" ") }
+        if !w.is_empty() && !w.contains(" ") && !w.contains("#") && !w.contains("\"") && !w.contains("'") {
+            out.push(w)
+        } else if w.contains("'") && !w.contains("\"") {
+            out.push("\"$w\"")
+        } else { out.push("'${w.replace("'", "'\"'\"'")}'") }
+    }
+    out
+}
+
+priv const KEY_NAMES: [(str, sg.Key); 42] = [
+    ("enter", .Enter), ("return", .Enter), ("escape", .Escape), ("esc", .Escape), ("tab", .Tab), ("space", .Space),
+    ("backspace", .Backspace), ("delete", .Delete), ("del", .Delete), ("insert", .Insert), ("home", .Home), ("end", .End),
+    ("pageup", .PageUp), ("pagedown", .PageDown), ("left", .Left), ("right", .Right), ("up", .Up), ("down", .Down),
+    ("menu", .Menu), ("f1", .F1), ("f2", .F2), ("f3", .F3), ("f4", .F4), ("f5", .F5), ("f6", .F6), ("f7", .F7), ("f8", .F8),
+    ("f9", .F9), ("f10", .F10), ("f11", .F11), ("f12", .F12), ("-", .Minus), ("=", .Equal), ("[", .BracketLeft),
+    ("]", .BracketRight), ("\\", .Backslash), (";", .Semicolon), ("'", .Quote), (",", .Comma), (".", .Period), ("/", .Slash),
+    ("`", .Backquote),
+]
+priv const LETTER_KEYS: [sg.Key; 26] = [
+    .A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V, .W, .X, .Y, .Z,
+]
+priv const DIGIT_KEYS: [sg.Key; 10] = [.D0, .D1, .D2, .D3, .D4, .D5, .D6, .D7, .D8, .D9]
+
+/// A key as it's pressed, with the text it types.
+pub struct Stroke { pub key: sg.Key, pub mods: sg.Mods, pub text: str = "" }
+
+/// `ctrl+shift+s`, `Enter`, `a`
+pub fn Stroke.parse(name: str) -> Stroke fails { Refused } {
+    let mods = sg.Mods {}
+    let rest = std.text.ascii_lower_str(name)
+    loop {
+        if rest.starts_with("ctrl+") { mods.ctrl = true } else if rest.starts_with("shift+") { mods.shift = true } else if
+            rest.starts_with("alt+") { mods.alt = true } else if rest.starts_with("super+") || rest.starts_with("cmd+") {
+            mods.super_key = true
+        } else { break }
+        let cut = rest.find("+") ?? 0
+        rest = rest[cut + 1..].clone()
+    }
+    let types = !mods.ctrl && !mods.alt && !mods.super_key
+    if rest.len() == 1 {
+        let c = rest.byte(0)
+        if c >= 'a' && c <= 'z' {
+            let text = if mods.shift { std.text.ascii_upper_str(rest) } else { rest.clone() }
+            return Stroke { key: LETTER_KEYS[(c - 'a').to_u64()], mods, text: if types { move text } else { "" } }
+        }
+        if c >= '0' && c <= '9' {
+            return Stroke { key: DIGIT_KEYS[(c - '0').to_u64()], mods, text: if types && !mods.shift { rest.clone() } else { "" } }
+        }
+    }
+    for i in 0..KEY_NAMES.len() {
+        if KEY_NAMES[i].0 != rest { continue }
+        let text = if !types || mods.shift { "" } else if rest == "space" { " " } else if rest.len() == 1 { rest.clone() } else { "" }
+        return Stroke { key: KEY_NAMES[i].1, mods, text }
+    }
+    fail Refused { why: "there's no key '$name'. Keys are like a, F5, Enter, Tab, Escape, Down, ctrl+shift+s. To enter text use type" }
+}

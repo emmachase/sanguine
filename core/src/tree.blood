@@ -23,6 +23,8 @@ pub struct Node {
     /// What a [[Painter]] recorded for it, a range in [[Ui.marks]]
     pub marks_from: u32 = 0
     pub marks_to: u32 = 0
+    /// What input it wants, set by `ui.clicked()` and the like, see `ASK_PRESS`
+    pub asks: u32 = 0
 
     // Filled in by layout
     /// Relative to the parent, before scrolling
@@ -81,14 +83,24 @@ pub struct Kept {
     pub scroll_max: Vec2 = .{}
     /// What a canvas was last drawn for, see [[Ui.canvas]]
     pub drawn: Drawn = .{}
+    /// For a group, which node in it had the focus last
+    pub last_focus: u64 = 0
+    /// Set it, or call [[Ui.snap]], and for one frame position and size jump, here and in everything inside.
+    /// For what follows the pointer or typing.
+    pub snap: bool = false
+    /// Plays its `exit`: the node isn't declared any more, and what's in `Ui.nodes` is a copy from the last time
+    pub leaving: bool = false
+    /// When it was first declared, as in [[Ui.now]]
+    pub since: f64 = 0.0
+    pub motion: Moving = .{}
     /// Whatever [[Ui.state]] keeps here, packed
     pub state: Vec<u8> = []
 }
 
-/// When and for what a canvas was drawn.
+/// When and for what a canvas was drawn. Only passes that got to layout count, as only those become `Ui.old_marks`.
 @derive(Copy)
 pub struct Drawn {
-    /// In points
+    /// In points, from the last layout
     pub size: Vec2 = .{}
     pub keep: u64 = 0
     pub frame: u64 = 0
@@ -137,6 +149,12 @@ pub struct Signals {
     pub drag_ended: bool = false
     /// Where the pointer is, from the node's top left
     pub at: Vec2 = .{}
+    /// The button went down just now, for the `clicks`th time in a row
+    pub press_started: bool = false
+    pub clicks: u32 = 0
+    /// For popovers: pressed somewhere else, or Escape
+    pub outside: bool = false
+    pub escaped: bool = false
     /// What no scroll area inside wanted, see [[Wheel]]
     pub wheel: Wheel = .{}
     /// Change in size by a pinch since the last frame, 1 for none

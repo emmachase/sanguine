@@ -68,7 +68,7 @@ pub enum Shape {
 ///     1 subtract, 2 intersect, 3 exclude), smoothness of the join in pixels, rounding,
 /// [1] and [2] its numbers. Circle: middle, radius. Box: middle, half size, corner radius. Segment: from, to, half width.
 ///     Ellipse: middle, radii. Star: middle, outer radius, inner radius, points, turn. Triangle: three points.
-/// A star with turn 0 has a point at the top, and turns clockwise.
+/// A star with turn 0 has a point on the right, and turns clockwise.
 @derive(Copy)
 pub struct SdfOp { pub head: [f32; 4], pub a: [f32; 4], pub b: [f32; 4] }
 

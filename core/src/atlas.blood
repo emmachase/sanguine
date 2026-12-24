@@ -22,6 +22,8 @@ struct GlyphSlot {
     /// From the origin to the top left pixel
     left: f32 = 0.0
     top: f32 = 0.0
+    /// How much larger than rasterized it has to be drawn
+    grow: f32 = 1.0
     page: u32 = 0
     color: bool = false
     /// NIL for glyphs with nothing to see, like a space
@@ -116,10 +118,19 @@ fn Atlas.add(mut a: Atlas, font: u32, glyph: u32, px16: u32, sub: u32) -> u32 ne
     image.top = 0
     image.color = false
     image.pixels.clear()
-    Fonts.raster(font, glyph, px16.to_f32() / GLYPH_STEPS, sub, mut image)
+    let grow: f32 = 1.0
+    loop {
+        image.scale = 1.0
+        image.pixels.clear()
+        Fonts.raster(font, glyph, px16.to_f32() / GLYPH_STEPS / grow, sub, mut image)
+        // Some ligatures are as wide as a sentence: smaller until it fits on a page
+        if (image.w + 2 <= a.side && image.h + 2 <= a.side) || grow > 64.0 { break }
+        grow *= 2.0
+    }
+    grow *= image.scale
     let slot = GlyphSlot {
         key: glyph_key(font, glyph, px16, sub), w: image.w.to_f32(), h: image.h.to_f32(),
-        left: image.left.to_f32(), top: image.top.to_f32(), color: image.color,
+        left: image.left.to_f32(), top: image.top.to_f32(), grow, color: image.color,
     }
     // One pixel of nothing all around, so neighbors don't shine in when it's drawn scaled
     let w = image.w + 2

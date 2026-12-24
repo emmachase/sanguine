@@ -1,0 +1,94 @@
+/// Whether a point is inside a box's [[Outline]]. The same distances as in the shader, from [[SdfOp]]s in points.
+namespace sg
+
+const FULL_TURN: f32 = 6.2831853
+
+/// `n` has no outline, or `at` in the window is inside of it.
+fn Ui.inside_outline(ui: Ui, n: u32, at: Vec2) -> bool {
+    let id = ui.nodes[n].style.outline.n.to_u64()
+    // The first one is 1
+    if id == 0 || id > ui.outlines.len() { return true }
+    let box = ui.kept[ui.nodes[n].kept].shown
+    outline_distance(ui.outlines[id - 1], rect(0.0, 0.0, box.w, box.h), ui.point_from(n, at)) <= 0.0
+}
+
+/// How far `at` is outside, negative inside.
+fn outline_distance(o: Outline, box: Rect, at: Vec2) -> f32 {
+    let d: f32 = 1.0e6
+    for part in o.ops {
+        let op = part.at(box)
+        let e = sdf_distance(op, at) - op.head[3]
+        let soft = op.head[2]
+        let how = op.head[1]
+        d = if how == 0.0 {
+            melt(d, e, soft)
+        } else if how == 1.0 {
+            -melt(-d, e, soft)
+        } else if how == 2.0 {
+            -melt(-d, -e, soft)
+        } else {
+            d.min(e).max(-(d.max(e)))
+        }
+    }
+    d
+}
+
+/// The smaller one, rounded where they're about the same.
+priv fn melt(a: f32, b: f32, soft: f32) -> f32 {
+    if soft <= 0.0 { return a.min(b) }
+    let h = (soft - (a - b).abs()).max(0.0) / soft
+    a.min(b) - h * h * soft * 0.25
+}
+
+priv fn sdf_distance(op: SdfOp, p: Vec2) -> f32 {
+    let a = op.a
+    let b = op.b
+    let from = vec2(a[0], a[1])
+    let d = p.sub(from)
+    match op.head[0].to_u32() {
+        0 => d.length() - a[2]
+        1 => {
+            let q = vec2(d.x.abs() - a[2] + b[0], d.y.abs() - a[3] + b[0])
+            q.x.max(q.y).min(0.0) + vec2(q.x.max(0.0), q.y.max(0.0)).length() - b[0]
+        }
+        2 => line_distance(p, from, vec2(a[2], a[3])) - b[0]
+        3 => {
+            // Off by a little away from the edge, exact on it
+            let q = vec2(d.x / a[2].max(0.001), d.y / a[3].max(0.001)).length()
+            (q - 1.0) * a[2].min(a[3])
+        }
+        4 => star_distance(d, a[2], a[3], b[0], b[1])
+        _ => {
+            let second = vec2(a[2], a[3])
+            let third = vec2(b[0], b[1])
+            let edge = line_distance(p, from, second).min(line_distance(p, second, third)).min(line_distance(p, third, from))
+            let s1 = side_of(p, from, second)
+            let s2 = side_of(p, second, third)
+            let s3 = side_of(p, third, from)
+            let inside = (s1 >= 0.0 && s2 >= 0.0 && s3 >= 0.0) || (s1 <= 0.0 && s2 <= 0.0 && s3 <= 0.0)
+            if inside { -edge } else { edge }
+        }
+    }
+}
+
+priv fn dot2(a: Vec2, b: Vec2) -> f32 { a.x * b.x + a.y * b.y }
+
+priv fn side_of(p: Vec2, from: Vec2, to: Vec2) -> f32 { (to.x - from.x) * (p.y - from.y) - (to.y - from.y) * (p.x - from.x) }
+
+priv fn line_distance(p: Vec2, from: Vec2, to: Vec2) -> f32 {
+    let along = to.sub(from)
+    let t = (dot2(p.sub(from), along) / dot2(along, along).max(0.000001)).clamp(0.0, 1.0)
+    p.sub(from).sub(along.scale(t)).length()
+}
+
+/// Folded into half a point, then the edge from its tip to the notch beside it.
+priv fn star_distance(d: Vec2, outer: f32, inner: f32, points: f32, turn: f32) -> f32 {
+    let half = 0.5 * FULL_TURN / points.max(2.0)
+    let t = std.f32.atan2(d.y, d.x) - turn * FULL_TURN
+    t = (t - 2.0 * half * (t / (2.0 * half) + 0.5).floor()).abs()
+    let q = vec2(d.length() * std.f32.cos(t), d.length() * std.f32.sin(t))
+    let tip = vec2(outer, 0.0)
+    let notch = vec2(inner * std.f32.cos(half), inner * std.f32.sin(half))
+    let off = line_distance(q, tip, notch)
+    if side_of(q, tip, notch) > 0.0 { -off } else { off }
+}

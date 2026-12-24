@@ -1,0 +1,211 @@
+/// Keys: who gets them, and shortcuts written as text.
+namespace sg
+
+/// A key with modifiers, like `Ctrl+Shift+S`.
+@derive(Copy, Eq)
+pub struct Shortcut { pub key: Key, pub mods: Mods = .{} }
+
+@derive(Copy)
+struct InputShortcut { node: u64, keys: Shortcut }
+
+/// The user pressed this while the focus was in the open node, or anywhere if nothing nearer to the focus wants the
+/// same: `if ui.shortcut("Ctrl+S") { save(mut app) }`. `Ctrl` is Command on a Mac. While a text field has the focus,
+/// keys that edit text belong to it. Text that isn't a shortcut ends the program, use [[Shortcut.parse]] for what
+/// users write.
+pub fn Ui.shortcut(mut ui: Ui, keys: str) -> bool {
+    let parsed = Shortcut.parse(keys)
+    assert parsed is .Some(_)
+    if parsed is .Some(s) { ui.shortcut_of(s) } else { false }
+}
+
+pub fn Ui.shortcut_of(mut ui: Ui, keys: Shortcut) -> bool {
+    let id = ui.id()
+    ui.input.shortcuts.push(InputShortcut { node: id, keys })
+    let fired = if ui.input.fired is .Some(f) { f.node == id && f.keys == keys } else { false }
+    ui.used(fired)
+}
+
+/// Case doesn't matter. Modifiers are Ctrl, Shift, Alt and Super (also Win or Cmd), keys are written as they are on
+/// the keyboard or like in [[Key]].
+pub fn Shortcut.parse(text: str) -> Option<Shortcut> {
+    let mods = Mods {}
+    let rest = text.clone()
+    loop {
+        let cut = std.text.find_from(rest, "+", 1) ?? 0
+        if cut == 0 || cut + 1 >= rest.len() { break }
+        let name = rest[..cut].trim()
+        if std.text.eq_fold(name, "ctrl") {
+            mods.ctrl = true
+        } else if std.text.eq_fold(name, "shift") {
+            mods.shift = true
+        } else if std.text.eq_fold(name, "alt") {
+            mods.alt = true
+        } else if std.text.eq_fold(name, "super") || std.text.eq_fold(name, "win") || std.text.eq_fold(name, "cmd") {
+            mods.super_key = true
+        } else {
+            return .None
+        }
+        rest = rest[cut + 1..].clone()
+    }
+    let key = key_named(rest.trim())
+    if key == .Unknown { .None } else { .Some(Shortcut { key, mods }) }
+}
+
+const LETTER_KEYS: [Key; 26] = [.A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V, .W, .X, .Y, .Z]
+const DIGIT_KEYS: [Key; 10] = [.D0, .D1, .D2, .D3, .D4, .D5, .D6, .D7, .D8, .D9]
+const F_KEYS: [Key; 12] = [.F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12]
+
+priv fn key_named(name: str) -> Key {
+    if name.len() == 0 { return .Unknown }
+    let c = name.byte(0)
+    if name.len() == 1 {
+        if c >= 'a' && c <= 'z' { return LETTER_KEYS[(c - 'a').to_u64()] }
+        if c >= 'A' && c <= 'Z' { return LETTER_KEYS[(c - 'A').to_u64()] }
+        if c >= '0' && c <= '9' { return DIGIT_KEYS[(c - '0').to_u64()] }
+        return match c {
+            '-' => .Minus
+            '=' => .Equal
+            '[' => .BracketLeft
+            ']' => .BracketRight
+            '\\' => .Backslash
+            ';' => .Semicolon
+            '\'' => .Quote
+            ',' => .Comma
+            '.' => .Period
+            '/' => .Slash
+            '`' => .Backquote
+            _ => .Unknown
+        }
+    }
+    if c == 'f' || c == 'F' {
+        let n = std.text.parse_u64(name[1..]) ?? 0
+        if n >= 1 && n <= 12 { return F_KEYS[n - 1] }
+    }
+    named_key(name)
+}
+
+priv fn named_key(name: str) -> Key {
+    let names: [(str, Key); 21] = [
+        ("Enter", Key.Enter), ("Escape", Key.Escape), ("Esc", Key.Escape), ("Tab", Key.Tab), ("Space", Key.Space),
+        ("Backspace", Key.Backspace), ("Delete", Key.Delete), ("Del", Key.Delete), ("Insert", Key.Insert),
+        ("Home", Key.Home), ("End", Key.End), ("PageUp", Key.PageUp), ("PageDown", Key.PageDown),
+        ("Left", Key.Left), ("Right", Key.Right), ("Up", Key.Up), ("Down", Key.Down), ("Menu", Key.Menu),
+        ("Minus", Key.Minus), ("Equal", Key.Equal), ("Comma", Key.Comma),
+    ]
+    for i in 0..names.len() { if std.text.eq_fold(names[i].0, name) { return names[i].1 } }
+    .Unknown
+}
+
+/// Whether `mods` were held as a shortcut wants it.
+fn Mods.fit(held: Mods, want: Mods) -> bool {
+    if held.shift != want.shift || held.alt != want.alt { return false }
+    if want.ctrl && !want.super_key { return held.ctrl != held.super_key }
+    held.ctrl == want.ctrl && held.super_key == want.super_key
+}
+
+fn Mods.is_plain(m: Mods) -> bool { !m.ctrl && !m.alt && !m.super_key }
+
+/// Whether a key usually makes a letter, sign or space.
+fn key_types(key: Key) -> bool {
+    match key {
+        .F1 | .F2 | .F3 | .F4 | .F5 | .F6 | .F7 | .F8 | .F9 | .F10 | .F11 | .F12 => false
+        .Enter | .Escape | .Tab | .Backspace | .Delete | .Insert | .Home | .End | .PageUp | .PageDown => false
+        .Left | .Right | .Up | .Down | .Menu => false
+        _ => true
+    }
+}
+
+/// Whether a text field that has the focus needs this key itself.
+fn edits_text(key: Key, mods: Mods, lines: bool) -> bool {
+    if mods.is_plain() {
+        if key_types(key) { return true }
+        return match key {
+            .Backspace | .Delete | .Left | .Right | .Home | .End | .Insert => true
+            .Up | .Down | .Enter | .PageUp | .PageDown => lines
+            _ => false
+        }
+    }
+    if mods.alt { return false }
+    match key {
+        .A | .C | .X | .V | .Z | .Y | .Backspace | .Delete | .Left | .Right | .Home | .End | .Insert => true
+        .Up | .Down => lines
+        _ => false
+    }
+}
+
+/// A key goes to the first that wants it: something being carried or a popover (Escape), the text field with the
+/// focus, shortcuts, moving the focus, pressing what has it, and then whoever has it can read it with [[Ui.key]].
+fn key_down(mut ui: Ui, key: Key, mods: Mods, repeat: bool) {
+    let focus = ui.find_node(ui.focus)
+    let shortcut = shortcut_for(ui, key, mods, focus)
+    if key == .Escape {
+        if ui.input.carry is .Some(_) {
+            ui.input.carry = .None
+            return
+        }
+        let popover = top_popover(ui, ASK_ESCAPE)
+        let nearer = if shortcut is .Some(s) {
+            popover != NIL && is_inside(ui, focus, ui.find_node(s.node)) && is_inside(ui, ui.find_node(s.node), popover)
+        } else { false }
+        if popover != NIL && !nearer {
+            ui.input.signal(ui.nodes[popover].id) { mut s => s.escaped = true }
+            return
+        }
+    }
+    let asks = if focus == NIL { 0 } else { ui.nodes[focus].asks }
+    let edits = (asks & ASK_KEYS) != 0
+    if edits && edits_text(key, mods, (asks & ASK_LINES) != 0) {
+        ui.input.keys.push(.KeyDown { key, mods, repeat })
+        return
+    }
+    if !edits && copies_selection(mut ui, key, mods) { return }
+    if shortcut is .Some(_) {
+        ui.input.fired = shortcut
+        return
+    }
+    if key == .Tab && mods.is_plain() {
+        focus_step(mut ui, mods.shift)
+        return
+    }
+    if focus == NIL { return }
+    if mods.is_plain() && !mods.shift && focus_in_group(mut ui, key) { return }
+    if !edits && (key == .Enter || key == .Space) && mods.is_plain() && wants(ui.nodes[focus], ASK_PRESS) {
+        // Holding the key down isn't pressing it again
+        if !repeat && target_of(ui, focus, ASK_PRESS) == focus {
+            ui.input.signal(ui.focus) { mut s => s.clicked = true }
+        }
+        return
+    }
+    ui.input.keys.push(.KeyDown { key, mods, repeat })
+}
+
+/// Of all nodes that want this shortcut the innermost around the focus, otherwise the topmost one.
+fn shortcut_for(ui: Ui, key: Key, mods: Mods, focus: u32) -> Option<InputShortcut> {
+    if ui.input.shortcuts.len() == 0 { return .None }
+    let ranks = reachable_ranks(ui)
+    let best: Option<InputShortcut> = .None
+    let best_node = NIL
+    let best_near = false
+    for s in ui.input.shortcuts {
+        if s.keys.key != key || !mods.fit(s.keys.mods) { continue }
+        let n = ui.find_node(s.node)
+        if n == NIL || ranks[n] == NIL || is_disabled(ui, n) { continue }
+        let near = focus != NIL && is_inside(ui, focus, n)
+        let better = if best_node == NIL { true } else if near != best_near { near } else if near { n > best_node } else { ranks[n] > ranks[best_node] }
+        if better {
+            best = .Some(s)
+            best_node = n
+            best_near = near
+        }
+    }
+    best
+}
+
+fn is_disabled(ui: Ui, n: u32) -> bool {
+    let at = n
+    while at != NIL {
+        if ui.nodes[at].style.disabled { return true }
+        at = ui.nodes[at].parent
+    }
+    false
+}

@@ -163,7 +163,7 @@ pub fn Ui.canvas(mut ui: Ui, move style: Style = .{}, body: (mut Painter) -> ())
     let last = ui.kept[k].drawn
     let size = if last.size == (Vec2 {}) { guess } else { last.size }
     let from = ui.marks.len().to_u32()
-    if keep != 0 && last.keep == keep && last.size == size && last.frame + 1 == ui.frame {
+    if keep != 0 && last.keep == keep && last.size == size && last.frame == ui.brush.old_frame {
         ui.copy_marks(last.from, last.to)
     } else {
         let p = Painter {
@@ -178,8 +178,7 @@ pub fn Ui.canvas(mut ui: Ui, move style: Style = .{}, body: (mut Painter) -> ())
     let to = ui.marks.len().to_u32()
     ui.nodes[n].marks_from = from
     ui.nodes[n].marks_to = to
-    ui.kept[k].drawn = Drawn { size, keep, frame: ui.frame, from, to }
-    ui.brush.canvases.push(n)
+    ui.brush.canvases.push(DrawnCanvas { node: n, size })
     ui.shut()
 }
 
@@ -234,44 +233,11 @@ priv fn Ui.size_around(ui: Ui, own: f32) -> f32 {
 
 // Between frames
 
-/// A new frame's marks and outlines, the last ones stay for nodes that play their exit.
-fn turn_marks(mut ui: Ui) {
-    std.mem.swap(mut ui.marks, mut ui.brush.old_marks)
-    std.mem.swap(mut ui.brush.pool, mut ui.brush.old_pool)
-    std.mem.swap(mut ui.outlines, mut ui.brush.old_outlines)
-    ui.marks.clear()
-    ui.brush.pool.clear()
-    ui.outlines.clear()
-    ui.brush.canvases.clear()
-}
-
-/// Copies marks of the last frame to the end of this one's.
-priv fn Ui.copy_marks(mut ui: Ui, from: u32, to: u32) {
+/// Copies some of [[Ui.old_marks]] to the end of this frame's, for a canvas that's kept and for nodes that play their exit.
+fn Ui.copy_marks(mut ui: Ui, from: u32, to: u32) {
     for i in from..to {
-        let mark = copied_mark(ui.brush.old_marks[i], ui.brush.old_pool, mut ui.brush.pool)
+        let mark = copied_mark(ui.old_marks[i], ui.brush.old_pool, mut ui.brush.pool)
         ui.marks.push(mark)
-    }
-}
-
-/// Nodes that were brought back for their exit still have their old range of marks and their old outline: copies
-/// those to this frame.
-fn keep_old_marks(mut ui: Ui) {
-    if ui.brush.old_marks.is_empty() && ui.brush.old_outlines.is_empty() { return }
-    for n in 0..ui.nodes.len() {
-        if ui.kept[ui.nodes[n].kept].seen == ui.frame { continue }
-        let from = ui.nodes[n].marks_from
-        let to = ui.nodes[n].marks_to
-        if from < to && to <= ui.brush.old_marks.len() {
-            ui.nodes[n].marks_from = ui.marks.len().to_u32()
-            ui.copy_marks(from, to)
-            ui.nodes[n].marks_to = ui.marks.len().to_u32()
-        }
-        let outline = ui.nodes[n].style.outline.n
-        if outline > 0 && outline <= ui.brush.old_outlines.len() {
-            let copy = ui.brush.old_outlines[outline - 1].clone()
-            ui.outlines.push(move copy)
-            ui.nodes[n].style.outline = OutlineId { n: ui.outlines.len().to_u32() }
-        }
     }
 }
 
@@ -317,28 +283,23 @@ priv fn copied_mark(m: Mark, old: MarkPool, mut new: MarkPool) -> Mark {
     }
 }
 
-/// Asks for another pass when a canvas got another size than it was drawn for. At most twice in a frame, in case
-/// what's drawn changes the size, and the rest waits for the next.
+/// After layout: notes what canvases were drawn for, and asks for another pass when one got another size. What the
+/// drawing says can change the size again, so after a few passes the rest waits for the next frame.
 fn check_canvases(mut ui: Ui) {
     let found = false
     for i in 0..ui.brush.canvases.len() {
-        let n = ui.brush.canvases[i]
-        let size = vec2(ui.nodes[n].rect.w, ui.nodes[n].rect.h)
-        let k = ui.nodes[n].kept
-        if ui.kept[k].drawn.size != size {
-            ui.kept[k].drawn.size = size
-            // Its marks are for another size
-            ui.kept[k].drawn.keep = 0
-            found = true
+        let c = ui.brush.canvases[i]
+        let size = vec2(ui.nodes[c.node].rect.w, ui.nodes[c.node].rect.h)
+        let same = size == c.size
+        if !same { found = true }
+        ui.kept[ui.nodes[c.node].kept].drawn = Drawn {
+            // Marks for another size are no use
+            size, keep: if same { ui.nodes[c.node].style.keep } else { 0 }, frame: ui.frame,
+            from: ui.nodes[c.node].marks_from, to: ui.nodes[c.node].marks_to,
         }
     }
     if !found { return }
-    if ui.brush.resized_at != ui.now {
-        ui.brush.resized_at = ui.now
-        ui.brush.resized = 0
-    }
-    ui.brush.resized += 1
-    if ui.brush.resized > 2 { ui.awake = true } else { ui.again = true }
+    if ui.passes < MOST_PASSES { ui.again = true } else { ui.awake = true }
 }
 
 // What apps draw with
@@ -463,7 +424,7 @@ pub fn Painter.icon(mut p: Painter, svg: str, area: Rect, ink: IconInk = .{}) {
     p.marks.push(.Icon { icon, area, view: ink.view, color: ink.color })
 }
 
-/// One line of text.
+/// Text that only wraps at newlines, each line aligned to `at`.
 pub fn Painter.text(mut p: Painter, at: Vec2, text: str, ink: TextInk = .{}) {
     let from = p.pool.text.len().to_u32()
     p.pool.text.push(text)

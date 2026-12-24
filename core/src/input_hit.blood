@@ -1,0 +1,180 @@
+/// What's where: which node is on top, and which of the nodes around it wants something.
+namespace sg
+
+// What a node wants, in [[Node.asks]]. Reading a signal says so.
+pub const ASK_PRESS: u32 = 1
+pub const ASK_RIGHT: u32 = 2
+pub const ASK_DRAG: u32 = 4
+pub const ASK_WHEEL: u32 = 8
+pub const ASK_FILES: u32 = 16
+/// Presses outside of it, and Escape
+pub const ASK_OUTSIDE: u32 = 32
+pub const ASK_ESCAPE: u32 = 64
+/// Keys that edit text, and with `LINES` also Enter, Up and Down
+pub const ASK_KEYS: u32 = 128
+pub const ASK_LINES: u32 = 256
+pub const ASK_PINCH: u32 = 512
+
+/// Its place in the tree, or [[NIL]] when it isn't declared right now.
+pub fn Ui.find_node(ui: Ui, id: u64) -> u32 {
+    if id == 0 { return NIL }
+    if ui.index.lookup(id) is .Some(k) {
+        let n = ui.kept[k].node
+        if n < ui.nodes.len() && ui.nodes[n].id == id { return n }
+    }
+    NIL
+}
+
+/// Takes back how a node is scaled and turned around its middle, as [[paint]] does it.
+priv fn Kept.unturned(kept: Kept, at: Vec2) -> Vec2 {
+    let scale = kept.channels.now[6]
+    let turn = kept.channels.now[7]
+    // Nothing can be seen at 0, so there's no place to find
+    if (scale == 1.0 && turn == 0.0) || scale <= 0.0 { return at }
+    let middle = kept.shown.center()
+    let d = at.sub(middle).scale(1.0 / scale)
+    let sin = std.f32.sin(turn * FULL_TURN)
+    let cos = std.f32.cos(turn * FULL_TURN)
+    vec2(middle.x + d.x * cos + d.y * sin, middle.y + d.y * cos - d.x * sin)
+}
+
+/// A point of the window to where it would be if neither `n` nor anything around it was scaled or turned, which is how
+/// [[Kept.shown]] counts. Floats don't turn with what they're declared in.
+fn Ui.point_in(ui: Ui, n: u32, at: Vec2) -> Vec2 {
+    if n == NIL { return at }
+    let outer = if ui.nodes[n].style.place.floats() { at } else { ui.point_in(ui.nodes[n].parent, at) }
+    ui.kept[ui.nodes[n].kept].unturned(outer)
+}
+
+/// Where a point of the window is from the node's own top left.
+fn Ui.point_from(ui: Ui, n: u32, at: Vec2) -> Vec2 { ui.point_in(n, at).sub(ui.shown_at(n)) }
+
+/// Where a node's top left is in the window, before scale and rotation.
+fn Ui.shown_at(ui: Ui, n: u32) -> Vec2 {
+    let r = ui.kept[ui.nodes[n].kept].shown
+    vec2(r.x, r.y)
+}
+
+fn Style.starts_layer(s: Style) -> bool { s.place.floats() || s.modal }
+
+/// Declared in this frame, and not a node that only plays its `exit`.
+fn Ui.is_alive(ui: Ui, n: u32) -> bool { ui.kept[ui.nodes[n].kept].node == n }
+
+/// Where the topmost modal node is in [[Ui.order]], 0 when there's none. What's before it can't be reached.
+fn modal_from(ui: Ui) -> u64 {
+    for back in 1..=ui.order.len() {
+        let at = ui.order.len() - back
+        if ui.nodes[ui.order[at]].style.modal && ui.is_alive(ui.order[at]) { return at }
+    }
+    0
+}
+
+/// For each node its place in [[Ui.order]], and [[NIL]] when something modal is above it.
+fn reachable_ranks(ui: Ui) -> Vec<u32> {
+    let ranks = Vec.filled<u32>(ui.nodes.len(), NIL)
+    for i in modal_from(ui)..ui.order.len() { ranks[ui.order[i]] = i.to_u32() }
+    ranks
+}
+
+/// The end of the nodes that are inside `n`, which are all right behind it.
+fn Ui.end_of(ui: Ui, n: u32) -> u32 {
+    let i = n + 1
+    while i < ui.nodes.len() && ui.nodes[i].parent != NIL && ui.nodes[i].parent >= n { i += 1 }
+    i
+}
+
+/// `n` is `outer` or inside it.
+fn is_inside(ui: Ui, n: u32, outer: u32) -> bool {
+    let at = n
+    while at != NIL && at > outer { at = ui.nodes[at].parent }
+    at == outer && at != NIL
+}
+
+/// The topmost node at a point of the window, or [[NIL]]. A node that's a `ghost` doesn't count, and what's in it only
+/// counts when it wants input, so a layer over everything can hold buttons and a tooltip is out of the way. Goes by
+/// [[Ui.order]], so it's only right after a layout.
+pub fn node_at(ui: Ui, at: Vec2) -> u32 {
+    let from = modal_from(ui)
+    let points = turned_points(ui, at)
+    for back in 1..=(ui.order.len() - from) {
+        let n = ui.order[ui.order.len() - back]
+        let over = if points.is_empty() { ui.kept[ui.nodes[n].kept].visible.contains(at) } else { points[n].inside }
+        if over && ui.is_alive(n) && takes_point(ui, n, at) { return n }
+    }
+    NIL
+}
+
+/// A point as one node sees it, whether nothing around cuts it off there, and whether it's in the node's box too.
+@derive(Copy)
+struct TurnedPoint { at: Vec2, open: bool, inside: bool }
+
+/// For each node, when any is scaled or turned. Mostly none is, and then this is empty and [[Kept.visible]] is right.
+priv fn turned_points(ui: Ui, at: Vec2) -> Vec<TurnedPoint> {
+    let points: Vec<TurnedPoint> = []
+    let turned = for n in 0..ui.nodes.len() {
+        let k = ui.nodes[n].kept
+        let scale = ui.kept[k].channels.now[6]
+        if (scale != 1.0 && scale > 0.0) || ui.kept[k].channels.now[7] != 0.0 { break true }
+    } else { false }
+    if !turned { return points }
+    points.reserve(ui.nodes.len())
+    for n in 0..ui.nodes.len() {
+        let p = ui.nodes[n].parent
+        let outer = at
+        let open = true
+        if p != NIL && !ui.nodes[n].style.place.floats() {
+            outer = points[p].at
+            // What isn't cut can reach out of its parent, but not out of what cuts the parent
+            let style = ui.nodes[p].style
+            open = if style.clip || style.scroll_x || style.scroll_y { points[p].inside } else { points[p].open }
+        }
+        let own = ui.kept[ui.nodes[n].kept].unturned(outer)
+        points.push(TurnedPoint { at: own, open, inside: open && ui.kept[ui.nodes[n].kept].shown.contains(own) })
+    }
+    points
+}
+
+/// Whether a node with `at` in its box is really there: not a ghost, and inside its outline and those that cut it.
+fn takes_point(ui: Ui, n: u32, at: Vec2) -> bool {
+    let style = ui.nodes[n].style
+    if style.ghost || !ui.inside_outline(n, at) { return false }
+    let ghostly = false
+    let floats = style.place.floats()
+    let p = ui.nodes[n].parent
+    while p != NIL {
+        if ui.nodes[p].style.ghost { ghostly = true }
+        if !floats && ui.nodes[p].style.clip && !ui.inside_outline(p, at) { return false }
+        if ui.nodes[p].style.place.floats() { floats = true }
+        p = ui.nodes[p].parent
+    }
+    !ghostly || style.pressable || style.focusable || style.selectable || ui.nodes[n].asks != 0
+}
+
+fn wants(n: Node, ask: u32) -> bool {
+    if ask == ASK_PRESS { return n.style.pressable || (n.asks & (ASK_PRESS | ASK_DRAG)) != 0 }
+    (n.asks & ask) != 0
+}
+
+/// The nearest node around `n` that wants something, or [[NIL]]. Nothing disabled gets anything, and what floats
+/// doesn't pass it on to what it's declared in: pressing a menu isn't pressing the button it belongs to.
+fn target_of(ui: Ui, n: u32, ask: u32) -> u32 {
+    let found = NIL
+    let at = n
+    while at != NIL {
+        if ui.nodes[at].style.disabled { return NIL }
+        if found == NIL && wants(ui.nodes[at], ask) { found = at }
+        if ui.nodes[at].style.starts_layer() { break }
+        at = ui.nodes[at].parent
+    }
+    found
+}
+
+/// The topmost node that wants to know about presses outside of it or Escape.
+fn top_popover(ui: Ui, ask: u32) -> u32 {
+    let from = modal_from(ui)
+    for back in 1..=(ui.order.len() - from) {
+        let n = ui.order[ui.order.len() - back]
+        if (ui.nodes[n].asks & ask) != 0 && ui.is_alive(n) { return n }
+    }
+    NIL
+}

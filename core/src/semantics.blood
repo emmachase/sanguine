@@ -1,0 +1,253 @@
+/// What the tree means to someone who can't see it: a screen reader, a coding agent, a test. Made from the nodes when
+/// it's asked for, so an app that nobody asks pays nothing.
+///
+/// Fits what the systems want, for whoever writes the adapters:
+///
+/// | Here | UI Automation | NSAccessibility | AT-SPI |
+/// |---|---|---|---|
+/// | [[Sem.id]] | runtime id | identifier | object path |
+/// | pressable | Invoke | AXPress | Action |
+/// | [[Meaning.checked]] | Toggle | value 0, 1, 2 | CHECKED |
+/// | [[Meaning.value]] | Value | value | Text |
+/// | [[Meaning.now]] | RangeValue | value, minValue, maxValue | Value |
+/// | [[Meaning.expanded]] | ExpandCollapse | expanded | EXPANDED |
+/// | [[Meaning.selected]] | SelectionItem | selected | SELECTED |
+/// | [[Meaning.pos]] | PositionInSet, SizeOfSet | index | posinset, setsize |
+/// | [[Meaning.live]] | LiveSetting | announcement | live |
+namespace sg
+
+@derive(Copy, Eq)
+pub enum Checked { None, Off, On, Mixed }
+
+@derive(Copy, Eq)
+pub enum Expanded { None, Closed, Open }
+
+/// Whether a change is read out by itself, now or when there's time.
+@derive(Copy, Eq)
+pub enum Live { Off, Polite, Now }
+
+/// What a widget says about its node with [[Ui.describe]], beyond role, label and the text inside.
+pub struct Meaning {
+    /// What's in it, for example the text of a field
+    pub value: str = ""
+    pub placeholder: str = ""
+    pub checked: Checked = .None
+    pub expanded: Expanded = .None
+    pub selected: bool = false
+    /// The number it stands for and its limits, for sliders and progress
+    pub now: f32 = UNSET
+    pub min: f32 = UNSET
+    pub max: f32 = UNSET
+    pub step: f32 = UNSET
+    pub required: bool = false
+    pub read_only: bool = false
+    pub invalid: bool = false
+    pub busy: bool = false
+    /// A password: the value isn't told
+    pub secret: bool = false
+    pub live: Live = .Off
+    /// 1 to 6 for a heading, the depth for a tree item
+    pub level: u32 = 0
+    /// Which one it is of how many, from 1, for lists that don't declare every row
+    pub pos: u32 = 0
+    pub count: u32 = 0
+    // Other nodes by id, 0 for none
+    pub labelled_by: u64 = 0
+    pub described_by: u64 = 0
+    pub controls: u64 = 0
+    /// The item inside that the keyboard is on while this one has the focus
+    pub active: u64 = 0
+}
+
+/// One [[Ui.describe]], kept beside the nodes so they don't grow.
+pub struct Said { pub node: u32, pub meaning: Meaning }
+
+/// Says more about the open node: `ui.describe(checked: .On)`. The last one counts.
+pub fn Ui.describe(mut ui: Ui, move meaning: Meaning) {
+    let node = ui.here()
+    ui.said.push(Said { node, meaning: move meaning })
+}
+
+/// Where a name comes from.
+@derive(Copy, Eq)
+pub enum NameFrom { Nothing, Label, Other, Inside }
+
+/// One node with a meaning.
+pub struct Sem {
+    pub id: u64
+    /// Index in [[Ui.nodes]]
+    pub node: u32
+    /// Index in the same list, [[NIL]] for the window
+    pub parent: u32
+    pub depth: u32
+    pub role: Role
+    pub name: str = ""
+    pub named: NameFrom = .Nothing
+    /// Index in [[Ui.said]] or [[NIL]]
+    pub said: u32 = NIL
+    /// What's in it, already empty when it's secret
+    pub value: str = ""
+    /// Can be pressed or edited
+    pub active: bool = false
+    pub focusable: bool = false
+    pub focused: bool = false
+    /// It or something around it is disabled
+    pub disabled: bool = false
+    pub scrolls: bool = false
+    /// Its text is already the name or value of something around it
+    pub folded: bool = false
+    /// In the window, as it was painted last, and the part that wasn't cut off
+    pub bounds: Rect = .{}
+    pub visible: Rect = .{}
+}
+
+/// Every node that means something, a parent before what's inside it. Boxes that only lay out are left out, and
+/// what's in them belongs to the nearest node that isn't.
+pub fn Ui.semantics(ui: Ui) -> Vec<Sem> {
+    let said: Vec<u32> = []
+    for i in 0..ui.nodes.len() { said.push(NIL) }
+    for i in 0..ui.said.len() { said[ui.said[i].node] = i.to_u32() }
+    let list: Vec<Sem> = []
+    // For each node the entry it belongs to: its own or the one around it
+    let entry: Vec<u32> = []
+    for n in 0..ui.nodes.len() {
+        let above = if ui.nodes[n].parent == NIL { NIL } else { entry[ui.nodes[n].parent] }
+        if ui.is_gone(n) || !(means_something(ui.nodes[n].style) || said[n] != NIL) {
+            entry.push(above)
+            continue
+        }
+        entry.push(list.len().to_u32())
+        let s = sem_of(ui, n, said[n], above)
+        if above != NIL {
+            s.depth = list[above].depth + 1
+            s.disabled = s.disabled || list[above].disabled
+            s.folded = !s.active && !s.scrolls && (list[above].folded || speaks_for_inside(list[above]))
+        }
+        list.push(move s)
+    }
+    name_by_others(ui, mut list)
+    list
+}
+
+/// Whether a node only plays its `exit` and isn't declared anymore.
+pub fn Ui.is_gone(ui: Ui, node: u64) -> bool { ui.kept[ui.nodes[node].kept].seen != ui.frame }
+
+/// The text of a node, empty when it isn't one.
+pub fn Ui.text_of(ui: Ui, node: u64) -> view str {
+    ui.text_pool[ui.nodes[node].text_from.to_u64()..ui.nodes[node].text_to.to_u64()]
+}
+
+priv fn means_something(s: Style) -> bool {
+    s.role != .None || !s.key.is_empty() || !s.label.is_empty() || s.pressable || s.focusable || s.scroll_x || s.scroll_y
+        || s.image.n != 0
+}
+
+/// A box with a picture and nothing in it is a picture, also when nobody says so.
+priv fn role_of(ui: Ui, n: u64) -> Role {
+    let role = ui.nodes[n].style.role
+    if role == .None && ui.nodes[n].style.image.n != 0 && ui.nodes[n].first == NIL && !ui.nodes[n].style.pressable { .Image } else { role }
+}
+
+/// Roles that people press or edit.
+pub fn Role.is_active(role: Role) -> bool {
+    role is .Button | .Link | .Checkbox | .Switch | .Radio | .Slider | .TextField | .TextArea | .Combo | .MenuItem | .Tab
+}
+
+/// Roles whose name is what's written inside when they have no label.
+pub fn Role.named_inside(role: Role) -> bool {
+    role is .Button | .Link | .Checkbox | .Switch | .Radio | .MenuItem | .Tab | .ListItem | .TreeItem | .Cell
+        | .Heading | .Tooltip | .Text | .Status | .Alert
+}
+
+/// The texts in it needn't be told again.
+priv fn speaks_for_inside(s: Sem) -> bool { s.active || s.role.named_inside() }
+
+priv fn sem_of(ui: Ui, n: u64, said: u32, parent: u32) -> Sem {
+    let id = ui.nodes[n].id
+    let kept = ui.nodes[n].kept
+    let role = role_of(ui, n)
+    let s = Sem {
+        id, node: n.to_u32(), parent, depth: 0, role, said,
+        active: ui.nodes[n].style.pressable || role.is_active(),
+        focusable: ui.nodes[n].style.focusable,
+        focused: id == ui.focus,
+        disabled: ui.nodes[n].style.disabled,
+        scrolls: ui.nodes[n].style.scroll_x || ui.nodes[n].style.scroll_y,
+        bounds: ui.kept[kept].shown,
+        visible: ui.kept[kept].visible,
+    }
+    let secret = said != NIL && ui.said[said].meaning.secret
+    let editable = role is .TextField | .TextArea
+    if !ui.nodes[n].style.label.is_empty() {
+        s.name = ui.nodes[n].style.label.clone()
+        s.named = .Label
+    } else if role.named_inside() || (s.active && !editable && !(role is .Slider | .Combo)) {
+        s.name = ui.text_inside(n)
+        if !s.name.is_empty() { s.named = .Inside }
+    }
+    if said != NIL && !secret { s.value = ui.said[said].meaning.value.clone() }
+    // A field that says nothing about itself still shows its text
+    if said == NIL && (editable || role == .Combo) { s.value = ui.text_inside(n) }
+    s
+}
+
+/// All texts in a node, itself included, with a space between.
+pub fn Ui.text_inside(ui: Ui, n: u64) -> str {
+    let out: str = ""
+    let at = n
+    loop {
+        if !ui.is_gone(at) {
+            let own: view str = if ui.nodes[at].style.role != .Text && at != n && !ui.nodes[at].style.label.is_empty() {
+                ui.nodes[at].style.label
+            } else {
+                ui.text_of(at)
+            }
+            if !own.is_empty() {
+                if !out.is_empty() { out.push(" ") }
+                out.push(own)
+            }
+        }
+        at += 1
+        // Everything inside comes right after, and its parent is never before `n`
+        if at >= ui.nodes.len() || ui.nodes[at].parent == NIL || ui.nodes[at].parent < n { break }
+    }
+    out
+}
+
+/// Takes names from the nodes that `labelled_by` points to.
+priv fn name_by_others(ui: Ui, mut list: Vec<Sem>) {
+    for i in 0..list.len() {
+        if list[i].said == NIL || list[i].named is .Label { continue }
+        let by = ui.said[list[i].said].meaning.labelled_by
+        if by == 0 { continue }
+        if ui.index.lookup(by) is .Some(k) {
+            let n = ui.kept[k].node
+            if n != NIL && n < ui.nodes.len() && ui.nodes[n].id == by {
+                list[i].name = ui.text_inside(n.to_u64())
+                list[i].named = .Other
+            }
+        }
+    }
+}
+
+pub const ROLES: [Role; 37] = [
+    .None, .Window, .Group, .Text, .Heading, .Button, .Link, .Checkbox, .Switch, .Radio, .Slider, .TextField, .TextArea,
+    .Combo, .List, .ListItem, .Menu, .MenuItem, .Tab, .TabList, .TabPanel, .Dialog, .Tooltip, .Progress, .Image,
+    .ScrollArea, .Table, .Row, .Cell, .Tree, .TreeItem, .Canvas,
+    .RadioGroup, .Status, .Alert, .Separator, .Toolbar,
+]
+
+/// The role in small letters, as snapshots and selectors write it.
+pub fn Role.name(role: Role) -> str {
+    match role {
+        .None => "box", .Window => "window", .Group => "group", .Text => "text", .Heading => "heading",
+        .Button => "button", .Link => "link", .Checkbox => "checkbox", .Switch => "switch", .Radio => "radio",
+        .Slider => "slider", .TextField => "textfield", .TextArea => "textarea", .Combo => "combo", .List => "list",
+        .ListItem => "listitem", .Menu => "menu", .MenuItem => "menuitem", .Tab => "tab", .TabList => "tablist",
+        .TabPanel => "tabpanel", .Dialog => "dialog", .Tooltip => "tooltip", .Progress => "progress",
+        .Image => "image", .ScrollArea => "scrollarea", .Table => "table", .Row => "row", .Cell => "cell",
+        .Tree => "tree", .TreeItem => "treeitem", .Canvas => "canvas",
+        .RadioGroup => "radiogroup", .Status => "status", .Alert => "alert", .Separator => "separator",
+        .Toolbar => "toolbar",
+    }
+}

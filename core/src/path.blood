@@ -279,7 +279,7 @@ priv fn push_svg_arc(mut ops: Vec<PathOp>, from: Vec2, to: Vec2, radii: Vec2, ti
 
 /// A quadratic whose y only grows or only falls, in pixels.
 @derive(Copy)
-pub struct Curve { pub p0: Vec2, pub p1: Vec2, pub p2: Vec2 }
+pub struct PathCurve { pub p0: Vec2, pub p1: Vec2, pub p2: Vec2 }
 
 /// Where points of an outline end up: `k` times them plus `at`.
 @derive(Copy)
@@ -296,7 +296,7 @@ fn toward(a: Vec2, b: Vec2, t: f32) -> Vec2 { vec2(a.x + (b.x - a.x) * t, a.y + 
 
 /// The outline as curves for filling, at most `off` away from the real one. Open parts are closed by a line.
 /// Level lines are left out, since they don't change what's inside.
-fn outline_curves(ops: [PathOp], m: PathMap, off: f32, mut out: Vec<Curve>) {
+fn outline_curves(ops: [PathOp], m: PathMap, off: f32, mut out: Vec<PathCurve>) {
     let pen = Vec2 {}
     let first = Vec2 {}
     for op in ops {
@@ -372,12 +372,12 @@ fn cubic_slope(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: f32) -> Vec2 {
 }
 
 @inline
-fn push_straight(mut out: Vec<Curve>, a: Vec2, b: Vec2) {
-    if a.y != b.y { out.push(Curve { p0: a, p1: midpoint(a, b), p2: b }) }
+fn push_straight(mut out: Vec<PathCurve>, a: Vec2, b: Vec2) {
+    if a.y != b.y { out.push(PathCurve { p0: a, p1: midpoint(a, b), p2: b }) }
 }
 
 /// Splits a quadratic where it turns around in y.
-fn push_monotone(mut out: Vec<Curve>, a: Vec2, q: Vec2, b: Vec2) {
+fn push_monotone(mut out: Vec<PathCurve>, a: Vec2, q: Vec2, b: Vec2) {
     let bend = a.y - 2.0 * q.y + b.y
     let t = if bend == 0.0 { 0.0 } else { (a.y - q.y) / bend }
     if t > 0.0 && t < 1.0 {
@@ -385,17 +385,17 @@ fn push_monotone(mut out: Vec<Curve>, a: Vec2, q: Vec2, b: Vec2) {
         let right = toward(q, b, t)
         let middle = toward(left, right, t)
         // Exactly level at the turn, so neither half goes back by a rounding error
-        if a.y != middle.y { out.push(Curve { p0: a, p1: vec2(left.x, middle.y), p2: middle }) }
-        if b.y != middle.y { out.push(Curve { p0: middle, p1: vec2(right.x, middle.y), p2: b }) }
+        if a.y != middle.y { out.push(PathCurve { p0: a, p1: vec2(left.x, middle.y), p2: middle }) }
+        if b.y != middle.y { out.push(PathCurve { p0: middle, p1: vec2(right.x, middle.y), p2: b }) }
     } else if a.y != b.y {
         // The control point can lie just outside when the turn is at an end
-        out.push(Curve { p0: a, p1: vec2(q.x, q.y.clamp(a.y.min(b.y), a.y.max(b.y))), p2: b })
+        out.push(PathCurve { p0: a, p1: vec2(q.x, q.y.clamp(a.y.min(b.y), a.y.max(b.y))), p2: b })
     }
 }
 
 /// Curves sorted into level bands, so a pixel looks only at the few near its row.
 pub struct Bands {
-    pub curves: Vec<Curve> = []
+    pub curves: Vec<PathCurve> = []
     pub box: Rect = .{}
     pub step: f32 = 1.0
     /// Where each band starts in `list`, and one more for the end
@@ -454,7 +454,7 @@ fn Bands.sort(mut b: Bands) {
 fn least(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
 
 /// The first and last band a curve is in.
-fn Bands.reach(b: Bands, c: Curve, n: u64) -> (u64, u64) {
+fn Bands.reach(b: Bands, c: PathCurve, n: u64) -> (u64, u64) {
     let top = c.p0.y.min(c.p2.y) - BAND_ROOM
     let end = c.p0.y.max(c.p2.y) + BAND_ROOM
     let from = ((top - b.box.y) / b.step).floor().max(0.0).to_u64()

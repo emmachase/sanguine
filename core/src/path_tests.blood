@@ -76,7 +76,7 @@ test "bands say the same as brute force about what's inside" {
 test "every curve is monotone in y" {
     let d = Path {}
     d.svg("M0 0C10 50 20-50 30 10S50 90 60 0Q70-20 80 5A20 7 30 1 0 30 60z")
-    let curves: Vec<Curve> = []
+    let curves: Vec<PathCurve> = []
     outline_curves(d.ops, .{ k: 3.0 }, 0.05, mut curves)
     assert curves.len() > 10
     for c in curves {

@@ -52,6 +52,10 @@ struct OpenLayer {
     frame: Option<Clip> = .None
 }
 
+/// A canvas of this pass and the size it was drawn for.
+@derive(Copy)
+struct DrawnCanvas { node: u32, size: Vec2 }
+
 /// A node whose children are being painted.
 @derive(Copy)
 struct OpenNode { node: u32, spot: Spot, hidden: bool, layered: bool }
@@ -85,7 +89,9 @@ pub struct Brush {
 
     atlas: Atlas = .{}
     open: Vec<OpenNode> = []
+    glyphs: Vec<PlacedGlyph> = []
     pieces: Vec<TextPiece> = []
+    boxes: Vec<Rect> = []
     rects: Vec<Rect> = []
     spots: Vec<Spot> = []
     bands: Bands = .{}
@@ -95,12 +101,10 @@ pub struct Brush {
 
     // For canvas.blood
     pool: MarkPool = .{}
-    old_marks: Vec<Mark> = []
+    /// Goes with [[Ui.old_marks]], which are from the pass with this number
     old_pool: MarkPool = .{}
-    old_outlines: Vec<Outline> = []
-    canvases: Vec<u32> = []
-    resized_at: f64 = -1.0
-    resized: u32 = 0
+    old_frame: u64 = 0
+    canvases: Vec<DrawnCanvas> = []
     labels: Labels
     icons: Icons
 }
@@ -503,8 +507,8 @@ fn Brush.box_ext(mut b: Brush, c: Corners, e: Edges, color: Color, smooth: f32) 
     let v2 = if e == (Edges {}) { [0.0f32; 4] } else { [color.r, color.g, color.b, color.a] }
     let v3 = [smooth, 0.0f32, 0.0, 0.0]
     let i = b.last_box
-    if i != 0 && same4(b.scene.data[i], v0) && same4(b.scene.data[i + 1], v1) && same4(b.scene.data[i + 2], v2)
-        && same4(b.scene.data[i + 3], v3) { return i }
+    if i != 0 && same_entry(b.scene.data[i], v0) && same_entry(b.scene.data[i + 1], v1) && same_entry(b.scene.data[i + 2], v2)
+        && same_entry(b.scene.data[i + 3], v3) { return i }
     b.last_box = b.put(v0)
     let _ = b.put(v1)
     let _ = b.put(v2)
@@ -513,7 +517,7 @@ fn Brush.box_ext(mut b: Brush, c: Corners, e: Edges, color: Color, smooth: f32) 
 }
 
 @inline
-fn same4(a: [f32; 4], b: [f32; 4]) -> bool { a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3] }
+fn same_entry(a: [f32; 4], b: [f32; 4]) -> bool { a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3] }
 
 /// Radii that fit, all made smaller by the same factor as CSS does it.
 fn fit_radii(c: Corners, w: f32, h: f32) -> Corners {
