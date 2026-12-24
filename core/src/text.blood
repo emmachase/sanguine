@@ -233,9 +233,9 @@ fn Texts.add(mut texts: Texts, move p: Para) -> u32 {
     at
 }
 
-/// Wraps the text of para `at` as `fit` says. When another node uses it otherwise in this layout, it's copied.
-fn fit_para(mut texts: Texts, at: u32, fit: ParaFit, look: TextLook, font: str, kept: u32) -> u32 needs { Fonts } {
-    let fit = texts.paras[at].simpler(fit)
+/// Wraps the text of para `at` as `wanted` says. When another node uses it otherwise in this layout, it's copied.
+fn fit_para(mut texts: Texts, at: u32, wanted: ParaFit, look: TextLook, font: str, kept: u32) -> u32 needs { Fonts } {
+    let fit = texts.paras[at].simpler(wanted)
     let found = at
     if texts.paras[at].used == texts.tick && !texts.paras[at].fit.same(fit) {
         // One that fits already, or one that's free

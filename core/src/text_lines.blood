@@ -112,9 +112,9 @@ pub fn Para.glyphs(p: Para, line: u64, mut out: Vec<PlacedGlyph>) {
 
 /// Glyphs `a` to `b` from `x` on, and where the next one goes. The dots are the ones with a `cluster`, and take their
 /// font from their run.
-priv fn place_glyphs(s: Shaped, a: u32, b: u32, font: u32, x: f32, y: f32, cluster: u32, mut out: Vec<PlacedGlyph>) -> f32 {
+priv fn place_glyphs(s: Shaped, a: u32, b: u32, run_font: u32, x: f32, y: f32, cluster: u32, mut out: Vec<PlacedGlyph>) -> f32 {
     let pen = x
-    let font = if cluster == NIL || s.runs.is_empty() { font } else { s.runs[0].font }
+    let font = if cluster == NIL || s.runs.is_empty() { run_font } else { s.runs[0].font }
     for i in a..b {
         let g = s.glyphs[i]
         out.push(PlacedGlyph {

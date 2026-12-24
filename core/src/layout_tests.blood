@@ -292,7 +292,6 @@ test "absolute nodes go to the sides that are set and leave the flow" {
 
 /// An anchor 20 high at `y` with a menu below it, and where the menu is in the window.
 fn test_menu(mut ui: Ui, y: f32, h: f32, scroll: f32) -> Rect needs { Fonts } {
-    let anchor = Vec2 {}
     test_layout(mut ui) { ui => ui.col(key: "s", h: .Fill, scroll_y: true) { ui =>
         ui.block(h: .Px(y))
         ui.row(key: "a", h: .Px(20.0), pad_l: 30.0) { ui =>
