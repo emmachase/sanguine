@@ -18,6 +18,7 @@ pub struct ComboOptions {
 }
 
 /// What the open list remembers.
+@derive(Copy)
 struct ComboOpen {
     /// The marked row
     at: u64 = 0
