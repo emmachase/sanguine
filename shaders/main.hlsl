@@ -76,7 +76,9 @@ float arc(Quad q, Space s) {
 float curve_x(float2 p0, float2 p1, float2 p2, float y) {
     float a = p0.y - 2 * p1.y + p2.y, b = p1.y - p0.y, c = p0.y - y;
     float root = sqrt(max(b * b - a * c, 0));
-    float t = saturate(-c / (abs(b) + root < 1e-9 ? 1e-9 : b + (p2.y > p0.y ? root : -root)));
+    // 0 / 0 is 0 here in HLSL, but SPIR-V may do anything with it
+    float down = b + (p2.y > p0.y ? root : -root);
+    float t = saturate(-c / (abs(down) < 1e-9 ? 1e-9 : down));
     return lerp(lerp(p0.x, p1.x, t), lerp(p1.x, p2.x, t), t);
 }
 

@@ -1,0 +1,484 @@
+/// A window from the app's side. All of this has to be called on the program's first thread, which is the only one AppKit
+/// works on, except [[Waker.wake]].
+///
+/// ```blood
+/// let win = sg.cocoa.open(.{ title: "Counter", w: 420.0, h: 280.0 })?
+/// let gpu = sg.metal.open_window(win.layer(), ..)?
+/// loop {
+///     let _ = sg.cocoa.wait([win], if awake { 0.0 } else { FOREVER })
+///     for e in win.events() { .. }
+///     gpu.with_window = win.is_resizing()
+///     let _ = gpu.render(scene)?
+///     win.presented(gpu.w, gpu.h)
+/// }
+/// ```
+namespace sg.cocoa
+
+/// Sizes are of the inside, in points. 0 is no limit.
+pub struct Options {
+    pub title: str = ""
+    pub w: f32 = 800.0
+    pub h: f32 = 600.0
+    pub min_w: f32 = 0.0
+    pub min_h: f32 = 0.0
+    pub max_w: f32 = 0.0
+    pub max_h: f32 = 0.0
+    /// The user can't resize it
+    pub fixed: bool = false
+    /// The app draws what's in the title bar and says where it is with [[Window.areas]]. The three buttons stay where they
+    /// are, unless one of the areas is a [[Part.Close]].
+    pub own_bar: bool = false
+    /// What's behind the window shows where the app's pixels are transparent
+    pub see_through: bool = false
+    /// Where it was last time, from [[Window.placement]]. Goes before `w` and `h`.
+    pub placement: Option<Placement> = .None
+}
+
+/// The title bar's color
+@derive(Copy, Eq)
+pub enum Look { Light, Dark, System }
+
+/// Why a window didn't open.
+@derive(Copy, Eq)
+pub struct NotOpened { pub step: Step }
+
+@derive(Copy, Eq)
+pub enum Step {
+    /// Not the program's first thread
+    Thread
+    Memory
+    Class
+    Window
+}
+
+/// A handle. All of its functions do nothing after [[Window.close]].
+@derive(Copy, Eq)
+pub struct Window { priv mem: u64 }
+
+// NSWindowStyleMask
+const STYLE_USUAL: u64 = 7
+const STYLE_RESIZABLE: u64 = 8
+const STYLE_WHOLE: u64 = 0x8000
+
+/// Opens it hidden, so there's something to see from the start: call [[Window.show]] after the first frame.
+pub fn open(options: Options) -> Window needs { Native, std.Unsafe } fails { NotOpened } {
+    let pool = Objc.objc_autoreleasePoolPush()
+    defer Objc.objc_autoreleasePoolPop(pool)
+    if !on_first_thread() { fail NotOpened { step: .Thread } }
+    start_app()
+    let views = view_class()
+    if views == 0 { fail NotOpened { step: .Class } }
+    let mem = Unix.calloc(1, BLOCK_SIZE)
+    if mem == 0 { fail NotOpened { step: .Memory } }
+    let style = STYLE_USUAL | (if options.fixed { 0 } else { STYLE_RESIZABLE }) | (if options.own_bar { STYLE_WHOLE } else { 0 })
+    let inside = Box { w: options.w.to_f64(), h: options.h.to_f64() }
+    // NSBackingStoreBuffered
+    let window = Msg.make_window(msg(), get(class(c"NSWindow"), c"alloc"),
+        sel(c"initWithContentRect:styleMask:backing:defer:"), inside, style, 2, false)
+    if window == 0 {
+        Unix.free(mem)
+        fail NotOpened { step: .Window }
+    }
+    turn(window, c"setReleasedWhenClosed:", false)
+    let limits = Limits {
+        min_w: options.min_w.to_f64(), min_h: options.min_h.to_f64(), max_w: options.max_w.to_f64(), max_h: options.max_h.to_f64(),
+    }
+    set_limits(window, limits)
+    set(window, c"setTitle:", string_of(options.title))
+    if options.own_bar {
+        turn(window, c"setTitlebarAppearsTransparent:", true)
+        // NSWindowTitleHidden
+        set(window, c"setTitleVisibility:", 1)
+        // The bar moves it, and nothing else
+        turn(window, c"setMovable:", false)
+    }
+    let view = Msg.in_box(msg(), get(views, c"alloc"), sel(c"initWithFrame:"), inside)
+    let _ = Objc.object_setInstanceVariable(view, MEMORY, mem)
+    turn(view, c"setWantsLayer:", true)
+    let layer = get(view, c"layer")
+    // The app draws after every change, so AppKit needn't ask. A late frame stays at the top left.
+    set(view, c"setLayerContentsRedrawPolicy:", 0)
+    set(view, c"setLayerContentsPlacement:", 11)
+    if options.see_through {
+        turn(window, c"setOpaque:", false)
+        set(window, c"setBackgroundColor:", get(class(c"NSColor"), c"clearColor"))
+        turn(layer, c"setOpaque:", false)
+    }
+    with(mem) { mut s =>
+        s.window = window
+        s.view = view
+        s.layer = layer
+        s.limits = limits
+        s.fixed = options.fixed
+        s.own_bar = options.own_bar
+        s.scale = 1.0
+    }
+    listen(mem, window, view)
+    let w = Window { mem }
+    tell(window, c"center")
+    if options.placement is .Some(place) { w.put(place) }
+    refresh(mem)
+    w
+}
+
+fn on_first_thread() -> bool needs { Native } { is(class(c"NSThread"), c"isMainThread") }
+
+fn set_limits(window: u64, l: Limits) needs { Native } {
+    if l.min_w > 0.0 || l.min_h > 0.0 {
+        Msg.set_pair(msg(), window, sel(c"setContentMinSize:"), Pair { x: l.min_w, y: l.min_h })
+    }
+    if l.max_w > 0.0 || l.max_h > 0.0 {
+        let most = Pair { x: if l.max_w > 0.0 { l.max_w } else { 1.0e5 }, y: if l.max_h > 0.0 { l.max_h } else { 1.0e5 } }
+        Msg.set_pair(msg(), window, sel(c"setContentMaxSize:"), most)
+    }
+}
+
+/// Everything the view wants to hear about
+fn listen(mem: u64, window: u64, view: u64) needs { Native, std.Unsafe } {
+    set(window, c"setContentView:", view)
+    set(window, c"setDelegate:", view)
+    set(window, c"makeFirstResponder:", view)
+    // Entering and leaving, moves, cursors, also when the window isn't active, for all of the view whatever its size
+    let area = Msg.make_tracking(msg(), get(class(c"NSTrackingArea"), c"alloc"), sel(c"initWithRect:options:owner:userInfo:"),
+        Box {}, 0x1 | 0x2 | 0x4 | 0x80 | 0x200, view, 0)
+    set(view, c"addTrackingArea:", area)
+    drop_object(mut area)
+    set(view, c"registerForDraggedTypes:", array_of(string_of("public.file-url")))
+    let workspace = get(get(class(c"NSWorkspace"), c"sharedWorkspace"), c"notificationCenter")
+    let _ = Msg.p4(msg(), workspace, sel(c"addObserver:selector:name:object:"), view, sel(c"sanguineOptions:"),
+        string_of("NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification"), 0)
+    if !has(view, c"displayLinkWithTarget:selector:") { return }
+    let link = get(call2(view, c"displayLinkWithTarget:selector:", view, sel(c"sanguineTick:")), c"retain")
+    turn(link, c"setPaused:", true)
+    let _ = call2(link, c"addToRunLoop:forMode:", get(class(c"NSRunLoop"), c"currentRunLoop"), string_of("kCFRunLoopCommonModes"))
+    with(mem) { mut s => s.link = link }
+}
+
+/// What a program with windows needs once: a place in the Dock, a menu to quit with and AppKit's own start.
+fn start_app() needs { Native, std.Unsafe } {
+    if class(KEEPER) != 0 { return }
+    let application = app()
+    // NSApplicationActivationPolicyRegular, which only programs in a bundle have by themselves
+    set(application, c"setActivationPolicy:", 0)
+    // It only keeps a weak reference, so this one is never let go.
+    set(application, c"setDelegate:", get(keeper_class(), c"new"))
+    // Holding a key repeats it. The menu of accents needs text that the view doesn't have.
+    let numbers = class(c"NSNumber")
+    let off = call2(class(c"NSDictionary"), c"dictionaryWithObject:forKey:", call(numbers, c"numberWithInt:", 0),
+        string_of("ApplePressAndHoldEnabled"))
+    set(get(class(c"NSUserDefaults"), c"standardUserDefaults"), c"registerDefaults:", off)
+    make_menu(application)
+    tell(application, c"finishLaunching")
+}
+
+/// Hide and Quit, with the shortcuts that every program has.
+fn make_menu(application: u64) needs { Native, std.Unsafe } {
+    let bar = get(class(c"NSMenu"), c"new")
+    let first = get(class(c"NSMenuItem"), c"new")
+    let menu = get(class(c"NSMenu"), c"new")
+    let name = text_of(get(get(class(c"NSProcessInfo"), c"processInfo"), c"processName"))
+    let add = sel(c"addItemWithTitle:action:keyEquivalent:")
+    let _ = Msg.p3(msg(), menu, add, string_of("Hide $name"), sel(c"hide:"), string_of("h"))
+    let _ = Msg.p3(msg(), menu, add, string_of("Quit $name"), sel(c"terminate:"), string_of("q"))
+    set(first, c"setSubmenu:", menu)
+    set(bar, c"addItem:", first)
+    set(application, c"setMainMenu:", bar)
+    drop_object(mut menu)
+    drop_object(mut first)
+    drop_object(mut bar)
+}
+
+/// Closes the window. The renderer has to be gone by then.
+pub fn Window.close(mut w: Window) needs { Native, std.Unsafe } {
+    if w.mem == 0 { return }
+    let pool = Objc.objc_autoreleasePoolPush()
+    let mem = w.mem
+    end_transaction(mem)
+    left(mem)
+    if state(mem).panel != 0 { set(state(mem).panel, c"cancel:", 0) }
+    let s = state(mem)
+    // From here nothing finds its way to the memory
+    let _ = Objc.object_setInstanceVariable(s.view, MEMORY, 0)
+    set(s.window, c"setDelegate:", 0)
+    let workspace = get(get(class(c"NSWorkspace"), c"sharedWorkspace"), c"notificationCenter")
+    set(workspace, c"removeObserver:", s.view)
+    if s.link != 0 { tell(s.link, c"invalidate") }
+    tell(s.window, c"close")
+    drop_object(mut s.link)
+    drop_object(mut s.view)
+    drop_object(mut s.window)
+    drop_object(mut s.marked)
+    drop_object(mut s.menu_key)
+    let ring = s.events
+    while ring_pop(mem + AT_EVENTS, mut ring) is .Some(rec) { if rec.text != 0 { tell(rec.text, c"release") } }
+    // A dialog that didn't answer yet does so into this memory.
+    if state(mem).panel == 0 { Unix.free(mem) } else { with(mem) { mut s => s.window = 0 } }
+    Objc.objc_autoreleasePoolPop(pool)
+    w = Window { mem: 0 }
+}
+
+pub fn Window.is_open(w: Window) -> bool { w.mem != 0 }
+
+/// The `CAMetalLayer`, for the renderer.
+pub fn Window.layer(w: Window) -> u64 needs { std.Unsafe } { if w.mem == 0 { 0 } else { state(w.mem).layer } }
+
+/// Everything that happened since the last time, oldest first.
+pub fn Window.events(w: Window) -> Vec<sg.Event> needs { Native, std.Unsafe } {
+    let out: Vec<sg.Event> = []
+    if w.mem == 0 { return out }
+    let _ = pump(0.0)
+    settle(w.mem, seconds())
+    let pool = Objc.objc_autoreleasePoolPush()
+    let ring = state(w.mem).events
+    while ring_pop(w.mem + AT_EVENTS, mut ring) is .Some(rec) {
+        let text = text_of(rec.text)
+        if rec.text != 0 { tell(rec.text, c"release") }
+        if event_of(rec, text) is .Some(e) { out.push(e.clone()) }
+    }
+    with(w.mem) { mut s => s.events = ring }
+    Objc.objc_autoreleasePoolPop(pool)
+    out
+}
+
+pub fn Window.waker(w: Window) -> Waker needs { Native } { Waker { app: if w.mem == 0 { 0 } else { app() } } }
+
+/// Call this after presenting a frame.
+pub fn Window.presented(w: Window, width: u32, height: u32) needs { Native, std.Unsafe } {
+    if w.mem != 0 { end_transaction(w.mem) }
+}
+
+/// The user pulls at an edge. Frames have to be presented together with the window meanwhile: `gpu.with_window`.
+pub fn Window.is_resizing(w: Window) -> bool needs { std.Unsafe } { w.mem != 0 && state(w.mem).in_transaction }
+
+/// Sleeps until the screen refreshes, at most `secs`. Events wait meanwhile for [[Window.events]]. False when that takes too
+/// long or before macOS 14, where only the renderer waits: it has three textures and gets the next when one is free.
+pub fn Window.wait_for_refresh(w: Window, secs: f64) -> bool needs { Native, std.Unsafe } {
+    if w.mem == 0 || state(w.mem).link == 0 { return false }
+    end_transaction(w.mem)
+    with(w.mem) { mut s =>
+        s.ticked = false
+        s.tick_wanted = true
+    }
+    turn(state(w.mem).link, c"setPaused:", false)
+    let end = seconds() + secs
+    loop {
+        let _ = pump(end - seconds())
+        if state(w.mem).ticked { return true }
+        if seconds() >= end { return false }
+    }
+}
+
+/// Where a window is, in points of the desktop, whose y goes up. `x` to `h` are of the size it goes back to.
+@derive(Copy, Eq, bind.Pack)
+pub struct Placement {
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub w: i32 = 0
+    pub h: i32 = 0
+    pub maximized: bool = false
+}
+
+pub fn Window.placement(w: Window) -> Placement needs { std.Unsafe } {
+    if w.mem == 0 { return Placement {} }
+    let s = state(w.mem)
+    let r = s.usual
+    Placement { x: r.x.to_i32(), y: r.y.to_i32(), w: r.w.to_i32(), h: r.h.to_i32(), maximized: s.maximized }
+}
+
+/// In the middle of the screen if where it was isn't there any more.
+fn Window.put(w: Window, p: Placement) needs { Native, std.Unsafe } {
+    let window = state(w.mem).window
+    let to = Box { x: p.x.to_f64(), y: p.y.to_f64(), w: p.w.to_f64(), h: p.h.to_f64() }
+    Msg.set_frame(msg(), window, sel(c"setFrame:display:"), to, false)
+    if get(window, c"screen") == 0 { tell(window, c"center") }
+}
+
+@derive(Copy, Eq)
+pub enum Show {
+    Usual
+    /// Without taking the focus
+    Quiet
+    Maximized
+}
+
+/// Shows it, or brings it to the front.
+pub fn Window.show(w: Window, how: Show = .Usual) needs { Native, std.Unsafe } {
+    if w.mem == 0 { return }
+    let window = state(w.mem).window
+    if how == .Maximized && !is(window, c"isZoomed") { set(window, c"zoom:", 0) }
+    if how == .Quiet {
+        tell(window, c"orderFrontRegardless")
+    } else {
+        turn(app(), c"activateIgnoringOtherApps:", true)
+        set(window, c"makeKeyAndOrderFront:", 0)
+    }
+    refresh(w.mem)
+}
+
+/// Takes it off the screen. Everything else goes on.
+pub fn Window.hide(w: Window) needs { Native, std.Unsafe } {
+    if w.mem == 0 { return }
+    set(state(w.mem).window, c"orderOut:", 0)
+    refresh(w.mem)
+}
+
+pub fn Window.title(w: Window, text: str) needs { Native, std.Unsafe } {
+    if w.mem != 0 { set(state(w.mem).window, c"setTitle:", string_of(text)) }
+}
+
+pub fn Window.cursor(w: Window, cursor: sg.Cursor) needs { Native, std.Unsafe } {
+    if w.mem == 0 { return }
+    with(w.mem) { mut s => s.cursor = cursor_place(cursor) }
+    show_cursor(w.mem)
+}
+
+/// Where the caret is, in points. `.None` turns input methods off.
+pub fn Window.ime(w: Window, caret: Option<sg.Rect>) needs { Native, std.Unsafe } {
+    if w.mem == 0 { return }
+    let input = get(state(w.mem).view, c"inputContext")
+    if caret is .Some(r) {
+        with(w.mem) { mut s =>
+            s.typing = true
+            s.caret = Box { x: r.x.to_f64(), y: r.y.to_f64(), w: r.w.to_f64(), h: r.h.to_f64() }
+        }
+        tell(input, c"invalidateCharacterCoordinates")
+        return
+    }
+    with(w.mem) { mut s => s.typing = false }
+    if state(w.mem).marked != 0 {
+        tell(input, c"discardMarkedText")
+        end_marked(w.mem)
+    }
+}
+
+fn clipboard() -> u64 needs { Native } { get(class(c"NSPasteboard"), c"generalPasteboard") }
+
+pub fn Window.to_clipboard(w: Window, text: str) needs { Native, std.Unsafe } {
+    if w.mem == 0 { return }
+    tell(clipboard(), c"clearContents")
+    let _ = call2(clipboard(), c"setString:forType:", string_of(text), string_of("public.utf8-plain-text"))
+}
+
+/// The answer is an [[sg.Event.Paste]], also when there's no text.
+pub fn Window.ask_clipboard(w: Window) needs { Native, std.Unsafe } {
+    if w.mem == 0 { return }
+    let text = call(clipboard(), c"stringForType:", string_of("public.utf8-plain-text"))
+    send(w.mem, Rec { kind: E_PASTE, text: if text == 0 { 0 } else { get(text, c"retain") } })
+}
+
+/// Opens web and mail addresses. Anything else could start a program, so it's ignored.
+pub fn Window.open_url(w: Window, url: str) needs { Native, std.Unsafe } {
+    if w.mem == 0 || !is_safe_url(url) { return }
+    let address = call(class(c"NSURL"), c"URLWithString:", string_of(url))
+    if address != 0 { set(get(class(c"NSWorkspace"), c"sharedWorkspace"), c"openURL:", address) }
+}
+
+fn is_safe_url(url: str) -> bool {
+    let start = std.text.lower(url)
+    start.starts_with("https://") || start.starts_with("http://") || start.starts_with("mailto:")
+}
+
+/// Shows a file in the Finder.
+pub fn Window.reveal(w: Window, path: str) needs { Native, std.Unsafe } {
+    if w.mem == 0 { return }
+    let url = call(class(c"NSURL"), c"fileURLWithPath:", string_of(path))
+    set(get(class(c"NSWorkspace"), c"sharedWorkspace"), c"activateFileViewerSelectingURLs:", array_of(url))
+}
+
+/// The inner size in points. The top left corner stays where it is.
+pub fn Window.resize(w: Window, width: f32, height: f32) needs { Native, std.Unsafe } {
+    if w.mem == 0 { return }
+    let s = state(w.mem)
+    let from = box_of(s.window, "frame")
+    let by = Pair { x: (width - s.w).to_f64(), y: (s.h - height).to_f64() }
+    let to = pulled(from, RIGHT | BOTTOM, by, s.limits, from.h - s.h.to_f64())
+    Msg.set_frame(msg(), s.window, sel(c"setFrame:display:"), to, true)
+    refresh(w.mem)
+}
+
+pub fn Window.minimize(w: Window) needs { Native, std.Unsafe } {
+    if w.mem != 0 { set(state(w.mem).window, c"miniaturize:", 0) }
+}
+
+/// Or back to its size before.
+pub fn Window.maximize(w: Window) needs { Native, std.Unsafe } { if w.mem != 0 { set(state(w.mem).window, c"zoom:", 0) } }
+
+pub fn Window.restore(w: Window) needs { Native, std.Unsafe } {
+    if w.mem == 0 { return }
+    let s = state(w.mem)
+    if s.minimized { set(s.window, c"deminiaturize:", 0) } else if s.maximized { set(s.window, c"zoom:", 0) }
+}
+
+/// To a space of its own and back, as the green button does.
+pub fn Window.full_screen(w: Window, on: bool) needs { Native, std.Unsafe } {
+    if w.mem != 0 && state(w.mem).full != on { set(state(w.mem).window, c"toggleFullScreen:", 0) }
+}
+
+pub fn Window.look(w: Window, look: Look) needs { Native, std.Unsafe } {
+    if w.mem == 0 { return }
+    let name = match look { .Light => "NSAppearanceNameAqua", .Dark => "NSAppearanceNameDarkAqua", .System => "" }
+    // Without one it's the system's
+    let one = if name == "" { 0 } else { call(class(c"NSAppearance"), c"appearanceNamed:", string_of(name)) }
+    set(state(w.mem).window, c"setAppearance:", one)
+}
+
+pub fn Window.is_minimized(w: Window) -> bool needs { std.Unsafe } { w.mem != 0 && state(w.mem).minimized }
+pub fn Window.is_maximized(w: Window) -> bool needs { std.Unsafe } { w.mem != 0 && state(w.mem).maximized }
+pub fn Window.is_full_screen(w: Window) -> bool needs { std.Unsafe } { w.mem != 0 && state(w.mem).full }
+/// Nothing of it can be seen: `gpu.hidden`. A window that wasn't shown yet can be drawn into.
+pub fn Window.is_hidden(w: Window) -> bool needs { std.Unsafe } { w.mem != 0 && state(w.mem).was_visible && !state(w.mem).visible }
+
+/// Frames a second of the monitor it's on.
+pub fn Window.refresh_rate(w: Window) -> u32 needs { Native, std.Unsafe } {
+    if w.mem == 0 { return 60 }
+    let screen = get(state(w.mem).window, c"screen")
+    let rate = if has(screen, c"maximumFramesPerSecond") { get(screen, c"maximumFramesPerSecond").to_u32() } else { 0 }
+    if rate == 0 { 60 } else { rate }
+}
+
+/// Says where the own title bar is. At most 48.
+pub fn Window.areas(w: Window, areas: [Area]) needs { Native, std.Unsafe } {
+    if w.mem == 0 { return }
+    let n = std.num.min(areas.len(), MAX_AREAS)
+    let to = std.ffi.MutPtr.from_raw<Area>(w.mem + AT_AREAS)
+    let own_buttons = false
+    for i in 0..n {
+        to.write_at(i, areas[i])
+        if areas[i].kind == A_CLOSE { own_buttons = true }
+    }
+    with(w.mem) { mut s => s.areas = n.to_u32() }
+    let s = state(w.mem)
+    if !s.own_bar { return }
+    // Close, miniaturize and zoom
+    for i in 0u64..3 {
+        let button = call(s.window, c"standardWindowButton:", i)
+        if button != 0 { turn(button, c"setHidden:", own_buttons) }
+    }
+}
+
+/// Whether the program was started with this word.
+pub fn started_with(word: str) -> bool needs { Native, std.Unsafe } {
+    let all = get(get(class(c"NSProcessInfo"), c"processInfo"), c"arguments")
+    for i in 1..get(all, c"count") { if text_of(call(all, c"objectAtIndex:", i)) == word { return true } }
+    false
+}
+
+/// Writes a line where the program was started, if that's a place that shows it.
+pub fn complain(text: str) -> bool needs { Unix } {
+    let bytes: [u8] = "$text\n"
+    Unix.write(2, bytes, bytes.len) == bytes.len.to_i64()
+}
+
+/// Says why the program can't go on, where it was started and in a box, and ends it.
+pub fn give_reason(title: str, text: str) needs { Native, std.Unsafe } {
+    let _ = complain("$title: $text")
+    let pool = Objc.objc_autoreleasePoolPush()
+    start_app()
+    turn(app(), c"activateIgnoringOtherApps:", true)
+    let alert = get(class(c"NSAlert"), c"new")
+    set(alert, c"setMessageText:", string_of(title))
+    set(alert, c"setInformativeText:", string_of(text))
+    tell(alert, c"runModal")
+    Objc.objc_autoreleasePoolPop(pool)
+    Unix.exit(1)
+}

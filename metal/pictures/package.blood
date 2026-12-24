@@ -1,0 +1,17 @@
+/// Draws the scenes of `pictures` with Metal. On a Mac into PNG files, and on Windows with a pretend Metal in C++, to
+/// compare it with Direct3D pixel by pixel.
+Package {
+    name: "sanguine.metal.pictures"
+    src: "src"
+    entry: "sg.metal.pictures.main"
+    deps: [
+        Dep { name: "sanguine" },
+        Dep { name: "sanguine.com", allow_ffi: true },
+        Dep { name: "sanguine.dwrite", allow_ffi: true },
+        Dep { name: "sanguine.d3d12", allow_ffi: true },
+        Dep { name: "sanguine.coretext", source: .Path { path: "../../coretext" }, allow_ffi: true },
+        Dep { name: "sanguine.metal", allow_ffi: true },
+        Dep { name: "sanguine.pictures" },
+    ]
+    ffi: Ffi {}
+}

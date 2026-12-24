@@ -1,0 +1,265 @@
+/// What a window keeps between calls: a block of memory with a few numbers and a ring of events. Methods that AppKit calls
+/// get only the view, which has the block's address, and Blood has no globals.
+///
+/// Everything happens on the first thread, but AppKit can call back while we call it. Rule: never call the system between
+/// reading [[State]] and writing it. The closures of [[with]] can't, so they keep it by themselves.
+namespace sg.cocoa
+
+// Where things are in the block
+const AT_STATE: u64 = 0
+const AT_AREAS: u64 = 1024
+/// For the answer of a dialog, see [[Window.ask_file]]
+const AT_BLOCK: u64 = 2048
+const AT_EVENTS: u64 = 4096
+const EVENTS: u32 = 2048
+const REC_SIZE: u64 = 40
+const BLOCK_SIZE: u64 = 86016
+/// Moves, wheels and keys leave this many places for what must not get lost, like releases and closing
+const KEPT_FREE: u32 = 256
+const MAX_AREAS: u64 = 48
+
+/// Kinds of [[Rec]]. 0 is one that was taken back.
+const E_NOTHING: u32 = 0
+const E_MOVE: u32 = 1
+const E_LEAVE: u32 = 2
+const E_DOWN: u32 = 3
+const E_UP: u32 = 4
+const E_WHEEL: u32 = 5
+const E_KEY_DOWN: u32 = 6
+const E_KEY_UP: u32 = 7
+const E_TEXT: u32 = 8
+const E_COMPOSE: u32 = 9
+const E_PASTE: u32 = 10
+const E_RESIZE: u32 = 11
+const E_FOCUS: u32 = 12
+const E_DROP: u32 = 13
+const E_DARK: u32 = 14
+const E_REDUCED: u32 = 15
+const E_CLOSE: u32 = 16
+const E_VISIBLE: u32 = 17
+const E_PINCH: u32 = 18
+/// `text` is the key, a 0 and the paths with a 0 behind each. `n`: 0 cancelled, 1 paths, 2 item `m` of a menu.
+const E_ANSWER: u32 = 19
+
+/// One event. What the numbers mean depends on the kind.
+@derive(Copy)
+@repr(C)
+struct Rec {
+    kind: u32 = 0
+    /// Bits: shift 1, ctrl 2, alt 4, super 8
+    mods: u32 = 0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    w: f32 = 0.0
+    h: f32 = 0.0
+    n: u32 = 0
+    m: u32 = 0
+    /// An NSString that belongs to the record, 0 for none
+    text: u64 = 0
+}
+
+/// The filled part of a ring.
+@derive(Copy)
+@repr(C)
+struct Ring { first: u32 = 0, len: u32 = 0 }
+
+@derive(Copy)
+@repr(C)
+struct State {
+    window: u64 = 0
+    view: u64 = 0
+    layer: u64 = 0
+    /// CADisplayLink, 0 before macOS 14
+    link: u64 = 0
+    events: Ring = .{}
+
+    // What the app was told last, see [[refresh]]
+    told: bool = false
+    focused: bool = false
+    visible: bool = false
+    was_visible: bool = false
+    dark: bool = false
+    reduced: bool = false
+    minimized: bool = false
+    maximized: bool = false
+    full: bool = false
+    w: f32 = 0.0
+    h: f32 = 0.0
+    scale: f32 = 1.0
+    /// The frame it goes back to
+    usual: Box = .{}
+
+    fixed: bool = false
+    own_bar: bool = false
+    limits: Limits = .{}
+    /// The number of [[Area]]s
+    areas: u32 = 0
+    /// The [[Area.kind]] where the button went down
+    bar_pressed: u32 = 0
+    /// The left button went down with Control, which makes it the right one
+    as_right: bool = false
+    /// The place of an [[sg.Cursor]] in [[CURSORS]]
+    cursor: u32 = 0
+    cursor_hidden: bool = false
+    pointer_inside: bool = false
+
+    // An edge that's being pulled, 0 for none, where the pointer was and the frame
+    edge: u32 = 0
+    grab: Pair = .{}
+    grabbed: Box = .{}
+    /// A change of size waits for the frame that belongs to it
+    in_transaction: bool = false
+
+    /// When a scroll is over if it doesn't coast until then, 0 for no scroll
+    scroll_ends: f64 = 0.0
+    scroll_at: Pair = .{}
+
+    // Input methods
+    typing: bool = false
+    /// The NSString that's being composed, 0 for none
+    marked: u64 = 0
+    /// The caret in it, in units of UTF-16
+    marked_caret: u64 = 0
+    caret: Box = .{}
+
+    /// The refresh somebody waits for came
+    ticked: bool = false
+    /// Somebody waits for one
+    tick_wanted: bool = false
+
+    /// The open dialog and the NSString with its key, 0 for none
+    panel: u64 = 0
+    asked: u64 = 0
+    /// The key of the last menu
+    menu_key: u64 = 0
+}
+
+fn peek<T: std.Copy>(at: u64) -> T needs { std.Unsafe } { std.ffi.Ptr.from_raw<T>(at).read() }
+fn poke<T: std.Copy>(at: u64, move value: T) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<T>(at).write(move value) }
+
+fn state(mem: u64) -> State needs { std.Unsafe } { peek<State>(mem + AT_STATE) }
+
+fn with(mem: u64, f: (mut State) -> ()) needs { std.Unsafe } {
+    let s = peek<State>(mem + AT_STATE)
+    f(mut s)
+    poke(mem + AT_STATE, s)
+}
+
+/// The place of the `i`th record of a ring, `i` counted from its first.
+fn ring_place(r: Ring, i: u32) -> u64 { ((r.first + i) % EVENTS).to_u64() * REC_SIZE }
+
+fn ring_push(base: u64, mut r: Ring, rec: Rec) -> bool needs { std.Unsafe } {
+    if r.len >= EVENTS { return false }
+    poke(base + ring_place(r, r.len), rec)
+    r.len += 1
+    true
+}
+
+fn ring_pop(base: u64, mut r: Ring) -> Option<Rec> needs { std.Unsafe } {
+    if r.len == 0 { return .None }
+    let rec = peek<Rec>(base + ring_place(r, 0))
+    r.first = (r.first + 1) % EVENTS
+    r.len -= 1
+    .Some(rec)
+}
+
+/// Moves, sizes and wheels that the app hasn't seen yet become one, so a slow app doesn't fall behind.
+fn merged(last: Rec, next: Rec) -> Option<Rec> {
+    if last.kind != next.kind { return .None }
+    if next.kind == E_MOVE || next.kind == E_RESIZE { return .Some(next) }
+    if next.kind == E_WHEEL && last.n == next.n && last.m == next.m && last.mods == next.mods {
+        return .Some(Rec { w: last.w + next.w, h: last.h + next.h, ..next })
+    }
+    if next.kind == E_PINCH && last.n == next.n { return .Some(Rec { w: last.w * next.w, ..next }) }
+    .None
+}
+
+fn may_be_lost(kind: u32) -> bool {
+    kind == E_MOVE || kind == E_WHEEL || kind == E_PINCH || kind == E_DOWN || kind == E_KEY_DOWN || kind == E_TEXT
+        || kind == E_COMPOSE
+}
+
+fn push_event(base: u64, mut ring: Ring, rec: Rec) -> bool needs { std.Unsafe } {
+    if ring.len > 0 {
+        let at = base + ring_place(ring, ring.len - 1)
+        if merged(peek<Rec>(at), rec) is .Some(both) {
+            poke(at, both)
+            return true
+        }
+    }
+    if may_be_lost(rec.kind) && ring.len + KEPT_FREE >= EVENTS { return false }
+    ring_push(base, mut ring, rec)
+}
+
+/// The place of the newest event, for [[take_back]]. 0 without one.
+fn newest(mem: u64) -> u64 needs { std.Unsafe } {
+    let r = state(mem).events
+    if r.len == 0 { 0 } else { mem + AT_EVENTS + ring_place(r, r.len - 1) }
+}
+
+/// Makes an event nothing that the app hasn't seen yet and that has no text.
+fn take_back(at: u64) needs { std.Unsafe } { if at != 0 { poke(at, Rec {}) } }
+
+/// What a record means, with the text it came with.
+fn event_of(rec: Rec, text: str) -> Option<sg.Event> {
+    let at = sg.vec2(rec.x, rec.y)
+    let mods = mods_of(rec.mods)
+    let on = rec.n != 0
+    match rec.kind {
+        E_MOVE => .Some(.Move(at)),
+        E_LEAVE => .Some(.Leave),
+        E_DOWN => .Some(.Down { at, button: BUTTONS[rec.n], clicks: rec.m, mods }),
+        E_UP => .Some(.Up { at, button: BUTTONS[rec.n], mods }),
+        E_WHEEL => .Some(.Wheel { at, dx: rec.w, dy: rec.h, precise: rec.m != 0, mods, phase: PHASES[rec.n] }),
+        E_PINCH => .Some(.Pinch { at, scale: rec.w, phase: PHASES[rec.n] }),
+        E_KEY_DOWN => .Some(.KeyDown { key: key_of(rec.n, rec.m & 0xff), mods, repeat: rec.m & 0x100 != 0 }),
+        E_KEY_UP => .Some(.KeyUp { key: key_of(rec.n, rec.m & 0xff), mods }),
+        E_TEXT => {
+            let typed = only_text(text)
+            if typed.is_empty() { .None } else { .Some(.Text(move typed)) }
+        },
+        E_COMPOSE => .Some(.Compose { text: text.clone(), caret: bytes_before(text, rec.n.to_u64()) }),
+        E_PASTE => .Some(.Paste(text.replace("\r\n", "\n").replace("\r", "\n"))),
+        E_RESIZE => .Some(.Resize { w: rec.w, h: rec.h, scale: rec.x }),
+        E_FOCUS => .Some(.Focus(on)),
+        E_DROP => .Some(.Drop { at, paths: split_paths(text) }),
+        E_DARK => .Some(.Dark(on)),
+        E_REDUCED => .Some(.ReducedMotion(on)),
+        E_CLOSE => .Some(.Close),
+        E_VISIBLE => .Some(.Visible(on)),
+        E_ANSWER => .Some(answer_of(rec, text)),
+        _ => .None,
+    }
+}
+
+const BUTTONS: [sg.MouseButton; 5] = [.Left, .Right, .Middle, .Back, .Forward]
+
+/// How many bytes the first `units` of UTF-16 are.
+fn bytes_before(text: str, units: u64) -> u32 {
+    let (at, seen): (u64, u64) = (0, 0)
+    while at < text.len() && seen < units {
+        let c = std.text.decode_char(text, at)
+        seen += if c.c >= 0x10000 { 2 } else { 1 }
+        at += c.len
+    }
+    at.to_u32()
+}
+
+/// Paths, each with a 0 behind it.
+fn split_paths(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for path in text.split("\0") { if path.len() > 0 { out.push(path.clone()) } }
+    out
+}
+
+fn answer_of(rec: Rec, text: str) -> sg.Event {
+    let all = split_paths(text)
+    // A key can be empty, and then the text begins with a 0.
+    let key = if text.starts_with("\0") || all.len() == 0 { "" } else { all.remove(0) ?? "" }
+    let answer: sg.Answer = match rec.n {
+        1 => .Paths(move all),
+        2 => .Item(rec.m),
+        _ => .Cancelled,
+    }
+    .Answer { key: move key, answer: move answer }
+}

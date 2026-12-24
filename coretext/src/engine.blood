@@ -1,0 +1,110 @@
+/// What the layer keeps between calls: fonts in use and memory for one line of text.
+namespace sg.coretext
+
+struct Failed { what: str }
+
+/// What runs call `font`: a font of Core Text at one size, from which the others are made.
+@derive(Copy)
+struct Face {
+    font: u64
+    size: f64
+    /// Looks different at other sizes, so those have to be this one drawn larger or smaller
+    optical: bool
+    /// May have glyphs in color
+    color: bool
+    /// How much further right a point is for every point it's higher, when the slant isn't the font's own
+    lean: f64
+    // In em
+    ascent: f32
+    descent: f32
+    line_gap: f32
+}
+
+/// The font for a [[sg.TextSpec]], with everything a line needs to know.
+struct Choice {
+    family: str
+    weight: u32
+    italic: bool
+    features: str
+    size: f32
+    font: u64
+    /// Attributes for text that starts from left to right, and from right to left
+    plain: u64
+    rtl: u64
+}
+
+/// A font of the app's own
+struct Added { family: str, desc: u64 }
+
+@derive(Copy)
+struct KnownFont { font: u64, face: u32 }
+
+/// More than an app needs at once
+const MOST_CHOICES: u64 = 128
+const MOST_KNOWN: u64 = 512
+
+pub struct Engine {
+    names: Names = .{}
+    choices: Vec<Choice> = []
+    added: Vec<Added> = []
+    faces: Vec<Face> = []
+    /// Fonts as lines had them, held so that nothing else gets their address, and their place in `faces`
+    known: Vec<KnownFont> = []
+    units: Units = .{}
+    line: Line = .{}
+    /// The font [[font_for]] made last
+    sized: u64 = 0
+    sized_face: u32 = 0
+    sized_px: f32 = 0.0
+    failure: str = ""
+}
+
+fn open_engine() -> Engine needs { Native, std.Unsafe } { Engine { names: find_names() } }
+
+fn close_engine(move e: Engine) needs { Native, std.Unsafe } {
+    forget_choices(mut e)
+    forget_known(mut e)
+    for a in mut e.added { let_go(mut a.desc) }
+    for f in mut e.faces { let_go(mut f.font) }
+    let_go(mut e.sized)
+}
+
+fn forget_choices(mut e: Engine) needs { Cf } {
+    for c in mut e.choices {
+        let_go(mut c.font)
+        let_go(mut c.plain)
+        let_go(mut c.rtl)
+    }
+    e.choices.clear()
+}
+
+fn forget_known(mut e: Engine) needs { Cf } {
+    for k in mut e.known { let_go(mut k.font) }
+    e.known.clear()
+}
+
+/// The number of a font a line used, however large it is there.
+fn face_number(mut e: Engine, font: u64) -> u32 needs { Native, std.Unsafe } fails { Failed } {
+    for k in e.known { if k.font == font { return k.face } }
+    // Any size does when they all look the same.
+    let size: f64 = 64.0
+    let axes = axes_of(e.names, font)
+    let optical = axes.find_index({ a => a.tag == OPTICAL_AXIS })
+    if optical is .Some(at) { size = std.num.min(std.num.max(Ct.CTFontGetSize(font), axes[at].low), axes[at].high) }
+    let own = Ct.CTFontCreateCopyWithAttributes(font, size, 0, 0)
+    if own == 0 { fail Failed { what: "CTFontCreateCopyWithAttributes" } }
+    let number: u64 = 0
+    while number < e.faces.len() && Cf.CFEqual(e.faces[number].font, own) == 0 { number += 1 }
+    if number < e.faces.len() {
+        let_go(mut own)
+    } else {
+        e.faces.push(Face {
+            font: own, size, optical: optical is .Some(_), color: Ct.CTFontGetSymbolicTraits(own) & COLOR_GLYPHS != 0,
+            lean: Ct.CTFontGetMatrix(own).c.abs(), ascent: (Ct.CTFontGetAscent(own) / size).to_f32(),
+            descent: (Ct.CTFontGetDescent(own) / size).to_f32(), line_gap: (Ct.CTFontGetLeading(own) / size).to_f32(),
+        })
+    }
+    if e.known.len() >= MOST_KNOWN { forget_known(mut e) }
+    e.known.push(.{ font: Cf.CFRetain(font), face: number.to_u32() })
+    number.to_u32()
+}

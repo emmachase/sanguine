@@ -1,0 +1,88 @@
+/// From a glyph to pixels.
+namespace sg.coretext
+
+// CGImageAlphaInfo and CGBitmapInfo
+const ALPHA_ONLY: u32 = 7
+/// Alpha first and premultiplied, in numbers with the lowest byte first: blue, green, red, alpha
+const BGRA: u32 = 0x2002
+
+/// Larger glyphs come as a smaller picture. Core Graphics could do more, but nobody has room for it.
+const MOST_PIXELS: f32 = 4000000.0
+
+fn raster_glyph(mut e: Engine, font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage)
+    needs { Native, std.Unsafe } fails { Failed } {
+    // `out` may be used again from another glyph.
+    out.w = 0
+    out.h = 0
+    out.color = false
+    out.scale = 1.0
+    out.pixels.clear()
+    if glyph >= NO_GLYPH || !(px > 0.0) { return }
+    let f = e.faces[font.to_u64()]
+    let (sized, zoom) = font_for(mut e, font, px)?
+    let ids: [u16; 1] = [glyph.to_u16()]
+    let bounds = Ct.CTFontGetBoundingRectsForGlyphs(sized, 0, ids, 0, 1)
+    let x = (sub & 3).to_f64() * 0.25
+    let area = pixel_area(bounds, zoom, x, f.lean)
+    let pixels = area.w.to_f32() * area.h.to_f32()
+    if pixels == 0.0 { return }
+    if pixels > MOST_PIXELS {
+        let part = (MOST_PIXELS / pixels).sqrt()
+        out.scale = 1.0 / part
+        zoom *= part.to_f64()
+        x *= part.to_f64()
+        area = pixel_area(bounds, zoom, x, f.lean)
+    }
+    draw(e.names, sized, ids, zoom, x, area, f.color, mut out)?
+    trim(mut out)
+    drop_black(mut out)
+}
+
+/// The font to draw with, and how much larger it has to be drawn. A new one for the size lets fonts made of pictures choose
+/// the right one, but where shapes depend on the size they have to stay those the text was shaped with.
+fn font_for(mut e: Engine, face: u32, px: f32) -> (u64, f64) needs { Native, std.Unsafe } fails { Failed } {
+    let f = e.faces[face.to_u64()]
+    if f.optical { return (f.font, px.to_f64() / f.size) }
+    if e.sized != 0 && e.sized_face == face && e.sized_px == px { return (e.sized, 1.0) }
+    let_go(mut e.sized)
+    e.sized = Ct.CTFontCreateCopyWithAttributes(f.font, px.to_f64(), 0, 0)
+    if e.sized == 0 { fail Failed { what: "CTFontCreateCopyWithAttributes" } }
+    e.sized_face = face
+    e.sized_px = px
+    (e.sized, 1.0)
+}
+
+fn draw(n: Names, font: u64, ids: [u16], zoom: f64, x: f64, a: Area, color: bool, mut out: sg.GlyphImage)
+    needs { Native, std.Unsafe } fails { Failed } {
+    let each: u64 = if color { 4 } else { 1 }
+    let row = a.w.to_u64() * each
+    let space = if color { Cg.CGColorSpaceCreateWithName(n.srgb) } else { 0 }
+    let context = Cg.CGBitmapContextCreate(0, a.w.to_u64(), a.h.to_u64(), 8, row, space, if color { BGRA } else { ALPHA_ONLY })
+    let_go(mut space)
+    if context == 0 { fail Failed { what: "CGBitmapContextCreate for ${a.w} x ${a.h}" } }
+    defer let_go(mut context)
+    Cg.CGContextClearRect(context, .{ w: a.w.to_f64(), h: a.h.to_f64() })
+    Cg.CGContextSetShouldAntialias(context, true)
+    // Smoothing makes letters bolder, which is for the renderer to do.
+    Cg.CGContextSetAllowsFontSmoothing(context, false)
+    Cg.CGContextSetShouldSmoothFonts(context, false)
+    // Quarters of a pixel stay quarters.
+    Cg.CGContextSetAllowsFontSubpixelPositioning(context, true)
+    Cg.CGContextSetShouldSubpixelPositionFonts(context, true)
+    Cg.CGContextSetAllowsFontSubpixelQuantization(context, false)
+    Cg.CGContextSetShouldSubpixelQuantizeFonts(context, false)
+    // The origin of a context is its lower left corner.
+    Cg.CGContextTranslateCTM(context, x - a.left.to_f64(), a.h.to_f64() + a.top.to_f64())
+    Cg.CGContextScaleCTM(context, zoom, zoom)
+    Ct.CTFontDrawGlyphs(font, ids, [Pair {}], 1, context)
+    let from = Cg.CGBitmapContextGetData(context)
+    if from == 0 || Cg.CGBitmapContextGetBytesPerRow(context) != row { fail Failed { what: "CGBitmapContextGetData" } }
+    out.w = a.w
+    out.h = a.h
+    out.left = a.left
+    out.top = a.top
+    out.color = color
+    let size = row * a.h.to_u64()
+    out.pixels.resize_u8(size, 0)
+    let _ = Sys.copy_out(mut out.pixels.view_of_mut(), from, size)
+}

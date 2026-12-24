@@ -1,0 +1,48 @@
+/// `TextSpec.features`: names of features and axes with an optional number, as in CSS.
+namespace sg.coretext
+
+/// Reads `"tnum, ss01, liga 0, wdth 90"`. Quotes around names, `on` and `off` work too, as copied from CSS.
+/// What makes no sense is left out. Of the same name twice the last counts.
+fn parse_settings(text: str) -> Vec<Setting> {
+    let out: Vec<Setting> = []
+    for part in std.text.split(text, ",") {
+        let words = std.text.split_whitespace(part)
+        if words.len() == 0 || words.len() > 2 { continue }
+        let Option.Some(tag) = tag_of(words[0]) else { continue }
+        let Option.Some(value) = if words.len() == 1 { Option<f32>.Some(1.0) } else { value_of(words[1]) } else { continue }
+        out.retain({ s => s.tag != tag })
+        out.push(.{ tag, value })
+    }
+    out
+}
+
+/// Four letters as a number like in fonts, the first in the highest byte.
+fn tag_of(word: str) -> Option<u32> {
+    let bytes: [u8] = word
+    let quoted = bytes.len == 6 && (bytes[0] == 34 || bytes[0] == 39) && bytes[5] == bytes[0]
+    if bytes.len != 4 && !quoted { return .None }
+    let first: u64 = if quoted { 1 } else { 0 }
+    let tag: u32 = 0
+    for i in 0u64..4 { tag |= bytes[first + i].to_u32() << (24 - i * 8).to_u32() }
+    .Some(tag)
+}
+
+fn value_of(word: str) -> Option<f32> {
+    if word == "on" { return .Some(1.0) }
+    if word == "off" { return .Some(0.0) }
+    let value: Option<f32> = try std.num.parse_f32(word)
+    value
+}
+
+/// One entry of `TextSpec.features`: an axis if the font has one of that name, otherwise a feature.
+@derive(Copy)
+struct Setting { tag: u32, value: f32 }
+
+const WEIGHT_AXIS: u32 = 0x77676874
+const OPTICAL_AXIS: u32 = 0x6f70737a
+
+fn tag_text(tag: u32) -> str {
+    let bytes: Vec<u8> = []
+    for i in 0u32..4 { bytes.push(((tag >> (24 - i * 8)) & 0xff).to_u8()) }
+    std.text.from_utf8_lossy(bytes.view_of())
+}

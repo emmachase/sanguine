@@ -1,0 +1,172 @@
+/// The loop of events. The app calls it, not AppKit, so it only runs while the app waits or asks for events. Menus, and
+/// what else AppKit follows the mouse for, have a loop of their own inside of that, and the app stands still meanwhile.
+namespace sg.cocoa
+
+// NSEvent of our own, to end waiting: `data1` says why
+const APP_DEFINED: u64 = 15
+const OURS: i16 = 21351
+const POKED: i64 = 1
+const TICKED: i64 = 2
+
+const LEFT_DRAGGED: u64 = 6
+
+/// Seconds from anywhere, which go on while the Mac sleeps no more than frames do.
+pub fn seconds() -> f64 needs { Unix } {
+    // CLOCK_UPTIME_RAW
+    Unix.clock_gettime_nsec_np(8).to_f64() / 1.0e9
+}
+
+pub fn sleep(secs: f64) needs { Unix } { if secs > 0.0 { let _ = Unix.usleep((secs * 1.0e6).to_u32()) } }
+
+/// Why [[wait]] came back.
+@derive(Copy, Eq)
+pub enum Woke {
+    /// There are events in one of the windows
+    Events
+    /// By a [[Waker]]
+    Poked
+    TimeOut
+}
+
+/// For [[wait]]: until something happens
+pub const FOREVER: f64 = 1.0e9
+
+/// Sleeps until there's an event in one of `windows`, someone wakes them or `secs` are over. 0% CPU meanwhile.
+pub fn wait(windows: [Window], secs: f64) -> Woke needs { Native, std.Unsafe } {
+    let end = seconds() + std.num.min(secs, FOREVER)
+    // Once without sleeping, as something may have happened already
+    let most: f64 = 0.0
+    loop {
+        finish_frames(windows)
+        let why = pump(most)
+        let now = seconds()
+        let next = end
+        let any = false
+        for w in windows {
+            if w.mem == 0 { continue }
+            settle(w.mem, now)
+            let s = state(w.mem)
+            if s.events.len > 0 { any = true }
+            if s.scroll_ends > 0.0 { next = std.num.min(next, s.scroll_ends) }
+        }
+        if any { return .Events }
+        if why == POKED { return .Poked }
+        if now >= end { return .TimeOut }
+        most = next - now
+    }
+}
+
+/// Handles everything there is, after waiting at most `secs` for the first. Returns what of our own was in it.
+fn pump(secs: f64) -> i64 needs { Native, std.Unsafe } {
+    let pool = Objc.objc_autoreleasePoolPush()
+    defer Objc.objc_autoreleasePoolPop(pool)
+    let dates = class(c"NSDate")
+    let until = if secs <= 0.0 { get(dates, c"distantPast") }
+        else { Msg.from_real(msg(), dates, sel(c"dateWithTimeIntervalSinceNow:"), secs) }
+    let application = app()
+    let mode = string_of("kCFRunLoopDefaultMode")
+    let why: i64 = 0
+    // Not without an end, or a flood of events would keep the app from drawing
+    for i in 0u32..500 {
+        let take = sel(c"nextEventMatchingMask:untilDate:inMode:dequeue:")
+        let event = Msg.next_event(msg(), application, take, 0xffff_ffff_ffff_ffff, until, mode, true)
+        if event == 0 { break }
+        until = get(dates, c"distantPast")
+        if get(event, c"type") == APP_DEFINED && Msg.short(msg(), event, sel(c"subtype")) == OURS {
+            let own = get(event, c"data1").to_i64()
+            if why != POKED { why = own }
+            continue
+        }
+        if handle(application, event) { break }
+    }
+    why
+}
+
+/// True when a frame should come before the next event.
+fn handle(application: u64, event: u64) -> bool needs { Native, std.Unsafe } {
+    let kind = get(event, c"type")
+    // AppKit keeps the release of a key to itself while Command is held.
+    if kind == KEY_UP && mod_bits(get(event, c"modifierFlags")) & 8 != 0 {
+        let window = get(application, c"keyWindow")
+        if window != 0 { set(window, c"sendEvent:", event) }
+        return false
+    }
+    if kind == LEFT_DOWN || kind == LEFT_UP || kind == LEFT_DRAGGED {
+        let window = get(event, c"window")
+        let mem = if window == 0 { 0 } else { memory_of(get(window, c"contentView")) }
+        if mem != 0 {
+            if kind == LEFT_DOWN && grab_edge(mem, event) { return false }
+            if state(mem).edge != 0 {
+                if kind == LEFT_DRAGGED { return pull_edge(mem) }
+                with(mem) { mut s => s.edge = 0 }
+                return false
+            }
+        }
+    }
+    set(application, c"sendEvent:", event)
+    false
+}
+
+/// AppKit follows a pulled edge in a loop of its own, which the app couldn't draw in. So edges are pulled here.
+fn grab_edge(mem: u64, event: u64) -> bool needs { Native, std.Unsafe } {
+    let s = state(mem)
+    if s.fixed || s.full { return false }
+    let frame = box_of(s.window, "frame")
+    let edge = edge_at(Msg.pair(msg(), event, sel(c"locationInWindow")), frame.w, frame.h)
+    if edge == 0 { return false }
+    let pointer = Msg.pair(msg(), class(c"NSEvent"), sel(c"mouseLocation"))
+    with(mem) { mut s =>
+        s.edge = edge
+        s.grab = pointer
+        s.grabbed = frame
+    }
+    set(s.window, c"makeKeyAndOrderFront:", 0)
+    true
+}
+
+fn pull_edge(mem: u64) -> bool needs { Native, std.Unsafe } {
+    let s = state(mem)
+    let pointer = Msg.pair(msg(), class(c"NSEvent"), sel(c"mouseLocation"))
+    let bar = box_of(s.window, "frame").h - s.h.to_f64()
+    let by = Pair { x: pointer.x - s.grab.x, y: pointer.y - s.grab.y }
+    let to = pulled(s.grabbed, s.edge, by, s.limits, bar)
+    let is_at = box_of(s.window, "frame")
+    if to.x == is_at.x && to.y == is_at.y && to.w == is_at.w && to.h == is_at.h { return false }
+    // The new size and the frame in it are shown together, see [[Window.presented]].
+    let first = !s.in_transaction
+    if first {
+        with(mem) { mut s => s.in_transaction = true }
+        tell(class(c"CATransaction"), c"begin")
+        turn(class(c"CATransaction"), c"setDisableActions:", true)
+    }
+    Msg.set_frame(msg(), s.window, sel(c"setFrame:display:"), to, true)
+    refresh(mem)
+    true
+}
+
+/// Shows changes of size whose frame never came.
+fn finish_frames(windows: [Window]) needs { Native, std.Unsafe } { for w in windows { if w.mem != 0 { end_transaction(w.mem) } } }
+
+fn end_transaction(mem: u64) needs { Native, std.Unsafe } {
+    if !state(mem).in_transaction { return }
+    with(mem) { mut s => s.in_transaction = false }
+    tell(class(c"CATransaction"), c"commit")
+}
+
+/// Ends waiting. From any thread, as AppKit allows it for events.
+fn wake_app(application: u64, why: i64) needs { Objc, Msg } {
+    let pool = Objc.objc_autoreleasePoolPush()
+    let make = sel(c"otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")
+    let event = Msg.make_event(msg(), class(c"NSEvent"), make, APP_DEFINED, Pair {}, 0, 0.0, 0, 0, OURS, why, 0)
+    if event != 0 { Msg.post_event(msg(), application, sel(c"postEvent:atStart:"), event, false) }
+    Objc.objc_autoreleasePoolPop(pool)
+}
+
+/// Wakes [[wait]] from any thread. Good for as long as the program runs.
+@derive(Copy, Eq)
+pub struct Waker { priv app: u64 }
+
+/// All that [[Waker.wake]] needs
+pub bundle Waking = { Objc, Msg }
+
+pub fn Waker.wake(w: Waker) needs { Waking } { if w.app != 0 { wake_app(w.app, POKED) } }

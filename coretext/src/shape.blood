@@ -1,0 +1,64 @@
+/// From text to runs of glyphs.
+namespace sg.coretext
+
+const RUN_RTL: u32 = 1
+
+fn shape_text(mut e: Engine, text: str, spec: sg.TextSpec, mut out: sg.Shaped) needs { Native, std.Unsafe } fails { Failed } {
+    let at = choose(mut e, spec)?
+    let size = real_size(spec.size).to_f32()
+    if text.len() == 0 {
+        let font = face_number(mut e, e.choices[at].font)?
+        out.runs.push(sg.TextRun { font, first: 0, count: 0, start: 0, end: 0, ascent: 0.0, descent: 0.0, line_gap: 0.0 })
+    } else {
+        load_text(text, mut e.units)
+        let attributes = if e.units.rtl { e.choices[at].rtl } else { e.choices[at].plain }
+        let string = Cf.CFStringCreateWithCharacters(0, e.units.text.view_of(), e.units.text.len().to_i64())
+        let attributed = Cf.CFAttributedStringCreate(0, string, attributes)
+        let line = Ct.CTLineCreateWithAttributedString(attributed)
+        defer {
+            let_go(mut line)
+            let_go(mut attributed)
+            let_go(mut string)
+        }
+        if line == 0 { fail Failed { what: "CTLineCreateWithAttributedString" } }
+        read_line(mut e, line)?
+        give_runs(e.line, e.units, text.len(), mut out)
+    }
+    for r in mut out.runs {
+        let f = e.faces[r.font.to_u64()]
+        r.ascent = f.ascent * size
+        r.descent = f.descent * size
+        r.line_gap = f.line_gap * size
+    }
+}
+
+fn read_line(mut e: Engine, line: u64) needs { Native, std.Unsafe } fails { Failed } {
+    e.line.pieces.clear()
+    e.line.ids.clear()
+    e.line.places.clear()
+    e.line.advances.clear()
+    e.line.units.clear()
+    let runs = Ct.CTLineGetGlyphRuns(line)
+    for i in 0..Cf.CFArrayGetCount(runs) {
+        let run = Cf.CFArrayGetValueAtIndex(runs, i)
+        let font = Cf.CFDictionaryGetValue(Ct.CTRunGetAttributes(run), e.names.font)
+        let face = face_number(mut e, font)?
+        let first = e.line.ids.len()
+        let count = Ct.CTRunGetGlyphCount(run).to_u64()
+        // A length of 0 means to the end.
+        let ids = Vec.filled<u16>(count, 0)
+        Ct.CTRunGetGlyphs(run, .{}, mut ids.view_of_mut())
+        let places = Vec.filled<Pair>(count, .{})
+        Ct.CTRunGetPositions(run, .{}, mut places.view_of_mut())
+        let advances = Vec.filled<Pair>(count, .{})
+        Ct.CTRunGetAdvances(run, .{}, mut advances.view_of_mut())
+        let units = Vec.filled<i64>(count, 0)
+        Ct.CTRunGetStringIndices(run, .{}, mut units.view_of_mut())
+        e.line.ids.append_move(move ids)
+        e.line.places.append_move(move places)
+        e.line.advances.append_move(move advances)
+        e.line.units.append_move(move units)
+        let start = Ct.CTRunGetStringRange(run).at.to_u64()
+        e.line.pieces.push(Piece { font: face, first, count, start, rtl: Ct.CTRunGetStatus(run) & RUN_RTL != 0 })
+    }
+}

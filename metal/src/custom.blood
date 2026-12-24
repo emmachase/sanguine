@@ -1,0 +1,108 @@
+/// Pixel shaders of the app, in Metal's language.
+namespace sg.metal
+
+/// Takes the text of an app's shader for Metal: the same `struct Params` and `shade` as in its HLSL file, and usually the
+/// same text, see shaders/custom_head.metal. It's compiled when it's drawn first.
+pub fn Gpu.add_shader(mut gpu: Gpu, move code: Vec<u8>) -> sg.ShaderId {
+    gpu.shaders.push(Shader { code: move code })
+    sg.ShaderId { n: gpu.shaders.len().to_u32() }
+}
+
+/// Changes a shader that is in use, while developing. The old one stays if the new one doesn't work.
+pub fn Gpu.replace_shader(mut gpu: Gpu, id: sg.ShaderId, move code: Vec<u8>)
+needs { Native, std.Unsafe } fails { Failed } {
+    if id.n == 0 || id.n.to_u64() > gpu.shaders.len() { return }
+    let pool = Calls.get(gpu.ways.push)
+    let made = try gpu.custom_pipeline(code)
+    Calls.give(gpu.ways.pop, pool)
+    let pipeline = match move made {
+        .Ok(p) => p,
+        .Err(e) => { fail e }
+    }
+    let old = gpu.shaders[id.n - 1].pipeline
+    if old != 0 { gpu.retire(Texture { object: old }) }
+    gpu.shaders[id.n - 1] = Shader { code: move code, pipeline }
+}
+
+priv fn Gpu.custom_pipeline(gpu: Gpu, code: Vec<u8>) -> u64 needs { Native, std.Unsafe } fails { Failed } {
+    let text = std.text.from_utf8_lossy(code.view_of())
+    gpu.make_pipeline(whole_shader(text)?, c"main_vs", c"custom_ps", FMT_BGRA8, true)?
+}
+
+fn Gpu.draw_custom(mut gpu: Gpu, quad: u32, shader: sg.ShaderId, data: u32)
+needs { Native, std.Unsafe } fails { Failed } {
+    if gpu.is_unseen() { return }
+    if shader.n == 0 || shader.n.to_u64() > gpu.shaders.len() {
+        gpu.frame.drawn.needs_shader += 1
+        return
+    }
+    let i = shader.n - 1
+    if gpu.shaders[i].pipeline == 0 {
+        let made = gpu.custom_pipeline(gpu.shaders[i].code)?
+        gpu.shaders[i].pipeline = made
+    }
+    gpu.set_pipeline(gpu.shaders[i].pipeline)
+    gpu.set_constants(gpu.constants(quad, data))
+    gpu.draw_vertices(TRIANGLE_STRIP, 4, 1)
+    gpu.set_pipeline(gpu.main)
+}
+
+// ---- The text around it ----
+
+/// Everything Metal compiles for an app's shader.
+fn whole_shader(app: str) -> str fails { Failed } {
+    let read = reading_params(app)?
+    let mark = "    //@ u.name = d[0].x; ..\n"
+    let tail = CUSTOM_TAIL.clone()
+    let at = tail.find(mark) ?? { fail Failed { what: "custom_tail.metal has no line for the numbers" } }
+    let before: str = tail[0..at].clone()
+    let after: str = tail[at + mark.len()..].clone()
+    // `struct Params` has to exist for the reading, also when the app has no numbers
+    let params = if app.contains("struct Params") { "" } else { "struct Params {};\n" }
+    "$COMMON$CUSTOM_HEAD$params$app$before$read$after"
+}
+
+/// Lines that fill `struct Params` from the 16 floats, placed as tools/shaders does: in order, no field across a multiple
+/// of 4.
+fn reading_params(app: str) -> str fails { Failed } {
+    let text = without_comments(app)
+    let out = ""
+    let start = text.find("struct Params") ?? { return out }
+    let rest: str = text[start..].clone()
+    let open = rest.find("{") ?? { fail Failed { what: "struct Params has no {" } }
+    let close = rest.find("}") ?? { fail Failed { what: "struct Params has no }" } }
+    let body: str = rest[open + 1..close].clone()
+    let at: u64 = 0
+    for line in body.split(";") {
+        let field: str = line.trim().clone()
+        if field.is_empty() { continue }
+        let space = field.find(" ") ?? { fail Failed { what: "can't read `$field` in struct Params" } }
+        let floats: u64 = match field[0..space].trim() {
+            "float" => 1,
+            "float2" => 2,
+            "float3" => 3,
+            "float4" => 4,
+            "Color" => 4,
+            other => { fail Failed { what: "$other in struct Params: only float, float2, float3, float4 and Color" } }
+        }
+        let names: str = field[space + 1..].clone()
+        for name in names.split(",") {
+            if at % 4 + floats > 4 { at = (at / 4 + 1) * 4 }
+            if at + floats > 16 { fail Failed { what: "struct Params is over 16 floats, counting the gaps" } }
+            let places: str = "xyzw"
+            out.push("    u.${name.trim()} = d[${at / 4}].${places[at % 4..at % 4 + floats]};\n")
+            at += floats
+        }
+    }
+    out
+}
+
+priv fn without_comments(text: str) -> str {
+    let out = ""
+    for line in text.split("\n") {
+        let end = line.find("//") ?? line.len()
+        out.push(line[0..end])
+        out.push("\n")
+    }
+    out
+}

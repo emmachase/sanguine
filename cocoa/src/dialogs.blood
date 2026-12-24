@@ -1,0 +1,169 @@
+/// Dialogs for files and folders, and menus. Only in the program when the app calls them.
+namespace sg.cocoa
+
+@target(os: "macos")
+pub shareable extern service Dialogs {
+    @c_symbol("sg_mac_done") fn done_address() -> std.ffi.CFn<fn(u64, i64) -> ()>
+    @c_symbol("sg_mac_pick") fn pick_address() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+}
+
+/// A block, which is how Objective-C passes functions with data. It's in the window's memory and says it's a global one,
+/// which nobody copies or frees.
+@derive(Copy)
+@repr(C)
+struct Block { class: u64, flags: u32, reserved: u32 = 0, code: u64, description: u64, unused: u64 = 0, size: u64 = 32 }
+
+const BLOCK_GLOBAL: u32 = 0x1000_0000
+
+/// `NSModalResponseOK`
+const CHOSEN: i64 = 1
+
+/// Answers later with an [[sg.Event.Answer]] with this key. A window has one dialog at a time, a second is cancelled at
+/// once. Menus are for [[Window.ask_menu]].
+pub fn Window.ask_file(w: Window, key: str, question: sg.Question) needs { Native, Dialogs, std.Unsafe } {
+    if w.mem == 0 { return }
+    if state(w.mem).panel != 0 {
+        give_answer(w.mem, key, 0, 0)
+        return
+    }
+    let pool = Objc.objc_autoreleasePoolPush()
+    let panel = match question {
+        .OpenFile { title, kinds, many, folder } => {
+            let p = get(class(c"NSOpenPanel"), c"openPanel")
+            turn(p, c"setAllowsMultipleSelection:", many)
+            ask_for(p, title, folder, kinds)
+            p
+        },
+        .SaveFile { title, kinds, name, folder } => {
+            let p = get(class(c"NSSavePanel"), c"savePanel")
+            if !name.is_empty() { set(p, c"setNameFieldStringValue:", string_of(name)) }
+            ask_for(p, title, folder, kinds)
+            p
+        },
+        .PickFolder { title, folder } => {
+            let p = get(class(c"NSOpenPanel"), c"openPanel")
+            turn(p, c"setCanChooseFiles:", false)
+            turn(p, c"setCanChooseDirectories:", true)
+            turn(p, c"setCanCreateDirectories:", true)
+            ask_for(p, title, folder, [])
+            p
+        },
+        .Menu { .. } => 0,
+    }
+    if panel != 0 { open_panel(w.mem, panel, key) }
+    Objc.objc_autoreleasePoolPop(pool)
+}
+
+fn ask_for(panel: u64, title: str, folder: str, kinds: [sg.FileKind]) needs { Native, std.Unsafe } {
+    // These dialogs have no title bar, and the message is where the title would be.
+    if !title.is_empty() { set(panel, c"setMessage:", string_of(title)) }
+    if !folder.is_empty() {
+        set(panel, c"setDirectoryURL:", call(class(c"NSURL"), c"fileURLWithPath:", string_of(folder)))
+    }
+    // There's no list to choose a kind from: all of them are allowed at once.
+    let endings = endings_of(kinds)
+    if endings.len() == 0 { return }
+    let all = get(class(c"NSMutableArray"), c"array")
+    for e in endings { set(all, c"addObject:", string_of(e)) }
+    set(panel, c"setAllowedFileTypes:", all)
+}
+
+/// The endings of all kinds, each once. None when one of the kinds is any file.
+fn endings_of(kinds: [sg.FileKind]) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in kinds {
+        if k.endings.len() == 0 { return [] }
+        for e in k.endings {
+            if e == "*" { return [] }
+            if !out.any({ x => x == e }) { out.push(e.clone()) }
+        }
+    }
+    out
+}
+
+fn open_panel(mem: u64, panel: u64, key: str) needs { Native, Dialogs, std.Unsafe } {
+    let at = mem + AT_BLOCK
+    poke(at, Block {
+        class: Unix.dlsym(-2, c"_NSConcreteGlobalBlock"), flags: BLOCK_GLOBAL, code: Dialogs.done_address().raw(),
+        // Its last two numbers, which are the description
+        description: at + 32,
+    })
+    let own_key = get(string_of(key), c"retain")
+    let own_panel = get(panel, c"retain")
+    with(mem) { mut s =>
+        s.panel = own_panel
+        s.asked = own_key
+    }
+    let _ = call2(panel, c"beginSheetModalForWindow:completionHandler:", state(mem).window, at)
+}
+
+/// Sends an answer without paths: `n` and `m` as for [[E_ANSWER]].
+fn give_answer(mem: u64, key: str, n: u32, m: u32) needs { Native, std.Unsafe } {
+    send(mem, Rec { kind: E_ANSWER, n, m, text: get(string_of("$key\0"), c"retain") })
+}
+
+@target(os: "macos")
+@c_fn("sg_mac_done")
+pub fn sg_mac_done(block: u64, response: i64) {
+    provide { std.Unsafe } { provide { Native } {
+        let mem = block - AT_BLOCK
+        let s = state(mem)
+        // Before the answer, so the app can ask the next thing as soon as it has it
+        with(mem) { mut s =>
+            s.panel = 0
+            s.asked = 0
+        }
+        if s.window != 0 {
+            let key = text_of(s.asked)
+            let urls = if response != CHOSEN { 0 } else if has(s.panel, c"URLs") { get(s.panel, c"URLs") }
+                else { array_of(get(s.panel, c"URL")) }
+            let answer = joined_paths("$key\0", urls)
+            // Longer when there are paths
+            let n: u32 = if answer.len() > key.len() + 1 { 1 } else { 0 }
+            send(mem, Rec { kind: E_ANSWER, n, text: get(string_of(answer), c"retain") })
+        }
+        drop_object(mut s.panel)
+        drop_object(mut s.asked)
+    } }
+}
+
+/// A menu at the pointer. Empty items are lines. The answer is an [[sg.Answer.Item]] or [[sg.Answer.Cancelled]]. The app
+/// stands still while it's open.
+pub fn Window.ask_menu(w: Window, key: str, items: [str]) needs { Native, Dialogs, std.Unsafe } {
+    if w.mem == 0 { return }
+    let pool = Objc.objc_autoreleasePoolPush()
+    let pick = sel(c"sanguinePick:")
+    // Does nothing the second time
+    let _ = Objc.class_addMethod(class(VIEW), pick, Dialogs.pick_address().raw(), c"v@:@")
+    let view = state(w.mem).view
+    let menu = get(class(c"NSMenu"), c"new")
+    for i in 0..items.len() {
+        if items[i].is_empty() {
+            set(menu, c"addItem:", get(class(c"NSMenuItem"), c"separatorItem"))
+            continue
+        }
+        // Only Windows marks letters
+        let title = string_of(items[i].replace("&", ""))
+        let item = Msg.p3(msg(), menu, sel(c"addItemWithTitle:action:keyEquivalent:"), title, pick, string_of(""))
+        set(item, c"setTarget:", view)
+        set(item, c"setTag:", i)
+    }
+    let own_key = get(string_of(key), c"retain")
+    let old = state(w.mem).menu_key
+    with(w.mem) { mut s => s.menu_key = own_key }
+    drop_object(mut old)
+    let at = Msg.pair(msg(), class(c"NSEvent"), sel(c"mouseLocation"))
+    // The desktop's place, as there's no view. [[sg_mac_pick]] answers if something was chosen.
+    if !Msg.pop_up(msg(), menu, sel(c"popUpMenuPositioningItem:atLocation:inView:"), 0, at, 0) { give_answer(w.mem, key, 0, 0) }
+    drop_object(mut menu)
+    Objc.objc_autoreleasePoolPop(pool)
+}
+
+@target(os: "macos")
+@c_fn("sg_mac_pick")
+pub fn sg_mac_pick(view: u64, cmd: u64, item: u64) {
+    provide { std.Unsafe } { provide { Native } {
+        let mem = memory_of(view)
+        if mem != 0 { give_answer(mem, text_of(state(mem).menu_key), 2, get(item, c"tag").to_u32()) }
+    } }
+}

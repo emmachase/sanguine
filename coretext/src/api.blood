@@ -1,0 +1,192 @@
+/// Core Foundation, Core Text and Core Graphics as they are called here. They are plain C functions, with every object an
+/// address. What a function with `Create` or `Copy` in its name returns has to be released, everything else not.
+namespace sg.coretext
+
+/// CGPoint and CGSize
+@derive(Copy)
+@repr(C)
+struct Pair { x: f64 = 0.0, y: f64 = 0.0 }
+
+/// CGRect, y goes up
+@derive(Copy)
+@repr(C)
+struct Box { x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0 }
+
+/// CFRange
+@derive(Copy)
+@repr(C)
+struct Span { at: i64 = 0, count: i64 = 0 }
+
+/// CGAffineTransform
+@derive(Copy)
+@repr(C)
+struct Matrix { a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 1.0, x: f64 = 0.0, y: f64 = 0.0 }
+
+/// CTParagraphStyleSetting
+@derive(Copy)
+@repr(C)
+struct Setter { what: u32, size: u64, value: u64 }
+
+/// CFNumberType
+const AS_I64: i64 = 4
+const AS_F64: i64 = 6
+
+@target(os: "macos")
+shareable extern service Cf {
+    fn CFRetain(object: u64) -> u64 = "CFRetain"
+    fn CFRelease(object: u64) = "CFRelease"
+    fn CFEqual(a: u64, b: u64) -> u8 = "CFEqual"
+    fn CFStringCreateWithCharacters(alloc: u64, @ptr text: [u16], count: i64) -> u64 = "CFStringCreateWithCharacters"
+    fn CFStringGetLength(string: u64) -> i64 = "CFStringGetLength"
+    fn CFStringGetCharacters(string: u64, move range: Span, @ptr mut out: [u16]) = "CFStringGetCharacters"
+    fn CFNumberCreate(alloc: u64, kind: i64, @ptr value: [f64]) -> u64 = "CFNumberCreate"
+    fn whole_number(alloc: u64, kind: i64, @ptr value: [i64]) -> u64 = "CFNumberCreate"
+    fn CFNumberGetValue(number: u64, kind: i64, @ptr mut out: [f64]) -> u8 = "CFNumberGetValue"
+    fn CFDataCreate(alloc: u64, @ptr bytes: [u8], count: i64) -> u64 = "CFDataCreate"
+    fn CFArrayCreate(alloc: u64, @ptr items: [u64], count: i64, calls: u64) -> u64 = "CFArrayCreate"
+    fn CFArrayGetCount(array: u64) -> i64 = "CFArrayGetCount"
+    fn CFArrayGetValueAtIndex(array: u64, at: i64) -> u64 = "CFArrayGetValueAtIndex"
+    fn CFSetCreate(alloc: u64, @ptr items: [u64], count: i64, calls: u64) -> u64 = "CFSetCreate"
+    fn CFDictionaryCreate(alloc: u64, @ptr keys: [u64], @ptr values: [u64], count: i64, key_calls: u64, value_calls: u64)
+        -> u64 = "CFDictionaryCreate"
+    fn CFDictionaryGetValue(dictionary: u64, key: u64) -> u64 = "CFDictionaryGetValue"
+    fn CFDictionaryGetCount(dictionary: u64) -> i64 = "CFDictionaryGetCount"
+    fn CFDictionaryGetKeysAndValues(dictionary: u64, @ptr mut keys: [u64], @ptr mut values: [u64])
+        = "CFDictionaryGetKeysAndValues"
+    fn CFAttributedStringCreate(alloc: u64, string: u64, attributes: u64) -> u64 = "CFAttributedStringCreate"
+}
+
+@target(os: "macos")
+shareable extern service Ct {
+    fn CTFontCreateUIFontForLanguage(kind: u32, size: f64, language: u64) -> u64 = "CTFontCreateUIFontForLanguage"
+    fn CTFontCreateWithFontDescriptor(desc: u64, size: f64, matrix: u64) -> u64 = "CTFontCreateWithFontDescriptor"
+    /// 0 for a matrix or descriptor leaves it as it is.
+    fn CTFontCreateCopyWithAttributes(font: u64, size: f64, matrix: u64, desc: u64) -> u64 = "CTFontCreateCopyWithAttributes"
+    fn slanted_copy(font: u64, size: f64, @ptr matrix: [Matrix], desc: u64) -> u64 = "CTFontCreateCopyWithAttributes"
+    fn CTFontCopyFontDescriptor(font: u64) -> u64 = "CTFontCopyFontDescriptor"
+    fn CTFontCopyVariationAxes(font: u64) -> u64 = "CTFontCopyVariationAxes"
+    fn CTFontCopyVariation(font: u64) -> u64 = "CTFontCopyVariation"
+    fn CTFontGetSymbolicTraits(font: u64) -> u32 = "CTFontGetSymbolicTraits"
+    fn CTFontGetMatrix(font: u64) -> Matrix = "CTFontGetMatrix"
+    fn CTFontGetSize(font: u64) -> f64 = "CTFontGetSize"
+    fn CTFontGetAscent(font: u64) -> f64 = "CTFontGetAscent"
+    fn CTFontGetDescent(font: u64) -> f64 = "CTFontGetDescent"
+    fn CTFontGetLeading(font: u64) -> f64 = "CTFontGetLeading"
+    fn CTFontGetBoundingRectsForGlyphs(font: u64, orientation: u32, @ptr glyphs: [u16], each: u64, count: i64) -> Box
+        = "CTFontGetBoundingRectsForGlyphs"
+    fn CTFontDrawGlyphs(font: u64, @ptr glyphs: [u16], @ptr places: [Pair], count: u64, context: u64) = "CTFontDrawGlyphs"
+
+    fn CTFontDescriptorCreateWithAttributes(attributes: u64) -> u64 = "CTFontDescriptorCreateWithAttributes"
+    fn CTFontDescriptorCreateCopyWithAttributes(desc: u64, attributes: u64) -> u64 = "CTFontDescriptorCreateCopyWithAttributes"
+    fn CTFontDescriptorCreateMatchingFontDescriptors(desc: u64, mandatory: u64) -> u64
+        = "CTFontDescriptorCreateMatchingFontDescriptors"
+    fn CTFontDescriptorCopyAttribute(desc: u64, name: u64) -> u64 = "CTFontDescriptorCopyAttribute"
+    fn CTFontManagerCreateFontDescriptorsFromData(data: u64) -> u64 = "CTFontManagerCreateFontDescriptorsFromData"
+
+    fn CTParagraphStyleCreate(@ptr settings: [Setter], count: u64) -> u64 = "CTParagraphStyleCreate"
+    fn CTLineCreateWithAttributedString(string: u64) -> u64 = "CTLineCreateWithAttributedString"
+    fn CTLineGetGlyphRuns(line: u64) -> u64 = "CTLineGetGlyphRuns"
+    fn CTRunGetGlyphCount(run: u64) -> i64 = "CTRunGetGlyphCount"
+    fn CTRunGetStatus(run: u64) -> u32 = "CTRunGetStatus"
+    fn CTRunGetAttributes(run: u64) -> u64 = "CTRunGetAttributes"
+    fn CTRunGetStringRange(run: u64) -> Span = "CTRunGetStringRange"
+    fn CTRunGetGlyphs(run: u64, move range: Span, @ptr mut out: [u16]) = "CTRunGetGlyphs"
+    fn CTRunGetPositions(run: u64, move range: Span, @ptr mut out: [Pair]) = "CTRunGetPositions"
+    fn CTRunGetAdvances(run: u64, move range: Span, @ptr mut out: [Pair]) = "CTRunGetAdvances"
+    fn CTRunGetStringIndices(run: u64, move range: Span, @ptr mut out: [i64]) = "CTRunGetStringIndices"
+}
+
+@target(os: "macos")
+shareable extern service Cg {
+    fn CGColorSpaceCreateWithName(name: u64) -> u64 = "CGColorSpaceCreateWithName"
+    fn CGBitmapContextCreate(data: u64, w: u64, h: u64, bits: u64, row: u64, space: u64, info: u32) -> u64
+        = "CGBitmapContextCreate"
+    fn CGBitmapContextGetData(context: u64) -> u64 = "CGBitmapContextGetData"
+    fn CGBitmapContextGetBytesPerRow(context: u64) -> u64 = "CGBitmapContextGetBytesPerRow"
+    fn CGContextClearRect(context: u64, move area: Box) = "CGContextClearRect"
+    fn CGContextTranslateCTM(context: u64, x: f64, y: f64) = "CGContextTranslateCTM"
+    fn CGContextScaleCTM(context: u64, x: f64, y: f64) = "CGContextScaleCTM"
+    fn CGContextSetShouldAntialias(context: u64, on: bool) = "CGContextSetShouldAntialias"
+    fn CGContextSetAllowsFontSmoothing(context: u64, on: bool) = "CGContextSetAllowsFontSmoothing"
+    fn CGContextSetShouldSmoothFonts(context: u64, on: bool) = "CGContextSetShouldSmoothFonts"
+    fn CGContextSetAllowsFontSubpixelPositioning(context: u64, on: bool) = "CGContextSetAllowsFontSubpixelPositioning"
+    fn CGContextSetShouldSubpixelPositionFonts(context: u64, on: bool) = "CGContextSetShouldSubpixelPositionFonts"
+    fn CGContextSetAllowsFontSubpixelQuantization(context: u64, on: bool) = "CGContextSetAllowsFontSubpixelQuantization"
+    fn CGContextSetShouldSubpixelQuantizeFonts(context: u64, on: bool) = "CGContextSetShouldSubpixelQuantizeFonts"
+}
+
+@target(os: "macos")
+shareable extern service Sys {
+    fn dlsym(from: i64, name: std.ffi.CStr) -> u64 = "dlsym"
+    fn copy_out(@ptr mut to: [u8], from: u64, bytes: u64) -> u64 = "memmove"
+    fn push_pool() -> u64 = "objc_autoreleasePoolPush"
+    fn pop_pool(pool: u64) = "objc_autoreleasePoolPop"
+}
+
+pub bundle Native = { Cf, Ct, Cg, Sys }
+
+/// Names and tables that are variables of the frameworks and not functions
+@derive(Copy)
+struct Names {
+    font: u64 = 0, paragraph: u64 = 0, family: u64 = 0, traits: u64 = 0, weight: u64 = 0, width: u64 = 0, slant: u64 = 0,
+    symbolic: u64 = 0, variation: u64 = 0, features: u64 = 0, feature_tag: u64 = 0, feature_value: u64 = 0,
+    axis: u64 = 0, axis_low: u64 = 0, axis_high: u64 = 0, srgb: u64 = 0,
+    // These are the variables' addresses
+    array_calls: u64 = 0, set_calls: u64 = 0, key_calls: u64 = 0, value_calls: u64 = 0,
+}
+
+/// A name's own address is that of a variable holding it. 0 when this macOS doesn't have it.
+fn name_at(name: std.ffi.CStr) -> u64 needs { Sys, std.Unsafe } {
+    let at = Sys.dlsym(-2, name)
+    if at == 0 { 0 } else { std.ffi.Ptr.from_raw<u64>(at).read() }
+}
+
+fn find_names() -> Names needs { Sys, std.Unsafe } {
+    Names {
+        font: name_at(c"kCTFontAttributeName"), paragraph: name_at(c"kCTParagraphStyleAttributeName"),
+        family: name_at(c"kCTFontFamilyNameAttribute"), traits: name_at(c"kCTFontTraitsAttribute"),
+        weight: name_at(c"kCTFontWeightTrait"), width: name_at(c"kCTFontWidthTrait"), slant: name_at(c"kCTFontSlantTrait"),
+        symbolic: name_at(c"kCTFontSymbolicTrait"), variation: name_at(c"kCTFontVariationAttribute"),
+        features: name_at(c"kCTFontFeatureSettingsAttribute"), feature_tag: name_at(c"kCTFontOpenTypeFeatureTag"),
+        feature_value: name_at(c"kCTFontOpenTypeFeatureValue"), axis: name_at(c"kCTFontVariationAxisIdentifierKey"),
+        axis_low: name_at(c"kCTFontVariationAxisMinimumValueKey"), axis_high: name_at(c"kCTFontVariationAxisMaximumValueKey"),
+        srgb: name_at(c"kCGColorSpaceSRGB"), array_calls: Sys.dlsym(-2, c"kCFTypeArrayCallBacks"),
+        set_calls: Sys.dlsym(-2, c"kCFTypeSetCallBacks"), key_calls: Sys.dlsym(-2, c"kCFTypeDictionaryKeyCallBacks"),
+        value_calls: Sys.dlsym(-2, c"kCFTypeDictionaryValueCallBacks"),
+    }
+}
+
+// ---- Short ways to make things, which all have to be let go ----
+
+fn let_go(mut object: u64) needs { Cf } {
+    if object != 0 { Cf.CFRelease(object) }
+    object = 0
+}
+
+fn make_string(text: str) -> u64 needs { Cf } {
+    let units = std.utf16.utf8_to_utf16(text)
+    Cf.CFStringCreateWithCharacters(0, units.view_of(), units.len().to_i64())
+}
+
+fn read_string(string: u64) -> str needs { Cf } {
+    if string == 0 { return "" }
+    let units = Vec.filled<u16>(Cf.CFStringGetLength(string).to_u64(), 0)
+    Cf.CFStringGetCharacters(string, .{ count: units.len().to_i64() }, mut units.view_of_mut())
+    std.utf16.utf16_to_utf8_lossy(units.view_of())
+}
+
+fn make_real(x: f64) -> u64 needs { Cf } { Cf.CFNumberCreate(0, AS_F64, [x]) }
+fn make_whole(x: i64) -> u64 needs { Cf } { Cf.whole_number(0, AS_I64, [x]) }
+
+fn read_real(number: u64) -> f64 needs { Cf } {
+    let out: [f64; 1] = [0.0]
+    if number != 0 { let _ = Cf.CFNumberGetValue(number, AS_F64, mut out) }
+    out[0]
+}
+
+/// Lets go of `values`, which the dictionary holds then. The keys are left alone.
+fn make_dictionary(n: Names, keys: [u64], move values: Vec<u64>) -> u64 needs { Cf } {
+    let made = Cf.CFDictionaryCreate(0, keys, values.view_of(), keys.len.to_i64(), n.key_calls, n.value_calls)
+    for v in mut values { let_go(mut v) }
+    made
+}

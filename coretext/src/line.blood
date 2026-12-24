@@ -1,0 +1,149 @@
+/// The way into and out of Core Text's lines, without Core Text.
+namespace sg.coretext
+
+/// The glyph Core Text puts where nothing is to be seen
+const NO_GLYPH: u32 = 0xffff
+
+/// Text in UTF-16, and for every unit the byte its character starts at and the one its grapheme cluster does.
+struct Units {
+    text: Vec<u16> = []
+    bytes: Vec<u32> = []
+    clusters: Vec<u32> = []
+    /// The first letter is written from right to left, and so the whole
+    rtl: bool = false
+}
+
+/// Glyphs of one CTRun, from the left
+@derive(Copy)
+struct Piece {
+    font: u32
+    /// Range in the lists of [[Line]]
+    first: u64
+    count: u64
+    /// The first unit of its text
+    start: u64
+    rtl: bool
+}
+
+/// What Core Text says about a line. Pieces are in the order they're seen, from the left.
+struct Line {
+    pieces: Vec<Piece> = []
+    ids: Vec<u16> = []
+    /// From the line's origin, y goes up
+    places: Vec<Pair> = []
+    advances: Vec<Pair> = []
+    /// The unit of the text each glyph is for
+    units: Vec<i64> = []
+}
+
+/// Control characters become spaces.
+fn load_text(text: str, mut out: Units) {
+    out.text.clear()
+    out.bytes.clear()
+    out.clusters.clear()
+    out.rtl = false
+    let bytes: [u8] = text
+    let (at, cluster, next): (u64, u64, u64) = (0, 0, 0)
+    let decided = false
+    while at < bytes.len {
+        if at >= next {
+            cluster = at
+            next = std.text.next_grapheme(text, at)
+        }
+        let c = std.text.decode_char(text, at)
+        if !decided && (is_rtl(c.c) || std.text.is_alphabetic(c.c)) {
+            decided = true
+            out.rtl = is_rtl(c.c)
+        }
+        let units: u64 = if c.c >= 0x10000 { 2 } else { 1 }
+        if units == 2 {
+            out.text.push((0xd800 + ((c.c - 0x10000) >> 10)).to_u16())
+            out.text.push((0xdc00 + (c.c & 0x3ff)).to_u16())
+        } else {
+            out.text.push(if c.c < 32 || c.c == 127 { 32 } else { c.c.to_u16() })
+        }
+        for i in 0..units {
+            out.bytes.push(at.to_u32())
+            out.clusters.push(cluster.to_u32())
+        }
+        at += c.len
+    }
+}
+
+/// Letters of scripts written from right to left. The first letter gives the text its direction.
+fn is_rtl(c: u32) -> bool {
+    if c < 0x590 { return false }
+    let digit = (c >= 0x660 && c <= 0x669) || (c >= 0x6f0 && c <= 0x6f9)
+    let mark = (c >= 0x591 && c <= 0x5bd) || (c >= 0x610 && c <= 0x61a) || (c >= 0x64b && c <= 0x65f)
+    if digit || mark { return false }
+    c <= 0x8ff || c == 0x200f || (c >= 0xfb1d && c <= 0xfdff) || (c >= 0xfe70 && c <= 0xfefc)
+        || (c >= 0x10800 && c <= 0x10fff) || (c >= 0x1e800 && c <= 0x1efff)
+}
+
+/// The bidi level of every piece, in the order of the text. Core Text only says which way a piece goes, the rest follows
+/// from where it is: `seen[i]` is the place from the left of the piece that's number `i` in the text.
+///
+/// Without embeddings there are only levels 0 to 2. In a line from left to right, a piece that goes that way too has level
+/// 0 if everything before it is to its left. Otherwise it's a number among right to left text, which has level 2.
+fn levels_of(seen: [u64], rtl: [bool], line_rtl: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let furthest: u64 = 0
+    for i in 0..seen.len() {
+        out.push(if rtl[i] { 1 } else if line_rtl { 2 } else if seen[i] == i && (i == 0 || furthest < i) { 0 } else { 2 })
+        furthest = std.num.max(furthest, seen[i])
+    }
+    out
+}
+
+/// Makes the clusters from `first` on go only one way, so that glyphs that changed places are in one.
+fn order_clusters(mut glyphs: Vec<sg.Glyph>, first: u64, rtl: bool) {
+    let n = glyphs.len()
+    if n == first { return }
+    let least = if rtl { glyphs[first].cluster } else { glyphs[n - 1].cluster }
+    for i in first..n {
+        let at = if rtl { i } else { n - 1 - (i - first) }
+        least = std.num.min(least, glyphs[at].cluster)
+        glyphs[at].cluster = least
+    }
+}
+
+/// Fills `out` with runs in the order of the text. Their heights aren't set.
+fn give_runs(line: Line, units: Units, length: u64, mut out: sg.Shaped) {
+    // Where the pen is at the start of each piece
+    let pens: Vec<f64> = []
+    let pen: f64 = 0.0
+    for p in line.pieces {
+        pens.push(pen)
+        for i in p.first..p.first + p.count { pen += line.advances[i].x }
+    }
+    let seen: Vec<u64> = []
+    for i in 0..line.pieces.len() { seen.push(i) }
+    seen.sort_by { a, b => line.pieces[a].start.cmp(line.pieces[b].start) }
+    let rtl: Vec<bool> = []
+    for at in seen { rtl.push(line.pieces[at].rtl) }
+    let levels = levels_of(seen.view_of(), rtl.view_of(), units.rtl)
+    for i in 0..seen.len() {
+        let p = line.pieces[seen[i]]
+        // Runs have to cover all of the text
+        let start = if i == 0 { 0 } else { units.bytes[p.start] }
+        let end = if i + 1 < seen.len() { units.bytes[line.pieces[seen[i + 1]].start] } else { length.to_u32() }
+        let first = out.glyphs.len()
+        pen = pens[seen[i]]
+        for k in p.first..p.first + p.count {
+            let unit = std.num.min(std.num.max(line.units[k], 0).to_u64(), units.clusters.len() - 1)
+            out.glyphs.push(sg.Glyph {
+                id: line.ids[k].to_u32(), advance: line.advances[k].x.to_f32(), dx: offset(line.places[k].x - pen),
+                dy: offset(0.0 - line.places[k].y), cluster: std.num.max(units.clusters[unit], start),
+            })
+            pen += line.advances[k].x
+        }
+        order_clusters(mut out.glyphs, first, p.rtl)
+        out.runs.push(sg.TextRun {
+            font: p.font, first: first.to_u32(), count: p.count.to_u32(), start, end, ascent: 0.0, descent: 0.0,
+            line_gap: 0.0, level: levels[i],
+        })
+    }
+}
+
+/// Without what comes from adding up
+fn offset(x: f64) -> f32 { if x.abs() < 0.001 { 0.0 } else { x.to_f32() } }

@@ -1,0 +1,38 @@
+namespace sg.coretext
+
+test "the pixels of a glyph have room for its soft edges" {
+    // From 0.5 to 5.5 and 7.2 above the baseline to 2.1 below it
+    let b = Box { x: 0.5, y: -2.1, w: 5.0, h: 9.3 }
+    let a = pixel_area(b, 1.0, 0.0, 0.0)
+    assert a.left == -1 && a.w == 8 && a.top == -9 && a.h == 13
+    // Twice as large it goes from 1.75 to 11.75, and from 14.4 above to 4.2 below
+    let twice = pixel_area(b, 2.0, 0.75, 0.0)
+    assert twice.left == 0 && twice.w == 13 && twice.top == -16 && twice.h == 22
+    // 7.2 * 0.25 = 1.8 more on both sides
+    let leaning = pixel_area(b, 1.0, 0.0, 0.25)
+    assert leaning.left == -3 && leaning.w == 12
+    assert pixel_area(.{}, 1.0, 0.0, 0.0).w == 0
+}
+
+test "empty rows and columns are cut off" {
+    let i = sg.GlyphImage { w: 4, h: 3, left: -1, top: -5, pixels: [0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 3, 0] }
+    trim(mut i)
+    assert i.w == 2 && i.h == 2 && i.left == 0 && i.top == -4 && i.pixels == [1, 2, 0, 3]
+    trim(mut i)
+    assert i.pixels.len() == 4
+    let color = sg.GlyphImage { w: 2, h: 1, color: true, pixels: [0, 0, 0, 0, 1, 2, 3, 9] }
+    trim(mut color)
+    assert color.w == 1 && color.left == 1 && color.pixels == [1, 2, 3, 9]
+    let nothing = sg.GlyphImage { w: 2, h: 1, pixels: [0, 0] }
+    trim(mut nothing)
+    assert nothing.w == 0 && nothing.h == 0 && nothing.pixels.len() == 0
+}
+
+test "a glyph without colors in a font with colors is coverage" {
+    let digit = sg.GlyphImage { w: 2, h: 1, color: true, pixels: [0, 0, 0, 40, 0, 0, 0, 255] }
+    drop_black(mut digit)
+    assert !digit.color && digit.pixels == [40, 255]
+    let face = sg.GlyphImage { w: 1, h: 1, color: true, pixels: [0, 9, 9, 40] }
+    drop_black(mut face)
+    assert face.color && face.pixels.len() == 4
+}

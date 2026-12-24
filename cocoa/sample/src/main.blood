@@ -1,0 +1,141 @@
+/// The loop of `run` in its simplest form, on the three packages for macOS. `sample own` draws into the title bar.
+namespace sg.cocoa.sample
+
+struct App {
+    name: str = "Type here"
+    clicks: u32 = 0
+    dark: bool = false
+    /// What happened last, the newest first
+    log: Vec<str> = []
+}
+
+bundle Needed = { sg.cocoa.Native, sg.cocoa.Dialogs, sg.metal.Native, sg.coretext.Native }
+
+pub fn main() needs { std.sys.Stdio } {
+    provide { std.Unsafe } { provide { Needed } { provide { sg.coretext.CoreText } {
+        try { run()? } catch {
+            sg.metal.Failed { code, what } => std.sys.Stdio.eprintln("$what: $code"),
+            sg.cocoa.NotOpened { step } => std.sys.Stdio.eprintln(if step == .Thread { "not on the first thread" } else { "no window" }),
+        }
+        std.sys.Stdio.eprintln("fonts: '${sg.coretext.MacFonts.failure()}'")
+    } } }
+}
+
+fn run() needs { Needed, sg.Fonts, std.Unsafe, std.sys.Stdio } fails { sg.metal.Failed, sg.cocoa.NotOpened } {
+    let own_bar = sg.cocoa.started_with("own")
+    let win = sg.cocoa.open(.{ title: "Sample", w: 560.0, h: 520.0, min_w: 300.0, min_h: 200.0, own_bar })?
+    let gpu = sg.metal.open_window(win.layer(), 1, 1, .{ debug: true })?
+    gpu.use_blur()
+    gpu.use_images()
+    gpu.set_text(1.0, 0.0)
+    let (app, ui) = (App {}, sg.Ui.new())
+    let shown = false
+    let open = true
+    while open {
+        let events = win.events()
+        for e in events {
+            if e is .Close { open = false }
+            if e is .Dark(on) { app.dark = on }
+            note(mut app, e)
+        }
+        ui.theme = if app.dark { sg.Theme.dark() } else { sg.Theme.light() }
+        let given = move events
+        for pass in 0u32..3 {
+            ui.begin(std.mem.take(mut given), sg.cocoa.seconds())
+            view(mut app, mut ui, own_bar)
+            let again = ui.finish() == .Again
+            for r in ui.requests { ask(win, r) }
+            if !again { break }
+        }
+        ui.again = false
+        if !ui.scene.same {
+            gpu.hidden = win.is_hidden()
+            gpu.with_window = win.is_resizing()
+            let drawn = gpu.render(ui.scene)?
+            if drawn.lost { ui.resend() } else { ui.sent() }
+            for m in gpu.messages() { std.sys.Stdio.eprintln(m) }
+        }
+        win.presented(gpu.w, gpu.h)
+        if !shown {
+            if own_bar { win.areas([sg.cocoa.area(.Bar, sg.rect(0.0, 0.0, 4000.0, 32.0))]) }
+            win.show()
+            shown = true
+        }
+        if ui.awake && !win.is_hidden() {
+            if !win.wait_for_refresh(0.1) { let _ = gpu.wait_for_frame(100) }
+        } else {
+            let _ = sg.cocoa.wait([win], if ui.wake_at >= sg.NEVER { sg.cocoa.FOREVER } else { ui.wake_at - sg.cocoa.seconds() })
+        }
+    }
+    gpu.close()
+    win.close()
+}
+
+fn ask(win: sg.cocoa.Window, r: sg.Request) needs { sg.cocoa.Native, sg.cocoa.Dialogs, std.Unsafe } {
+    match r {
+        .Copy(text) => win.to_clipboard(text),
+        .Paste => win.ask_clipboard(),
+        .Cursor(cursor) => win.cursor(cursor),
+        .Ime(caret) => win.ime(caret),
+        .OpenUrl(url) => win.open_url(url),
+        .Title(text) => win.title(text),
+        .Ask { key, question } => if question is .Menu { items } { win.ask_menu(key, items) } else { win.ask_file(key, question) },
+    }
+}
+
+const LINES_SHOWN: u64 = 14
+
+fn note(mut app: App, e: sg.Event) {
+    let line = match e {
+        .Move(_) => return,
+        .Leave => "leave",
+        .Down { at, clicks, .. } => "down ${at.x} ${at.y}, $clicks",
+        .Up { at, .. } => "up ${at.x} ${at.y}",
+        .Wheel { dx, dy, precise, phase, .. } => {
+            let how = match phase { .Notch => "notch", .Moving => "moving", .Coasting => "coasting", .Ended => "ended" }
+            "wheel $dx $dy, precise $precise, $how"
+        },
+        .Pinch { scale, .. } => "pinch $scale",
+        .KeyDown { key, mods, repeat } => "key ${mods.text()}${key.name()}, again $repeat",
+        .KeyUp { key, .. } => "key up ${key.name()}",
+        .Text(text) => "text '$text'",
+        .Compose { text, caret } => "compose '$text' $caret",
+        .Paste(text) => "paste '$text'",
+        .Resize { w, h, scale } => "size $w $h at $scale",
+        .Focus(on) => "focus $on",
+        .Drop { paths, .. } => "drop ${paths.len()}: ${if paths.len() > 0 { paths[0].clone() } else { "" }}",
+        .Dark(on) => "dark $on",
+        .ReducedMotion(on) => "reduced motion $on",
+        .Close => "close",
+        .Visible(on) => "visible $on",
+        .Answer { key, answer } => match answer {
+            .Paths(paths) => "$key: ${paths.len()} paths, ${if paths.len() > 0 { paths[0].clone() } else { "" }}",
+            .Item(n) => "$key: item $n",
+            .Cancelled => "$key: cancelled",
+        },
+    }
+    try app.log.insert(0, move line)
+    app.log.truncate(LINES_SHOWN)
+}
+
+fn view(mut app: App, mut ui: sg.Ui, own_bar: bool) {
+    let t = ui.theme
+    ui.col(w: .Fill, h: .Fill, bg: t.bg) { ui =>
+        if own_bar { ui.row(w: .Fill, h: .Px(32.0), align: .Center, justify: .Center) { ui => ui.text("An own title bar") } }
+        ui.col(w: .Fill, h: .Fill, pad: 16.0, gap: 10.0) { ui =>
+            ui.text("Sample ${app.clicks} \u{4f60}\u{597d} \u{1f600} \u{645}\u{631}\u{62d}\u{628}\u{627}", size: 24.0, weight: .Bold)
+            let _ = ui.text_field("name", mut app.name)
+            ui.row(gap: 8.0) { ui =>
+                if ui.button("Count", tone: .Accent) { app.clicks += 1 }
+                if ui.button("Open") { ui.ask("open", .OpenFile { title: "Any pictures?", many: true, kinds: [.{ name: "Pictures", endings: ["png", "jpg"] }] }) }
+                if ui.button("Save") { ui.ask("save", .SaveFile { name: "sample.txt" }) }
+                if ui.button("Folder") { ui.ask("folder", .PickFolder {}) }
+                if ui.button("Menu") { ui.ask("menu", .Menu { items: ["One", "", "Two"] }) }
+            }
+            ui.col(w: .Fill, h: .Fill, scroll_y: true, gap: 2.0) { ui =>
+                for i in 0..app.log.len() { ui.text(app.log[i], size: 12.0) }
+                for i in 0..60u32 { ui.text("Line $i to scroll", size: 12.0) }
+            }
+        }
+    }
+}

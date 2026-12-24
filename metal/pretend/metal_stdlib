@@ -1,0 +1,168 @@
+// As much of Metal's language as shaders/*.metal use, for a C++ compiler. pretend.cpp includes it once inside a namespace
+// per shader, so it has no guard and includes nothing. Functions exist for exactly the types they have in Metal, so a call
+// that would be ambiguous there is ambiguous here.
+
+#define constant const
+#define device
+#define thread
+#define vertex static
+#define fragment static
+
+typedef unsigned int uint;
+
+namespace metal {
+
+struct bool2 { bool x, y; };
+struct bool3 { bool x, y, z; };
+struct bool4 { bool x, y, z, w; };
+inline bool any(bool2 b) { return b.x || b.y; }
+inline bool any(bool3 b) { return b.x || b.y || b.z; }
+inline bool any(bool4 b) { return b.x || b.y || b.z || b.w; }
+inline bool all(bool2 b) { return b.x && b.y; }
+inline bool all(bool3 b) { return b.x && b.y && b.z; }
+inline bool all(bool4 b) { return b.x && b.y && b.z && b.w; }
+
+struct uint2 { uint x, y; uint2(uint a, uint b) : x(a), y(b) {} };
+
+struct float2;
+struct float3;
+struct float4;
+template <int A, int B> struct Two { float v[1]; operator float2() const; };
+template <int A, int B, int C> struct Three { float v[1]; operator float3() const; };
+template <int A, int B, int C, int D> struct Four { float v[1]; operator float4() const; };
+
+struct float2 {
+    union { struct { float x, y; }; float v[2]; Two<0, 1> xy; Four<0, 0, 1, 1> xxyy; };
+    float2() : x(0), y(0) {}
+    float2(float s) : x(s), y(s) {}
+    float2(float a, float b) : x(a), y(b) {}
+    float& operator[](uint i) { return v[i]; }
+    float operator[](uint i) const { return v[i]; }
+};
+struct float3 {
+    union { struct { float x, y, z; }; struct { float r, g, b; }; float v[3]; Two<0, 1> xy; Three<0, 1, 2> xyz, rgb; };
+    float3() : x(0), y(0), z(0) {}
+    float3(float s) : x(s), y(s), z(s) {}
+    float3(float a, float b, float c) : x(a), y(b), z(c) {}
+    float operator[](uint i) const { return v[i]; }
+};
+struct float4 {
+    union {
+        struct { float x, y, z, w; }; struct { float r, g, b, a; }; float v[4];
+        Four<0, 1, 2, 3> xyzw; Two<0, 1> xy; Two<2, 3> zw; Two<0, 2> xz; Two<1, 3> yw; Three<0, 1, 2> xyz, rgb;
+    };
+    float4() : x(0), y(0), z(0), w(0) {}
+    float4(float s) : x(s), y(s), z(s), w(s) {}
+    float4(float a, float b, float c, float d) : x(a), y(b), z(c), w(d) {}
+    float4(float2 a, float2 b) : x(a.x), y(a.y), z(b.x), w(b.y) {}
+    float4(float2 a, float c, float d) : x(a.x), y(a.y), z(c), w(d) {}
+    float4(float3 a, float d) : x(a.x), y(a.y), z(a.z), w(d) {}
+    float& operator[](uint i) { return v[i]; }
+    float operator[](uint i) const { return v[i]; }
+};
+template <int A, int B> Two<A, B>::operator float2() const { return float2(v[A], v[B]); }
+template <int A, int B, int C> Three<A, B, C>::operator float3() const { return float3(v[A], v[B], v[C]); }
+template <int A, int B, int C, int D> Four<A, B, C, D>::operator float4() const { return float4(v[A], v[B], v[C], v[D]); }
+
+#define EACH2(e) float2(e(0), e(1))
+#define EACH3(e) float3(e(0), e(1), e(2))
+#define EACH4(e) float4(e(0), e(1), e(2), e(3))
+#define OPERATOR(T, EACH, op) \
+    inline T operator op(T a, T b) { return EACH([&](int i) { return a.v[i] op b.v[i]; }); } \
+    inline T operator op(T a, float b) { return EACH([&](int i) { return a.v[i] op b; }); } \
+    inline T operator op(float a, T b) { return EACH([&](int i) { return a op b.v[i]; }); } \
+    inline T& operator op##=(T& a, T b) { return a = a op b; } \
+    inline T& operator op##=(T& a, float b) { return a = a op b; }
+#define ONE(T, EACH, name, e) inline T name(T a) { return EACH([&](int i) { return e; }); }
+#define OPERATORS(T, EACH) \
+    OPERATOR(T, EACH, +) OPERATOR(T, EACH, -) OPERATOR(T, EACH, *) OPERATOR(T, EACH, /) \
+    ONE(T, EACH, operator-, -a.v[i])
+OPERATORS(float2, EACH2)
+OPERATORS(float3, EACH3)
+OPERATORS(float4, EACH4)
+
+#define COMPARE(op) \
+    inline bool2 operator op(float2 a, float2 b) { return { a.x op b.x, a.y op b.y }; } \
+    inline bool3 operator op(float3 a, float3 b) { return { a.x op b.x, a.y op b.y, a.z op b.z }; } \
+    inline bool4 operator op(float4 a, float4 b) { return { a.x op b.x, a.y op b.y, a.z op b.z, a.w op b.w }; }
+COMPARE(<) COMPARE(>) COMPARE(<=) COMPARE(>=) COMPARE(==)
+
+inline float min(float a, float b) { return b < a ? b : a; }
+inline float max(float a, float b) { return a < b ? b : a; }
+inline int min(int a, int b) { return b < a ? b : a; }
+inline int max(int a, int b) { return a < b ? b : a; }
+inline uint min(uint a, uint b) { return b < a ? b : a; }
+inline uint max(uint a, uint b) { return a < b ? b : a; }
+inline float clamp(float x, float a, float b) { return min(max(x, a), b); }
+inline int clamp(int x, int a, int b) { return min(max(x, a), b); }
+inline uint clamp(uint x, uint a, uint b) { return min(max(x, a), b); }
+// A number with a point is a float in Metal and a double here. These take it for one, and nothing else.
+template <class T> concept Real = __is_same(T, float) || __is_same(T, double);
+template <Real A, Real B> inline float min(A a, B b) { return min(float(a), float(b)); }
+template <Real A, Real B> inline float max(A a, B b) { return max(float(a), float(b)); }
+template <Real A, Real B, Real C> inline float clamp(A x, B a, C b) { return clamp(float(x), float(a), float(b)); }
+inline float saturate(float x) { return clamp(x, 0.0f, 1.0f); }
+inline float abs(float x) { return __builtin_fabsf(x); }
+inline float floor(float x) { return __builtin_floorf(x); }
+inline float ceil(float x) { return __builtin_ceilf(x); }
+inline float rint(float x) { return __builtin_rintf(x); }
+inline float fract(float x) { return min(x - floor(x), 0x1.fffffep-1f); }
+inline float sign(float x) { return x > 0 ? 1.0f : x < 0 ? -1.0f : 0.0f; }
+inline float mix(float a, float b, float t) { return a + (b - a) * t; }
+inline float sqrt(float x) { return __builtin_sqrtf(x); }
+inline float exp(float x) { return ::expf(x); }
+inline float log(float x) { return ::logf(x); }
+inline float log2(float x) { return ::log2f(x); }
+inline float pow(float x, float y) { return ::powf(x, y); }
+inline float sin(float x) { return ::sinf(x); }
+inline float cos(float x) { return ::cosf(x); }
+inline float asin(float x) { return ::asinf(x); }
+inline float atan2(float y, float x) { return ::atan2f(y, x); }
+inline float sincos(float x, float& c) { c = cos(x); return sin(x); }
+
+#define FUNCTIONS(T, EACH, B) \
+    inline T min(T a, T b) { return EACH([&](int i) { return min(a.v[i], b.v[i]); }); } \
+    inline T max(T a, T b) { return EACH([&](int i) { return max(a.v[i], b.v[i]); }); } \
+    inline T clamp(T x, T a, T b) { return min(max(x, a), b); } \
+    inline T mix(T a, T b, T t) { return a + (b - a) * t; } \
+    inline T mix(T a, T b, float t) { return a + (b - a) * t; } \
+    inline T pow(T a, T b) { return EACH([&](int i) { return pow(a.v[i], b.v[i]); }); } \
+    inline T select(T a, T b, B c) { return EACH([&](int i) { return (&c.x)[i] ? b.v[i] : a.v[i]; }); } \
+    ONE(T, EACH, saturate, saturate(a.v[i])) ONE(T, EACH, abs, abs(a.v[i])) ONE(T, EACH, floor, floor(a.v[i])) \
+    ONE(T, EACH, ceil, ceil(a.v[i])) ONE(T, EACH, asin, asin(a.v[i])) ONE(T, EACH, fract, fract(a.v[i]))
+FUNCTIONS(float2, EACH2, bool2)
+FUNCTIONS(float3, EACH3, bool3)
+FUNCTIONS(float4, EACH4, bool4)
+
+inline float dot(float2 a, float2 b) { return a.x * b.x + a.y * b.y; }
+inline float dot(float3 a, float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+inline float dot(float4 a, float4 b) { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w; }
+inline float length(float2 a) { return sqrt(dot(a, a)); }
+inline float2 normalize(float2 a) { return a / length(a); }
+
+inline float dfdx(float x) { return pretend::derivative(x, 1); }
+inline float dfdy(float x) { return pretend::derivative(x, 2); }
+
+enum class filter { nearest, linear };
+enum class mip_filter { none, nearest, linear };
+enum class address { clamp_to_edge, repeat, mirrored_repeat };
+struct sampler {
+    int beyond;
+    constexpr sampler(filter, mip_filter, address a) : beyond(int(a)) {}
+};
+struct level { float lod; explicit level(float l) : lod(l) {} };
+
+template <class T> struct texture2d {
+    pretend::Pixels* t;
+    float4 sample(sampler s, float2 uv, level l) const { float4 o; pretend::sample(t, s.beyond, uv.x, uv.y, l.lod, o.v); return o; }
+    float4 read(uint2 at, uint lod) const { float4 o; pretend::read(t, at.x, at.y, lod, o.v); return o; }
+    uint get_width() const { return pretend::width(t); }
+    uint get_height() const { return pretend::height(t); }
+};
+
+#undef OPERATOR
+#undef OPERATORS
+#undef ONE
+#undef COMPARE
+#undef FUNCTIONS
+}

@@ -1,0 +1,453 @@
+/// The view of a window, a class made while the program runs. It's also its window's delegate, and everything AppKit has to
+/// say arrives here.
+namespace sg.cocoa
+
+const VIEW: std.ffi.CStr = c"SanguineView"
+const KEEPER: std.ffi.CStr = c"SanguineKeeper"
+const MEMORY: std.ffi.CStr = c"sanguine"
+
+/// The addresses of the methods
+@target(os: "macos")
+pub shareable extern service Callbacks {
+    @c_symbol("sg_mac_yes") fn yes_address() -> std.ffi.CFn<fn(u64, u64) -> bool>
+    @c_symbol("sg_mac_layer") fn layer_address() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("sg_mac_input") fn input_address() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("sg_mac_changed") fn changed_address() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("sg_mac_close") fn close_address() -> std.ffi.CFn<fn(u64, u64, u64) -> bool>
+    @c_symbol("sg_mac_tick") fn tick_address() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("sg_mac_quit") fn quit_address() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>
+    @c_symbol("sg_mac_drag") fn drag_address() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>
+    @c_symbol("sg_mac_drop") fn drop_address() -> std.ffi.CFn<fn(u64, u64, u64) -> bool>
+
+    // NSTextInputClient
+    @c_symbol("sg_mac_insert") fn insert_address() -> std.ffi.CFn<fn(u64, u64, u64, Span) -> ()>
+    @c_symbol("sg_mac_mark") fn mark_address() -> std.ffi.CFn<fn(u64, u64, u64, Span) -> ()>
+    @c_symbol("sg_mac_unmark") fn unmark_address() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("sg_mac_selected") fn selected_address() -> std.ffi.CFn<fn(u64, u64) -> Span>
+    @c_symbol("sg_mac_marked") fn marked_address() -> std.ffi.CFn<fn(u64, u64) -> Span>
+    @c_symbol("sg_mac_has_marked") fn has_marked_address() -> std.ffi.CFn<fn(u64, u64) -> bool>
+    @c_symbol("sg_mac_no_text") fn no_text_address() -> std.ffi.CFn<fn(u64, u64, Span, u64) -> u64>
+    @c_symbol("sg_mac_attributes") fn attributes_address() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("sg_mac_caret") fn caret_address() -> std.ffi.CFn<fn(u64, u64, Span, u64) -> Box>
+    @c_symbol("sg_mac_index") fn index_address() -> std.ffi.CFn<fn(u64, u64, Pair) -> u64>
+    @c_symbol("sg_mac_command") fn command_address() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+}
+
+fn method(class: u64, name: std.ffi.CStr, code: u64, types: std.ffi.CStr) needs { Objc } {
+    let _ = Objc.class_addMethod(class, sel(name), code, types)
+}
+
+/// The class of the views, made at its first use.
+fn view_class() -> u64 needs { Native, std.Unsafe } {
+    let made = class(VIEW)
+    if made != 0 { return made }
+    let c = Objc.objc_allocateClassPair(class(c"NSView"), VIEW, 0)
+    if c == 0 { return 0 }
+    // Alignment as a power of 2
+    let _ = Objc.class_addIvar(c, MEMORY, 8, 3, c"^v")
+    for name in [c"isFlipped", c"acceptsFirstResponder", c"wantsUpdateLayer"] { method(c, name, Callbacks.yes_address().raw(), c"B@:") }
+    method(c, c"makeBackingLayer", Callbacks.layer_address().raw(), c"@@:")
+    for name in [
+        c"mouseDown:", c"mouseUp:", c"mouseMoved:", c"mouseDragged:", c"mouseEntered:", c"mouseExited:", c"cursorUpdate:",
+        c"rightMouseDown:", c"rightMouseUp:", c"rightMouseDragged:", c"otherMouseDown:", c"otherMouseUp:",
+        c"otherMouseDragged:", c"scrollWheel:", c"magnifyWithEvent:", c"keyDown:", c"keyUp:",
+    ] { method(c, name, Callbacks.input_address().raw(), c"v@:@") }
+    for name in [c"viewDidChangeBackingProperties", c"viewDidChangeEffectiveAppearance"] {
+        method(c, name, Callbacks.changed_address().raw(), c"v@:")
+    }
+    // Methods of the delegate and of notifications, whose argument isn't needed
+    for name in [
+        c"windowDidResize:", c"windowDidMove:", c"windowDidBecomeKey:", c"windowDidResignKey:", c"windowDidMiniaturize:",
+        c"windowDidDeminiaturize:", c"windowDidEnterFullScreen:", c"windowDidExitFullScreen:",
+        c"windowDidChangeOcclusionState:", c"windowDidChangeScreen:", c"sanguineOptions:",
+    ] { method(c, name, Callbacks.changed_address().raw(), c"v@:@") }
+    method(c, c"windowShouldClose:", Callbacks.close_address().raw(), c"B@:@")
+    method(c, c"sanguineTick:", Callbacks.tick_address().raw(), c"v@:@")
+    for name in [c"draggingEntered:", c"draggingUpdated:"] { method(c, name, Callbacks.drag_address().raw(), c"Q@:@") }
+    method(c, c"performDragOperation:", Callbacks.drop_address().raw(), c"B@:@")
+    add_typing(c)
+    Objc.objc_registerClassPair(c)
+    c
+}
+
+/// The memory of a view, 0 when it isn't one of ours or its window is closed.
+fn memory_of(view: u64) -> u64 needs { Native } {
+    if view == 0 || !Msg.flag1(msg(), view, sel(c"isKindOfClass:"), class(VIEW)) { return 0 }
+    let mem: u64 = 0
+    let _ = Objc.object_getInstanceVariable(view, MEMORY, mut mem)
+    mem
+}
+
+/// The app's delegate, which only knows how to quit.
+fn keeper_class() -> u64 needs { Native, std.Unsafe } {
+    let c = Objc.objc_allocateClassPair(class(c"NSObject"), KEEPER, 0)
+    method(c, c"applicationShouldTerminate:", Callbacks.quit_address().raw(), c"Q@:@")
+    Objc.objc_registerClassPair(c)
+    c
+}
+
+fn send(mem: u64, rec: Rec) needs { Objc, Msg, std.Unsafe } {
+    let ring = state(mem).events
+    let ok = push_event(mem + AT_EVENTS, mut ring, rec)
+    with(mem) { mut s => s.events = ring }
+    if !ok && rec.text != 0 { tell(rec.text, c"release") }
+}
+
+/// Compares the window with what the app was told last, and tells it the rest.
+fn refresh(mem: u64) needs { Native, std.Unsafe } {
+    let before = state(mem)
+    if before.window == 0 { return }
+    let window = before.window
+    let inside = box_of(before.view, "bounds")
+    let scale = Msg.real(msg(), window, sel(c"backingScaleFactor")).to_f32()
+    let frame = box_of(window, "frame")
+    let focused = is(window, c"isKeyWindow")
+    let minimized = is(window, c"isMiniaturized")
+    // NSWindowOcclusionStateVisible
+    let visible = get(window, c"occlusionState") & 2 != 0
+    // NSWindowStyleMaskFullScreen
+    let full = get(window, c"styleMask") & 0x4000 != 0
+    let maximized = !full && is(window, c"isZoomed")
+    let dark = is_dark()
+    let reduced = is(get(class(c"NSWorkspace"), c"sharedWorkspace"), c"accessibilityDisplayShouldReduceMotion")
+    let (w, h) = (inside.w.to_f32(), inside.h.to_f32())
+    with(mem) { mut s =>
+        s.told = true
+        s.w = w
+        s.h = h
+        s.scale = scale
+        s.focused = focused
+        s.visible = visible
+        if visible { s.was_visible = true }
+        s.minimized = minimized
+        s.full = full
+        s.maximized = maximized
+        s.dark = dark
+        s.reduced = reduced
+        if !maximized && !full && !minimized { s.usual = frame }
+    }
+    if !before.told || w != before.w || h != before.h || scale != before.scale {
+        if before.layer != 0 { Msg.set_real(msg(), before.layer, sel(c"setContentsScale:"), scale.to_f64()) }
+        if w > 0.0 && h > 0.0 { send(mem, Rec { kind: E_RESIZE, w, h, x: scale }) }
+    }
+    if !before.told || dark != before.dark { send(mem, Rec { kind: E_DARK, n: number_of(dark) }) }
+    if !before.told || reduced != before.reduced { send(mem, Rec { kind: E_REDUCED, n: number_of(reduced) }) }
+    if focused != before.focused { send(mem, Rec { kind: E_FOCUS, n: number_of(focused) }) }
+    if visible != before.visible { send(mem, Rec { kind: E_VISIBLE, n: number_of(visible) }) }
+}
+
+fn number_of(on: bool) -> u32 { if on { 1 } else { 0 } }
+
+/// The system's theme. A window can have another one, see [[Window.look]].
+fn is_dark() -> bool needs { Native } {
+    let names = call2(class(c"NSArray"), c"arrayWithObjects:count:", 0, 0)
+    names = call(names, c"arrayByAddingObject:", string_of("NSAppearanceNameAqua"))
+    names = call(names, c"arrayByAddingObject:", string_of("NSAppearanceNameDarkAqua"))
+    let best = call(get(app(), c"effectiveAppearance"), c"bestMatchFromAppearancesWithNames:", names)
+    best != 0 && Msg.flag1(msg(), best, sel(c"isEqualToString:"), string_of("NSAppearanceNameDarkAqua"))
+}
+
+fn app() -> u64 needs { Native } { get(class(c"NSApplication"), c"sharedApplication") }
+
+// ---- Input ----
+
+// NSEventType
+const LEFT_DOWN: u64 = 1
+const LEFT_UP: u64 = 2
+const RIGHT_DOWN: u64 = 3
+const RIGHT_UP: u64 = 4
+const ENTERED: u64 = 8
+const EXITED: u64 = 9
+const KEY_DOWN: u64 = 10
+const KEY_UP: u64 = 11
+const CURSOR: u64 = 17
+const SCROLL: u64 = 22
+const OTHER_DOWN: u64 = 25
+const OTHER_UP: u64 = 26
+const MAGNIFY: u64 = 30
+
+fn on_input(mem: u64, view: u64, event: u64) needs { Native, std.Unsafe } {
+    let kind = get(event, c"type")
+    if kind == KEY_DOWN || kind == KEY_UP {
+        on_key(mem, view, event, kind == KEY_DOWN)
+        return
+    }
+    if kind == CURSOR {
+        show_cursor(mem)
+        return
+    }
+    let s = state(mem)
+    // From the window's lower left corner, which is also the view's
+    let p = Msg.pair(msg(), event, sel(c"locationInWindow"))
+    let at = Rec { x: p.x.to_f32(), y: s.h - p.y.to_f32(), mods: mod_bits(get(event, c"modifierFlags")) }
+    let outside = at.x < 0.0 || at.y < 0.0 || at.x >= s.w || at.y >= s.h
+    match kind {
+        LEFT_DOWN | RIGHT_DOWN | OTHER_DOWN => on_press(mem, event, kind, at),
+        LEFT_UP | RIGHT_UP | OTHER_UP => {
+            on_release(mem, event, kind, at)
+            // The view isn't told that the pointer left while a button was down.
+            if outside { left(mem) }
+        },
+        EXITED => if get(class(c"NSEvent"), c"pressedMouseButtons") == 0 { left(mem) },
+        SCROLL => on_scroll(mem, event, at),
+        MAGNIFY => {
+            let phase = get(event, c"phase")
+            let scale = 1.0 + Msg.real(msg(), event, sel(c"magnification")).to_f32()
+            send(mem, Rec { kind: E_PINCH, w: scale, n: if phase & (ENDED | CANCELLED) != 0 { P_ENDED } else { P_MOVING }, ..at })
+        },
+        _ => {
+            if !s.pointer_inside && !outside {
+                with(mem) { mut s => s.pointer_inside = true }
+                show_cursor(mem)
+            }
+            send(mem, Rec { kind: E_MOVE, ..at })
+        },
+    }
+}
+
+fn left(mem: u64) needs { Native, std.Unsafe } {
+    let hidden = state(mem).cursor_hidden
+    with(mem) { mut s =>
+        s.pointer_inside = false
+        s.cursor_hidden = false
+    }
+    if hidden { tell(class(c"NSCursor"), c"unhide") }
+    send(mem, Rec { kind: E_LEAVE })
+}
+
+/// The place in [[BUTTONS]]
+fn button_of(mem: u64, event: u64, kind: u64) -> u32 needs { Native, std.Unsafe } {
+    match kind {
+        LEFT_DOWN | LEFT_UP => if state(mem).as_right { 1 } else { 0 },
+        RIGHT_DOWN | RIGHT_UP => 1,
+        _ => std.num.min(get(event, c"buttonNumber"), 4).to_u32(),
+    }
+}
+
+fn on_press(mem: u64, event: u64, kind: u64, at: Rec) needs { Native, std.Unsafe } {
+    // People with one button have Control for the other.
+    if kind == LEFT_DOWN { with(mem) { mut s => s.as_right = at.mods & 2 != 0 } }
+    let button = button_of(mem, event, kind)
+    let clicks = get(event, c"clickCount").to_u32()
+    let part = if button == 0 && state(mem).own_bar { part_at(mem, at.x, at.y) } else { A_INSIDE }
+    with(mem) { mut s => s.bar_pressed = part }
+    if part == A_BAR {
+        if clicks == 2 { bar_double_clicked(mem) } else { set(state(mem).window, c"performWindowDragWithEvent:", event) }
+        return
+    }
+    send(mem, Rec { kind: E_DOWN, n: button, m: clicks, ..at })
+}
+
+fn on_release(mem: u64, event: u64, kind: u64, at: Rec) needs { Native, std.Unsafe } {
+    let button = button_of(mem, event, kind)
+    let pressed = state(mem).bar_pressed
+    if button == 0 { with(mem) { mut s => s.bar_pressed = A_INSIDE } }
+    if button == 0 && pressed == A_BAR { return }
+    send(mem, Rec { kind: E_UP, n: button, ..at })
+    // The app sees the presses for its looks, the window acts by itself.
+    if button != 0 || pressed == A_INSIDE || part_at(mem, at.x, at.y) != pressed { return }
+    let window = state(mem).window
+    match pressed {
+        A_MINIMIZE => set(window, c"miniaturize:", 0),
+        A_MAXIMIZE => set(window, c"zoom:", 0),
+        _ => send(mem, Rec { kind: E_CLOSE }),
+    }
+}
+
+fn part_at(mem: u64, x: f32, y: f32) -> u32 needs { std.Unsafe } {
+    let from = std.ffi.Ptr.from_raw<Area>(mem + AT_AREAS)
+    let areas: Vec<Area> = []
+    for i in 0..state(mem).areas.to_u64() { areas.push(from.read_at(i)) }
+    area_at(areas.view_of(), x, y)
+}
+
+/// The user can choose in System Settings what this does.
+fn bar_double_clicked(mem: u64) needs { Native, std.Unsafe } {
+    let settings = get(class(c"NSUserDefaults"), c"standardUserDefaults")
+    let window = state(mem).window
+    match text_of(call(settings, c"stringForKey:", string_of("AppleActionOnDoubleClick"))) {
+        "None" => {},
+        "Minimize" => set(window, c"miniaturize:", 0),
+        _ => set(window, c"zoom:", 0),
+    }
+}
+
+fn on_scroll(mem: u64, event: u64, at: Rec) needs { Native, std.Unsafe } {
+    let precise = is(event, c"hasPreciseScrollingDeltas")
+    // The contents follow these, so they go the other way than the view of them.
+    let dx = 0.0 - Msg.real(msg(), event, sel(c"scrollingDeltaX")).to_f32()
+    let dy = 0.0 - Msg.real(msg(), event, sel(c"scrollingDeltaY")).to_f32()
+    if !precise && at.mods & 2 != 0 {
+        send(mem, Rec { kind: E_PINCH, w: pinch_scale(0.0 - dy), n: P_NOTCH, ..at })
+        return
+    }
+    let phase = match turned(precise, get(event, c"phase"), get(event, c"momentumPhase")) {
+        .Now(phase) => phase,
+        .Maybe => {
+            let ends = seconds() + MAY_COAST
+            with(mem) { mut s =>
+                s.scroll_ends = ends
+                s.scroll_at = Pair { x: at.x.to_f64(), y: at.y.to_f64() }
+            }
+            return
+        },
+        .Not => return,
+    }
+    with(mem) { mut s => s.scroll_ends = 0.0 }
+    let line = if precise { 1.0f32 } else { LINE }
+    send(mem, Rec { kind: E_WHEEL, w: dx * line, h: dy * line, n: phase, m: number_of(precise), ..at })
+}
+
+/// Ends a scroll that didn't coast.
+fn settle(mem: u64, now: f64) needs { Native, std.Unsafe } {
+    let s = state(mem)
+    if s.scroll_ends == 0.0 || now < s.scroll_ends { return }
+    with(mem) { mut s => s.scroll_ends = 0.0 }
+    send(mem, Rec { kind: E_WHEEL, x: s.scroll_at.x.to_f32(), y: s.scroll_at.y.to_f32(), n: P_ENDED, m: 1 })
+}
+
+// ---- The pointer ----
+
+/// Methods of NSCursor in the order of [[sg.Cursor]] as [[cursor_place]] has them. "" is for none at all.
+const CURSORS: [std.ffi.CStr; 9] = [
+    c"arrowCursor", c"pointingHandCursor", c"IBeamCursor", c"openHandCursor", c"closedHandCursor", c"operationNotAllowedCursor",
+    c"crosshairCursor", c"resizeLeftRightCursor", c"resizeUpDownCursor",
+]
+const NO_CURSOR: u32 = 100
+/// These have a method since macOS 15. The number is the corner, as `NSCursorFrameResizePosition` has it.
+const CORNER_CURSOR: u32 = 200
+
+fn cursor_place(c: sg.Cursor) -> u32 {
+    match c {
+        .Default => 0, .Pointer => 1, .Text => 2, .Move | .Grab => 3, .Grabbing => 4, .NotAllowed => 5, .Crosshair => 6,
+        .ResizeX => 7, .ResizeY => 8, .ResizeNwse => CORNER_CURSOR + 3, .ResizeNesw => CORNER_CURSOR + 9, .Hidden => NO_CURSOR,
+    }
+}
+
+fn show_cursor(mem: u64) needs { Native, std.Unsafe } {
+    let s = state(mem)
+    if !s.pointer_inside { return }
+    let cursors = class(c"NSCursor")
+    let hide = s.cursor == NO_CURSOR
+    if hide != s.cursor_hidden {
+        with(mem) { mut s => s.cursor_hidden = hide }
+        // They are counted
+        tell(cursors, if hide { c"hide" } else { c"unhide" })
+    }
+    if hide { return }
+    let at = if s.cursor < 9 { get(cursors, CURSORS[s.cursor]) }
+        else if has(cursors, c"frameResizeCursorFromPosition:inDirections:") {
+            // Both directions
+            call2(cursors, c"frameResizeCursorFromPosition:inDirections:", (s.cursor - CORNER_CURSOR).to_u64(), 3)
+        } else { get(cursors, c"crosshairCursor") }
+    tell(at, c"set")
+}
+
+// ---- The methods ----
+
+@target(os: "macos")
+@c_fn("sg_mac_yes")
+pub fn sg_mac_yes(view: u64, cmd: u64) -> bool { true }
+
+@target(os: "macos")
+@c_fn("sg_mac_layer")
+pub fn sg_mac_layer(view: u64, cmd: u64) -> u64 {
+    provide { std.Unsafe } { provide { Native } { get(class(c"CAMetalLayer"), c"layer") } }
+}
+
+@target(os: "macos")
+@c_fn("sg_mac_input")
+pub fn sg_mac_input(view: u64, cmd: u64, event: u64) {
+    provide { std.Unsafe } { provide { Native } {
+        let mem = memory_of(view)
+        if mem != 0 { on_input(mem, view, event) }
+    } }
+}
+
+@target(os: "macos")
+@c_fn("sg_mac_changed")
+pub fn sg_mac_changed(view: u64, cmd: u64) {
+    provide { std.Unsafe } { provide { Native } {
+        let mem = memory_of(view)
+        if mem != 0 { refresh(mem) }
+    } }
+}
+
+/// The app decides whether it closes.
+@target(os: "macos")
+@c_fn("sg_mac_close")
+pub fn sg_mac_close(view: u64, cmd: u64, window: u64) -> bool {
+    provide { std.Unsafe } { provide { Native } {
+        let mem = memory_of(view)
+        if mem != 0 { send(mem, Rec { kind: E_CLOSE }) }
+    } }
+    false
+}
+
+/// Quitting closes all windows, and with the last of them the app ends by itself.
+@target(os: "macos")
+@c_fn("sg_mac_quit")
+pub fn sg_mac_quit(keeper: u64, cmd: u64, application: u64) -> u64 {
+    provide { std.Unsafe } { provide { Native } {
+        let windows = get(application, c"windows")
+        for i in 0..get(windows, c"count") {
+            let mem = memory_of(get(call(windows, c"objectAtIndex:", i), c"contentView"))
+            if mem != 0 { send(mem, Rec { kind: E_CLOSE }) }
+        }
+        // So that waiting ends
+        wake_app(app(), POKED)
+    } }
+    // NSTerminateCancel
+    0
+}
+
+/// The screen refreshes.
+@target(os: "macos")
+@c_fn("sg_mac_tick")
+pub fn sg_mac_tick(view: u64, cmd: u64, link: u64) {
+    provide { std.Unsafe } { provide { Native } {
+        let mem = memory_of(view)
+        if mem == 0 { return }
+        let wanted = state(mem).tick_wanted
+        with(mem) { mut s =>
+            s.ticked = true
+            s.tick_wanted = false
+        }
+        // Nobody waited since the last one, so it can sleep.
+        if wanted { wake_app(app(), TICKED) } else { turn(link, c"setPaused:", true) }
+    } }
+}
+
+/// NSDragOperationCopy
+@target(os: "macos")
+@c_fn("sg_mac_drag")
+pub fn sg_mac_drag(view: u64, cmd: u64, info: u64) -> u64 { 1 }
+
+@target(os: "macos")
+@c_fn("sg_mac_drop")
+pub fn sg_mac_drop(view: u64, cmd: u64, info: u64) -> bool {
+    provide { std.Unsafe } { provide { Native } {
+        let mem = memory_of(view)
+        if mem == 0 { return false }
+        let urls = call2(get(info, c"draggingPasteboard"), c"readObjectsForClasses:options:", array_of(class(c"NSURL")), 0)
+        let paths = joined_paths("", urls)
+        if paths.is_empty() { return false }
+        let p = Msg.pair(msg(), info, sel(c"draggingLocation"))
+        let text = get(string_of(paths), c"retain")
+        send(mem, Rec { kind: E_DROP, x: p.x.to_f32(), y: state(mem).h - p.y.to_f32(), text })
+    } }
+    true
+}
+
+/// `start` and the paths of an NSArray of NSURL, each with a 0 behind it.
+fn joined_paths(start: str, urls: u64) -> str needs { Native, std.Unsafe } {
+    let out = start.clone()
+    if urls == 0 { return out }
+    for i in 0..get(urls, c"count") {
+        let url = call(urls, c"objectAtIndex:", i)
+        if !is(url, c"isFileURL") { continue }
+        out.push(text_of(get(url, c"path")))
+        out.push("\0")
+    }
+    out
+}

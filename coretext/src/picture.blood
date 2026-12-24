@@ -1,0 +1,62 @@
+/// Boxes and pixels of glyphs, without Core Graphics.
+namespace sg.coretext
+
+/// Whole pixels, y goes down from the baseline
+@derive(Copy)
+struct Area { left: i32 = 0, top: i32 = 0, w: u32 = 0, h: u32 = 0 }
+
+/// The pixels a glyph can touch, with one more on every side because edges are soft. `b` is for a size of which this is
+/// `zoom` times as large, `x` is where the origin is in its pixel, and `lean` how much further right the top is.
+fn pixel_area(b: Box, zoom: f64, x: f64, lean: f64) -> Area {
+    if !(b.w > 0.0) || !(b.h > 0.0) { return .{} }
+    let more = lean * std.num.max(b.y.abs(), (b.y + b.h).abs())
+    let left = ((b.x - more) * zoom + x).floor() - 1.0
+    let right = ((b.x + b.w + more) * zoom + x).ceil() + 1.0
+    let top = ((b.y + b.h) * -zoom).floor() - 1.0
+    let bottom = (b.y * -zoom).ceil() + 1.0
+    .{ left: left.to_i32(), top: top.to_i32(), w: (right - left).to_u32(), h: (bottom - top).to_u32() }
+}
+
+/// Cuts off rows and columns without anything in them.
+fn trim(mut out: sg.GlyphImage) {
+    let each: u64 = if out.color { 4 } else { 1 }
+    let (w, h) = (out.w.to_u64(), out.h.to_u64())
+    let (x0, y0, x1, y1): (u64, u64, u64, u64) = (w, h, 0, 0)
+    for y in 0..h {
+        for x in 0..w {
+            // Of colors the alpha says it all
+            if out.pixels[(y * w + x) * each + each - 1] == 0 { continue }
+            x0 = std.num.min(x0, x)
+            x1 = std.num.max(x1, x + 1)
+            y0 = std.num.min(y0, y)
+            y1 = y + 1
+        }
+    }
+    if x1 == 0 {
+        out.w = 0
+        out.h = 0
+        out.pixels.clear()
+        return
+    }
+    if x1 - x0 == w && y1 - y0 == h { return }
+    let row = (x1 - x0) * each
+    for y in y0..y1 {
+        for i in 0..row { out.pixels[(y - y0) * row + i] = out.pixels[(y * w + x0) * each + i] }
+    }
+    out.pixels.truncate((y1 - y0) * row)
+    out.w = (x1 - x0).to_u32()
+    out.h = (y1 - y0).to_u32()
+    out.left += x0.to_i32()
+    out.top += y0.to_i32()
+}
+
+/// Fonts for emoji have a few glyphs without colors, digits for example. They came out black and become coverage, so
+/// that they get the color of the text.
+fn drop_black(mut out: sg.GlyphImage) {
+    if !out.color { return }
+    let n = out.w.to_u64() * out.h.to_u64()
+    for i in 0..n { if out.pixels[i * 4] != 0 || out.pixels[i * 4 + 1] != 0 || out.pixels[i * 4 + 2] != 0 { return } }
+    for i in 0..n { out.pixels[i] = out.pixels[i * 4 + 3] }
+    out.pixels.truncate(n)
+    out.color = false
+}

@@ -1,0 +1,16 @@
+/// The renderer for macOS, straight on Metal.
+Package {
+    name: "sanguine.metal"
+    src: "src"
+    deps: [Dep { name: "sanguine", source: .Path { path: "../core" } }]
+    ffi: Ffi {
+        symbols: ["dlsym", "memmove", "strlen", "pretend_*", "@indirect"]
+        macos: Link { frameworks: ["Metal", "QuartzCore", "CoreGraphics", "Foundation"] }
+        // Only for tests: a Metal in C++ that runs the shaders and the renderer on a PC
+        windows: Link {
+            c_sources: ["pretend/pretend.cpp"]
+            include_dirs: ["pretend", "shaders"]
+            c_flags: ["-std=c++20", "-O2", "-Wno-unknown-attributes", "-Wno-c23-extensions"]
+        }
+    }
+}

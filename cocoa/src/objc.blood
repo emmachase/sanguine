@@ -1,0 +1,128 @@
+/// The Objective-C runtime and AppKit as they are called here. A method is called through `objc_msgSend`, always as a
+/// function with the method's own types and never as one with variable arguments, which arm64 passes differently.
+///
+/// No method that returns an NSRect is called: on x86-64 those need another function. [[box_of]] gets them as objects.
+namespace sg.cocoa
+
+/// NSRange
+@derive(Copy)
+@repr(C)
+struct Span { at: u64 = 0, count: u64 = 0 }
+
+/// NSNotFound
+const NOT_FOUND: u64 = 0x7fff_ffff_ffff_ffff
+
+@target(os: "macos")
+pub shareable extern service Objc {
+    @c_symbol("objc_msgSend") fn msg_address() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    fn objc_getClass(name: std.ffi.CStr) -> u64 = "objc_getClass"
+    fn objc_getProtocol(name: std.ffi.CStr) -> u64 = "objc_getProtocol"
+    fn sel_registerName(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    fn objc_allocateClassPair(parent: u64, name: std.ffi.CStr, extra: u64) -> u64 = "objc_allocateClassPair"
+    fn objc_registerClassPair(class: u64) = "objc_registerClassPair"
+    fn class_addIvar(class: u64, name: std.ffi.CStr, size: u64, align: u8, types: std.ffi.CStr) -> bool = "class_addIvar"
+    fn class_addMethod(class: u64, sel: u64, code: u64, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn class_addProtocol(class: u64, protocol: u64) -> bool = "class_addProtocol"
+    fn object_getInstanceVariable(object: u64, name: std.ffi.CStr, mut out: u64) -> u64 = "object_getInstanceVariable"
+    fn object_setInstanceVariable(object: u64, name: std.ffi.CStr, value: u64) -> u64 = "object_setInstanceVariable"
+    fn objc_autoreleasePoolPush() -> u64 = "objc_autoreleasePoolPush"
+    fn objc_autoreleasePoolPop(pool: u64) = "objc_autoreleasePoolPop"
+}
+
+@target(os: "macos")
+pub shareable extern service Unix {
+    fn calloc(count: u64, size: u64) -> u64 = "calloc"
+    fn free(at: u64) = "free"
+    fn copy_out(@ptr mut to: [u8], from: u64, bytes: u64) -> u64 = "memmove"
+    fn write(to: i32, @ptr bytes: [u8], count: u64) -> i64 = "write"
+    fn exit(code: i32) = "exit"
+    fn usleep(us: u32) -> i32 = "usleep"
+    fn clock_gettime_nsec_np(clock: u32) -> u64 = "clock_gettime_nsec_np"
+    fn dlsym(from: i64, name: std.ffi.CStr) -> u64 = "dlsym"
+}
+
+/// Methods by their types. The first three arguments are always `objc_msgSend`, the object and the selector.
+pub shareable extern service Msg {
+    @indirect fn p0(f: u64, this: u64, sel: u64) -> u64
+    @indirect fn p1(f: u64, this: u64, sel: u64, a: u64) -> u64
+    @indirect fn p2(f: u64, this: u64, sel: u64, a: u64, b: u64) -> u64
+    @indirect fn p3(f: u64, this: u64, sel: u64, a: u64, b: u64, c: u64) -> u64
+    @indirect fn p4(f: u64, this: u64, sel: u64, a: u64, b: u64, c: u64, d: u64) -> u64
+    @indirect fn flag(f: u64, this: u64, sel: u64) -> bool
+    @indirect fn flag1(f: u64, this: u64, sel: u64, a: u64) -> bool
+    @indirect fn set_flag(f: u64, this: u64, sel: u64, on: bool)
+    @indirect fn real(f: u64, this: u64, sel: u64) -> f64
+    @indirect fn set_real(f: u64, this: u64, sel: u64, x: f64)
+    @indirect fn from_real(f: u64, this: u64, sel: u64, x: f64) -> u64
+    @indirect fn code(f: u64, this: u64, sel: u64) -> u16
+    @indirect fn short(f: u64, this: u64, sel: u64) -> i16
+    @indirect fn pair(f: u64, this: u64, sel: u64) -> Pair
+    @indirect fn pair_of(f: u64, this: u64, sel: u64, move p: Pair) -> Pair
+    @indirect fn set_pair(f: u64, this: u64, sel: u64, move p: Pair)
+    @indirect fn from_bytes(f: u64, this: u64, sel: u64, @ptr bytes: [u8], count: u64, encoding: u64) -> u64
+    @indirect fn read_box(f: u64, this: u64, sel: u64, mut out: Box, size: u64)
+    @indirect fn next_event(f: u64, this: u64, sel: u64, mask: u64, until: u64, mode: u64, take: bool) -> u64
+    @indirect fn make_event(f: u64, this: u64, sel: u64, kind: u64, move at: Pair, flags: u64, time: f64, window: u64,
+        context: u64, subtype: i16, a: i64, b: i64) -> u64
+    @indirect fn post_event(f: u64, this: u64, sel: u64, event: u64, first: bool)
+    @indirect fn make_window(f: u64, this: u64, sel: u64, move content: Box, style: u64, backing: u64, later: bool) -> u64
+    @indirect fn in_box(f: u64, this: u64, sel: u64, move r: Box) -> u64
+    @indirect fn set_frame(f: u64, this: u64, sel: u64, move r: Box, display: bool)
+    @indirect fn make_tracking(f: u64, this: u64, sel: u64, move r: Box, options: u64, owner: u64, info: u64) -> u64
+    @indirect fn pop_up(f: u64, this: u64, sel: u64, item: u64, move at: Pair, view: u64) -> bool
+}
+
+/// Everything a program has to provide around its windows, inside of `std.Unsafe`.
+pub bundle Native = { Objc, Unix, Msg, Callbacks }
+
+// ---- Short ways to call ----
+
+fn msg() -> u64 needs { Objc } { Objc.msg_address().raw() }
+fn sel(name: std.ffi.CStr) -> u64 needs { Objc } { Objc.sel_registerName(name) }
+fn class(name: std.ffi.CStr) -> u64 needs { Objc } { Objc.objc_getClass(name) }
+
+fn get(this: u64, name: std.ffi.CStr) -> u64 needs { Objc, Msg } { Msg.p0(msg(), this, sel(name)) }
+/// With one argument, whether it returns something or not
+fn call(this: u64, name: std.ffi.CStr, a: u64) -> u64 needs { Objc, Msg } { Msg.p1(msg(), this, sel(name), a) }
+fn call2(this: u64, name: std.ffi.CStr, a: u64, b: u64) -> u64 needs { Objc, Msg } { Msg.p2(msg(), this, sel(name), a, b) }
+fn tell(this: u64, name: std.ffi.CStr) needs { Objc, Msg } { let _ = Msg.p0(msg(), this, sel(name)) }
+fn set(this: u64, name: std.ffi.CStr, a: u64) needs { Objc, Msg } { let _ = Msg.p1(msg(), this, sel(name), a) }
+fn turn(this: u64, name: std.ffi.CStr, on: bool) needs { Objc, Msg } { Msg.set_flag(msg(), this, sel(name), on) }
+fn is(this: u64, name: std.ffi.CStr) -> bool needs { Objc, Msg } { Msg.flag(msg(), this, sel(name)) }
+fn has(this: u64, name: std.ffi.CStr) -> bool needs { Objc, Msg } {
+    this != 0 && Msg.flag1(msg(), this, sel(c"respondsToSelector:"), sel(name))
+}
+
+fn drop_object(mut object: u64) needs { Objc, Msg } {
+    if object != 0 { tell(object, c"release") }
+    object = 0
+}
+
+/// An NSString that goes with the pool. The text can have zeros in it.
+fn string_of(text: str) -> u64 needs { Objc, Msg } {
+    let bytes: [u8] = text
+    let made = Msg.from_bytes(msg(), get(class(c"NSString"), c"alloc"), sel(c"initWithBytes:length:encoding:"), bytes, bytes.len, 4)
+    get(made, c"autorelease")
+}
+
+/// What an NSString says, "" for none.
+fn text_of(string: u64) -> str needs { Objc, Msg, Unix, std.Unsafe } {
+    if string == 0 { return "" }
+    let at = get(string, c"UTF8String")
+    if at == 0 { return "" }
+    let out: Vec<u8> = Vec.filled(call(string, c"lengthOfBytesUsingEncoding:", 4), 0)
+    let n = out.len()
+    let _ = Unix.copy_out(mut out.view_of_mut(), at, n)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// An NSRect of an object, by the property's name
+fn box_of(object: u64, name: str) -> Box needs { Objc, Msg } {
+    let out = Box {}
+    let value = call(object, c"valueForKey:", string_of(name))
+    if value != 0 { Msg.read_box(msg(), value, sel(c"getValue:size:"), mut out, 32) }
+    out
+}
+
+/// An NSArray of one
+fn array_of(object: u64) -> u64 needs { Objc, Msg } { call(class(c"NSArray"), c"arrayWithObject:", object) }

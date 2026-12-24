@@ -1,0 +1,84 @@
+namespace sg.cocoa
+
+/// Memory for tests, which the C library has everywhere
+priv shareable extern service Heap {
+    fn test_block(count: u64, size: u64) -> u64 = "calloc"
+    fn test_free(at: u64) = "free"
+}
+
+test "events come out in their order and moves become one" {
+    provide { std.Unsafe } { provide { Heap } {
+        let base = Heap.test_block(EVENTS.to_u64(), REC_SIZE)
+        let ring = Ring { first: EVENTS - 1 }
+        for x in [1.0f32, 2.0, 3.0] { assert push_event(base, mut ring, .{ kind: E_MOVE, x }) }
+        assert push_event(base, mut ring, .{ kind: E_DOWN })
+        assert push_event(base, mut ring, .{ kind: E_WHEEL, h: 5.0, n: P_MOVING, m: 1 })
+        assert push_event(base, mut ring, .{ kind: E_WHEEL, h: 7.0, n: P_MOVING, m: 1 })
+        // Another phase stays apart
+        assert push_event(base, mut ring, .{ kind: E_WHEEL, h: 9.0, n: P_COASTING, m: 1 })
+        assert ring.len == 4
+        let read: Vec<(u32, f32, f32)> = []
+        while ring_pop(base, mut ring) is .Some(r) { read.push((r.kind, r.x, r.h)) }
+        assert read == [(E_MOVE, 3.0, 0.0), (E_DOWN, 0.0, 0.0), (E_WHEEL, 0.0, 12.0), (E_WHEEL, 0.0, 9.0)]
+        Heap.test_free(base)
+    } }
+}
+
+test "a full ring still takes what must not get lost" {
+    provide { std.Unsafe } { provide { Heap } {
+        let base = Heap.test_block(EVENTS.to_u64(), REC_SIZE)
+        let ring = Ring {}
+        let taken: u32 = 0
+        for i in 0..EVENTS { if push_event(base, mut ring, .{ kind: E_KEY_DOWN, n: i }) { taken += 1 } }
+        assert taken == EVENTS - KEPT_FREE
+        assert push_event(base, mut ring, .{ kind: E_CLOSE })
+        assert ring.len == taken + 1
+        Heap.test_free(base)
+    } }
+}
+
+test "a key that an input method took is nothing" {
+    provide { std.Unsafe } { provide { Heap } {
+        let mem = Heap.test_block(1, BLOCK_SIZE)
+        assert newest(mem) == 0
+        take_back(0)
+        let ring = Ring {}
+        assert push_event(mem + AT_EVENTS, mut ring, .{ kind: E_KEY_DOWN, n: 'a' })
+        with(mem) { mut s => s.events = ring }
+        take_back(newest(mem))
+        let rec = ring_pop(mem + AT_EVENTS, mut ring) ?? Rec { kind: 99 }
+        assert rec.kind == E_NOTHING && event_of(rec, "") is .None
+        Heap.test_free(mem)
+    } }
+}
+
+test "everything in the block has its room" {
+    assert std.mem.size_of<Rec>() == REC_SIZE && std.mem.size_of<Area>() == 20 && std.mem.size_of<Block>() == 48
+    assert std.mem.size_of<State>() <= AT_AREAS && MAX_AREAS * 20 <= AT_BLOCK - AT_AREAS
+    assert AT_BLOCK + 48 <= AT_EVENTS && AT_EVENTS + EVENTS.to_u64() * REC_SIZE <= BLOCK_SIZE
+}
+
+test "records become events" {
+    let key = event_of(.{ kind: E_KEY_DOWN, n: 'z', m: 6 | 0x100, mods: 8 }, "")
+    assert key is .Some(.KeyDown { key, mods, repeat }) && key == .Z && mods.super_key && repeat
+    let wheel = event_of(.{ kind: E_WHEEL, x: 3.0, h: 12.0, n: P_ENDED, m: 1 }, "")
+    assert wheel is .Some(.Wheel { at, dy, precise, phase, .. }) && at.x == 3.0 && dy == 12.0 && precise && phase == .Ended
+    assert event_of(.{ kind: E_TEXT }, "\r") is .None
+    assert event_of(.{ kind: E_TEXT }, "\u{e9}") is .Some(.Text(t)) && t == "\u{e9}"
+    // The caret after a letter outside of the first 65536, which is two units and four bytes, and one of three bytes
+    let composed = event_of(.{ kind: E_COMPOSE, n: 3 }, "\u{20000}\u{4f60}a")
+    assert composed is .Some(.Compose { caret, .. }) && caret == 7
+    assert event_of(.{ kind: E_PASTE }, "a\r\nb\rc") is .Some(.Paste(p)) && p == "a\nb\nc"
+    assert event_of(.{ kind: E_DROP }, "/a b\0/c\0") is .Some(.Drop { paths, .. }) && paths == ["/a b", "/c"]
+}
+
+test "answers have their key" {
+    let paths = event_of(.{ kind: E_ANSWER, n: 1 }, "open\0/a\0/b\0")
+    assert paths is .Some(.Answer { key, answer }) && key == "open" && answer is .Paths(p) && p == ["/a", "/b"]
+    let none = event_of(.{ kind: E_ANSWER }, "open\0")
+    assert none is .Some(.Answer { key, answer }) && key == "open" && answer is .Cancelled
+    let item = event_of(.{ kind: E_ANSWER, n: 2, m: 3 }, "\0")
+    assert item is .Some(.Answer { key, answer }) && key == "" && answer is .Item(n) && n == 3
+    let nameless = event_of(.{ kind: E_ANSWER, n: 1 }, "\0/a\0")
+    assert nameless is .Some(.Answer { key, answer }) && key == "" && answer is .Paths(p) && p == ["/a"]
+}

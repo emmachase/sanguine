@@ -1,0 +1,66 @@
+/// `sg.Fonts` with Core Text. A program provides it like this, a test too:
+///
+/// ```blood
+/// provide { std.Unsafe } { provide { sg.coretext.Native } { provide { sg.coretext.CoreText } { .. } } }
+/// ```
+///
+/// macOS has no setting for the gamma or contrast of text, and what comes out of here is plain coverage: the renderer's
+/// `set_text(1.0, 0.0)` shows it as other programs do.
+namespace sg.coretext
+
+/// What only this layer can do.
+pub service MacFonts {
+    /// What went wrong last in [[sg.Fonts]], which has no way to say so. Empty if nothing did.
+    fn failure() -> str;
+}
+
+/// Keeps one [[Engine]], which every call takes in turn, so it works from any thread.
+pub layer CoreText: sg.Fonts, MacFonts needs { Native, std.Unsafe } {
+    let state: std.sync.Shared<std.sync.Mutex<Engine>> = share_engine()
+    defer unshare_engine(move state)
+
+    /// Text that can't be shaped comes out empty, see [[MacFonts.failure]].
+    fn shape(text: str, spec: sg.TextSpec, mut out: sg.Shaped) {
+        // The frameworks leave things to the pool of the thread, which other threads than the first don't have.
+        let pool = Sys.push_pool()
+        defer Sys.pop_pool(pool)
+        std.sync.Shared.with_mutex(state) { mut e =>
+            try { shape_text(mut e, text, spec, mut out)? } catch {
+                Failed { what } => {
+                    out = .{}
+                    e.failure = what.clone()
+                }
+            }
+        }
+    }
+
+    /// Parts of colored glyphs that should have the text's color are black.
+    fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage) {
+        let pool = Sys.push_pool()
+        defer Sys.pop_pool(pool)
+        std.sync.Shared.with_mutex(state) { mut e =>
+            try { raster_glyph(mut e, font, glyph, px, sub, mut out)? } catch {
+                Failed { what } => {
+                    out = .{}
+                    e.failure = what.clone()
+                }
+            }
+        }
+    }
+
+    fn add(file: [u8]) -> bool {
+        let pool = Sys.push_pool()
+        defer Sys.pop_pool(pool)
+        std.sync.Shared.with_mutex(state) { mut e => add_fonts(mut e, file) }
+    }
+
+    fn failure() -> str { std.sync.Shared.with_mutex(state) { mut e => e.failure.clone() } }
+}
+
+fn share_engine() -> std.sync.Shared<std.sync.Mutex<Engine>> needs { Native, std.Unsafe } {
+    std.sync.Shared.new_mutex<Engine>(open_engine())
+}
+
+fn unshare_engine(move state: std.sync.Shared<std.sync.Mutex<Engine>>) needs { Native, std.Unsafe } {
+    std.sync.Shared.release_mutex_with(move state) { move e => close_engine(move e) }
+}
