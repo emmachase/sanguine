@@ -104,7 +104,7 @@ priv layer Fonts.Halving: Fonts {
         out.h = out.w
         out.pixels = Vec.zeroed_u8((out.w * out.h).to_u64())
     }
-    fn add(file: [u8]) -> bool { false }
+    fn add(file: [u8]) -> Vec<str> { [] }
 }
 
 test "what the system or a page has no room for is made smaller and drawn larger" {

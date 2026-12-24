@@ -350,6 +350,38 @@ test "an icon font from a file or bytes works next to Windows fonts" {
     } }
 }
 
+test "a family from one file for each weight, by both of its names, with Windows fonts" {
+    provide { std.Unsafe } { provide { Native, std.sys.Host } {
+        // What Windows itself makes of them, before the app has its own
+        let text = "Hamburgefonts"
+        let want = [width(shaped(text, .{ font: "Segoe UI", weight: w })) for w in [300u32, 400, 600, 700]]
+        assert want[0] != want[1] && want[1] != want[2] && want[2] != want[3]
+        let names: Vec<Vec<str>> = []
+        for file in ["segoeui", "seguisb", "segoeuib", "segoeuil"] {
+            names.push(sg.Fonts.add(std.sys.Fs.read("C:/Windows/Fonts/$file.ttf")?.view_of()))
+        }
+        assert names == [["Segoe UI"], ["Segoe UI", "Segoe UI Semibold"], ["Segoe UI"], ["Segoe UI", "Segoe UI Light"]]
+        // Nothing is made bold: these are the fonts for it
+        let got = [width(shaped(text, .{ font: "Segoe UI", weight: w })) for w in [300u32, 400, 600, 700]]
+        assert got == want
+        assert width(shaped(text, .{ font: "Segoe UI Semibold" })) == want[2]
+        assert width(shaped(text, .{ font: "Segoe UI Light" })) == want[0]
+        assert !shaped(text, .{ font: "Segoe UI Light" }).missing
+        assert sg.Fonts.add([1, 2, 3]).len() == 0
+        assert width(shaped(text, .{ font: "Segoe UI Semibold" })) == want[2]
+    } }
+}
+
+test "names nobody has are told, with Windows fonts" {
+    provide { std.Unsafe } { provide { Native } {
+        let no = shaped("Hamburg", .{ font: "Segoe UI Semibald" })
+        assert no.missing && width(no) == width(shaped("Hamburg", .{}))
+        // Also when it's found in the list of those seen before
+        assert shaped("H", .{ font: "Segoe UI Semibald" }).missing
+        for font in ["", sg.MONO, sg.SERIF, "Segoe UI Variable", "Calibri"] { assert !shaped("H", .{ font: font.clone() }).missing }
+    } }
+}
+
 test "the user's gamma and contrast come from Windows" {
     provide { std.Unsafe } { provide { Native } {
         let c = WindowsFonts.contrast()?

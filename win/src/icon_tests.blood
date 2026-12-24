@@ -1,0 +1,36 @@
+namespace sg.win
+
+test "the icon that's scaled down least is taken, and the largest when all are too small" {
+    let icons = [Icon { w: 32, h: 32 }, Icon { w: 256, h: 256 }, Icon { w: 16, h: 16 }, Icon { w: 48, h: 48 }]
+    let want: [(u32, u32); 6] = [(16, 16), (20, 32), (32, 32), (40, 48), (64, 256), (300, 256)]
+    for (size, w) in want { assert icons[best_icon(icons, size)].w == w }
+    assert best_icon([Icon { w: 8, h: 8 }], 16) == 0
+}
+
+test "a window gets its icons and gives them back" {
+    provide { std.Unsafe } { provide { TestAll } {
+        let desktop = hidden_desktop()
+        let icons = [
+            Icon { w: 16, h: 16, rgba: Vec.filled(16 * 16 * 4, 255) }, Icon { w: 64, h: 64, rgba: Vec.filled(64 * 64 * 4, 255) },
+        ]
+        let me = TestSys.GetCurrentProcess()
+        let before: u32 = 0
+        for round in 0u32..6 {
+            let w = open_hidden(desktop, .{})?
+            assert TestSys.SendMessageW(w.handle(), WM_GETICON, 0, 0) == 0
+            w.icon(icons)
+            // Another one takes its place
+            w.icon(icons)
+            let until = seconds() + 2.0
+            while TestSys.SendMessageW(w.handle(), WM_GETICON, 1, 0) == 0 && seconds() < until { Kernel.Sleep(5) }
+            assert TestSys.SendMessageW(w.handle(), WM_GETICON, 0, 0) != 0 && TestSys.SendMessageW(w.handle(), WM_GETICON, 1, 0) != 0
+            // Pixels that don't fit the size are no icon
+            w.icon([Icon { w: 16, h: 16, rgba: [1, 2, 3] }])
+            w.close()
+            // An icon is two bitmaps
+            if round == 1 { before = TestSys.GetGuiResources(me, 0) }
+        }
+        assert TestSys.GetGuiResources(me, 0) <= before + 2
+        let _ = TestSys.CloseDesktop(desktop)
+    } }
+}

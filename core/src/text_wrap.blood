@@ -138,6 +138,7 @@ priv fn shape_pieces(mut p: Para, parts: Vec<TextPart>) needs { Fonts } {
                 let piece: str = ""
                 piece.push(line[base - from..end - from])
                 Fonts.shape(piece, spec, mut shaped)
+                if shaped.missing { p.shaped.missing = true }
                 let size = spec.size
                 take_part(mut p, shaped, base.to_u32(), a.to_u32(), b.to_u32(), size)
                 a = b

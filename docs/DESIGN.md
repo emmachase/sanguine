@@ -117,6 +117,17 @@ app.picture = ui.images.add(w, h, move pixels)
 The platform only shapes and rasterizes (`service Fonts`). Breaking lines, aligning, carets, selection and caching are
 in the core, so text behaves the same everywhere. `ui.rich` makes one paragraph of parts with their own style.
 
+Fonts of the app's own come from files, whose bytes the app reads. A family can be one file for each weight:
+
+```blood
+for file in ["Inter-Regular.ttf", "Inter-SemiBold.ttf"] { let names = sg.Fonts.add(std.sys.Fs.read(file)?) }
+win.ui.font = "Inter"
+```
+
+`add` returns the names that work as `font:`, first the family (`Inter`), then the name old Windows programs use for it
+(`Inter SemiBold`), and none when it can't read the file. `ui.font` counts for everything without a `font` of its own, also
+toasts, menus and canvases. A name nobody has falls back to the system's font, and the lint reports it (`no-font`).
+
 ## Packages
 
 | Package | Folder | What it has | FFI |
@@ -140,7 +151,7 @@ All of them use `namespace sg` or one below it (`sg.win`, `sg.d3d12`, ..).
 
 ## Platforms
 
-An app has the same source everywhere. `run/src/{host,wayland,fonts,screen}.blood` know the systems, nothing else in `run`
+An app has the same source everywhere. `run/src/{host,host_app,wayland,fonts,screen}.blood` know the systems, nothing else in `run`
 does. Blood has no files or bundles for one system only, so `sg.Native` names the services of all of them, and a function
 that calls one branches on `std.os.target()` directly. Blood cuts the other branches out of each function, but still
 compiles every function that any system's code calls. So:
@@ -182,6 +193,18 @@ costs every app 36 KB. An app without a session bus does without.
 
 `tools/linux/fake_compositor.py` tests windows, `tools/linux/fake_desktop.py` the bus, with a private `dbus-daemon`, and
 `fake_compositor.py --desk` both together.
+
+## An app and its system
+
+What an app can ask for while it declares is in `ui`: `copy_text`, `paste`, `open_url`, `set_title`, and `ask` for dialogs
+and menus, whose answer comes later. The rest belongs to the window or the program:
+
+- `win.set_dark(.Some(true))` for a setting with "System", "Dark" and "Light": title bar and theme. `.None` is the system's.
+- `win.set_icon([..])`, or the same icon for the program and all its windows with `sg pack app.exe --icon app.ico`.
+- `win.tray`, `win.notify`, `win.reveal`, `win.single`, `win.placement`, `sg.start_at_login`: see `run/src/desktop.blood`.
+- `sg.relaunch(["--updated"])` starts the program again, for example after it put a new version in its place, and
+  `sg.relaunch(["--fix"], elevated: true)` with an administrator's rights, for which Windows asks. After `.Started` the app
+  closes. With `win.single` the new one waits for that instead of handing over.
 
 ## Small programs
 

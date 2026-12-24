@@ -37,6 +37,7 @@ fn paint(mut ui: Ui) needs { Fonts } {
     if b.scene.scale != ui.scale || b.scene.clear.pack() != ui.theme.bg.pack() { b.changed = true }
     b.scene.scale = ui.scale
     b.scene.clear = ui.theme.bg
+    if b.labels.font != ui.font { b.labels = Labels { font: ui.font.clone(), ..Labels.new() } }
     paint_nodes(ui, mut b)
     b.end()
     b.labels.tidy(b.atlas.now)

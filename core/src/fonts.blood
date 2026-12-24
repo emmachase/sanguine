@@ -45,7 +45,12 @@ pub struct TextRun {
 }
 
 /// Text as one endless line, runs in logical order.
-pub struct Shaped { pub glyphs: Vec<Glyph> = [], pub runs: Vec<TextRun> = [] }
+pub struct Shaped {
+    pub glyphs: Vec<Glyph> = []
+    pub runs: Vec<TextRun> = []
+    /// Nobody has the family that was asked for, so this is in the system's font. The lint tells.
+    pub missing: bool = false
+}
 
 /// One rasterized glyph.
 pub struct GlyphImage {
@@ -67,8 +72,10 @@ pub service Fonts {
     fn shape(text: str, spec: TextSpec, mut out: Shaped);
     /// `px` is the size in pixels, `sub` the horizontal position in quarters of a pixel.
     fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: GlyphImage);
-    /// Makes the fonts in a TTF, OTF or TTC file usable by their family names, for this program only. False when it can't be read.
-    fn add(file: [u8]) -> bool;
+    /// Makes the fonts in a TTF, OTF or TTC file usable for this program only, together with those of other files, so a family
+    /// can come as one file for each weight. Returns the names for [[Style.font]], see [[font_families]], or none when the
+    /// file can't be read. Call it before the first frame: `let names = sg.Fonts.add(bytes)`.
+    fn add(file: [u8]) -> Vec<str>;
 }
 
 /// Every character is a box 0.6 em wide, for tests that shouldn't depend on installed fonts.
@@ -92,5 +99,5 @@ pub layer Fonts.Mono: Fonts {
         out.top = 0 - out.h.to_i32()
         for i in 0..(out.w * out.h) { out.pixels.push(255) }
     }
-    fn add(file: [u8]) -> bool { false }
+    fn add(file: [u8]) -> Vec<str> { [] }
 }

@@ -42,7 +42,7 @@ pub layer FreeType: sg.Fonts, LinuxFonts needs { Native, std.Unsafe } fails { Fa
         }
     }
 
-    fn add(file: [u8]) -> bool { std.sync.Shared.with_mutex(state) { mut e => add_font(mut e, file) } }
+    fn add(file: [u8]) -> Vec<str> { std.sync.Shared.with_mutex(state) { mut e => add_font(mut e, file) } }
 
     fn failure() -> str { std.sync.Shared.with_mutex(state) { mut e => e.failure.clone() } }
 }

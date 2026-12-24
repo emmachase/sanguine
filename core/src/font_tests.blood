@@ -1,0 +1,62 @@
+/// The usual font of a window, with fonts whose width says which one was asked for.
+namespace sg
+
+/// Every character is 6 wide at size 10, and 1 more for each letter in the font's name.
+priv layer Fonts.Telling: Fonts {
+    fn shape(text: str, spec: TextSpec, mut out: Shaped) {
+        for i in 0..text.len() {
+            out.glyphs.push(Glyph { id: text.byte(i).to_u32(), advance: 6.0 + spec.font.len().to_f32(), cluster: i.to_u32() })
+        }
+        out.runs.push(TextRun {
+            font: 0, first: 0, count: text.len().to_u32(), start: 0, end: text.len().to_u32(), ascent: 8.0, descent: 2.0, line_gap: 2.0,
+        })
+        out.missing = spec.font == "None"
+    }
+    fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: GlyphImage) {}
+    fn add(file: [u8]) -> Vec<str> { [] }
+}
+
+priv fn font_view(mut ui: Ui) {
+    ui.col(align: .Start) { ui =>
+        ui.text("plain", key: "plain")
+        ui.text("own", key: "own", font: "Serif")
+        ui.rich(key: "rich") { mut p =>
+            p.text("ab")
+            p.text("cd", font: "None")
+        }
+        ui.canvas(key: "canvas", w: .Px(100.0), h: .Px(20.0)) { mut p => p.text(vec2(0.0, 0.0), "abc") }
+    }
+    // Outside of what the app calls its root
+    ui.toast("late", key: "late")
+}
+
+/// The width of the node with this text.
+priv fn font_width(ui: Ui, text: str) -> f32 {
+    for n in 0..ui.nodes.len() {
+        if ui.nodes[n].para != NIL && ui.text_of(n) == text { return ui.texts.paras[ui.nodes[n].para].natural_w }
+    }
+    -1.0
+}
+
+test "text without a font of its own has the window's, wherever it is" {
+    provide { Fonts.Telling } {
+        let ui = Ui.new()
+        ui.font = "Ab"
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => font_view(mut ui) }
+        assert font_width(ui, "plain") == 5.0 * 8.0
+        assert font_width(ui, "own") == 3.0 * 11.0
+        assert font_width(ui, "late") == 4.0 * 8.0
+        // The first two letters in the window's, the others in one nobody has
+        let rich = test_node(ui, "rich").to_u32()
+        assert font_width(ui, "abcd") == 2.0 * 8.0 + 2.0 * 10.0
+        assert ui.texts.paras[ui.nodes[rich].para].shaped.missing
+        assert ui.brush.labels.items.len() == 1 && ui.brush.labels.items[0].para.natural_w == 3.0 * 8.0
+
+        // Another one counts at once
+        ui.font = ""
+        float_go(mut ui, [], mut now) { ui => font_view(mut ui) }
+        assert font_width(ui, "plain") == 5.0 * 6.0 && font_width(ui, "own") == 3.0 * 11.0
+        assert ui.brush.labels.items.len() == 1 && ui.brush.labels.items[0].para.natural_w == 3.0 * 6.0
+    }
+}

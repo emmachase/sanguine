@@ -1,4 +1,5 @@
-/// The platform under the loop. This file, fonts.blood and screen.blood are the only ones that know which there are.
+/// The platform under the loop. This file, host_app.blood, fonts.blood and screen.blood are the only ones that know
+/// which there are.
 ///
 /// Blood has no files or bundles for only one system. What it has are `@target` on a foreign function, which makes it an
 /// error to reach that elsewhere, and `std.os.target()`, whose branches for other systems are left out of the program. So
@@ -266,8 +267,8 @@ fn host_resize(mut h: Host, w: f32, height: f32) needs { Native, std.Unsafe } {
     if std.os.target() is .Linux { for one in mut h.way { one.win.resize(vec2(w, height)) } }
 }
 
-fn host_dark(h: Host, dark: bool) needs { Native, std.Unsafe } {
-    if std.os.target() is .Windows { h.win.look(if dark { .Dark } else { .Light }) }
+fn host_dark(h: Host, dark: Option<bool>) needs { Native, std.Unsafe } {
+    if std.os.target() is .Windows { h.win.look(match dark { .None => .System, .Some(true) => .Dark, .Some(false) => .Light }) }
 }
 
 fn host_request(mut h: Host, request: Request) needs { Native, std.Unsafe } {

@@ -1,0 +1,19 @@
+/// What an app asks the system for without an answer. With one it's [[Ui.ask]].
+namespace sg
+
+/// Opens a web or mail address with the user's browser or mail program: `if ui.button("Help") { ui.open_url(HELP) }`.
+/// Anything else could start a program, so nothing happens and it's false.
+pub fn Ui.open_url(mut ui: Ui, url: str) -> bool {
+    let safe = is_web_address(url)
+    if safe { ui.requests.push(.OpenUrl(url.clone())) }
+    safe
+}
+
+/// Changes the window's title, which the taskbar shows too. Say it when it changes, not in every frame.
+pub fn Ui.set_title(mut ui: Ui, title: str) { ui.requests.push(.Title(title.clone())) }
+
+/// `https`, `http` or `mailto`, the only ones that [[Ui.open_url]] takes.
+pub fn is_web_address(url: str) -> bool {
+    let start = std.text.lower(url)
+    start.starts_with("https://") || start.starts_with("http://") || start.starts_with("mailto:")
+}

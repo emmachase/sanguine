@@ -7,7 +7,8 @@ sg stop                          ends it
 sg list                          the apps that run
 sg log                           what the app printed
 sg new <folder>                  a new app
-sg pack <app.exe>                without a console window, for giving it to people
+sg pack <app.exe> [--icon <app.ico>]
+                                  without a console window, for giving it to people
 sg svg <file.svg>                the icon in a file, as text for ui.icon and icon:
 sg diff <a.png> <b.png> [out.png]  how two pictures differ, and where
 sg [-s name] [--json] <command>  -s when several apps run

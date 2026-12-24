@@ -291,3 +291,31 @@ test "a matrix says where something is wrong and puts the window back" {
 
         """
 }
+
+/// Has every font but "Intre"
+priv layer sg.Fonts.Few: sg.Fonts {
+    fn shape(text: str, spec: sg.TextSpec, mut out: sg.Shaped) {
+        for i in 0..text.len() { out.glyphs.push(sg.Glyph { id: 65, advance: 8.0, cluster: i.to_u32() }) }
+        out.runs.push(sg.TextRun {
+            font: 0, first: 0, count: text.len().to_u32(), start: 0, end: text.len().to_u32(), ascent: 10.0, descent: 3.0, line_gap: 1.0,
+        })
+        out.missing = spec.font == "Intre"
+    }
+    fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage) {}
+    fn add(file: [u8]) -> Vec<str> { [] }
+}
+
+test "a font nobody has is found, once for all text in it" {
+    let ui = sg.Ui.new()
+    let d = Drive.new()
+    let text = provide { sg.Fonts.Few } { d.tell(mut ui, "lint") { ui =>
+        ui.col(font: "Intre") { ui =>
+            ui.text("One")
+            ui.text("Two")
+            ui.text("Three", font: "Inter")
+            ui.rich(font: "Inter") { mut p => p.text("Four", font: "Intre") }
+        }
+    } }
+    assert text.contains("no-font: ") && text.contains(" and 1 more\n  nobody has the font 'Intre', so it's in the system's\n")
+    assert text.contains("nobody has one of the fonts 'Inter' and 'Intre'")
+}

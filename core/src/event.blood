@@ -95,7 +95,8 @@ pub enum Answer {
     Cancelled
 }
 
-/// What the tree asks of the platform after a frame.
+/// What the tree asks of the platform after a frame. Apps have functions for it: [[Ui.copy_text]], [[Ui.paste]], [[Ui.cursor]],
+/// [[Ui.ime]], [[Ui.open_url]], [[Ui.set_title]] and [[Ui.ask]].
 pub enum Request {
     Copy(str)
     /// Answered with [[Event.Paste]]

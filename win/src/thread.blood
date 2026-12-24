@@ -108,7 +108,10 @@ fn make(mem: u64) -> u64 needs { Sys, std.Unsafe } {
     let class_name: [u16; 9] = ['S', 'a', 'n', 'g', 'u', 'i', 'n', 'e', 0]
     write_units(name, class_name)
     let module = Kernel.GetModuleHandleW(0)
-    let class = WindowClass { proc_at: User.proc_address().raw(), module, name, cursor: User.LoadCursorW(0, 32512) }
+    // The program's own icon has the number 1 when it comes from `sg pack`
+    let class = WindowClass {
+        proc_at: User.proc_address().raw(), module, name, cursor: User.LoadCursorW(0, 32512), icon: Desk.LoadIconW(module, 1),
+    }
     // It stays registered for the next window
     if User.RegisterClassExW(class) == 0 && Kernel.GetLastError() != 1410 { return give_up(mem, 1) }
     let style = style_of(o)
@@ -279,6 +282,7 @@ fn on_message(mem: u64, window: u64, msg: u32, a: u64, b: i64) -> i64 needs { Sy
         WM_CLOSE => send_event(mem, Rec { kind: E_CLOSE }),
         WM_DESTROY => {
             call_tray(mem, window, TRAY_GONE)
+            free_icons(window)
             User.PostQuitMessage(0)
         },
         WM_TRAY => call_tray(mem, window, b.to_u64()),

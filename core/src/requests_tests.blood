@@ -1,0 +1,17 @@
+namespace sg
+
+test "only web and mail addresses are opened" {
+    let ui = Ui.new()
+    assert ui.open_url("HTTPS://blood-lang.org/a?b=c") && ui.open_url("mailto:a@b.c") && ui.open_url("http://localhost:8000")
+    for bad in ["", "calc.exe", "file:///c:/windows/system32/calc.exe", "https:/a", "-https://a", "javascript:alert(1)"] {
+        assert !ui.open_url(bad)
+    }
+    assert ui.requests.len() == 3
+    assert ui.requests[0] is .OpenUrl(url) && url == "HTTPS://blood-lang.org/a?b=c"
+}
+
+test "a title is asked for" {
+    let ui = Ui.new()
+    ui.set_title("notes.txt - Editor")
+    assert ui.requests.len() == 1 && ui.requests[0] is .Title(title) && title == "notes.txt - Editor"
+}

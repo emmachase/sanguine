@@ -88,7 +88,7 @@ fn show_menu(mem: u64, window: u64, text: u64, items: u64) needs { Sys, std.Unsa
     give_answer(mem, text, wide_len(text), if chosen > 0 { 2 } else { 0 }, if chosen > 0 { chosen.to_u32() - 1 } else { 0 })
 }
 
-/// Pixels of an icon, straight RGBA, 4 bytes each. Windows wants 16 by 16 at 100%.
+/// Pixels of an icon, straight RGBA, 4 bytes each. Next to the clock Windows wants 16 by 16 at 100%.
 pub struct Icon { pub w: u32 = 0, pub h: u32 = 0, pub rgba: Vec<u8> = [] }
 
 /// What the window's thread keeps about the tray icon, in the process heap. The text is a [[joined]] of key, tip and items.
@@ -269,26 +269,31 @@ pub fn sg_win_reveal(mem: u64, window: u64, text: u64, len: u64, data: u64) {
 
 /// Makes this the only instance of the program with this name, and says whether it is. If there's one already, it gets
 /// this one's folder and arguments as the [[sg.Answer.Paths]] to `name`. Call it before the first frame, so a second
-/// window is never seen.
+/// window is never seen. One that called [[relaunch]] gets nothing, this one waits up to 10 seconds for it to end.
+/// Windows doesn't let this reach one with the rights of an administrator from one without, so then there are two.
 pub fn Window.single(w: Window, name: str) -> bool needs { Sys, std.Unsafe } {
     if w.mem == 0 { return true }
     let mark = wide("sanguine:$name")
-    // It's held until the program ends
-    let mutex = Desk.CreateMutexW(0, 0, mark)
-    let first = Kernel.GetLastError() != 183
-    if first {
-        let _ = Desk.SetPropW(w.handle(), mark, 1)
-        return true
-    }
-    if mutex != 0 { let _ = Kernel.CloseHandle(mutex) }
-    // The other may just be opening its window
-    for i in 0u32..60 {
+    let (tries, most) = (0u32, 60u32)
+    loop {
+        // It's held until the program ends
+        let mutex = Desk.CreateMutexW(0, 0, mark)
+        if Kernel.GetLastError() != 183 {
+            let _ = Desk.SetPropW(w.handle(), mark, 1)
+            return true
+        }
+        if mutex != 0 { let _ = Kernel.CloseHandle(mutex) }
+        // The other may just be opening its window, or ending because it started this one, see [[relaunch]]
         let other = marked_window(mark)
-        if other != 0 { return !hand_over(other, name) }
+        if other != 0 {
+            if !is_leaving(other) { return !hand_over(other, name) }
+            most = 200
+        }
+        tries += 1
+        // It's there but has no window, or doesn't end: better two than none
+        if tries > most { return true }
         Kernel.Sleep(50)
     }
-    // It's there but has no window: better two than none
-    true
 }
 
 fn marked_window(mark: [u16]) -> u64 needs { Desk } {

@@ -38,7 +38,7 @@ blood build gallery.main -o gallery.exe      # everything there is, to look at
 blood build sg.tool.main -o sg.exe           # the tool, `sg new my-app` makes an app to start from
 ```
 
-`sg pack app.exe` makes a finished Windows program that opens no console.
+`sg pack app.exe --icon app.ico` makes a finished Windows program that opens no console and has an icon.
 
 ## Where things are
 

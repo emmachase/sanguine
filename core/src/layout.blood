@@ -139,13 +139,13 @@ priv fn gather(mut ui: Ui, mut boxes: Vec<LBox>, mut roots: Vec<u32>) needs { Fo
     ui.texts.scrollers.clear()
     ui.texts.baselines = false
     ui.texts.grid.columns.clear()
-    let base = theme_look(ui.theme)
+    let base = theme_look(ui.theme, ui.font)
     ui.texts.looks.push(base)
     for i in 0..ui.nodes.len() {
         let n = i.to_u32()
         let parent = ui.nodes[i].parent
         let look = if parent == NIL { 0 } else { ui.texts.look_of[parent] }
-        if own_look(ui.nodes[i].style, ui.texts.looks[look], n, ui.nodes) is .Some(own) {
+        if own_look(ui.nodes[i].style, ui.texts.looks[look], n, ui.nodes, ui.font) is .Some(own) {
             look = ui.texts.looks.len().to_u32()
             ui.texts.looks.push(own)
         }
@@ -181,7 +181,7 @@ priv fn gather(mut ui: Ui, mut boxes: Vec<LBox>, mut roots: Vec<u32>) needs { Fo
             let key = spans_key(ui.spans, ui.nodes[i], l.key)
             b.para = find_para(mut ui.texts, ui.text_pool[from..to], key, b.kept)
             if b.para == NIL {
-                let spec = l.spec(ui.nodes)
+                let spec = l.spec(ui.nodes, ui.font)
                 let parts = text_parts(ui.spans, ui.nodes[i], spec)
                 b.para = make_para(mut ui.texts, ui.text_pool[from..to], key, l, move spec, parts, b.kept)
             }

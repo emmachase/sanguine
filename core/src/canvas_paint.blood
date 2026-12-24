@@ -359,7 +359,7 @@ fn put_bands(mut b: Brush, bands: Bands) -> u32 {
 /// One line of shaped text of a canvas.
 struct Label { key: u64, para: Para, used: u64 }
 
-struct Labels { index: Map<u64, u32>, items: Vec<Label> = [] }
+struct Labels { index: Map<u64, u32>, items: Vec<Label> = [], font: str = "" }
 
 fn Labels.new() -> Labels { Labels { index: Map.new() } }
 
@@ -383,7 +383,7 @@ fn Labels.find(mut l: Labels, text: str, size: f32, weight: u32, italic: bool, n
     }
     let own: str = ""
     own.push(text)
-    let para = Para { text: move own, spec: TextSpec { size, weight, italic } }
+    let para = Para { text: move own, spec: TextSpec { font: l.font.clone(), size, weight, italic } }
     shape_para(mut para, [])
     wrap_para(mut para, ParaFit { w: std.f32.INFINITY, lines: 0, nowrap: false, align: .Start })
     let i = l.items.len().to_u32()

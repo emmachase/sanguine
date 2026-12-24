@@ -1,0 +1,49 @@
+/// The icon of a window, in its title bar, the taskbar and Alt+Tab. Without one it has the program's, see `sg pack --icon`.
+namespace sg.win
+
+const WM_GETICON: u32 = 0x7f
+const WM_SETICON: u32 = 0x80
+
+pub shareable extern service Icons {
+    @c_symbol("sg_win_icon") fn icon_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
+}
+
+/// The same picture in one or more sizes. Windows wants 16 and 32 pixels at 100%, and scales the next larger one.
+pub fn Window.icon(w: Window, icons: [Icon]) needs { Sys, std.Unsafe } {
+    if w.mem == 0 || icons.len == 0 { return }
+    let dpi = User.GetDpiForWindow(w.handle())
+    // SM_CXSMICON and SM_CXICON. The window gives them back when it's destroyed.
+    for kind in 0u64..2 {
+        let best = best_icon(icons, User.GetSystemMetricsForDpi(if kind == 0 { 49 } else { 11 }, dpi).to_u32())
+        let made = make_icon(icons[best])
+        // Handles have 32 bits
+        if made != 0 { w.call(Icons.icon_address().raw(), "", made | kind << 32) }
+    }
+}
+
+@target(os: "windows")
+@c_fn("sg_win_icon")
+pub fn sg_win_icon(mem: u64, window: u64, text: u64, len: u64, data: u64) {
+    provide { std.Unsafe } { provide { Sys } {
+        let old = User.DefWindowProcW(window, WM_SETICON, data >> 32, (data & 0xffff_ffff).to_i64()).to_u64()
+        if old != 0 { let _ = Desk.DestroyIcon(old) }
+    } }
+}
+
+/// The smallest that's large enough, or the largest.
+fn best_icon(icons: [Icon], size: u32) -> u64 {
+    let best: u64 = 0
+    for i in 1..icons.len {
+        let (w, most) = (icons[i].w, icons[best].w)
+        if if most < size { w > most } else { w >= size && w < most } { best = i }
+    }
+    best
+}
+
+/// Gives back those of a window that goes. The program's own don't count here.
+fn free_icons(window: u64) needs { User, Desk } {
+    for kind in 0u64..2 {
+        let icon = User.DefWindowProcW(window, WM_GETICON, kind, 0).to_u64()
+        if icon != 0 { let _ = Desk.DestroyIcon(icon) }
+    }
+}

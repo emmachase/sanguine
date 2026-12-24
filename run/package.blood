@@ -9,5 +9,5 @@ Package {
         Dep { name: "sanguine.freetype", allow_ffi: true }, Dep { name: "sanguine.vulkan", allow_ffi: true },
         Dep { name: "sanguine.drive" }]
     // For tests, which open their windows on a desktop nobody sees
-    ffi: Ffi { symbols: ["CreateDesktopW", "CloseDesktop"], windows: Link { libs: ["user32"] } }
+    ffi: Ffi { symbols: ["CreateDesktopW", "CloseDesktop", "DwmGetWindowAttribute"], windows: Link { libs: ["user32", "dwmapi"] } }
 }

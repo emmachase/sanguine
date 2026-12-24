@@ -79,7 +79,7 @@ The loop sleeps while nothing happens. `ui.wake_in(60.0)` asks for a frame in a 
 ## Questions to the system
 
 `ui.ask(key, question)`, and later `ui.answer(key)` once with the same key: `.OpenFile`, `.SaveFile`, `.PickFolder` and
-`.Menu`. Files dropped on a node are in `ui.dropped_files()`. `ui.requests.push(.OpenUrl("https://.."))` opens the browser.
+`.Menu`. Files dropped on a node are in `ui.dropped_files()`. `ui.open_url("https://..")` opens the browser.
 
 ## The window
 
@@ -94,6 +94,10 @@ The loop sleeps while nothing happens. `ui.wake_in(60.0)` asks for a frame in a 
 - `sg.start_at_login("Notes", true, "--hidden")`, and `sg.open(hidden: true)` for a window that waits in the tray.
 - An own title bar: `sg.open(own_bar: true)`, and in the view a row with `key: sg.BAR` that has buttons with the keys
   `sg.BAR_MINIMIZE`, `sg.BAR_MAXIMIZE` and `sg.BAR_CLOSE`. They only need a look, the system does the rest.
+- `win.set_dark(.Some(true))` switches title bar and theme, `.None` follows the system.
+- `sg pack app.exe --icon app.ico` makes the program to give away, with an icon and without a console.
+- `sg.relaunch(["--updated"])` starts the program again, with `elevated: true` as an administrator on Windows. When it says
+  `.Started`, close this one: with `win.single` the new one waits for that.
 - `sg.frames(mut windows)` is `win.frame()` for several.
 
 ## Icons
@@ -104,6 +108,9 @@ where it overlaps itself, `#d11f3a ` for a color of its own. `sg svg heart.svg` 
 set, and `sg.svg(text)` makes it while the app runs.
 
 ## Texts
+
+`sg.Fonts.add(bytes)` takes a font file and returns the names it can be used by, for `font:` on a text or `win.ui.font` for
+everything. A family may come in one file for each weight.
 
 `line_height` is a multiple of the size: 1.5. `ui.text_area` breaks a word that's longer than a line. For code turn that off
 with `wrap: false`, and lines go on sideways.

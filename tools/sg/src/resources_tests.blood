@@ -1,0 +1,97 @@
+namespace sg.tool
+
+/// A program with a header of 1024 bytes and one section of 512 at 0x1000, with 4 bytes of data.
+priv fn small_program() -> Vec<u8> {
+    let exe = Vec.filled<u8>(1536, 0)
+    exe[0] = 'M'
+    exe[1] = 'Z'
+    exe[60] = 64
+    exe[64] = 'P'
+    exe[65] = 'E'
+    exe[70] = 1
+    exe[84] = 240
+    exe[88] = 0x0b
+    exe[89] = 0x02
+    // Steps in memory and in the file, the size in memory and that of the header
+    put_u32(mut exe, 120, 0x1000)
+    put_u32(mut exe, 124, 512)
+    put_u32(mut exe, 144, 0x2000)
+    put_u32(mut exe, 148, 1024)
+    exe[156] = 3
+    // The section
+    let at: u64 = 64 + 24 + 240
+    put_u32(mut exe, at + 8, 4)
+    put_u32(mut exe, at + 12, 0x1000)
+    put_u32(mut exe, at + 16, 512)
+    put_u32(mut exe, at + 20, 1024)
+    for i in 0u64..4 { exe[1024 + i] = 7 }
+    exe
+}
+
+/// An icon with a picture of 16 and one of 256, which are only some bytes here.
+priv fn small_icon(first: u8) -> Vec<u8> {
+    let ico: Vec<u8> = [0, 0, 1, 0, 2, 0]
+    ico.push_bytes([16u8, 16, 0, 0, 1, 0, 32, 0, 3, 0, 0, 0, 38, 0, 0, 0])
+    ico.push_bytes([0u8, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 41, 0, 0, 0])
+    ico.push_bytes([first, 2, 3, 4, 5])
+    ico
+}
+
+priv fn resource(kind: u32, name: u32, move data: Vec<u8>) -> Resource {
+    Resource { kind: ResourceName { id: kind }, name: ResourceName { id: name }, language: 1033, data: move data }
+}
+
+/// Kinds, names, languages and data
+priv fn shown(all: Vec<Resource>) -> str {
+    let out: str = ""
+    for r in all { out.push("${r.kind.id}${r.kind.text}/${r.name.id}${r.name.text}/${r.language} ${r.data}\n") }
+    out
+}
+
+test "a program gets a section for its resources, and keeps it" {
+    let exe = small_program()
+    assert resources_of(exe)?.is_empty()
+    let named = Resource { kind: ResourceName { id: 10 }, name: ResourceName { text: ['b', 0] }, data: [9] }
+    let other = Resource { kind: ResourceName { text: ['a', 0, 'x', 0] }, name: ResourceName { id: 5 }, data: [8, 8] }
+    let first = with_resources(exe, [resource(24, 1, [1, 2, 3]), move named, resource(16, 1, [4]), move other])?
+    // Names come before numbers
+    assert shown(resources_of(first)?) == "0[97, 0, 120, 0]/5[]/0 [8, 8]\n10[]/0[98, 0]/0 [9]\n16[]/1[]/1033 [4]\n24[]/1[]/1033 [1, 2, 3]\n"
+    // Two sections now, 0x1000 further in memory, behind the old end of the file
+    assert first.len() == 2048 && first[70] == 2 && u32_at(first, 144)? == 0x3000 && u32_at(first, 216)? == 0x2000
+    assert first.view_range(1024, 1536).to_vec() == exe.view_range(1024, 1536).to_vec()
+
+    // The same place again, also when it needs less or more
+    let less = with_resources(first, [resource(24, 1, [1])])?
+    assert less.len() == 2048 && less[70] == 2 && shown(resources_of(less)?) == "24[]/1[]/1033 [1]\n"
+    let more = with_resources(less, [resource(24, 1, Vec.filled(5000, 1))])?
+    assert more[70] == 2 && u32_at(more, 144)? == 0x4000 && more.len() == 1536 + 5120 && resources_of(more)?[0].data.len() == 5000
+    // All initialized data counts what was added
+    assert u32_at(more, 96)? == 5120
+}
+
+test "an icon replaces the one before, and nothing else" {
+    let exe = with_resources(small_program(), [resource(24, 1, [1]), resource(3, 7, [1]), resource(14, 2, [1])])?
+    let done = with_icon(with_icon(exe, small_icon(9))?, small_icon(1))?
+    assert shown(resources_of(done)?) == "3[]/1[]/0 [1, 2, 3]\n3[]/2[]/0 [4, 5]\n14[]/1[]/0 [0, 0, 1, 0, 2, 0, 16, 16, 0, 0, 1, 0, 32, 0, 3, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 32, 0, 2, 0, 0, 0, 2, 0]\n24[]/1[]/1033 [1]\n"
+}
+
+test "what can't get an icon says why, and isn't touched" {
+    let exe = small_program()
+    let ico = small_icon(1)
+    assert (try with_icon(exe, "not an icon at all, but text")).is_err() && (try with_icon(exe, ico.view_range(0, 42))).is_err()
+    assert (try with_icon(ico, ico)).is_err()
+    let signed = exe.clone()
+    put_u32(mut signed, 232, 5000)
+    assert (try with_icon(signed, ico)).is_err()
+    // The table of sections reaches the end of the header, or something else is behind it
+    let full = exe.clone()
+    put_u32(mut full, 148, 400)
+    assert (try with_icon(full, ico)).is_err()
+    let used = exe.clone()
+    used[370] = 1
+    assert (try with_icon(used, ico)).is_err()
+    // Resources that point to nowhere
+    let broken = exe.clone()
+    put_u32(mut broken, 216, 0x9000)
+    assert (try with_icon(broken, ico)).is_err()
+}

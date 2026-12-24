@@ -23,7 +23,7 @@ layer Fonts.TestBidi: Fonts {
             })
         }
     }
-    fn add(file: [u8]) -> bool { false }
+    fn add(file: [u8]) -> Vec<str> { [] }
     fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: GlyphImage) {}
 }
 
