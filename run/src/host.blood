@@ -3,10 +3,36 @@
 namespace sg
 
 /// What an app provides around its loop: `provide { std.Unsafe } { provide { sg.Native } { .. } }`.
-pub bundle Native = { sg.win.Sys, ScreenFonts }
+/// Apps that open the system's dialogs or menus put `provide { sg.Dialogs } { .. }` inside of that.
+pub bundle Native = { sg.win.Sys, ScreenFonts, NoDialogs }
+
+/// All that [[Waker.wake]] needs, so tasks can use it, which only reach services that can be shared.
+pub bundle Waking = { sg.win.Kernel }
 
 @derive(Copy)
-struct Host { win: sg.win.Window }
+pub struct Host { priv win: sg.win.Window }
+
+/// Carries out [[Request.Ask]]. A service, so only apps that provide [[Dialogs]] have the code for it.
+pub service Asking {
+    /// False when nobody can be asked. Otherwise an [[Event.Answer]] follows.
+    fn ask(host: Host, key: str, question: Question) -> bool
+}
+
+pub layer NoDialogs: Asking {
+    fn ask(host: Host, key: str, question: Question) -> bool { false }
+}
+
+pub layer Dialogs: Asking needs { sg.win.Sys, std.Unsafe } {
+    fn ask(host: Host, key: str, question: Question) -> bool {
+        match std.os.target() {
+            .Windows => {
+                if question is .Menu { items } { host.win.ask_menu(key, items) } else { host.win.ask_file(key, question) }
+                true
+            },
+            _ => false,
+        }
+    }
+}
 
 @derive(Copy)
 struct HostWaker { win: sg.win.Waker }
@@ -20,6 +46,9 @@ fn host_open(o: WindowOptions) -> Host needs { Native, std.Unsafe } fails { Cant
                 title: o.title.clone(), w: o.w, h: o.h, min_w: o.min_w, min_h: o.min_h, max_w: o.max_w, max_h: o.max_h,
                 fixed: o.fixed, own_bar: o.own_bar,
                 backdrop: match o.backdrop { .None => .None, .Mica => .Mica, .Acrylic => .Acrylic },
+                placement: if o.placement is .Some(p) {
+                    .Some(sg.win.Placement { x: p.x, y: p.y, w: p.w, h: p.h, maximized: p.maximized })
+                } else { .None },
             })? }
         } catch { sg.win.NotOpened { step, code } => fail CantOpen { why: windows_reason(step, code) } },
         _ => fail CantOpen { why: NO_PLATFORM },
@@ -49,12 +78,14 @@ fn host_events(h: Host) -> Vec<Event> needs { Native, std.Unsafe } {
     match std.os.target() { .Windows => h.win.events(), _ => [] }
 }
 
-/// Sleeps until something happens in one of them.
-fn host_wait(hosts: [Host]) needs { Native, std.Unsafe } {
+/// Sleeps until something happens in one of them, or `secs` are over.
+fn host_wait(hosts: [Host], secs: f64) needs { Native, std.Unsafe } {
     if std.os.target() is .Windows {
+        // Rounded up, or it would wake just before it's time
+        let ms = if secs > 4.0e6 { sg.win.FOREVER } else { (secs.max(0.0) * 1000.0).ceil().to_u32() }
         let windows: Vec<sg.win.Window> = []
         for h in hosts { windows.push(h.win) }
-        let _ = sg.win.wait(windows, [], sg.win.FOREVER)
+        let _ = sg.win.wait(windows, [], ms)
     }
 }
 
@@ -71,10 +102,6 @@ fn host_refresh_rate(h: Host) -> u32 needs { Native, std.Unsafe } {
     match std.os.target() { .Windows => h.win.refresh_rate(), _ => 60 }
 }
 
-fn host_minimized(h: Host) -> bool needs { Native, std.Unsafe } {
-    match std.os.target() { .Windows => h.win.is_minimized(), _ => false }
-}
-
 fn host_maximized(h: Host) -> bool needs { Native, std.Unsafe } {
     match std.os.target() { .Windows => h.win.is_maximized(), _ => false }
 }
@@ -84,8 +111,48 @@ fn host_presented(h: Host, w: u32, height: u32) needs { Native, std.Unsafe } {
     if std.os.target() is .Windows { h.win.presented(w, height) }
 }
 
-fn host_show(h: Host, quiet: bool) needs { Native, std.Unsafe } {
-    if std.os.target() is .Windows { h.win.show(quiet) }
+fn host_show(h: Host, quiet: bool, large: bool) needs { Native, std.Unsafe } {
+    if std.os.target() is .Windows { h.win.show(if large { .Maximized } else if quiet { .Quiet } else { .Usual }) }
+}
+
+fn host_hide(h: Host) needs { Native, std.Unsafe } { if std.os.target() is .Windows { h.win.hide() } }
+
+fn host_placement(h: Host) -> Placement needs { Native, std.Unsafe } {
+    match std.os.target() {
+        .Windows => {
+            let p = h.win.placement()
+            Placement { x: p.x, y: p.y, w: p.w, h: p.h, maximized: p.maximized }
+        },
+        _ => .{},
+    }
+}
+
+fn host_tray(h: Host, key: str, tip: str, items: [str], icon: TrayIcon) needs { Native, std.Unsafe } {
+    if std.os.target() is .Windows {
+        h.win.tray(key, tip, items, sg.win.Icon { w: icon.w, h: icon.h, rgba: icon.rgba.clone() })
+    }
+}
+
+fn host_no_tray(h: Host) needs { Native, std.Unsafe } { if std.os.target() is .Windows { h.win.no_tray() } }
+
+fn host_notify(h: Host, title: str, text: str) needs { Native, std.Unsafe } {
+    if std.os.target() is .Windows { h.win.notify(title, text) }
+}
+
+fn host_reveal(h: Host, path: str) needs { Native, std.Unsafe } {
+    if std.os.target() is .Windows { h.win.reveal(path) }
+}
+
+fn host_single(h: Host, name: str) -> bool needs { Native, std.Unsafe } {
+    match std.os.target() { .Windows => h.win.single(name), _ => true }
+}
+
+fn host_start_at_login(name: str, on: bool, arguments: str) -> bool needs { Native } {
+    match std.os.target() { .Windows => sg.win.start_at_login(name, on, arguments), _ => false }
+}
+
+fn host_starts_at_login(name: str) -> bool needs { Native } {
+    match std.os.target() { .Windows => sg.win.starts_at_login(name), _ => false }
 }
 
 fn host_minimize(h: Host) needs { Native, std.Unsafe } { if std.os.target() is .Windows { h.win.minimize() } }
@@ -108,6 +175,8 @@ fn host_request(h: Host, request: Request) needs { Native, std.Unsafe } {
             .Ime(caret) => h.win.ime(caret),
             .OpenUrl(url) => h.win.open_url(url),
             .Title(text) => h.win.title(text),
+            // Goes to [[Asking]]
+            .Ask { .. } => {},
         }
     }
 }
@@ -127,7 +196,7 @@ fn host_bar(h: Host, areas: [BarArea]) needs { Native, std.Unsafe } {
 
 fn host_waker(h: Host) -> HostWaker needs { Native, std.Unsafe } { HostWaker { win: h.win.waker() } }
 
-fn host_wake(w: HostWaker) needs { Native } { if std.os.target() is .Windows { w.win.wake() } }
+fn host_wake(w: HostWaker) needs { Waking } { if std.os.target() is .Windows { w.win.wake() } }
 
 fn host_started_with(word: str) -> bool needs { Native, std.Unsafe } {
     match std.os.target() { .Windows => sg.win.started_with(word), _ => false }
@@ -136,4 +205,9 @@ fn host_started_with(word: str) -> bool needs { Native, std.Unsafe } {
 /// Says why and ends the program.
 fn host_give_up(title: str, why: str) needs { Native, std.Unsafe } {
     if std.os.target() is .Windows { sg.win.give_reason(title, why) }
+}
+
+/// For whoever wrote the app.
+fn host_complain(text: str) needs { Native, std.Unsafe } {
+    if std.os.target() is .Windows { let _ = sg.win.complain(text) }
 }

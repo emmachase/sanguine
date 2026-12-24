@@ -2,6 +2,8 @@
 Package {
     name: "sanguine.run"
     src: "src"
-    deps: [Dep { name: "sanguine" }, Dep { name: "sanguine.win", allow_ffi: true }]
-    ffi: Ffi {}
+    deps: [Dep { name: "sanguine" }, Dep { name: "sanguine.win", allow_ffi: true },
+        Dep { name: "sanguine.com", allow_ffi: true }, Dep { name: "sanguine.dwrite", allow_ffi: true }]
+    // For tests, which open their windows on a desktop nobody sees
+    ffi: Ffi { symbols: ["CreateDesktopW", "CloseDesktop"], windows: Link { libs: ["user32"] } }
 }

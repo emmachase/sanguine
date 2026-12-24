@@ -366,12 +366,17 @@ pub fn started_with(word: str) -> bool needs { Kernel, std.Unsafe } {
 
 fn has_word(line: str, word: str) -> bool { line.split(" ").any({ w => w.trim() == word }) }
 
+/// Writes a line where the program was started, if that's a place that shows it.
+pub fn complain(text: str) -> bool needs { Kernel } {
+    let wrote: u32 = 0
+    let bytes = "$text\n"
+    let err = Kernel.GetStdHandle(0xffff_fff4)
+    err != 0 && Kernel.WriteFile(err, bytes, bytes.len().to_u32(), mut wrote, 0) != 0
+}
+
 /// Says why the program can't go on, where it was started or in a box, and ends it.
 pub fn give_reason(title: str, text: str) needs { Sys, std.Unsafe } {
-    let wrote: u32 = 0
-    let bytes = "$title: $text\n"
-    let err = Kernel.GetStdHandle(0xffff_fff4)
-    if err == 0 || Kernel.WriteFile(err, bytes, bytes.len().to_u32(), mut wrote, 0) == 0 {
+    if !complain("$title: $text") {
         let _ = User.MessageBoxW(0, wide(text), wide(title), 0x10)
     }
     Kernel.ExitProcess(1)
