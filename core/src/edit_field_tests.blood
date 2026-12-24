@@ -90,3 +90,23 @@ test "a line scrolls sideways to the caret" {
         assert (xs[2] - 68.5).abs() < 0.01 && (xs[3] - 62.5).abs() < 0.01 && xs[4] == 10.75
     }
 }
+
+test "a line that's selected past its edge scrolls on, and the wheel goes to the page" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let text: str = "0123456789abcdefghijklmnopqrstuvwxyz"
+        let _ = live_frame(mut ui, [], 0.0) { mut ui => let _ = test_line(mut ui, mut text) }
+        let _ = live_frame(mut ui, [wheel_at(20.0, 15.0, 50.0)], 0.1) { mut ui => let _ = test_line(mut ui, mut text) }
+        let area = line_scroller(ui)
+        assert ui.kept[area].scroll_to.x == 0.0
+        let _ = live_frame(mut ui, [press_at(11.0, 15.0), .Move(vec2(90.0, 15.0))], 0.2) { mut ui => let _ = test_line(mut ui, mut text) }
+        for i in 0u64..40 { let _ = live_frame(mut ui, [], 0.3 + i.to_f64() * 0.05) { mut ui => let _ = test_line(mut ui, mut text) } }
+        assert ui.kept[area].scroll.x == ui.kept[area].scroll_max.x && ui.kept[area].scroll.x > 100.0
+        assert ui.input.fields[0].editor.anchor == 0 && ui.input.fields[0].editor.caret == 36
+    }
+}
+
+priv fn line_scroller(ui: Ui) -> u32 {
+    for n in ui.nodes { if n.style.scroll_x { return n.kept } }
+    NIL
+}

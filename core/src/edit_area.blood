@@ -37,7 +37,7 @@ pub fn Ui.edit_area(mut ui: Ui, mut text: str, lines: u32, move how: Editing = .
         ui.kept[kept].scroll_to.y = ui.kept[kept].scroll.y
     }
 
-    let turn = f.take_focus(mut ui, off)
+    let _ = f.take_focus(mut ui, off)
     let r = EditReply {}
     if !off {
         let view_h = ui.kept[kept].laid.h

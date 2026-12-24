@@ -130,7 +130,8 @@ pub fn Ui.take_keys(mut ui: Ui, lines: bool = false, tabs: bool = false) -> Vec<
     std.mem.take(mut ui.input.keys)
 }
 
-/// Every key while the open node has the focus, also Tab, Escape and what would be a shortcut. For setting shortcuts.
+/// Every key while the open node has the focus, also Escape and what would be a shortcut. For setting shortcuts.
+/// Only Tab and Shift+Tab still move on.
 pub fn Ui.take_all_keys(mut ui: Ui) -> Vec<Event> {
     ui.wants_input(ASK_ALL_KEYS)
     if ui.focus != ui.id() { return [] }

@@ -28,6 +28,10 @@ pub struct FieldOptions {
     pub style: Style = .{}
 }
 
+const CROSS_PATH: str = "M7.4 6L6 7.4 10.6 12 6 16.6 7.4 18 12 13.4 16.6 18 18 16.6 13.4 12 18 7.4 16.6 6 12 10.6z"
+/// A ring with a handle, its hole goes the other way around
+const FIND_PATH: str = "M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13zM10.5 6a4.5 4.5 0 1 1 0 9a4.5 4.5 0 1 1 0-9zM15.2 16.6L19.6 21 21 19.6 16.6 15.2z"
+
 /// For other languages.
 pub struct FieldWords {
     pub clear: str = "Clear"
@@ -42,7 +46,7 @@ pub enum FieldEnd { Before, After }
 /// One line of text: `if ui.text_field("Name", mut app.name, hint: "Ada") { .. }` is `true` when the user changed it.
 /// Enter shows up in [[Ui.submitted]].
 pub fn Ui.text_field(mut ui: Ui, name: str, mut text: str, move options: FieldOptions = .{}) -> bool {
-    ui.text_field_with(name, mut text, move options) { ui, end => }
+    ui.text_field_with(name, mut text, move options) { _ui, _end => }
 }
 
 /// With something of your own before and after the text. Buttons there want `keep_focus`, so that typing goes on:
@@ -64,7 +68,7 @@ pub fn Ui.text_field_with(
     })
     let changed = r.changed
     ui.field_text(o.after)
-    if o.clear && !o.read_only && !text.is_empty() && ui.field_button(o.words.clear, "\u{d7}", false) {
+    if o.clear && !o.read_only && !text.is_empty() && ui.clear_button(o.words.clear) {
         ui.empty_field(id, mut text)
         changed = true
     }
@@ -89,7 +93,9 @@ pub fn Ui.text_field_with(
 pub fn Ui.search_field(mut ui: Ui, name: str, mut text: str, move options: FieldOptions = .{}) -> bool {
     options.clear = true
     let id = ui.field_id(if options.style.key.is_empty() { name } else { options.style.key })
-    let changed = ui.text_field(name, mut text, move options)
+    let changed = ui.text_field_with(name, mut text, move options) { ui, end =>
+        if end == .Before { ui.icon(FIND_PATH, fg: ui.theme.muted) }
+    }
     if text.is_empty() || ui.focus != id { return changed }
     let found = ui.input.keys.find_index { e => e is .KeyDown { key: .Escape, .. } }
     if found is .Some(i) {
@@ -187,16 +193,29 @@ fn Ui.field_text(mut ui: Ui, text: str) {
 
 /// A small button in the open field. The text keeps the focus when it's pressed.
 fn Ui.field_button(mut ui: Ui, name: str, face: str, by_tab: bool) -> bool {
+    ui.open_field_button(name, by_tab, false)
+    ui.text(face, nowrap: true)
+    let hit = ui.clicked()
+    ui.shut()
+    hit
+}
+
+/// Opens such a button, for a picture or one that does more than being clicked.
+fn Ui.open_field_button(mut ui: Ui, name: str, by_tab: bool, off: bool) {
     let t = ui.theme
     let c = t.colors(.Quiet)
-    let size = ui.text_size(UNSET)
+    let side = t.height(ui.text_size(UNSET)) - t.gap
     let _ = ui.start(Style {
         key: name.clone(), label: name.clone(), role: .Button, pressable: true, keep_focus: true, focusable: by_tab,
-        cursor: .Pointer, h: .Px(t.height(size) - t.gap), min_w: t.height(size) - t.gap, pad_x: t.gap * 0.5, flow: .Row,
-        align: .Center, justify: .Center, radius: t.radius * 0.6, bg: c.bg, hover: .{ bg: c.hover, fg: t.text },
-        press: .{ bg: c.press, fg: t.text }, focus: t.ring_look(), fg: t.muted,
+        disabled: off, opacity: if off { OFF } else { 1.0 }, cursor: .Pointer, h: .Px(side), min_w: side,
+        pad_x: t.gap * 0.25, flow: .Row, align: .Center, justify: .Center, radius: t.radius * 0.6, bg: c.bg,
+        hover: .{ bg: c.hover, fg: t.text }, press: .{ bg: c.press, fg: t.text }, focus: t.ring_look(), fg: t.muted,
     })
-    ui.text(face, nowrap: true)
+}
+
+fn Ui.clear_button(mut ui: Ui, name: str) -> bool {
+    ui.open_field_button(name, false, false)
+    ui.icon(CROSS_PATH)
     let hit = ui.clicked()
     ui.shut()
     hit

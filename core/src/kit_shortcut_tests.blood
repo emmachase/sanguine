@@ -1,0 +1,84 @@
+namespace sg
+
+struct ShortcutTest { keys: Option<Shortcut> = .None, log: str = "" }
+
+priv fn play_shortcut(mut ui: Ui, mut app: ShortcutTest, move batches: Vec<Vec<Event>>, off: bool) needs { Fonts } {
+    let now = ui.now
+    for batch in batches {
+        now += 1.0
+        let _ = live_frame(mut ui, batch.clone(), now) { mut ui =>
+            if ui.shortcut("Ctrl+S") { app.log.push("saved ") }
+            if ui.shortcut_field("Save", mut app.keys, style: .{ disabled: off }) { app.log.push("changed ") }
+            let _ = test_button(mut ui, "ok", 0.0, 100.0)
+        }
+    }
+}
+
+priv fn shortcut_said(ui: Ui) -> str { ui.said[kit_sem(ui, .Button, "Save").said].meaning.value.clone() }
+
+test "every shortcut can be written and read again" {
+    for key in LETTER_KEYS { check_shortcut(key) }
+    for key in DIGIT_KEYS { check_shortcut(key) }
+    for key in F_KEYS { check_shortcut(key) }
+    for i in 0..KEY_NAMES.len() { check_shortcut(KEY_NAMES[i].1) }
+    let signs: [Key; 11] = [.Minus, .Equal, .BracketLeft, .BracketRight, .Backslash, .Semicolon, .Quote, .Comma, .Period, .Slash, .Backquote]
+    for key in signs { check_shortcut(key) }
+    assert (Shortcut { key: .S, mods: Mods { ctrl: true, shift: true } }).text() == "Ctrl+Shift+S"
+    assert (Shortcut { key: .Escape }).text() == "Escape" && Key.F11.name() == "F11" && Key.Slash.name() == "/"
+}
+
+priv fn check_shortcut(key: Key) {
+    for m in 0u64..16 {
+        let s = Shortcut { key, mods: Mods { ctrl: m % 2 == 1, shift: m / 2 % 2 == 1, alt: m / 4 % 2 == 1, super_key: m / 8 == 1 } }
+        assert Shortcut.parse(s.text()) == .Some(s)
+    }
+}
+
+test "a shortcut is chosen by pressing it, even one that's in use" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = ShortcutTest {}
+        play_shortcut(mut ui, mut app, [[], [type_key(.S, WITH_CTRL)]], false)
+        assert app.log == "saved " && shortcut_said(ui) == "None"
+        play_shortcut(mut ui, mut app, [click_on(vec2(20.0, 10.0))], false)
+        assert shortcut_said(ui) == "Press keys"
+        play_shortcut(mut ui, mut app, [[type_key(.S, WITH_CTRL)]], false)
+        assert app.log == "saved changed " && shortcut_said(ui) == "Ctrl+S"
+        assert app.keys == .Some(Shortcut { key: .S, mods: WITH_CTRL })
+        // It only listens once
+        play_shortcut(mut ui, mut app, [[type_key(.S, WITH_CTRL)]], false)
+        assert app.log == "saved changed saved "
+    }
+}
+
+test "a shortcut by keyboard: Enter starts, Escape keeps, Backspace empties, Tab leaves" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = ShortcutTest { keys: .Some(Shortcut { key: .F5 }) }
+        play_shortcut(mut ui, mut app, [[], [type_key(.Tab)], [type_key(.Enter)], [.KeyDown { key: .Enter, mods: .{}, repeat: true }]], false)
+        assert shortcut_said(ui) == "Press keys"
+        play_shortcut(mut ui, mut app, [[type_key(.Escape)]], false)
+        assert shortcut_said(ui) == "F5" && app.log == ""
+        play_shortcut(mut ui, mut app, [[type_key(.Space)], [type_key(.Tab)]], false)
+        assert ui.focus == top_id("ok") && shortcut_said(ui) == "F5"
+        play_shortcut(mut ui, mut app, [[type_key(.Tab, WITH_SHIFT)], [type_key(.Enter)], [type_key(.Backspace)]], false)
+        assert app.keys is .None && app.log == "changed "
+        play_shortcut(mut ui, mut app, [[type_key(.Enter)], [type_key(.K)]], false)
+        assert shortcut_said(ui) == "K"
+        let clear = button_at(ui, "Clear")
+        play_shortcut(mut ui, mut app, [click_on(clear)], false)
+        assert app.keys is .None && shortcut_said(ui) == "None"
+    }
+}
+
+test "a shortcut field that lost the focus or is disabled doesn't listen" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = ShortcutTest {}
+        play_shortcut(mut ui, mut app, [[], click_on(vec2(20.0, 10.0)), click_on(vec2(5.0, 105.0)), [type_key(.K)]], false)
+        assert app.keys is .None && shortcut_said(ui) == "None"
+        let off = Ui.new()
+        play_shortcut(mut off, mut app, [[], click_on(vec2(20.0, 10.0)), [type_key(.K)]], true)
+        assert app.keys is .None && shortcut_said(off) == "None" && kit_sem(off, .Button, "Save").disabled
+    }
+}

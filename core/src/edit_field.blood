@@ -51,8 +51,12 @@ struct EditField {
     /// What was typed for a value, while that's being typed
     draft: Option<str> = .None
     draft_of: f32 = 0.0
-    /// When a button that's held down does it again
+    /// When a button that's held down does it again, 0 while none is
     again_at: f64 = 0.0
+    /// Scrolled, but not enough for a step yet
+    rolled: f32 = 0.0
+    /// The next key is a shortcut
+    listening: bool = false
 }
 
 /// How long the caret is on, and then off, in seconds
