@@ -1,0 +1,96 @@
+/// What goes over the pipe: one JSON object a line, and recordings, which are the same.
+namespace sg.drive
+
+/// `{"id":7,"do":["click","#save"],"input":".."}`
+pub struct Asked { pub id: u64 = 0, pub words: Vec<str> = [], pub input: str = "" }
+
+pub fn Asked.parse(line: str) -> Asked fails { Refused } {
+    let text = line.trim()
+    if !text.starts_with("{") { return Asked { words: split_words(text) } }
+    try { asked_from_json(text)? } catch { std.json.Bad => fail Refused { why: "that isn't {\"id\":1,\"do\":[\"snap\"]}" } }
+}
+
+priv fn asked_from_json(text: str) -> Asked fails { std.json.Bad } {
+    let c = std.json.Cursor.new(text)
+    let out = Asked { id: c.opt_u64("id")? ?? 0, input: c.opt_str("input")? ?? "" }
+    let list = c.field("do")?
+    while list.next_elem()? is .Some(word) { out.words.push(word.as_str()?) }
+    out
+}
+
+pub fn ask_line(id: u64, words: Vec<str>, input: str) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"id\":$id,\"do\":[")
+    for i in 0..words.len() {
+        if i > 0 { b.push_str(",") }
+        std.json.push_str(mut b, words[i])
+    }
+    b.push_str("]")
+    if !input.is_empty() {
+        b.push_str(",\"input\":")
+        std.json.push_str(mut b, input)
+    }
+    b.push_str("}")
+    b.to_str() ?? ""
+}
+
+/// `{"id":7,"ok":true,"rev":3,"text":"..","save":"<base64 of a file>"}`
+pub fn answer_line(id: u64, ok: bool, rev: u64, text: str, save: [u8]) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"id\":$id,\"ok\":$ok,\"rev\":$rev,\"text\":")
+    std.json.push_str(mut b, text)
+    if save.len() > 0 {
+        b.push_str(",\"save\":\"")
+        b.push_str(std.enc.base64_str(save, .Standard))
+        b.push_str("\"")
+    }
+    b.push_str("}")
+    b.to_str() ?? ""
+}
+
+pub struct Answered { pub id: u64 = 0, pub ok: bool = false, pub text: str = "", pub save: Vec<u8> = [] }
+
+pub fn Answered.parse(line: str) -> Answered fails { Refused } {
+    try { answered_from_json(line)? } catch { _ => fail Refused { why: "the app wrote something that isn't an answer: ${quote(line, 200)}" } }
+}
+
+priv fn answered_from_json(line: str) -> Answered fails { std.json.Bad, std.Malformed } {
+    let c = std.json.Cursor.new(line.trim())
+    let out = Answered { id: c.field("id")?.as_u64()?, ok: c.field("ok")?.as_bool()?, text: c.field("text")?.as_str()? }
+    if c.opt_str("save")? is .Some(s) { out.save = std.enc.base64_decode_vec(s, .Standard)? }
+    out
+}
+
+/// First what the window looked like at the start, then each action with its answer.
+priv fn recording(start: str, log: Vec<(str, str)>) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"start\":")
+    std.json.push_str(mut b, start)
+    b.push_str("}\n")
+    for i in 0..log.len() {
+        b.push_str("{\"do\":")
+        std.json.push_str(mut b, log[i].0)
+        b.push_str(",\"text\":")
+        std.json.push_str(mut b, log[i].1)
+        b.push_str("}\n")
+    }
+    b.to_str() ?? ""
+}
+
+priv fn parse_recording(text: str) -> (str, Vec<(str, str)>) fails { Refused } {
+    try { recording_from_json(text)? } catch { std.json.Bad => fail Refused { why: "that file isn't a recording made with sg record" } }
+}
+
+priv fn recording_from_json(text: str) -> (str, Vec<(str, str)>) fails { std.json.Bad } {
+    let start: str = ""
+    let log: Vec<(str, str)> = []
+    let first = true
+    for line in std.text.lines(text) {
+        if line.trim().is_empty() { continue }
+        let c = std.json.Cursor.new(line)
+        if first { start = c.field("start")?.as_str()? } else { log.push((c.field("do")?.as_str()?, c.field("text")?.as_str()?)) }
+        first = false
+    }
+    if first { let _ = std.json.Cursor.new(text).field("start")? }
+    (move start, move log)
+}

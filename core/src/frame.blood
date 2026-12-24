@@ -11,9 +11,9 @@ pub fn Ui.begin(mut ui: Ui, move events: Vec<Event>, now: f64) {
     if !ui.again {
         ui.dt = (now - ui.now).to_f32().clamp(0.0, 0.05)
         ui.now = now
+        // Declaring again must not lose what was asked for in the pass that saw the click
+        ui.requests.clear()
     }
-    // What an earlier pass of this frame asked for still counts
-    if !ui.again { ui.requests.clear() }
     route(mut ui, move events)
     ui.again = false
     ui.frame += 1
@@ -22,6 +22,7 @@ pub fn Ui.begin(mut ui: Ui, move events: Vec<Event>, now: f64) {
     ui.nodes.clear()
     ui.text_pool = ""
     ui.marks.clear()
+    ui.said.clear()
     ui.spans.clear()
     ui.outlines.clear()
     ui.wake_at = NEVER

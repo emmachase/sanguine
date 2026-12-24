@@ -1,0 +1,222 @@
+/// Finding nodes: `#save`, `ek3f`, `button "Save"`, `text /\d+ left/`, `#account button`, `button nth=2`.
+namespace sg.drive
+
+@derive(Copy, Eq)
+priv enum How { Any, Exact, Pattern, PatternAnyCase }
+
+/// One part of a selector. Every part after the first has to be inside a match of the one before.
+priv struct Part {
+    key: str = ""
+    ref: str = ""
+    /// Neither a role nor a ref: a key, or else a name, for who forgets the quotes
+    word: str = ""
+    role: Option<sg.Role> = .None
+    how: How = .Any
+    name: str = ""
+}
+
+pub struct Selector { priv parts: Vec<Part> = [], priv nth: u64 = 0 }
+
+/// Why something can't be done, as it's told to who asked.
+pub struct Refused { pub why: str }
+
+/// What agents call roles elsewhere.
+priv const ROLE_ALIASES: [(str, str); 8] = [
+    ("textbox", "textfield"), ("input", "textfield"), ("img", "image"), ("combobox", "combo"), ("select", "combo"),
+    ("progressbar", "progress"), ("spinbutton", "slider"), ("label", "text"),
+]
+
+pub fn role_named(word: str) -> Option<sg.Role> {
+    let want = std.text.ascii_lower_str(word)
+    for i in 0..ROLE_ALIASES.len() { if ROLE_ALIASES[i].0 == want { want = ROLE_ALIASES[i].1.clone() } }
+    for i in 0..sg.ROLES.len() { if sg.ROLES[i].name() == want { return .Some(sg.ROLES[i]) } }
+    .None
+}
+
+/// Up to the character `end` that isn't behind a backslash.
+priv fn quoted_end(s: str, from: u64, end: u8) -> u64 fails { Refused } {
+    let at = from
+    while at < s.len() && s.byte(at) != end { at += if s.byte(at) == '\\' { 2 } else { 1 } }
+    if at >= s.len() { fail Refused { why: "selector $s: the ${if end == '/' { "/" } else { "\"" }} isn't closed" } }
+    at
+}
+
+pub fn Selector.parse(s: str, refs: Refs) -> Selector fails { Refused } {
+    let out = Selector {}
+    let at: u64 = 0
+    // A name right after a role belongs to it
+    let role_open = false
+    while at < s.len() {
+        let c = s.byte(at)
+        if c == ' ' || c == '>' {
+            at += 1
+            continue
+        }
+        if c == '"' || c == '\'' || c == '/' {
+            let end = quoted_end(s, at + 1, c)?
+            let name = s[at + 1..end].clone()
+            at = end + 1
+            let how = How.Exact
+            if c == '/' {
+                how = .Pattern
+                let fault = pattern_fault(name)
+                if !fault.is_empty() { fail Refused { why: "selector $s: $fault" } }
+                if at < s.len() && s.byte(at) == 'i' {
+                    how = .PatternAnyCase
+                    at += 1
+                }
+            } else {
+                name = name.replace("\\\"", "\"").replace("\\\\", "\\")
+            }
+            if !role_open { out.parts.push(Part {}) }
+            let last = out.parts.len() - 1
+            out.parts[last].name = move name
+            out.parts[last].how = how
+            role_open = false
+            continue
+        }
+        let end = at + 1
+        if c == '#' && end < s.len() && s.byte(end) == '"' {
+            end = quoted_end(s, end + 1, '"')?
+            out.parts.push(Part { key: s[at + 2..end].clone() })
+            at = end + 1
+            role_open = false
+            continue
+        }
+        while end < s.len() && !(s.byte(end) is ' ' | '>' | '"' | '/' | '#') { end += 1 }
+        let word = s[at..end].clone()
+        at = end
+        if c == '#' {
+            let key = word[1..].clone()
+            if key.is_empty() { fail Refused { why: "selector $s: a key is missing after #" } }
+            // button#save is one node
+            if role_open && end - word.len() > 0 && s.byte(end - word.len() - 1) != ' ' {
+                out.parts[out.parts.len() - 1].key = move key
+            } else {
+                out.parts.push(Part { key: move key })
+            }
+            role_open = false
+        } else if word.starts_with("nth=") {
+            out.nth = std.text.parse_u64(word[4..]) catch { std.Malformed {..} => 0, std.Overflow {..} => 0 }
+            if out.nth == 0 { fail Refused { why: "selector $s: nth counts from 1, like nth=2" } }
+        } else if refs.id(word) is .Some(_) {
+            out.parts.push(Part { ref: move word })
+            role_open = false
+        } else if role_named(word) is .Some(role) {
+            out.parts.push(Part { role: .Some(role) })
+            role_open = true
+        } else {
+            out.parts.push(Part { word: move word })
+            role_open = false
+        }
+    }
+    if out.parts.len() == 0 { fail Refused { why: "the selector is empty. In a shell quote it: '#save'" } }
+    out
+}
+
+priv fn part_fits(ui: sg.Ui, s: sg.Sem, p: Part, refs: Refs) -> bool {
+    if !p.ref.is_empty() { return refs.id(p.ref) is .Some(id) && id == s.id }
+    let key: view str = ui.nodes[s.node].style.key
+    if !p.word.is_empty() { return key == p.word || s.name == p.word }
+    if !p.key.is_empty() && key != p.key { return false }
+    if p.role is .Some(role) && role != s.role { return false }
+    match p.how {
+        .Any => true,
+        .Exact => s.name == p.name,
+        .Pattern => pattern_fits(p.name, s.name, false),
+        .PatternAnyCase => pattern_fits(p.name, s.name, true),
+    }
+}
+
+/// Indices of all that fit, in the order of the tree.
+pub fn Selector.all(sel: Selector, ui: sg.Ui, sems: Vec<sg.Sem>, refs: Refs) -> Vec<u64> {
+    let found: Vec<u64> = []
+    for i in 0..sems.len() {
+        let last = sel.parts.len() - 1
+        if !part_fits(ui, sems[i], sel.parts[last], refs) { continue }
+        // Each part before has to fit something further out
+        let left = last
+        let up = sems[i].parent
+        while left > 0 && up != sg.NIL {
+            if part_fits(ui, sems[up], sel.parts[left - 1], refs) { left -= 1 }
+            up = sems[up].parent
+        }
+        if left == 0 { found.push(i) }
+    }
+    // The text in a button isn't meant when the button fits as well
+    let whole = found.filter { i => !sems[i].folded }
+    let best = if whole.len() > 0 { move whole } else { move found }
+    if sel.nth == 0 { return best }
+    if sel.nth <= best.len() { [best[sel.nth - 1]] } else { [] }
+}
+
+priv fn title_of(ui: sg.Ui, s: sg.Sem) -> str {
+    Entry { id: s.id, parent: 0, depth: 0, role: s.role.name(), name: s.name.clone(), key: ui.nodes[s.node].style.key.clone() }.title()
+}
+
+/// A node in one line, as errors and lists write it.
+pub fn describe_sem(ui: sg.Ui, s: sg.Sem, mut refs: Refs) -> str {
+    "${refs.name(s.id)} ${title_of(ui, s)}"
+}
+
+/// The one node that `text` selects.
+pub fn pick(ui: sg.Ui, sems: Vec<sg.Sem>, mut refs: Refs, text: str) -> u64 fails { Refused } {
+    let sel = Selector.parse(text, refs)?
+    let found = sel.all(ui, sems, refs)
+    if found.len() == 1 { return found[0] }
+    if found.len() > 1 {
+        let why = "${found.len()} nodes match $text. Use a ref or a key, or add nth=1:"
+        for k in 0..std.num.min(found.len(), 6) {
+            let s = found[k]
+            why.push("\n  ${describe_sem(ui, sems[s], mut refs)}")
+            // What tells it from the others is what's around it
+            if sems[s].parent != sg.NIL && sems[s].depth > 1 { why.push(" in ${describe_sem(ui, sems[sems[s].parent], mut refs)}") }
+        }
+        if found.len() > 6 { why.push("\n  …") }
+        fail Refused { why }
+    }
+    fail Refused { why: nothing_fits(ui, sems, mut refs, sel, text) }
+}
+
+priv fn nothing_fits(ui: sg.Ui, sems: Vec<sg.Sem>, mut refs: Refs, sel: Selector, text: str) -> str {
+    let last = sel.parts.len() - 1
+    let out = "nothing matches $text."
+    let want = if !sel.parts[last].key.is_empty() { sel.parts[last].key.clone() } else if !sel.parts[last].word.is_empty() {
+        sel.parts[last].word.clone()
+    } else { sel.parts[last].name.clone() }
+    if sel.parts[last].ref.len() > 0 {
+        if refs.id(sel.parts[last].ref) is .Some(id) {
+            let was = refs.last_seen(id)
+            out = "${sel.parts[last].ref} is gone${if was.is_empty() { "" } else { ". It was $was" }}."
+            for s in sems { if s.id == id { out = "${sel.parts[last].ref} isn't inside the rest of $text." } }
+            want = was.replace("\"", " ")
+        }
+    }
+    let near: Vec<(u64, u64)> = []
+    if !want.is_empty() {
+        for i in 0..sems.len() {
+            if sems[i].folded { continue }
+            let key: view str = ui.nodes[sems[i].node].style.key
+            let far = std.num.min(distance(want, key), distance(want, sems[i].name))
+            if far <= 3 { near.push((far, i)) }
+        }
+        near.sort_by { a, b => a.0.cmp(b.0) }
+    }
+    if near.len() > 0 {
+        out.push(" Near:")
+        for k in 0..std.num.min(near.len(), 4) { out.push("\n  ${describe_sem(ui, sems[near[k].1], mut refs)}") }
+    } else {
+        out.push(" snap shows what's there.")
+    }
+    out
+}
+
+/// 0 when one contains the other or they differ only in case, otherwise how many letters differ, 9 for unlike.
+priv fn distance(a: str, b: str) -> u64 {
+    if a.is_empty() || b.is_empty() { return 9 }
+    let x = std.text.ascii_lower_str(a)
+    let y = std.text.ascii_lower_str(b)
+    if x.contains(y) || y.contains(x) { return 0 }
+    let limit = std.num.min(3, std.num.max(x.len(), y.len()) / 2)
+    std.text.damerau_levenshtein(x, y, limit) ?? 9
+}

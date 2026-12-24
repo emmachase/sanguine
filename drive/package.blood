@@ -1,0 +1,9 @@
+/// Lets a coding agent, a test or a script see and use an app made with Sanguine. Knows nothing of processes, files or
+/// windows: whoever runs the app hands over lines, trees and pictures.
+Package {
+    name: "sanguine.drive"
+    version: "0.1.0"
+    src: "src"
+    caps: []
+    deps: [Dep { name: "sanguine", source: .Path { path: "../core" } }]
+}
