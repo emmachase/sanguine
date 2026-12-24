@@ -90,6 +90,17 @@ fn is_inside(ui: Ui, n: u32, outer: u32) -> bool {
     at == outer && at != NIL
 }
 
+/// `n` was declared to float above `popover`, like a toast above a dialog, so it isn't what's around it.
+fn is_above(ui: Ui, n: u32, popover: u32) -> bool {
+    if n == NIL { return false }
+    for back in 1..=ui.order.len() {
+        let at = ui.order[ui.order.len() - back]
+        if at == n { return true }
+        if at == popover { return false }
+    }
+    false
+}
+
 /// The topmost node at a point of the window, or [[NIL]]. A node that's a `ghost` doesn't count, and what's in it only
 /// counts when it wants input, so a layer over everything can hold buttons and a tooltip is out of the way. Nothing in a
 /// ghost that's disabled counts. Goes by [[Ui.order]], so it's only right after a layout.

@@ -19,6 +19,8 @@ namespace sg
 pub struct Floats {
     /// [[Ui.close]] was called and the thing around it hasn't heard yet
     closing: bool = false
+    /// [[Ui.enter_pressed]] was called and the dialog around it hasn't heard yet
+    enter: bool = false
     opened: Opened = .{}
     typed: Typed = .{}
     menus: Vec<MenuLevel> = []

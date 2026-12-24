@@ -303,7 +303,7 @@ fn pointer_moved(mut ui: Ui, to: Vec2) {
 fn pointer_down(mut ui: Ui, at: Vec2, button: MouseButton, clicks: u32, mods: Mods) {
     let hit = node_at(ui, at)
     let popover = top_popover(ui, ASK_OUTSIDE)
-    if popover != NIL && !is_inside(ui, hit, popover) {
+    if popover != NIL && !is_inside(ui, hit, popover) && !is_above(ui, hit, popover) {
         // Only closes it. Otherwise pressing the button that opened a menu would close it and open it again.
         ui.input.signal(ui.nodes[popover].id) { mut s => s.outside = true }
         return
