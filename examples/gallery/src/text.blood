@@ -13,7 +13,7 @@ fn text_page(mut ui: sg.Ui) {
             p.text(", ")
             p.text("underlined", underline: true)
             p.text(", in ")
-            p.text("another color", fg: t.accent, weight: .Semibold)
+            p.text("another color", fg: t.ink(.Accent), weight: .Semibold)
             p.text(" or ")
             p.text("another font", font: sg.MONO)
             p.text(", it wraps, and all of it can be selected and copied.")
@@ -29,6 +29,7 @@ fn text_page(mut ui: sg.Ui) {
         panel(mut ui, "Weights and sizes") { ui =>
             for i in 0..WEIGHTS.len { ui.text("Weight ${i + 1}", weight: WEIGHTS[i], size: 13.0 + i.to_f32() * 5.0) }
             ui.text("0123456789 tabular", features: "tnum")
+            for i in 0..WEIGHTS.len { ui.text("let mono = ${i + 1}", font: sg.MONO, weight: WEIGHTS[i]) }
         }
     }
 }

@@ -13,18 +13,18 @@ struct Form {
 fn fields_page(mut f: Form, mut ui: sg.Ui) {
     ui.grid(cols: 2, gap: 24.0) { ui =>
         panel(mut ui, "Text") { ui =>
-            let _ = ui.text_field("Name", mut f.name, titled: true, clear: true, hint: "Who is it?")
+            let _ = ui.text_field("Name", mut f.name, titled: true, clear: true, hint: "Who is it?", style: .{ w: .Fill })
             let bad = !f.mail.contains(".")
-            let _ = ui.text_field("Mail", mut f.mail, titled: true, helper: "Only for appointments", error: if bad { "Something is missing after the @" } else { "" })
-            let _ = ui.text_field("Password", mut f.secret, titled: true, password: true)
-            let _ = ui.search_field("Search", mut f.find, hint: "Search donors")
+            let _ = ui.text_field("Mail", mut f.mail, titled: true, helper: "Only for appointments", error: if bad { "Something is missing after the @" } else { "" }, style: .{ w: .Fill })
+            let _ = ui.text_field("Password", mut f.secret, titled: true, password: true, style: .{ w: .Fill })
+            let _ = ui.search_field("Search", mut f.find, hint: "Search donors", style: .{ w: .Fill })
         }
         panel(mut ui, "Numbers and keys") { ui =>
-            let _ = ui.number_field("Weight", mut f.weight, sg.range(30.0, 200.0, step: 0.5), titled: true, after: "kg")
-            let _ = ui.shortcut_field("Quick add", mut f.keys, titled: true, helper: "Click it, then press the keys")
+            let _ = ui.number_field("Weight", mut f.weight, sg.range(30.0, 200.0, step: 0.5), titled: true, after: "kg", style: .{ w: .Fill })
+            let _ = ui.shortcut_field("Quick add", mut f.keys, titled: true, helper: "Click it, then press the keys", style: .{ w: .Fill })
         }
     }
     panel(mut ui, "Notes") { ui =>
-        let _ = ui.text_area("Note", mut f.note, min_lines: 5, limit: 400, counter: true)
+        let _ = ui.text_area("Note", mut f.note, min_lines: 5, limit: 400, counter: true, style: .{ w: .Fill })
     }
 }

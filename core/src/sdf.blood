@@ -132,7 +132,8 @@ pub fn Sdf.ellipse(mut s: Sdf, center: Vec2, radii: Vec2, join: SdfJoin = .{}) {
 
 /// `turn` is in turns, clockwise. 0 has a point on the right, -0.25 one at the top.
 pub fn Sdf.star(mut s: Sdf, center: Vec2, outer: f32, inner: f32, points: u32, turn: f32, join: SdfJoin = .{}) {
-    s.add(SDF_STAR, join, [center.x, center.y, outer, inner], [points.to_f32(), turn, 0.0f32, 0.0], false)
+    // The shader has its first point at the top
+    s.add(SDF_STAR, join, [center.x, center.y, outer, inner], [points.to_f32(), turn + 0.25, 0.0f32, 0.0], false)
 }
 
 pub fn Sdf.triangle(mut s: Sdf, a: Vec2, b: Vec2, c: Vec2, join: SdfJoin = .{}) {
