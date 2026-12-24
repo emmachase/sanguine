@@ -1,0 +1,7 @@
+/// The `sg` command: starts an app made with Sanguine without a window and hands it commands from a shell.
+Package {
+    name: "sg"
+    src: "src"
+    entry: "sg.tool.main"
+    deps: [Dep { name: "sanguine" }, Dep { name: "sanguine.drive" }]
+}

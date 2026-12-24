@@ -1,0 +1,157 @@
+/// The process that stays: it keeps the app's pipes open between calls of `sg`. The app itself never listens anywhere,
+/// it reads commands from its input like in a terminal.
+namespace sg.tool
+
+/// Without a call for this long everything ends by itself.
+priv const FORGOTTEN: u64 = 1800 * SECOND
+/// The app gets this long for one command, longer than any `--max` that makes sense.
+pub const PATIENCE: u64 = 600 * SECOND
+priv const MOST: u64 = 64 << 20
+
+priv struct Keeper {
+    session: Session
+    folder: str
+    app: std.sys.IoChild
+    /// Read from the app and not used
+    rest: std.bytes.Bytes
+    asked: u64 = 0
+}
+
+/// What `sg start` starts, detached. Ends together with the app.
+pub fn keep(name: str, program: str, args: Vec<str>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random }
+    fails { Trouble, std.sys.IoError, std.os.Errno }
+{
+    let folder = sessions_folder()?
+    let door = std.sys.Net.listen(.localhost(0), .{ reuse_addr: false, backlog: 8 })?
+    defer std.sys.Net.close_quiet(move door)
+    std.sys.Net.set_nonblocking(door, true)?
+    let token = std.enc.hex_str(std.sys.Random.bytes(16)?)
+    let session = Session { name: name.clone(), port: std.sys.Net.local_port(door)?, token, pid: std.sys.Process.pid(), program: program.clone() }
+
+    let command = std.sys.command(program)
+    command.args = args.clone()
+    command.args.push("--drive")
+    let how = std.sys.SpawnOptions.piped()
+    how.stderr = .File { path: log_path(folder, name) }
+    // No console window. It ends when its input does, so nothing is left if this process dies.
+    how.detached = true
+    let app = std.sys.spawn_io(command, how)?
+    let k = Keeper { session, folder, app: move app, rest: std.bytes.Bytes.new() }
+    let done = try k.serve(door)
+    k.end()
+    let Keeper { app, .. } = move k
+    // Whatever is left of it
+    app.abort()
+    if done is .Err { error } { fail error }
+}
+
+pub fn log_path(folder: str, name: str) -> str { "$folder/$name.log" }
+
+priv fn Keeper.serve(mut k: Keeper, door: std.os.Fd)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError }
+{
+    k.session.save(k.folder)?
+    let last = std.sys.Clock.now()
+    while std.sys.Clock.now() - last < FORGOTTEN {
+        if !wait_readable(door, 60 * SECOND)? { continue }
+        let caller = std.sys.Net.accept_nonblocking(door) catch { _ => continue }
+        let more = try k.answer(caller)
+        std.sys.Net.close_quiet(move caller)
+        match more {
+            // Somebody without the token, or gone in the middle of it
+            .Err { error: _ } => {}
+            .Ok { value } => {
+                if !value { return }
+                last = std.sys.Clock.now()
+            }
+        }
+    }
+}
+
+/// One call: the token, a command, its answer. False when there's nothing left to keep.
+priv fn Keeper.answer(mut k: Keeper, caller: std.os.Fd) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError }
+{
+    std.sys.Net.set_nonblocking(caller, true)?
+    let bytes = std.bytes.Bytes.new()
+    let token = read_line(caller, mut bytes, 200, 2 * SECOND)?
+    if token != .Some(k.session.token.clone()) { return true }
+    let line = read_line(caller, mut bytes, MOST, 10 * SECOND)?
+    // An empty call only asks whether somebody is here
+    let ask = line ?? return true
+    std.sys.Net.set_nonblocking(caller, false)?
+    let asked = sg.drive.Asked.parse(ask) catch { _ => return true }
+    let quits = asked.words.len() > 0 && asked.words[0] == "quit"
+    k.asked += 1
+    let got = k.ask_app(sg.drive.ask_line(k.asked, asked.words, asked.input)) catch {
+        std.sys.IoError { kind, .. } => if kind == .TimedOut { .Some(slow_answer()) } else { .None }
+    }
+    if got is .Some(text) {
+        // Before the answer, so whoever got it can start the app again
+        if quits { k.end() }
+        // Whether or not the caller still listens
+        let _ = try std.sys.Net.send(caller, "$text\n")
+        return !quits
+    }
+    let why = k.how_it_ended()
+    k.end()
+    let _ = try std.sys.Net.send(caller, "${sg.drive.answer_line(k.asked, false, 0, why, [])}\n")
+    false
+}
+
+priv fn slow_answer() -> str {
+    sg.drive.answer_line(0, false, 0, "the app hasn't answered for ${PATIENCE / SECOND} s. sg stop ends it", [])
+}
+
+/// Writes a command and reads until its answer. `None` when the app is gone.
+priv fn Keeper.ask_app(mut k: Keeper, line: str) -> Option<str> needs { std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    try { k.app.write_all("$line\n")? } catch { std.sys.IoError { .. } => return .None }
+    let until = std.sys.Clock.now() + PATIENCE
+    let from: u64 = 0
+    loop {
+        while take_line(mut k.rest, mut from) is .Some(text) {
+            let a = try sg.drive.Answered.parse(text)
+            // What the app prints by itself goes to the log, late answers to nobody
+            if a is .Ok { value } { if value.id == k.asked { return .Some(text) } } else { k.log(text) }
+        }
+        let now = std.sys.Clock.now()
+        if now >= until { fail std.sys.IoError { kind: .TimedOut, path: "" } }
+        if k.app.read_stdout_within(mut k.rest, until - now)? == 0 { return .None }
+    }
+}
+
+priv fn Keeper.log(k: Keeper, line: str) needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(log_path(k.folder, k.session.name), .Append) catch { _ => return }
+    let _ = try std.sys.Fs.write_all(fd, "$line\n")
+    std.sys.Fs.close_quiet(move fd)
+}
+
+priv fn Keeper.how_it_ended(mut k: Keeper) -> str needs { std.sys.Fs } {
+    let exit: Option<std.sys.Exit> = k.app.wait_within(2 * SECOND) catch { _ => .None }
+    let out = match exit {
+        .Some(.Code { code }) => "the app ended with code $code",
+        .Some(.Signal { number }) => "the app was ended by signal $number",
+        _ => "the app closed its output",
+    }
+    let log = std.sys.Fs.read_text(log_path(k.folder, k.session.name)) catch { _ => "" }
+    let tail = last_lines(log, 15)
+    if !tail.is_empty() { out.push(". It wrote:\n$tail") }
+    out
+}
+
+pub fn last_lines(text: str, count: u64) -> str {
+    let lines: Vec<str> = []
+    for line in std.text.lines(text) { if !line.trim().is_empty() { lines.push(line.clone()) } }
+    let from = if lines.len() > count { lines.len() - count } else { 0 }
+    let out: str = ""
+    for i in from..lines.len() { out.push("${lines[i]}\n") }
+    out
+}
+
+/// Closing the input asks the app to end, after 2 seconds it has to.
+priv fn Keeper.end(mut k: Keeper) needs { std.sys.Fs, std.sys.Process } {
+    forget_session(k.folder, k.session.name)
+    k.app.close_stdin()
+    let _ = try k.app.wait_within(2 * SECOND)
+}

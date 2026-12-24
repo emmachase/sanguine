@@ -1,0 +1,68 @@
+/// The renderer and the fonts of the loop.
+namespace sg
+
+/// What draws into one window, or into memory.
+/// None or one: a `Vec` because that can be changed in place
+struct Screen { gpu: Vec<sg.d3d12.Gpu> = [] }
+
+/// What became of a frame.
+@derive(Copy, Eq)
+enum Outlook {
+    Shown
+    /// It would look like the last one, so nothing was done
+    Same
+    /// Other windows cover this one, so [[screen_covered]] is asked now and then
+    Covered
+    /// The device is gone. The next frame comes with every glyph and picture again, to a new device.
+    Lost
+}
+
+/// `window` 0 draws into memory.
+fn screen_open(window: u64) -> Screen needs { Basics, std.Unsafe } fails { CantOpen } {
+    try {
+        let gpu = if window == 0 { sg.d3d12.open_headless(1, 1)? } else { sg.d3d12.open_window(window, 1, 1)? }
+        // Together 11 KB, so nobody has to know that they could be missing
+        gpu.use_blur()
+        gpu.use_images()
+        // Not worth failing for
+        if (try sg.dwrite.WindowsFonts.contrast()) is .Ok(c) { gpu.set_text(c.gamma, c.grayscale) }
+        Screen { gpu: [move gpu] }
+    } catch { sg.com.Failed { code, what } => fail CantOpen { why: "The graphics card can't be used: $what failed with $code." } }
+}
+
+/// Draws the scene and shows it.
+fn screen_draw(mut s: Screen, scene: Scene) -> Outlook needs { Basics, std.Unsafe } {
+    if scene.same || s.gpu.is_empty() { return .Same }
+    let done = try s.gpu[0].render(scene)
+    match done {
+        .Ok(d) => if d.lost { .Lost } else if d.hidden { .Covered } else { .Shown },
+        .Err(e) => {
+            host_complain("A frame couldn't be drawn: ${e.what} failed with ${e.code}")
+            .Same
+        }
+    }
+}
+
+/// Whether a covered window still is.
+fn screen_covered(s: Screen) -> bool needs { Basics, std.Unsafe } { !s.gpu.is_empty() && s.gpu[0].is_hidden() }
+
+/// What was drawn into memory: width, height and RGBA.
+fn screen_pixels(mut s: Screen) -> Option<(u32, u32, Vec<u8>)> needs { Basics, std.Unsafe } {
+    if s.gpu.is_empty() { return .None }
+    let rgba = (try s.gpu[0].read_back()).ok() ?? return .None
+    .Some((s.gpu[0].w, s.gpu[0].h, move rgba))
+}
+
+/// Sleeps until the next frame may begin, once for each frame that was `.Shown`.
+fn screen_wait(mut s: Screen) needs { Basics, std.Unsafe } {
+    if !s.gpu.is_empty() { let _ = s.gpu[0].wait_for_frame(100) }
+}
+
+fn screen_shader(mut s: Screen, move code: Vec<u8>) -> ShaderId {
+    if s.gpu.is_empty() { ShaderId { n: 0 } } else { s.gpu[0].add_shader(move code) }
+}
+
+fn screen_close(mut s: Screen) needs { Basics, std.Unsafe } {
+    for gpu in mut s.gpu { gpu.close() }
+    s.gpu.clear()
+}

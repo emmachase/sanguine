@@ -1,0 +1,365 @@
+/// Around the window: menus of the system's, the tray icon, notifications, a single instance, Explorer and starting at login.
+/// Each is only in the program when the app calls it.
+namespace sg.win
+
+@target(os: "windows")
+pub shareable extern service Desk {
+    @c_symbol("sg_win_menu") fn menu_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
+    @c_symbol("sg_win_tray") fn tray_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
+    @c_symbol("sg_win_tray_event") fn tray_event_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
+    @c_symbol("sg_win_notify") fn notify_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
+    @c_symbol("sg_win_reveal") fn reveal_address() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>
+
+    fn CreatePopupMenu() -> u64 = "CreatePopupMenu"
+    fn DestroyMenu(menu: u64) -> i32 = "DestroyMenu"
+    fn AppendMenuW(menu: u64, flags: u32, id: u64, text: u64) -> i32 = "AppendMenuW"
+    fn TrackPopupMenuEx(menu: u64, flags: u32, x: i32, y: i32, w: u64, params: u64) -> i32 = "TrackPopupMenuEx"
+    fn GetCursorPos(mut p: Point32) -> i32 = "GetCursorPos"
+
+    fn Shell_NotifyIconW(what: u32, data: u64) -> i32 = "Shell_NotifyIconW"
+    fn RegisterWindowMessageW(@ptr name: [u16]) -> u32 = "RegisterWindowMessageW"
+    fn LoadIconW(module: u64, id: u64) -> u64 = "LoadIconW"
+    fn CreateIcon(module: u64, w: i32, h: i32, planes: u8, bits: u8, @ptr mask: [u8], @ptr pixels: [u8]) -> u64 = "CreateIcon"
+    fn DestroyIcon(icon: u64) -> i32 = "DestroyIcon"
+
+    fn CreateMutexW(sec: u64, own: i32, @ptr name: [u16]) -> u64 = "CreateMutexW"
+    fn SetPropW(w: u64, @ptr name: [u16], value: u64) -> i32 = "SetPropW"
+    fn GetPropW(w: u64, @ptr name: [u16]) -> u64 = "GetPropW"
+    fn FindWindowExW(parent: u64, after: u64, @ptr class: [u16], title: u64) -> u64 = "FindWindowExW"
+    fn SendMessageTimeoutW(w: u64, msg: u32, a: u64, b: CopyData, flags: u32, ms: u32, mut out: u64) -> i64 = "SendMessageTimeoutW"
+    fn GetWindowThreadProcessId(w: u64, mut process: u32) -> u32 = "GetWindowThreadProcessId"
+    fn AllowSetForegroundWindow(process: u32) -> i32 = "AllowSetForegroundWindow"
+    fn CommandLineToArgvW(line: u64, mut n: i32) -> u64 = "CommandLineToArgvW"
+    fn LocalFree(at: u64) -> u64 = "LocalFree"
+    fn GetCurrentDirectoryW(len: u32, mut out: [u16]) -> u32 = "GetCurrentDirectoryW"
+
+    fn GetModuleFileNameW(module: u64, @ptr mut out: [u16], len: u32) -> u32 = "GetModuleFileNameW"
+    fn RegSetKeyValueW(root: u64, @ptr key: [u16], @ptr name: [u16], kind: u32, @ptr data: [u16], bytes: u32) -> i32 = "RegSetKeyValueW"
+    fn RegDeleteKeyValueW(root: u64, @ptr key: [u16], @ptr name: [u16]) -> i32 = "RegDeleteKeyValueW"
+    fn RegGetText(root: u64, @ptr key: [u16], @ptr name: [u16], flags: u32, kind: u64, out: u64, size: u64) -> i32 = "RegGetValueW"
+}
+
+/// `COPYDATASTRUCT`
+@derive(Copy)
+@repr(C)
+pub struct CopyData { pub kind: u64, pub bytes: u32, pub at: u64 }
+
+/// Key and items behind each other, each with a 0. The last 0 is added when it's sent.
+fn joined(key: str, items: [str]) -> str {
+    let out = key.clone()
+    for item in items {
+        out.push("\0")
+        out.push(item)
+    }
+    out
+}
+
+/// Where the `n`th text of a [[joined]] starts.
+fn text_at(text: u64, n: u64) -> u64 needs { std.Unsafe } {
+    let at = text
+    for i in 0..n { at += wide_len(at) * 2 + 2 }
+    at
+}
+
+/// A menu at the pointer. Empty items are lines, a `&` before a letter makes it the key for the item.
+/// The answer is an [[sg.Answer.Item]] or [[sg.Answer.Cancelled]].
+pub fn Window.ask_menu(w: Window, key: str, items: [str]) needs { Sys, std.Unsafe } {
+    w.call(Desk.menu_address().raw(), joined(key, items), items.len())
+}
+
+@target(os: "windows")
+@c_fn("sg_win_menu")
+pub fn sg_win_menu(mem: u64, window: u64, text: u64, len: u64, items: u64) {
+    provide { std.Unsafe } { provide { Sys } { show_menu(mem, window, text, items) } }
+}
+
+fn show_menu(mem: u64, window: u64, text: u64, items: u64) needs { Sys, std.Unsafe } {
+    let menu = Desk.CreatePopupMenu()
+    let at = text_at(text, 1)
+    for i in 0..items {
+        let line = peek<u16>(at) == 0
+        let _ = Desk.AppendMenuW(menu, if line { 0x800 } else { 0 }, i + 1, if line { 0 } else { at })
+        at = text_at(at, 1)
+    }
+    let p = Point32 {}
+    let _ = Desk.GetCursorPos(mut p)
+    // TPM_RETURNCMD, TPM_NONOTIFY and TPM_RIGHTBUTTON
+    let chosen = Desk.TrackPopupMenuEx(menu, 0x182, p.x, p.y, window, 0)
+    let _ = Desk.DestroyMenu(menu)
+    give_answer(mem, text, wide_len(text), if chosen > 0 { 2 } else { 0 }, if chosen > 0 { chosen.to_u32() - 1 } else { 0 })
+}
+
+/// Pixels of an icon, straight RGBA, 4 bytes each. Windows wants 16 by 16 at 100%.
+pub struct Icon { pub w: u32 = 0, pub h: u32 = 0, pub rgba: Vec<u8> = [] }
+
+/// What the window's thread keeps about the tray icon, in the process heap. The text is a [[joined]] of key, tip and items.
+@derive(Copy)
+@repr(C)
+struct Tray { text: u64, items: u64, icon: u64 }
+
+/// Puts an icon next to the clock, or changes it. `items` are its menu, as in [[Window.ask_menu]]. A click counts as the
+/// first of them, so that should be what people want most, like opening the window. Without a picture it's a plain one.
+pub fn Window.tray(w: Window, key: str, tip: str, items: [str], icon: Icon = .{}) needs { Sys, std.Unsafe } {
+    if w.mem == 0 { return }
+    let all: Vec<str> = [tip.clone()]
+    for item in items { all.push(item.clone()) }
+    let text = rec_with(Rec {}, joined(key, all))
+    let at = Kernel.HeapAlloc(Kernel.GetProcessHeap(), 0, 24)
+    if at == 0 || text.text == 0 { return }
+    poke(at, Tray { text: text.text, items: items.len(), icon: make_icon(icon) })
+    w.call(Desk.tray_address().raw(), "", at)
+}
+
+/// Takes the icon away. That also happens when the window closes.
+pub fn Window.no_tray(w: Window) needs { Sys, std.Unsafe } { w.call(Desk.tray_address().raw(), "", 0) }
+
+/// 0 when there's none.
+fn make_icon(icon: Icon) -> u64 needs { Desk } {
+    if icon.w == 0 || icon.rgba.len() != icon.w.to_u64() * icon.h.to_u64() * 4 { return 0 }
+    let bgra = icon.rgba.clone()
+    for i in 0..bgra.len() / 4 {
+        bgra[i * 4] = icon.rgba[i * 4 + 2]
+        bgra[i * 4 + 2] = icon.rgba[i * 4]
+    }
+    // Rows of the mask are whole 16 bits. The alpha decides, so it stays empty.
+    let mask = Vec.filled<u8>((icon.w.to_u64() + 15) / 16 * 2 * icon.h.to_u64(), 0)
+    Desk.CreateIcon(0, icon.w.to_i32(), icon.h.to_i32(), 1, 32, mask, bgra)
+}
+
+@target(os: "windows")
+@c_fn("sg_win_tray")
+pub fn sg_win_tray(mem: u64, window: u64, text: u64, len: u64, tray: u64) {
+    provide { std.Unsafe } { provide { Sys } { set_tray(mem, window, tray) } }
+}
+
+fn set_tray(mem: u64, window: u64, tray: u64) needs { Sys, std.Unsafe } {
+    let old = own(mem).tray
+    let made = Desk.RegisterWindowMessageW(TASKBAR_CREATED)
+    with_own(mem) { mut o =>
+        o.tray = tray
+        o.taskbar_made = made
+    }
+    let f = Desk.tray_event_address().raw()
+    with_own(mem) { mut o => o.tray_call = f }
+    if tray == 0 {
+        if old != 0 { change_tray(mem, window, 2, 0, 0) }
+    } else {
+        change_tray(mem, window, if old == 0 { 0 } else { 1 }, 0, 0)
+    }
+    free_tray(old)
+}
+
+const TASKBAR_CREATED: [u16; 15] = ['T', 'a', 's', 'k', 'b', 'a', 'r', 'C', 'r', 'e', 'a', 't', 'e', 'd', 0]
+
+fn free_tray(at: u64) needs { Kernel, Desk, std.Unsafe } {
+    if at == 0 { return }
+    let t = peek<Tray>(at)
+    if t.icon != 0 { let _ = Desk.DestroyIcon(t.icon) }
+    let heap = Kernel.GetProcessHeap()
+    let _ = Kernel.HeapFree(heap, 0, t.text)
+    let _ = Kernel.HeapFree(heap, 0, at)
+}
+
+/// `what` is 0 to add, 1 to change, 2 to take away. With a `title` it's a notification.
+fn change_tray(mem: u64, window: u64, what: u32, title: u64, body: u64) needs { Sys, std.Unsafe } {
+    // NOTIFYICONDATAW, 976 bytes, with the places from the header
+    let data = mem + AT_SCRATCH
+    for i in 0u64..122 { poke(data + i * 8, 0u64) }
+    poke(data, 976u32)
+    poke(data + 8, window)
+    poke(data + 16, 1u32)
+    // Message, icon and tip, and the notification
+    poke(data + 20, if title != 0 { 0x17u32 } else { 7 })
+    poke(data + 24, WM_TRAY)
+    let at = own(mem).tray
+    let icon: u64 = 0
+    if at != 0 {
+        let t = peek<Tray>(at)
+        icon = t.icon
+        copy_text(text_at(t.text, 1), data + 40, 128)
+    }
+    poke(data + 32, if icon == 0 { Desk.LoadIconW(0, 32512) } else { icon })
+    if title != 0 {
+        copy_text(body, data + 304, 256)
+        copy_text(title, data + 820, 64)
+    }
+    let _ = Desk.Shell_NotifyIconW(what, data)
+}
+
+/// As much of a text as fits into `room` units with its 0.
+fn copy_text(from: u64, to: u64, room: u64) needs { std.Unsafe } {
+    let n = std.num.min(wide_len(from), room - 1)
+    copy_units(from, to, n)
+    poke(to + n * 2, 0u16)
+}
+
+@target(os: "windows")
+@c_fn("sg_win_tray_event")
+pub fn sg_win_tray_event(mem: u64, window: u64, text: u64, len: u64, what: u64) {
+    provide { std.Unsafe } { provide { Sys } { on_tray(mem, window, what) } }
+}
+
+fn on_tray(mem: u64, window: u64, what: u64) needs { Sys, std.Unsafe } {
+    let at = own(mem).tray
+    if at == 0 {
+        // A notification alone
+        if what == TRAY_GONE { change_tray(mem, window, 2, 0, 0) }
+        return
+    }
+    let t = peek<Tray>(at)
+    match what {
+        TRAY_AGAIN => change_tray(mem, window, 0, 0, 0),
+        TRAY_GONE => set_tray(mem, window, 0),
+        // The left button
+        0x202 => if t.items > 0 { give_answer(mem, t.text, wide_len(t.text), 2, 0) },
+        // The right one. Without being in front the menu wouldn't close by a click elsewhere.
+        0x205 => {
+            let _ = User.SetForegroundWindow(window)
+            show_tray_menu(mem, window, t)
+        },
+        _ => {},
+    }
+}
+
+/// The menu runs a loop, in which the app can change the icon and its texts, so it gets its own copy.
+fn show_tray_menu(mem: u64, window: u64, t: Tray) needs { Sys, std.Unsafe } {
+    let key_len = wide_len(t.text)
+    let items = text_at(t.text, 2)
+    let items_len = (text_at(items, t.items) - items) / 2
+    let text = new_text(key_len + 1 + items_len)
+    if text == 0 { return }
+    copy_units(t.text, text, key_len + 1)
+    copy_units(items, text + key_len * 2 + 2, items_len)
+    show_menu(mem, window, text, t.items)
+    let _ = Kernel.HeapFree(Kernel.GetProcessHeap(), 0, text)
+}
+
+/// A message in the corner of the screen. It comes from the tray icon, and brings a plain one when there's none.
+pub fn Window.notify(w: Window, title: str, body: str) needs { Sys, std.Unsafe } {
+    w.call(Desk.notify_address().raw(), joined(title, [body.clone()]), 0)
+}
+
+@target(os: "windows")
+@c_fn("sg_win_notify")
+pub fn sg_win_notify(mem: u64, window: u64, text: u64, len: u64, data: u64) {
+    provide { std.Unsafe } { provide { Sys } {
+        if own(mem).tray_call == 0 {
+            change_tray(mem, window, 0, 0, 0)
+            let f = Desk.tray_event_address().raw()
+            with_own(mem) { mut o => o.tray_call = f }
+        }
+        change_tray(mem, window, 1, text, text_at(text, 1))
+    } }
+}
+
+/// Opens Explorer with this file selected.
+pub fn Window.reveal(w: Window, path: str) needs { Sys, std.Unsafe } {
+    // No path has a quote in it, and one could end the argument
+    if path.contains("\"") { return }
+    let full = path.replace("/", "\\")
+    w.call(Desk.reveal_address().raw(), joined("explorer.exe", ["/select,\"$full\""]), 0)
+}
+
+@target(os: "windows")
+@c_fn("sg_win_reveal")
+pub fn sg_win_reveal(mem: u64, window: u64, text: u64, len: u64, data: u64) {
+    provide { std.Unsafe } { provide { Sys } {
+        let _ = Shell.ShellExecuteW(window, 0, text, text_at(text, 1), 0, 1)
+    } }
+}
+
+/// Makes this the only instance of the program with this name, and says whether it is. If there's one already, it gets
+/// this one's folder and arguments as the [[sg.Answer.Paths]] to `name`. Call it before the first frame, so a second
+/// window is never seen.
+pub fn Window.single(w: Window, name: str) -> bool needs { Sys, std.Unsafe } {
+    if w.mem == 0 { return true }
+    let mark = wide("sanguine:$name")
+    // It's held until the program ends
+    let mutex = Desk.CreateMutexW(0, 0, mark)
+    let first = Kernel.GetLastError() != 183
+    if first {
+        let _ = Desk.SetPropW(w.handle(), mark, 1)
+        return true
+    }
+    if mutex != 0 { let _ = Kernel.CloseHandle(mutex) }
+    // The other may just be opening its window
+    for i in 0u32..60 {
+        let other = marked_window(mark)
+        if other != 0 { return !hand_over(other, name) }
+        Kernel.Sleep(50)
+    }
+    // It's there but has no window: better two than none
+    true
+}
+
+fn marked_window(mark: [u16]) -> u64 needs { Desk } {
+    let at: u64 = 0
+    loop {
+        at = Desk.FindWindowExW(0, at, wide("Sanguine"), 0)
+        if at == 0 || Desk.GetPropW(at, mark) == 1 { return at }
+    }
+}
+
+fn hand_over(to: u64, name: str) -> bool needs { Kernel, Desk, std.Unsafe } {
+    let folder = Vec.filled<u16>(1024, 0)
+    let n = Desk.GetCurrentDirectoryW(1024, mut folder.view_of_mut())
+    let all: Vec<str> = [narrow(folder.view_of()[..std.num.min(n.to_u64(), 1023)])]
+    all.append_move(move arguments())
+    let units = wide(joined(name, all))
+    let at = new_text(units.len())
+    if at == 0 { return false }
+    write_units(at, units)
+    let process: u32 = 0
+    let _ = Desk.GetWindowThreadProcessId(to, mut process)
+    // It may come to the front, since the user just started it
+    let _ = Desk.AllowSetForegroundWindow(process)
+    let out: u64 = 0
+    let data = CopyData { kind: HANDED, bytes: (units.len() * 2).to_u32(), at }
+    let sent = Desk.SendMessageTimeoutW(to, WM_COPYDATA, 0, data, 2, 3000, mut out)
+    let _ = Kernel.HeapFree(Kernel.GetProcessHeap(), 0, at)
+    sent != 0 && out == 1
+}
+
+/// What the program was started with, without its own name.
+pub fn arguments() -> Vec<str> needs { Kernel, Desk, std.Unsafe } {
+    let n: i32 = 0
+    let list = Desk.CommandLineToArgvW(Kernel.GetCommandLineW(), mut n)
+    let out: Vec<str> = []
+    if list == 0 { return out }
+    for i in 1..n.to_u64() {
+        let at = peek<u64>(list + i * 8)
+        out.push(narrow(read_units(at, wide_len(at))))
+    }
+    let _ = Desk.LocalFree(list)
+    out
+}
+
+const RUN_KEY: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+const CURRENT_USER: u64 = 0xffff_ffff_8000_0001
+
+/// Starts this program with `arguments` when the user signs in, or no longer. `name` is what the user sees in the list of
+/// such programs.
+pub fn start_at_login(name: str, on: bool, arguments: str = "") -> bool needs { Desk } {
+    set_login(RUN_KEY, name, on, arguments)
+}
+
+pub fn starts_at_login(name: str) -> bool needs { Desk } { has_login(RUN_KEY, name) }
+
+fn set_login(key: str, name: str, on: bool, arguments: str) -> bool needs { Desk } {
+    if !on {
+        let code = Desk.RegDeleteKeyValueW(CURRENT_USER, wide(key), wide(name))
+        // It wasn't there
+        return code == 0 || code == 2
+    }
+    let path = Vec.filled<u16>(32768, 0)
+    let n = Desk.GetModuleFileNameW(0, mut path.view_of_mut(), 32768)
+    if n == 0 { return false }
+    let line = "\"${narrow(path.view_of()[..n.to_u64()])}\" $arguments"
+    let data = wide(line.trim())
+    Desk.RegSetKeyValueW(CURRENT_USER, wide(key), wide(name), 1, data, (data.len() * 2).to_u32()) == 0
+}
+
+fn has_login(key: str, name: str) -> bool needs { Desk } {
+    // RRF_RT_REG_SZ
+    Desk.RegGetText(CURRENT_USER, wide(key), wide(name), 2, 0, 0, 0) == 0
+}

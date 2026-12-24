@@ -1,0 +1,200 @@
+/// Pictures with their smaller versions, and the pages of the glyph atlas.
+namespace sg.d3d12
+
+/// Turns on smaller versions of pictures, so that they look good when they're shown smaller than they are. An app that
+/// shows pictures calls this once. Only this names the shader, so others don't contain it.
+pub fn Gpu.use_images(mut gpu: Gpu) {
+    if gpu.mips_ps.is_empty() { gpu.mips_ps.push_bytes(MIPS_PS) }
+    if gpu.pass_vs.is_empty() { gpu.pass_vs.push_bytes(BLUR_VS) }
+}
+
+/// The biggest side Direct3D can do
+const MOST_PIXELS: u32 = 16384
+
+fn Gpu.change_image(mut gpu: Gpu, change: sg.ImageChange) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    match change {
+        .Add { id, w, h, rgba } => {
+            let fits = w > 0 && h > 0 && w <= MOST_PIXELS && h <= MOST_PIXELS
+                && rgba.len() >= w.to_u64() * h.to_u64() * 4
+            if !fits || id.n == 0 || id.n >= TABLE_SIZE - FIRST_IMAGE { return }
+            gpu.place_image(id.n, w, h)?
+            gpu.upload_image(id.n, rgba)?
+        }
+        .Drop(id) => {
+            if id.n.to_u64() < gpu.images.len() && gpu.images[id.n].object != 0 {
+                gpu.retire(gpu.images[id.n])
+                gpu.images[id.n] = .{}
+            }
+        }
+    }
+}
+
+/// An empty texture for a picture, or the one it has if that fits.
+priv fn Gpu.place_image(mut gpu: Gpu, n: u32, w: u32, h: u32) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    while gpu.images.len() <= n.to_u64() { gpu.images.push(.{}) }
+    if gpu.images[n].object != 0 && gpu.images[n].w == w && gpu.images[n].h == h { return }
+    // An app that changes a picture drops it and gets the same id again, so its texture often fits
+    for i in 0..gpu.retired.len() {
+        let r = gpu.retired[i]
+        if r.texture.slot != FIRST_IMAGE + n || r.texture.w != w || r.texture.h != h { continue }
+        if r.fence <= gpu.fence_value { continue }
+        gpu.images[n] = r.texture
+        let _ = try gpu.retired.swap_remove(i)
+        return
+    }
+    let used = gpu.images[n].object != 0
+    if used { gpu.retire(gpu.images[n]) }
+    for r in gpu.retired { if r.texture.slot == FIRST_IMAGE + n { used = true } }
+    if used {
+        // The table mustn't change while the last frame reads it. This is rare, so waiting is fine.
+        gpu.wait_for(gpu.fence_value)?
+        for i in 0..gpu.retired.len() { if gpu.retired[i].texture.slot == FIRST_IMAGE + n { gpu.retired[i].texture.slot = 0 } }
+    }
+    let mips: u32 = 1
+    while !gpu.mips_ps.is_empty() && (std.num.max(w, h) >> mips) > 0 { mips += 1 }
+    if gpu.mips_ps.is_empty() { gpu.frame.drawn.needs_images += 1 }
+    let t = gpu.make_texture(w, h, mips, FMT_RGBA8, false)?
+    gpu.free_slots.push(t.slot)
+    t.slot = FIRST_IMAGE + n
+    gpu.describe(t.object, t.slot, SrvDesc { format: FMT_RGBA8, mips })
+    gpu.images[n] = t
+}
+
+/// Copies pixels into a picture, premultiplied, and makes its smaller versions.
+priv fn Gpu.upload_image(mut gpu: Gpu, n: u32, rgba: [u8]) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    let t = gpu.images[n]
+    let row = t.w.to_u64() * 4
+    let pitch = round_up(row, 256)
+    let buffer = gpu.make_buffer(pitch * t.h.to_u64(), HEAP_UPLOAD, STATE_GENERIC_READ)?
+    gpu.retire(Texture { object: buffer })
+    let at = map_buffer(buffer)?
+    let line: Vec<u8> = Vec.filled(row, 0)
+    for y in 0..t.h.to_u64() {
+        premultiply(rgba[y * row..(y + 1) * row], mut line)
+        Sys.copy_bytes(at + y * pitch, line, row)
+    }
+    gpu.barrier(t.object, t.state, STATE_COPY_DEST)
+    let from = CopyPlace { resource: buffer, kind: 1, format: FMT_RGBA8, w: t.w, h: t.h, depth: 1, pitch: pitch.to_u32() }
+    Calls.copy_texture(sg.com.slot(gpu.list, 16), gpu.list, CopyPlace { resource: t.object, kind: 0 }, 0, 0, 0, from,
+        Box3 { l: 0, t: 0, r: t.w, b: t.h })
+    gpu.barrier(t.object, STATE_COPY_DEST, STATE_READ)
+    gpu.images[n].state = STATE_READ
+    if t.mips > 1 { gpu.make_mips(t)? }
+}
+
+@overflow(wrap)
+fn premultiply(from: [u8], mut to: [u8]) {
+    let i: u64 = 0
+    while i + 3 < from.len() && i + 3 < to.len() {
+        let a = from[i + 3].to_u32()
+        if a == 255 {
+            to[i] = from[i]
+            to[i + 1] = from[i + 1]
+            to[i + 2] = from[i + 2]
+        } else {
+            to[i] = ((from[i].to_u32() * a + 127) / 255).to_u8()
+            to[i + 1] = ((from[i + 1].to_u32() * a + 127) / 255).to_u8()
+            to[i + 2] = ((from[i + 2].to_u32() * a + 127) / 255).to_u8()
+        }
+        to[i + 3] = from[i + 3]
+        i += 4
+    }
+}
+
+/// Fills every level from the one above it. All levels can be read before and after.
+priv fn Gpu.make_mips(mut gpu: Gpu, t: Texture) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    if gpu.mips_pipeline == 0 {
+        gpu.mips_pipeline = gpu.make_pipeline(gpu.pass_vs, gpu.mips_ps, FMT_RGBA8, REPLACE)?
+    }
+    gpu.set_pipeline(gpu.mips_pipeline)
+    Calls.set_u32(sg.com.slot(gpu.list, 20), gpu.list, 4)
+    for level in 1..t.mips {
+        let from = gpu.take_slot()?
+        let to = gpu.take_view()?
+        gpu.retire(Texture { slot: from, view: to })
+        gpu.describe(t.object, from, SrvDesc { format: FMT_RGBA8, first_mip: level - 1, mips: 1 })
+        gpu.describe_target(t.object, to, RtvDesc { format: FMT_RGBA8, mip: level })
+        let sw = std.num.max(t.w >> (level - 1), 1)
+        let sh = std.num.max(t.h >> (level - 1), 1)
+        let w = std.num.max(t.w >> level, 1)
+        let h = std.num.max(t.h >> level, 1)
+        gpu.level_barrier(t.object, level, STATE_READ, STATE_TARGET)
+        gpu.set_target(to, w, h)
+        gpu.set_constants(Constants {
+            first: from,
+            gamma: [sw.to_f32(), sh.to_f32(), sw.to_f32() / w.to_f32(), sh.to_f32() / h.to_f32()],
+        })
+        Calls.draw(sg.com.slot(gpu.list, 12), gpu.list, 3, 1, 0, 0)
+        gpu.level_barrier(t.object, level, STATE_TARGET, STATE_READ)
+    }
+}
+
+priv fn Gpu.level_barrier(gpu: Gpu, object: u64, level: u32, before: u32, after: u32) needs { Native, std.Unsafe } {
+    Calls.barriers(sg.com.slot(gpu.list, 26), gpu.list, 1, [Barrier { resource: object, sub: level, before, after }])
+}
+
+// ---- The glyph atlas ----
+
+const PAGE: u32 = 2048
+
+/// In a buffer a row of texels begins at a multiple of 256 bytes, and the first one at one of 512
+priv fn patch_size(p: sg.AtlasPatch) -> u64 {
+    let texel: u64 = if p.color { 4 } else { 1 }
+    round_up(round_up(p.w.to_u64() * texel, 256) * p.h.to_u64(), 512)
+}
+
+fn patch_bytes(patches: Vec<sg.AtlasPatch>) -> u64 {
+    let sum: u64 = 0
+    for p in patches { sum += patch_size(p) }
+    sum
+}
+
+/// Copies new glyphs into their pages. `base` is where the CPU sees `buffer`, and `at` where in it is room.
+fn Gpu.put_glyphs(mut gpu: Gpu, patches: Vec<sg.AtlasPatch>, buffer: u64, base: u64, at: u64)
+needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    if patches.is_empty() { return }
+    for p in patches { gpu.need_page(p.color, p.page)? }
+    gpu.pages_state(STATE_COPY_DEST)
+    let place = at
+    for p in patches {
+        let row = p.w.to_u64() * (if p.color { 4u64 } else { 1u64 })
+        let fits = p.x + p.w <= PAGE && p.y + p.h <= PAGE && p.page < MAX_PAGES && p.pixels.len() >= row * p.h.to_u64()
+        if p.w == 0 || p.h == 0 || !fits { continue }
+        let pitch = round_up(row, 256)
+        for y in 0..p.h.to_u64() {
+            Sys.copy_bytes(base + place + y * pitch, p.pixels.view_of()[y * row..(y + 1) * row], row)
+        }
+        let t = if p.color { gpu.color[p.page] } else { gpu.gray[p.page] }
+        let from = CopyPlace {
+            resource: buffer, kind: 1, offset: place, format: t.format, w: p.w, h: p.h, depth: 1, pitch: pitch.to_u32(),
+        }
+        Calls.copy_texture(sg.com.slot(gpu.list, 16), gpu.list, CopyPlace { resource: t.object, kind: 0 }, p.x, p.y, 0,
+            from, Box3 { l: 0, t: 0, r: p.w, b: p.h })
+        place += patch_size(p)
+    }
+    gpu.pages_state(STATE_READ)
+}
+
+/// New pages are empty, because new textures are.
+priv fn Gpu.need_page(mut gpu: Gpu, color: bool, page: u32) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    if page >= MAX_PAGES { return }
+    while (if color { gpu.color.len() } else { gpu.gray.len() }) <= page.to_u64() {
+        let format = if color { FMT_BGRA8 } else { FMT_R8 }
+        let t = gpu.make_texture(PAGE, PAGE, 1, format, false)?
+        gpu.free_slots.push(t.slot)
+        t.slot = if color { COLOR_PAGES + gpu.color.len().to_u32() } else { GRAY_PAGES + gpu.gray.len().to_u32() }
+        gpu.describe(t.object, t.slot, SrvDesc { format, mips: 1 })
+        if color { gpu.color.push(t) } else { gpu.gray.push(t) }
+    }
+}
+
+priv fn Gpu.pages_state(mut gpu: Gpu, state: u32) needs { Native, std.Unsafe } {
+    for i in 0..gpu.gray.len() {
+        gpu.barrier(gpu.gray[i].object, gpu.gray[i].state, state)
+        gpu.gray[i].state = state
+    }
+    for i in 0..gpu.color.len() {
+        gpu.barrier(gpu.color[i].object, gpu.color[i].state, state)
+        gpu.color[i].state = state
+    }
+}

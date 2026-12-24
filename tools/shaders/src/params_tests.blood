@@ -1,0 +1,24 @@
+namespace sg.shaders
+
+test "fields get places that don't cross four floats" {
+    let p = params_of("struct Params { float speed; // how fast; really\n float4 tint; float2 a, b; };")?
+    assert p.len() == 4
+    assert p[0].name == "speed" && p[0].at == 0
+    assert p[1].name == "tint" && p[1].at == 4 && p[1].kind == .Float4
+    assert p[2].name == "a" && p[2].at == 8
+    assert p[3].name == "b" && p[3].at == 10
+}
+
+test "a shader without numbers has none" { assert params_of("float4 shade(Pixel p, Params u) { return 1; }")?.len() == 0 }
+
+test "too many numbers and unknown types are refused" {
+    assert (try params_of("struct Params { float4 a, b, c, d; float e; };")).is_err()
+    assert (try params_of("struct Params { int a; };")).is_err()
+}
+
+test "numbers are read back from where they are put" {
+    let p = params_of("struct Params { float x; float3 y; Color z; };")?
+    assert read_params(p) == "    u.x = d[0].x;\n    u.y = d[0].yzw;\n    u.z = d[1].xyzw;\n"
+    let code = blood_params("Glow", "glow.hlsl", p)
+    assert code.contains("n[0] = p.x\n") && code.contains("n[3] = p.y[2]\n") && code.contains("n[7] = p.z.a\n")
+}

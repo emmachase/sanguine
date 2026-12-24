@@ -1,0 +1,45 @@
+/// What other threads have for the app. Around the loop:
+///
+///     let inbox: sg.Inbox<Found> = sg.Inbox.new()
+///     let to = inbox.sink()
+///     let waker = win.waker()
+///     scope {
+///         let search = fork { waker.send(to, look()) }
+///         while win.frame() { for found in inbox.take() { .. } .. }
+///         search.join_ok()
+///     }
+///     to.release()
+///     inbox.close()
+///
+/// A task can only borrow the standard library's own handles, not a struct around them, so it gets two of them.
+namespace sg
+
+/// Any thread puts things in with [[Waker.send]], and the app takes everything out in a frame.
+pub linear struct Inbox<T> { priv all: std.sync.Channel<T> }
+
+pub fn Inbox.new<T: std.Portable>() -> Inbox<T> { Inbox { all: std.sync.Channel.unbounded<T>() } }
+
+/// Everything that arrived since the last time, oldest first.
+pub fn Inbox.take<T: std.Portable>(inbox: Inbox<T>) -> Vec<T> {
+    let out: Vec<T> = []
+    let _ = inbox.all.drain(mut out)
+    out
+}
+
+/// For [[Waker.send]]. Several threads can use the same one.
+pub fn Inbox.sink<T: std.Portable>(inbox: Inbox<T>) -> std.sync.Sink<T> { inbox.all.sink() }
+
+/// Sinks may still exist: nothing goes in anymore.
+pub fn Inbox.close<T: std.Portable>(move inbox: Inbox<T>) {
+    let Inbox { all } = move inbox
+    all.close()
+    all.release()
+}
+
+/// Puts something into an [[Inbox]] and wakes the loop. False when the inbox is closed, a good moment for a thread to
+/// stop.
+pub fn Waker.send<T: std.Portable>(waker: Waker, to: std.sync.Sink<T>, move item: T) -> bool needs { Waking } {
+    let went = to.send(move item) is .Ok(_)
+    if went { waker.wake() }
+    went
+}
