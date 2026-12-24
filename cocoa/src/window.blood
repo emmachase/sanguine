@@ -501,7 +501,8 @@ pub fn read_input(mut to: Vec<u8>) -> bool needs { Unix } {
 /// close that first.
 pub fn give_reason(title: str, text: str, in_box: bool) needs { Native, std.Unsafe } {
     let _ = complain("$title: $text")
-    if in_box {
+    // AppKit only works on the first thread, and that can be the reason
+    if in_box && on_first_thread() {
         let pool = open_pool()
         start_app()
         turn(app(), c"activateIgnoringOtherApps:", true)

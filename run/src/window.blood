@@ -378,7 +378,7 @@ fn Window.do_requests(mut win: Window) needs { Native, std.Unsafe } {
 }
 
 /// A shader for `p.shader(..)` in a canvas, from the bytes that `shaders custom` made of an HLSL file.
-/// Direct3D and Vulkan each want their own: `if std.os.target() is .Linux { name_spirv() } else { name() }`.
+/// Every system wants another form. The `name_shader()` in the file it made has the one for the system it's built for.
 pub fn Window.add_shader(mut win: Window, move code: Vec<u8>) -> ShaderId needs { Native, std.Unsafe } {
     // A driven one otherwise only gets a renderer when somebody wants a picture
     if !win.screen.is_open() && win.driver.drive is .Some(_) {

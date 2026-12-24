@@ -139,7 +139,7 @@ All of them use `namespace sg` or one below it (`sg.win`, `sg.d3d12`, ..).
 
 ## Platforms
 
-An app has the same source everywhere. `run/src/{host,wayland,fonts,screen}.blood` know the systems, nothing else in `run`
+An app has the same source everywhere. `run/src/{host,wayland,mac,fonts,screen}.blood` know the systems, nothing else in `run`
 does. Blood has no files or bundles for one system only, so `sg.Native` names the services of all of them, and a function
 that calls one branches on `std.os.target()` directly. Blood cuts the other branches out of each function, but still
 compiles every function that any system's code calls. So:
@@ -147,7 +147,10 @@ compiles every function that any system's code calls. So:
 - What calls a foreign function that other systems lack (`@target` on it) asks `std.os.target()` in that same function,
   as in `wayland/src/sys.blood`. lld on Windows wants every name, even in code nobody reaches.
 - The services of `win`, `dwrite` and `d3d12` have no `@target`, since linkers for ELF drop such code first. This saves a
-  branch in a hundred functions. Whether Apple's linker does the same isn't tested.
+  branch in a hundred functions. On macOS only release builds drop it, so `run/mac/absent.c` has stand-ins for all of
+  them. `run/mac/absent.sh` writes it anew after those packages call something new.
+- What C or C++ a package has is compiled into every app that uses it. What's for tests is a package of its own, like
+  `metal/pretend`.
 
 What a platform has to provide:
 
@@ -162,6 +165,9 @@ What a platform has to provide:
 Linux needs Wayland and Vulkan 1.2 with descriptor indexing and timeline semaphores (Mesa's lavapipe will do), and has no
 dialogs, menus, tray, notifications, single instance or start at login yet. Where the compositor draws no title bars
 (GNOME) a window has none unless the app has its own (`own_bar`). `tools/linux/fake_compositor.py` tests windows.
+
+macOS needs version 15 on Apple silicon, as Blood does. There's no tray, notifications, single instance, start at login or
+backdrops yet. Nothing has run on a Mac so far: [macos.md](macos.md).
 
 ## Small programs
 
