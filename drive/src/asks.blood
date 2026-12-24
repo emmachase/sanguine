@@ -1,0 +1,84 @@
+/// Questions to the system, like which file to open. Driven, nothing opens: they're listed and answered by command.
+namespace sg.drive
+
+/// One the app waits for.
+pub struct Open { pub key: str, pub question: sg.Question }
+
+/// `open a picture "Choose" (png, jpg)`
+pub fn Open.text(o: Open) -> str {
+    match o.question {
+        .OpenFile { title, kinds, many, folder } => {
+            let out = if many { "open files" } else { "open a file" }
+            add_details(mut out, title, folder, kinds)
+            out
+        }
+        .SaveFile { title, kinds, name, folder } => {
+            let out = "save a file"
+            if !name.is_empty() { out.push(" as ${quote(name, LONG_TEXT)}") }
+            add_details(mut out, title, folder, kinds)
+            out
+        }
+        .PickFolder { title, folder } => {
+            let out = "pick a folder"
+            add_details(mut out, title, folder, [])
+            out
+        }
+        .Menu { items } => {
+            let out = "menu"
+            for i in 0..items.len() { if !items[i].is_empty() { out.push(" $i ${quote(items[i], LONG_TEXT)}") } }
+            out
+        }
+    }
+}
+
+priv fn add_details(mut out: str, title: str, folder: str, kinds: Vec<sg.FileKind>) {
+    if !title.is_empty() { out.push(", titled ${quote(title, LONG_TEXT)}") }
+    if !folder.is_empty() { out.push(", in $folder") }
+    let endings: Vec<str> = []
+    for k in kinds { for e in k.endings { endings.push(e.clone()) } }
+    if endings.len() > 0 { out.push(" (${std.text.join(endings, ", ")})") }
+}
+
+/// What to write to answer it.
+pub fn Open.how(o: Open) -> str {
+    match o.question {
+        .Menu { items: _ } => "answer '${o.key}' <item or number>",
+        .OpenFile { many, .. } if many => "answer '${o.key}' <path> [path ..]",
+        _ => "answer '${o.key}' <path>",
+    }
+}
+
+/// The answer in `words`, checked against the question.
+pub fn Open.answer(o: Open, words: Vec<str>) -> sg.Answer fails { Refused } {
+    if words.len() == 1 && words[0] == "cancel" { return .Cancelled }
+    if words.len() == 0 { fail Refused { why: "say what to answer: ${o.how()}, or cancel" } }
+    let many = false
+    match o.question {
+        .Menu { items } => {
+            let want = std.text.join(words, " ")
+            for i in 0..items.len() { if !items[i].is_empty() && items[i] == want { return .Item(i.to_u32()) } }
+            let n = std.text.parse_u64(want) catch { _ => items.len() }
+            if n < items.len() && !items[n].is_empty() { return .Item(n.to_u32()) }
+            fail Refused { why: "there's no item $want in this ${o.text()}" }
+        }
+        .OpenFile { many: several, .. } => many = several,
+        _ => {}
+    }
+    if words.len() > 1 && !many { fail Refused { why: "it takes one path, quote it when it has spaces: ${o.how()}" } }
+    .Paths(words.clone())
+}
+
+/// Which question is meant and what's answered: the key may be left out when only one is open.
+priv fn answer_to(open: Vec<Open>, words: Vec<str>) -> (u64, sg.Answer) fails { Refused } {
+    if open.len() == 0 { fail Refused { why: "the app doesn't ask anything. snap lists open questions" } }
+    for i in 0..open.len() {
+        if open[i].key != words[0] { continue }
+        let rest = words.clone()
+        rest.drop_front(1)
+        return (i, open[i].answer(rest)?)
+    }
+    if open.len() == 1 { return (0, open[0].answer(words)?) }
+    let keys: Vec<str> = []
+    for o in open { keys.push("'${o.key}'") }
+    fail Refused { why: "say which question: ${std.text.join(keys, ", ")}" }
+}

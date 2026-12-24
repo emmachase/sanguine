@@ -12,7 +12,7 @@ priv fn len_text(l: sg.Len) -> str {
 }
 
 priv fn align_text(a: sg.Align) -> str {
-    match a { .Start => ".Start", .Center => ".Center", .End => ".End", .Stretch => ".Stretch" }
+    match a { .Start => ".Start", .Center => ".Center", .End => ".End", .Stretch => ".Stretch", .Baseline => ".Baseline" }
 }
 
 priv fn justify_text(j: sg.Justify) -> str {
@@ -69,6 +69,9 @@ pub fn style_text(s: sg.Style) -> str {
     add_flag(mut out, "scroll_y", s.scroll_y)
     add_flag(mut out, "clip", s.clip)
     if s.place != .Inline { out.push(", place: ${place_text(s.place)}") }
+    add_number(mut out, "z", s.z.to_f32(), 0.0)
+    if s.image.n != 0 { out.push(", image: ${s.image.n}") }
+    if s.outline.n != 0 { out.push(", outline: ${s.outline.n}") }
     add_color(mut out, "bg", s.bg)
     add_color(mut out, "fg", s.fg)
     add_number(mut out, "border", s.border, 0.0)
@@ -90,7 +93,7 @@ pub fn style_text(s: sg.Style) -> str {
 priv fn place_text(p: sg.Place) -> str {
     match p {
         .Inline => ".Inline", .Absolute => ".Absolute", .Below => ".Below", .Above => ".Above", .LeftOf => ".LeftOf",
-        .RightOf => ".RightOf", .Center => ".Center",
+        .RightOf => ".RightOf", .Center => ".Center", .Window => ".Window",
     }
 }
 
@@ -113,6 +116,8 @@ pub fn get_text(ui: sg.Ui, sems: Vec<sg.Sem>, i: u64, mut refs: Refs) -> str {
     let shown = sems[i].bounds
     let visible = sems[i].visible
     out.push("place: ${rect_text(shown)} in the window")
+    let laid = ui.kept[k].laid
+    if ui.kept[k].moving && laid != shown { out.push(" on its way to ${rect_text(laid)}") }
     if visible.is_empty() { out.push(", offscreen") } else if visible != shown { out.push(", visible ${rect_text(visible)}") }
     out.push("\n")
     if sems[i].parent != sg.NIL { out.push("inside: ${describe_sem(ui, sems[sems[i].parent], mut refs)}\n") }

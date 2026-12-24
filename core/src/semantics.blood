@@ -139,6 +139,13 @@ pub fn Ui.text_of(ui: Ui, node: u64) -> view str {
 
 priv fn means_something(s: Style) -> bool {
     s.role != .None || !s.key.is_empty() || !s.label.is_empty() || s.pressable || s.focusable || s.scroll_x || s.scroll_y
+        || s.image.n != 0
+}
+
+/// A box with a picture and nothing in it is a picture, also when nobody says so.
+priv fn role_of(ui: Ui, n: u64) -> Role {
+    let role = ui.nodes[n].style.role
+    if role == .None && ui.nodes[n].style.image.n != 0 && ui.nodes[n].first == NIL && !ui.nodes[n].style.pressable { .Image } else { role }
 }
 
 /// Roles that people press or edit.
@@ -149,7 +156,7 @@ pub fn Role.is_active(role: Role) -> bool {
 /// Roles whose name is what's written inside when they have no label.
 pub fn Role.named_inside(role: Role) -> bool {
     role is .Button | .Link | .Checkbox | .Switch | .Radio | .MenuItem | .Tab | .ListItem | .TreeItem | .Cell
-        | .Heading | .Tooltip | .Text
+        | .Heading | .Tooltip | .Text | .Status | .Alert
 }
 
 /// The texts in it needn't be told again.
@@ -158,7 +165,7 @@ priv fn speaks_for_inside(s: Sem) -> bool { s.active || s.role.named_inside() }
 priv fn sem_of(ui: Ui, n: u64, said: u32, parent: u32) -> Sem {
     let id = ui.nodes[n].id
     let kept = ui.nodes[n].kept
-    let role = ui.nodes[n].style.role
+    let role = role_of(ui, n)
     let s = Sem {
         id, node: n.to_u32(), parent, depth: 0, role, said,
         active: ui.nodes[n].style.pressable || role.is_active(),
@@ -223,10 +230,11 @@ priv fn name_by_others(ui: Ui, mut list: Vec<Sem>) {
     }
 }
 
-pub const ROLES: [Role; 32] = [
+pub const ROLES: [Role; 37] = [
     .None, .Window, .Group, .Text, .Heading, .Button, .Link, .Checkbox, .Switch, .Radio, .Slider, .TextField, .TextArea,
     .Combo, .List, .ListItem, .Menu, .MenuItem, .Tab, .TabList, .TabPanel, .Dialog, .Tooltip, .Progress, .Image,
     .ScrollArea, .Table, .Row, .Cell, .Tree, .TreeItem, .Canvas,
+    .RadioGroup, .Status, .Alert, .Separator, .Toolbar,
 ]
 
 /// The role in small letters, as snapshots and selectors write it.
@@ -239,5 +247,7 @@ pub fn Role.name(role: Role) -> str {
         .TabPanel => "tabpanel", .Dialog => "dialog", .Tooltip => "tooltip", .Progress => "progress",
         .Image => "image", .ScrollArea => "scrollarea", .Table => "table", .Row => "row", .Cell => "cell",
         .Tree => "tree", .TreeItem => "treeitem", .Canvas => "canvas",
+        .RadioGroup => "radiogroup", .Status => "status", .Alert => "alert", .Separator => "separator",
+        .Toolbar => "toolbar",
     }
 }

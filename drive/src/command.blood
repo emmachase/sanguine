@@ -11,7 +11,7 @@ priv struct Verb {
     what: str
 }
 
-priv const VERBS: [Verb; 25] = [
+priv const VERBS: [Verb; 28] = [
     Verb { name: "snap", least: 0, flags: "depth=,rects,full,all", usage: "snap [sel] [--depth n] [--rects] [--full] [--all]", what: "what's in the window" },
     Verb { name: "find", least: 1, flags: "", usage: "find <text>", what: "nodes with that text in their name, key or value" },
     Verb { name: "get", least: 1, flags: "", usage: "get <sel>", what: "one node: place, states, style, what moves" },
@@ -21,6 +21,7 @@ priv const VERBS: [Verb; 25] = [
     Verb { name: "type", least: 1, flags: "replace,enter", usage: "type [sel] <text> [--replace] [--enter]", what: "types into it, or where the focus is" },
     Verb { name: "key", least: 1, flags: "", usage: "key <ctrl+s> [more keys]", what: "presses keys" },
     Verb { name: "scroll", least: 1, flags: "", usage: "scroll <sel> [down] [right]", what: "turns the wheel over it by points, or brings it into view" },
+    Verb { name: "pinch", least: 2, flags: "", usage: "pinch <sel> <1.5>", what: "zooms over it with two fingers" },
     Verb { name: "drag", least: 1, flags: "by=", usage: "drag <from> <to> | drag <sel> --by x,y", what: "drags with the mouse" },
     Verb { name: "focus", least: 1, flags: "", usage: "focus <sel>", what: "gives it the keyboard" },
     Verb { name: "resize", least: 2, flags: "", usage: "resize <w> <h>", what: "the window's inner size in points" },
@@ -28,6 +29,8 @@ priv const VERBS: [Verb; 25] = [
     Verb { name: "scale", least: 1, flags: "", usage: "scale <1.5>", what: "pixels per point" },
     Verb { name: "step", least: 1, flags: "", usage: "step <ms>", what: "lets exactly this much time pass" },
     Verb { name: "idle", least: 0, flags: "max=", usage: "idle [--max ms]", what: "lets time pass until nothing moves" },
+    Verb { name: "timer", least: 0, flags: "", usage: "timer", what: "jumps to the time the app waits for, which snap shows" },
+    Verb { name: "answer", least: 1, flags: "", usage: "answer [key] <path ..|item|cancel>", what: "answers a file dialog or menu, which snap lists" },
     Verb { name: "wait", least: 1, flags: "max=", usage: "wait <sel> [gone] [--max ms]", what: "waits for a node in real time, for work outside the window" },
     Verb { name: "shot", least: 0, flags: "of=,pad=,zoom=", usage: "shot <out.png> [--of sel] [--pad n] [--zoom n]", what: "a picture" },
     Verb { name: "strip", least: 0, flags: "every=,count=,of=", usage: "strip <out.png> [--every ms] [--count n] [--of sel] [action ..]", what: "an animation as one sheet of pictures" },
@@ -53,7 +56,7 @@ pub fn help_text() -> str {
 
 /// Whether it changes something, so it's answered with the difference and recorded.
 pub fn is_action(verb: str) -> bool {
-    for a in split_words("click hover type key scroll drag focus resize theme scale step idle wait") { if a == verb { return true } }
+    for a in split_words("click hover type key scroll drag focus resize theme scale step idle wait pinch timer answer") { if a == verb { return true } }
     false
 }
 

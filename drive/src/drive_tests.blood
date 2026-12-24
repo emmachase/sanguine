@@ -244,3 +244,55 @@ test "commands come as JSON or as words" {
     let back = Answered.parse(line)?
     assert back.id == 4 && !back.ok && back.text == "no\n" && back.save == b"abc"
 }
+
+test "a timer is told, not waited for, and can be jumped to" {
+    let b = bench()
+    let _ = say(mut b, "snap")
+    b.app.toast_until = b.ui.now + 5.0
+    let text = say(mut b, "idle")
+    assert text.contains("a timer waits, due in ") && text.contains("status \"Saved\" #toast")
+    // Calm long before the toast goes
+    assert b.ui.now + 4.0 < b.app.toast_until
+    assert say(mut b, "snap '#toast'").contains(" ms, timer jumps there\n")
+    let gone = say(mut b, "timer")
+    assert gone.starts_with("- ") && gone.contains("status \"Saved\" #toast")
+    assert b.ui.now >= b.app.toast_until && b.ui.now < b.app.toast_until + 0.1
+    assert say(mut b, "timer") == "refused: no timer is waiting"
+}
+
+test "questions to the system are listed and answered" {
+    let b = bench()
+    let _ = say(mut b, "snap")
+    assert say(mut b, "answer cancel") == "refused: the app doesn't ask anything. snap lists open questions"
+    b.app.question = .Some(.SaveFile { name: "a.json", kinds: [sg.FileKind { name: "JSON", endings: ["json"] }] })
+    assert say(mut b, "idle") == "asks 'file': save a file as \"a.json\" (json). answer 'file' <path>, or cancel\n"
+    assert say(mut b, "snap '#count'").contains("\nasks 'file': save a file")
+    assert say(mut b, "answer a b") == "refused: it takes one path, quote it when it has spaces: answer 'file' <path>"
+    assert say(mut b, "answer file 'C:/x y.json'") == "no change\n"
+    assert b.app.heard == "file: C:/x y.json "
+    assert !say(mut b, "snap '#count'").contains("asks")
+}
+
+test "a menu is answered by item or number" {
+    let b = bench()
+    let _ = say(mut b, "snap")
+    let menu: sg.Question = .Menu { items: ["Open", "", "Quit now"] }
+    b.app.question = .Some(menu.clone())
+    assert say(mut b, "idle") == "asks 'file': menu 0 \"Open\" 2 \"Quit now\". answer 'file' <item or number>, or cancel\n"
+    assert say(mut b, "answer 1") == "refused: there's no item 1 in this menu 0 \"Open\" 2 \"Quit now\""
+    let _ = say(mut b, "answer 'Quit now'")
+    b.app.question = .Some(menu.clone())
+    let _ = say(mut b, "idle")
+    let _ = say(mut b, "answer file 0")
+    b.app.question = .Some(move menu)
+    let _ = say(mut b, "idle")
+    let _ = say(mut b, "answer cancel")
+    assert b.app.heard == "file: item 2 file: item 0 file: cancelled "
+}
+
+test "pinching goes to where the node is" {
+    let b = bench()
+    let _ = say(mut b, "pinch '#list' 1.5")
+    assert b.app.heard == "pinch 1.5 "
+    assert say(mut b, "pinch '#list' 0") == "refused: pinch takes a selector and a factor, 2 makes things twice as big"
+}

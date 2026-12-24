@@ -7,6 +7,7 @@ priv fn hand_made(mut ui: sg.Ui, body: (mut sg.Ui) -> ()) {
     put_open(mut ui, 0.0, 0.0, ui.size.x, ui.size.y)
     body(mut ui)
     ui.open.clear()
+    sg.arrange(mut ui)
     ui.again = false
 }
 
@@ -25,6 +26,7 @@ priv fn put_node(mut ui: sg.Ui, n: u64, r: sg.Rect) {
     ui.nodes[n].rect = sg.rect(r.x - origin.x, r.y - origin.y, r.w, r.h)
     let k = ui.nodes[n].kept
     ui.kept[k].shown = r
+    ui.kept[k].laid = r
     ui.kept[k].visible = r
 }
 
@@ -53,6 +55,9 @@ struct Pretend {
     pictures: u64 = 0
     /// Copies something and wants it back
     asks: bool = false
+    question: Option<sg.Question> = .None
+    /// A toast that goes away at this time, 0 for none
+    toast_until: f64 = 0.0
 }
 
 fn Pretend.view(mut app: Pretend, mut ui: sg.Ui) {
@@ -92,6 +97,11 @@ fn Pretend.view(mut app: Pretend, mut ui: sg.Ui) {
             ui.kept[ui.nodes[ui.here()].kept].moving = app.slide > 0.0
             if app.button(mut ui, "yes", "Yes", 120.0, 100.0, false) { app.dialog = false }
         }
+    }
+    if app.toast_until > ui.now {
+        ui.text("Saved", key: "toast", role: .Status)
+        put(mut ui, 300.0, 270.0, 80.0, 20.0)
+        ui.wake_in(app.toast_until - ui.now)
     }
     app.slide = (app.slide - 10.0).max(0.0)
     ui.awake = app.slide > 0.0 || app.spin
@@ -142,7 +152,7 @@ fn Pretend.route(mut app: Pretend, mut ui: sg.Ui, events: Vec<sg.Event>) {
                 app.typed.push(t)
                 app.heard.push("'$t' ")
             }
-            .Wheel { at: _, dx: _, dy, precise: _, mods: _ } => {
+            .Wheel { at: _, dx: _, dy, precise: _, mods: _, phase: _ } => {
                 for k in mut ui.kept { if k.scroll_max.y > 0.0 { k.scroll.y = (k.scroll.y + dy).clamp(0.0, k.scroll_max.y) } }
             }
             .Resize { w, h, scale } => {
@@ -150,6 +160,12 @@ fn Pretend.route(mut app: Pretend, mut ui: sg.Ui, events: Vec<sg.Event>) {
                 ui.scale = scale
             }
             .Dark(on) => ui.dark = on,
+            .Answer { key, answer } => app.heard.push(match answer {
+                .Paths(p) => "$key: ${std.text.join(p, "|")} ",
+                .Item(i) => "$key: item $i ",
+                .Cancelled => "$key: cancelled ",
+            }),
+            .Pinch { at: _, scale, phase } => if phase == .Moving { app.heard.push("pinch ${num(scale)} ") },
             .Paste(t) => app.heard.push("paste '$t' "),
             _ => {}
         }
@@ -170,6 +186,8 @@ fn Pretend.frame(mut app: Pretend, mut ui: sg.Ui, events: Vec<sg.Event>, secs: f
         ui.requests.push(.Paste)
         app.asks = false
     }
+    if app.question is .Some(q) { ui.requests.push(.Ask { key: "file", question: q.clone() }) }
+    app.question = .None
     ui.open.clear()
     ui.again = false
     // What the click changed is declared again before anything is told

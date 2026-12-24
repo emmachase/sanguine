@@ -25,6 +25,10 @@ pub struct Page {
     pub scale: f32 = 1.0
     pub dark: bool = true
     pub focus: u64 = 0
+    /// Milliseconds until the app wants a frame although nothing happens, less than 0 for never
+    pub wakes: f64 = -1.0
+    /// Key and text of each question to the system that's open
+    pub asks: Vec<(str, str)> = []
 }
 
 /// How much of a page to write.
@@ -67,6 +71,7 @@ pub fn quote(s: str, max: u64) -> str {
 pub fn page_of(ui: sg.Ui, all: bool) -> Page {
     let sems = ui.semantics()
     let page = Page { w: ui.size.x, h: ui.size.y, scale: ui.scale, dark: ui.dark, focus: ui.focus }
+    if ui.wake_at < sg.NEVER { page.wakes = ((ui.wake_at - ui.now) * 1000.0).round().max(0.0) }
     // For each one the entry it belongs to
     let entry: Vec<u32> = []
     for s in sems {
@@ -119,6 +124,7 @@ priv fn add_state(mut out: str, on: bool, what: str) {
 priv fn states_text(ui: sg.Ui, s: sg.Sem) -> str {
     let out: str = ""
     add_state(mut out, s.disabled, "disabled")
+    add_state(mut out, ui.kept[ui.nodes[s.node].kept].cut, "cut off")
     if s.scrolls {
         let k = ui.nodes[s.node].kept
         let max = ui.kept[k].scroll_max
@@ -247,8 +253,12 @@ pub fn Page.head(page: Page, mut refs: Refs) -> str {
     out.push(if page.dark { " dark" } else { " light" })
     if page.focus != 0 { out.push(" focus=${refs.name(page.focus)}") }
     out.push("\n")
+    if page.wakes >= 0.0 { out.push("${page.timer_line()}\n") }
+    for a in page.asks { out.push("asks '${a.0}': ${a.1}\n") }
     out
 }
+
+priv fn Page.timer_line(page: Page) -> str { "a timer waits, due in ${num(page.wakes.to_f32())} ms, timer jumps there" }
 
 /// Gives every entry its ref, and keeps what it looks like for when it's gone.
 pub fn Page.learn(page: Page, mut refs: Refs) {
@@ -269,6 +279,8 @@ pub fn changes(old: Page, new: Page, mut refs: Refs) -> str {
     if old.w != new.w || old.h != new.h || old.scale != new.scale || old.dark != new.dark {
         lines.push(Page { w: new.w, h: new.h, scale: new.scale, dark: new.dark }.head(mut refs).trim())
     }
+    if old.wakes < 0.0 && new.wakes >= 0.0 { lines.push(new.timer_line()) }
+    for a in new.asks { if !old.asks.contains(a) { lines.push("asks '${a.0}': ${a.1}") } }
     for i in 0..old.entries.len() {
         if after.contains(old.entries[i].id) || (old.entries[i].parent != 0 && !after.contains(old.entries[i].parent)) { continue }
         let n = old.inside(i)
@@ -313,7 +325,7 @@ pub fn changes(old: Page, new: Page, mut refs: Refs) -> str {
 
 /// Whether nothing worth telling is different.
 pub fn Page.same_as(a: Page, b: Page) -> bool {
-    if a.entries.len() != b.entries.len() || a.focus != b.focus || a.dark != b.dark || a.w != b.w || a.h != b.h { return false }
+    if a.entries.len() != b.entries.len() || a.focus != b.focus || a.dark != b.dark || a.w != b.w || a.h != b.h || a.asks != b.asks { return false }
     for i in 0..a.entries.len() {
         if a.entries[i].id != b.entries[i].id || !what_changed(a.entries[i], b.entries[i]).is_empty() { return false }
     }

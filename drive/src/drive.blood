@@ -19,8 +19,9 @@
 /// ```
 ///
 /// - While `ui.finish()` says `.Again` the host does what it always does, [[Drive.turn]] isn't asked.
-/// - Time is the host's `now`, and only moves by `secs`. It's never more than a 60th of a second.
-/// - A driven app leaves [[sg.Ui.requests]] alone: copying, pasting and opening links are answered and told here.
+/// - Time is the host's `now`, and only moves by `secs`: a 60th of a second or less, or more to jump to
+///   [[sg.Ui.wake_at]]. A driven app never wakes up for that by itself.
+/// - The host leaves [[sg.Ui.requests]] alone: copying, pasting, links, file dialogs and menus are told and answered here.
 /// - A host that can't draw calls [[Drive.blind]] instead of [[Drive.see]].
 /// - [[Drive.took]] is optional and only feeds `perf`.
 namespace sg.drive
@@ -56,6 +57,10 @@ priv enum Step {
     /// A part of the way from slot 0 to slot 1, or by this much
     Toward { by: Option<sg.Vec2>, part: f32 }
     Wheel(sg.Vec2)
+    Pinch(f32)
+    /// To the time the app waits for
+    Jump
+    Reply(Vec<str>)
     ClickInto(u64)
     HasFocus
     GiveFocus(u64)
@@ -119,6 +124,7 @@ pub struct Drive {
     seen_frame: u64 = 0
     clipboard: str = ""
     paste_due: bool = false
+    open: Vec<Open> = []
 
     // Lint
     lists: Lists
@@ -215,7 +221,7 @@ pub fn Drive.turn(mut d: Drive, mut ui: sg.Ui) -> Turn {
         if d.settle(ui, PATIENCE) is .Some(t) { return d.frame([], TICK, false) }
         d.started = true
         d.new_step()
-        d.last = page_of(ui, false)
+        d.last = d.page(ui, false)
         d.last.learn(mut d.refs)
         d.lists = lists_of(ui)
         d.start = d.last.text(mut d.refs, Show {})
@@ -281,8 +287,20 @@ priv fn Drive.watch(mut d: Drive, ui: sg.Ui) {
             .Title(title) => d.notes.push("window title ${quote(title, LONG_TEXT)}"),
             .Cursor(_) => {}
             .Ime(_) => {}
+            .Ask { key, question } => {
+                let at = d.open.find_index { o => o.key == key }
+                if at is .Some(i) { let _ = d.open.try_remove(i) }
+                d.open.push(Open { key: key.clone(), question: question.clone() })
+            }
         }
     }
+}
+
+/// The page with what only the driver knows.
+priv fn Drive.page(d: Drive, ui: sg.Ui, all: bool) -> Page {
+    let page = page_of(ui, all)
+    for o in d.open { page.asks.push((o.key.clone(), "${o.text()}. ${o.how()}, or cancel")) }
+    page
 }
 
 /// Puts steps right after the current one.
@@ -401,7 +419,18 @@ priv fn Drive.run(mut d: Drive, mut ui: sg.Ui, move step: Step) -> Did fails { R
             d.points[1] = to
             .Then(d.frame([.Move(from.add(to.sub(from).scale(part)))], TICK, false))
         }
-        .Wheel(v) => .Then(d.frame([.Wheel { at: d.points[0], dx: v.x, dy: v.y, precise: true, mods: .{} }], TICK, false)),
+        .Wheel(v) => .Then(d.frame([.Wheel { at: d.points[0], dx: v.x, dy: v.y, precise: false, mods: .{} }], TICK, false)),
+        .Pinch(scale) => .Then(d.frame([.Pinch { at: d.points[0], scale, phase: .Moving }, .Pinch { at: d.points[0], scale: 1.0, phase: .Ended }], TICK, false)),
+        .Jump => {
+            if ui.wake_at >= sg.NEVER { fail Refused { why: "no timer is waiting" } }
+            .Then(d.frame([], (ui.wake_at - ui.now).to_f32().max(0.0), false))
+        }
+        .Reply(words) => {
+            let (i, answer) = answer_to(d.open, words)?
+            let key = d.open[i].key.clone()
+            let _ = d.open.try_remove(i)
+            .Then(d.frame([.Answer { key, answer }], TICK, false))
+        }
         .ClickInto(slot) => {
             let n = node_or_refuse(ui, d.nodes[slot], d.refs)?
             if node_of(ui, ui.focus) is .Some(f) && is_inside(ui, f, n) { return .Next }
@@ -441,7 +470,7 @@ priv fn Drive.run(mut d: Drive, mut ui: sg.Ui, move step: Step) -> Did fails { R
             let there = Selector.parse(sel, d.refs)?.all(ui, ui.semantics(), d.refs).len() > 0
             if there != gone { return .Next }
             if d.spent >= max {
-                let page = page_of(ui, false)
+                let page = d.page(ui, false)
                 page.learn(mut d.refs)
                 fail Refused {
                     why: "$sel is ${if gone { "still there" } else { "not there" }} after ${num(max * 1000.0)} ms. --max ms waits longer, snap shows what's there",
@@ -559,7 +588,7 @@ priv fn Drive.check_on_top(mut d: Drive, ui: sg.Ui, slot: u64) fails { Refused }
 
 /// Declares once more without any time or input: a view that isn't the same then has effects.
 priv fn Drive.check_still(mut d: Drive, ui: sg.Ui) -> Did {
-    let page = page_of(ui, true)
+    let page = d.page(ui, true)
     if d.count == 0 {
         page.learn(mut d.refs)
         d.last = move page
@@ -577,7 +606,7 @@ priv fn Drive.check_still(mut d: Drive, ui: sg.Ui) -> Did {
             at: [],
         })
     }
-    d.last = page_of(ui, false)
+    d.last = d.page(ui, false)
     .Next
 }
 
@@ -627,7 +656,7 @@ priv fn where_seen(all: Vec<Setting>, at: Vec<u64>) -> str {
 
 /// Answers with what's different from what was told last.
 priv fn Drive.answer(mut d: Drive, ui: sg.Ui) {
-    let page = page_of(ui, false)
+    let page = d.page(ui, false)
     page.learn(mut d.refs)
     let lists = lists_of(ui)
     d.unkeyed.append_copy(d.lists.moved(lists))
@@ -688,7 +717,7 @@ priv fn Drive.begin_replayed(mut d: Drive) {
 priv fn Drive.start_replay(mut d: Drive, ui: sg.Ui) fails { Refused } {
     let (start, log) = parse_recording(d.input)?
     if log.len() == 0 { fail Refused { why: "nothing is recorded in that file" } }
-    let page = page_of(ui, false)
+    let page = d.page(ui, false)
     let now = page.text(mut d.refs, Show {})
     if now != start { fail Refused { why: "the app isn't where the recording began. Start it anew: sg stop, sg start <app>. At its start there was:\n$start" } }
     d.last = move page
@@ -709,15 +738,15 @@ priv fn Drive.tell_about(mut d: Drive, ui: sg.Ui) fails { Refused } {
             if d.command.words.len() > 0 {
                 show.root = d.nodes[0]
                 // What's folded away shows itself when it's asked for
-                if page_of(ui, false).find(show.root) is .None { all = true }
+                if d.page(ui, false).find(show.root) is .None { all = true }
             }
-            let page = page_of(ui, all)
+            let page = d.page(ui, all)
             page.learn(mut d.refs)
             let text: str = ""
             for n in d.notes { text.push("$n\n") }
             text.push(page.text(mut d.refs, show))
-            if !(page_of(ui, false).same_as(d.last)) { d.rev += 1 }
-            d.last = page_of(ui, false)
+            if !(d.page(ui, false).same_as(d.last)) { d.rev += 1 }
+            d.last = d.page(ui, false)
             d.finish(true, move text, [])
         }
         "find" => d.finish(true, d.find_text(ui)?, []),
@@ -749,7 +778,7 @@ priv fn Drive.tell_about(mut d: Drive, ui: sg.Ui) fails { Refused } {
 
 priv fn Drive.find_text(mut d: Drive, ui: sg.Ui) -> str fails { Refused } {
     let want = std.text.ascii_lower_str(std.text.join(d.command.words, " "))
-    let page = page_of(ui, false)
+    let page = d.page(ui, false)
     page.learn(mut d.refs)
     let out: str = ""
     let count: u64 = 0
@@ -796,7 +825,7 @@ priv fn Drive.tell_strip(mut d: Drive, ui: sg.Ui) fails { Refused } {
     let sheet = contact_sheet(cuts, d.times, 1600)
     let png = sheet.to_png()
     let text = "${cuts.len()} pictures on ${sheet.w}x${sheet.h} pixels, with their milliseconds\n"
-    let page = page_of(ui, false)
+    let page = d.page(ui, false)
     page.learn(mut d.refs)
     text.push(changes(d.last, page, mut d.refs))
     d.last = move page

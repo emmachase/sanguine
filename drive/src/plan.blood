@@ -72,6 +72,13 @@ priv fn plan_action(c: Command) -> Vec<Step> fails { Refused } {
                 steps.push(.Wheel(sg.vec2(right, down)))
             }
         }
+        "pinch" => {
+            let by = to_number(c.words[c.words.len() - 1], "how much to pinch")?
+            if by <= 0.0 || by > 100.0 || c.words.len() != 2 { fail Refused { why: "pinch takes a selector and a factor, 2 makes things twice as big" } }
+            steps = [.Find { slot: 0, sel: c.words[0].clone() }, .Reveal(0), .Point { slot: 0, at: .None }, .Pinch(by)]
+        }
+        "timer" => steps.push(.Jump),
+        "answer" => steps.push(.Reply(c.words.clone())),
         "drag" => {
             let by: Option<sg.Vec2> = .None
             if c.value("by") is .Some(text) { by = .Some(pair(text, "--by")?) }

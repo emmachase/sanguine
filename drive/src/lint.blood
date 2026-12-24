@@ -12,8 +12,8 @@ pub struct Finding {
     pub fix: str
 }
 
-pub const RULES: [str; 12] = [
-    "overflow", "text-clipped", "overlap", "contrast", "target-size", "no-name", "no-role", "duplicate-key", "unkeyed-list",
+pub const RULES: [str; 13] = [
+    "overflow", "text-clipped", "overlap", "contrast", "target-size", "no-name", "no-alt", "no-role", "duplicate-key", "unkeyed-list",
     "unreachable", "impure-view", "restless",
 ]
 
@@ -24,6 +24,8 @@ priv struct Lint {
     sem_at: Vec<u32>
     /// For each node what it's stacked on: nodes with different layers may cover each other
     layer: Vec<u32>
+    /// For each node its place in [[sg.Ui.order]], more is further up
+    height: Vec<u64>
     found: Vec<Finding> = []
 }
 
@@ -35,9 +37,12 @@ pub fn lint(ui: sg.Ui, mut refs: Refs) -> Vec<Finding> {
     for n in 0..ui.nodes.len() {
         let p = ui.nodes[n].parent
         let own = p == sg.NIL || ui.nodes[n].style.place != .Inline || ui.nodes[p].style.flow == .Stack
+            || ui.nodes[n].style.z != 0
         layer.push(if own { n.to_u32() } else { layer[p] })
     }
-    let l = Lint { sems, sem_at, layer }
+    let height: Vec<u64> = Vec.filled(ui.nodes.len(), 0u64)
+    for i in 0..ui.order.len() { height[ui.order[i]] = i }
+    let l = Lint { sems, sem_at, layer, height }
     for n in 0..ui.nodes.len() {
         if ui.is_gone(n) { continue }
         lint_overflow(ui, n, mut l, mut refs)
@@ -49,7 +54,7 @@ pub fn lint(ui: sg.Ui, mut refs: Refs) -> Vec<Finding> {
     lint_overlaps(ui, mut l, mut refs)
     lint_active(ui, mut l, mut refs)
     lint_keys(ui, mut l, mut refs)
-    let Lint { sems: _, sem_at: _, layer: _, found } = move l
+    let Lint { sems: _, sem_at: _, layer: _, height: _, found } = move l
     found
 }
 
@@ -89,17 +94,16 @@ priv fn lint_overflow(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
 
 priv fn lint_text(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
     let r = ui.nodes[n].rect
-    let para = ui.nodes[n].para
-    if para != sg.NIL && para < ui.texts.paras.len() {
-        let need = sg.vec2(ui.texts.paras[para].w, ui.texts.paras[para].h)
-        if need.x > r.w + 0.5 || need.y > r.h + 0.5 {
-            add(
-                mut l, ui, mut refs, "text-clipped", n,
-                "the text needs ${num(need.x)}x${num(need.y)} and has ${num(r.w)}x${num(r.h)}",
-                if need.x > r.w + 0.5 { "a wider box, or lines: 1 for an ellipsis" } else { "h: .Fit, or lines: n for an ellipsis" },
-            )
-            return
+    if ui.kept[ui.nodes[n].kept].cut {
+        // With `lines` it ends in an ellipsis, so it's meant
+        if ui.nodes[n].style.lines > 0 { return }
+        let what = "some of the text is cut off, it has ${num(r.w)}x${num(r.h)}"
+        let para = ui.nodes[n].para
+        if para != sg.NIL && para < ui.texts.paras.len() {
+            what = "the text needs ${num(ui.texts.paras[para].w)}x${num(ui.texts.paras[para].h)} and has ${num(r.w)}x${num(r.h)}"
         }
+        add(mut l, ui, mut refs, "text-clipped", n, move what, "a bigger box, h: .Fit, or lines: 1 for an ellipsis")
+        return
     }
     let k = ui.nodes[n].kept
     let shown = ui.kept[k].shown
@@ -167,7 +171,7 @@ priv fn lint_contrast(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
     while at != sg.NIL {
         // Something painted by hand behind it: unknown colors. Disabled things may be faint.
         if ui.nodes[at].marks_to > ui.nodes[at].marks_from || ui.nodes[at].style.disabled { return }
-        if ui.nodes[at].style.role == .Image { return }
+        if ui.nodes[at].style.role == .Image || ui.nodes[at].style.image.n != 0 { return }
         fg = fg.or_else(ui.nodes[at].style.fg)
         size = sg.or_else(size, ui.nodes[at].style.size)
         if weight == .Theme { weight = ui.nodes[at].style.weight }
@@ -178,15 +182,32 @@ priv fn lint_contrast(ui: sg.Ui, n: u64, mut l: Lint, mut refs: Refs) {
     if ui.text_of(n).trim().is_empty() { return }
     let (colors, opacity) = behind(ui, n)
     if opacity * fg.a <= 0.01 { return }
-    let large = size >= 24.0 || (size >= 18.66 && weight == .Bold)
-    let want: f32 = if large { 3.0 } else { 4.5 }
+    // Rich text: the first part that's too faint speaks for all
+    for i in ui.nodes[n].spans_from.to_u64()..ui.nodes[n].spans_to.to_u64() {
+        let own = ui.spans[i].fg.or_else(fg)
+        let under: Vec<sg.Color> = []
+        let bg = ui.spans[i].bg
+        for c in colors { under.push(if bg.is_set() { over(bg, c, opacity) } else { c }) }
+        let heavy = if ui.spans[i].weight == .Theme { weight } else { ui.spans[i].weight }
+        if told_faint(ui, n, own, opacity, under, sg.or_else(ui.spans[i].size, size), heavy, mut l, mut refs) { return }
+    }
+    if ui.nodes[n].spans_to > ui.nodes[n].spans_from { return }
+    let _ = told_faint(ui, n, fg, opacity, colors, size, weight, mut l, mut refs)
+}
+
+priv fn told_faint(
+    ui: sg.Ui, n: u64, fg: sg.Color, opacity: f32, colors: Vec<sg.Color>, size: f32, weight: sg.Weight, mut l: Lint, mut refs: Refs,
+) -> bool {
+    let bold = match weight { .Bold => true, .Exact(w) => w >= 700, _ => false }
+    let want: f32 = if size >= 24.0 || (size >= 18.66 && bold) { 3.0 } else { 4.5 }
     let (has, on) = worst_contrast(fg, opacity, colors)
-    if has >= want { return }
+    if has >= want { return false }
     add(
         mut l, ui, mut refs, "contrast", n,
         "${num(has)} of ${num(want)}: ${color_text(fg)}${if opacity < 1.0 { " at opacity ${num(opacity)}" } else { "" }} on ${color_text(on)}",
         readable(fg, opacity, colors, want),
     )
+    true
 }
 
 /// The color nearest to `fg` that has enough contrast.
@@ -212,7 +233,7 @@ priv fn lint_overlaps(ui: sg.Ui, mut l: Lint, mut refs: Refs) {
         let left: u64 = 8
         while at != sg.NIL && left > 0 {
             left -= 1
-            if ui.nodes[at].style.place == .Inline && !ui.is_gone(at.to_u64()) {
+            if l.layer[at] != at && !ui.is_gone(at.to_u64()) {
                 let both = ui.nodes[n].rect.intersect(ui.nodes[at].rect)
                 if both.w > 0.5 && both.h > 0.5 {
                     told.insert((n.to_u32(), at), true)
@@ -237,9 +258,10 @@ priv fn lint_overlaps(ui: sg.Ui, mut l: Lint, mut refs: Refs) {
             let both = l.sems[active[a]].visible.intersect(l.sems[active[b]].visible)
             if both.w <= 0.5 || both.h <= 0.5 || l.layer[p] != l.layer[q] { continue }
             if is_inside(ui, q, p) || told.contains((p, q)) { continue }
-            let other = whereabouts(ui, l.sems, q, mut refs)
+            let below = if l.height[p] <= l.height[q] { p } else { q }
+            let other = whereabouts(ui, l.sems, if below == p { q } else { p }, mut refs)
             add(
-                mut l, ui, mut refs, "overlap", p.to_u64(), "$other covers ${num(both.w)}x${num(both.h)} of it, so presses there miss",
+                mut l, ui, mut refs, "overlap", below.to_u64(), "$other covers ${num(both.w)}x${num(both.h)} of it, so presses there miss",
                 "more room between them",
             )
         }
@@ -265,11 +287,14 @@ priv fn lint_active(ui: sg.Ui, mut l: Lint, mut refs: Refs) {
         if (active || role == .Dialog) && l.sems[i].name.is_empty() {
             add(mut l, ui, mut refs, "no-name", n, "nothing says what it is", "label: \"..\" on it")
         }
+        if role == .Image && l.sems[i].named != .Label && l.sems[i].name.is_empty() && !l.sems[i].folded {
+            add(mut l, ui, mut refs, "no-alt", n, "is a picture nobody describes", "label: \"..\" on it, or label: \" \" when it only decorates")
+        }
         if active && role == .None {
             add(mut l, ui, mut refs, "no-role", n, "can be pressed but has no role", "role: .Button, or what it is")
         }
         if l.sems[i].disabled || !(active || l.sems[i].focusable) { continue }
-        let r = l.sems[i].bounds
+        let r = laid_at(ui, l.sems[i])
         if r.is_empty() {
             add(mut l, ui, mut refs, "unreachable", n, "is ${num(r.w)}x${num(r.h)}, so nobody can press it", "w and h on it, or don't declare it")
             continue
@@ -294,14 +319,17 @@ priv fn can_scroll_to(ui: sg.Ui, n: u64) -> bool {
     false
 }
 
+/// Where layout wants it, whatever moves.
+priv fn laid_at(ui: sg.Ui, s: sg.Sem) -> sg.Rect { ui.kept[ui.nodes[s.node].kept].laid }
+
 /// Small is fine when a circle 24 wide around it touches nothing else to press.
 priv fn lint_target(ui: sg.Ui, i: u64, mut l: Lint, mut refs: Refs) {
-    let r = l.sems[i].bounds
+    let r = laid_at(ui, l.sems[i])
     let at = r.center()
     for k in 0..l.sems.len() {
-        if k == i || !l.sems[k].active || l.sems[k].bounds.is_empty() { continue }
+        if k == i || !l.sems[k].active || laid_at(ui, l.sems[k]).is_empty() { continue }
         if is_inside(ui, l.sems[k].node, l.sems[i].node) || is_inside(ui, l.sems[i].node, l.sems[k].node) { continue }
-        let o = l.sems[k].bounds
+        let o = laid_at(ui, l.sems[k])
         let small = o.w < 24.0 || o.h < 24.0
         let gap = at.sub(sg.vec2(at.x.max(o.x).min(o.right()), at.y.max(o.y).min(o.bottom()))).length()
         if gap >= 12.0 && !(small && at.sub(o.center()).length() < 24.0) { continue }

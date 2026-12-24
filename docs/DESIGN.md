@@ -39,6 +39,11 @@ pub fn main() {
   hand. `Ui` itself has no effects, so views run in tests without a window.
 - Containers return nothing. Inside one, `ui.clicked()`, `ui.hovered()`, `ui.drag()` and the like are about the open
   node. Widgets that are pressed or edited return `bool`.
+- Sizes are known after layout: `ui.laid()` and `ui.rect_of(id)` give the last one, and when it changes the app declares
+  again before anything is painted.
+- `ui.wake_in(secs)` asks for a frame later. Without it, and with nothing moving, there are no frames.
+- Closures can't be stored, so questions to the system have a key: `ui.ask("save", .SaveFile { .. })` now,
+  `if ui.answer("save") is .Some(a)` some frames later. The headless driver sees and answers them too.
 - `hover:`, `press:`, `focus:`, `enter:` and `exit:` each take a `Look`, and everything moves there by itself.
 
 ## A frame
@@ -49,13 +54,20 @@ pub fn main() {
    pass, the rest waits for the next.
 2. The app declares. Reading a signal that says something happened sets `ui.again`.
 3. `retire`: nodes that weren't declared go, or play their `exit` as ghosts.
-4. `layout`: the final rectangles, relative to the parent. It never sees animated values.
+4. `layout`: the final rectangles, relative to the parent. It never sees animated values. `arrange` then sets the order
+   for painting and the pointer: siblings by `z`, floating nodes last.
 5. `move_on`: springs take what's shown toward the target.
 6. `settle_input`: what's under the pointer now that things have moved.
 7. `paint`: writes the `Scene`.
 
 If input was used, the app declares again before anything is painted (3 passes at most), so nothing shown is a frame
 old. When nothing moves and nothing arrives, the host sleeps in the system: 0% CPU and GPU.
+
+## Threads
+
+The window has a thread of its own that only pumps messages, so the app's loop keeps running while the user drags or
+resizes. It puts `Event`s into a queue and wakes the app's thread, which owns everything else: tree, fonts, GPU.
+While resizing, `WM_SIZE` waits a moment for the frame in the new size, so window and content change together.
 
 ## Identity
 
@@ -75,22 +87,32 @@ popovers) have a required key. The same key twice gets a different id and is rep
 
 ## Painting
 
-One instance type (`Quad`, 128 bytes), one buffer and one shader for boxes, shadows, gradients, images, glyphs, lines
+One instance type (`Quad`, 48 bytes, with rarer numbers in a side buffer), one buffer and one shader for boxes, shadows, gradients, images, glyphs, lines
 and SDF shapes. Instances are drawn in declaration order, so there's nothing to sort and usually one draw call.
 Opacity groups, blurs and custom shaders are separate steps between. Colors blend as sRGB, like in browsers and design
 tools.
 
+A node doesn't have to be a rounded box. `outline` gives it a shape from SDF operations that follow its size, and fill,
+border, shadow, clip and pointer follow that. `fade` and `mask` let content run out softly. Cutting by any of them is a
+factor in the shader (`Clip`), so it costs no layer.
+
+Pictures: `ui.images.add(w, h, move rgba)` once, `image: id` with `fit` in a style. The core keeps the pixels in case the
+graphics device is lost. The host calls `ui.sent()` after each render and `ui.resend()` after a loss.
+
 ## Text
 
 The platform only shapes and rasterizes (`service Fonts`). Breaking lines, aligning, carets, selection and caching are
-in the core, so text behaves the same everywhere.
+in the core, so text behaves the same everywhere. `ui.rich` makes one paragraph of parts with their own style.
 
 ## Packages
 
 | Package | Folder | What it has | FFI |
 |---|---|---|---|
 | `sanguine` | `core` | Tree, layout, motion, input, painting, widgets, semantics | no |
-| `sanguine.win` | `win` | Win32 window, D3D12, DirectWrite | yes |
+| `sanguine.com` | `com` | Calling COM objects | yes |
+| `sanguine.win` | `win` | Win32 window, input, clipboard, IME | yes |
+| `sanguine.d3d12` | `d3d12` | The renderer for Windows, also without a window | yes |
+| `sanguine.dwrite` | `dwrite` | `Fonts` with DirectWrite | yes |
 | `sanguine.linux` | `linux` | Wayland, Vulkan, FreeType and HarfBuzz | yes |
 | `sanguine.mac` | `mac` | AppKit, Metal, Core Text | yes |
 | `sanguine.drive` | `drive` | Agent protocol, snapshots, lint, record and replay | no |

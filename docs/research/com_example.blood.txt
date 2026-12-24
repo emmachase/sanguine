@@ -1,0 +1,61 @@
+namespace p2
+
+shareable extern service K32 {
+    fn CreateThread(sec: u64, stack: u64, entry: u64, arg: u64, flags: u32, mut id: u32) -> u64 = "CreateThread"
+    fn VirtualAlloc(at: u64, size: u64, kind: u32, protect: u32) -> u64 = "VirtualAlloc"
+    fn Wait(h: u64, ms: u32) -> u32 = "WaitForSingleObject"
+    @c_symbol("p2_thread") fn thread_addr() -> std.ffi.CFn<fn(u64) -> u32>
+}
+@derive(Copy)
+@repr(C)
+pub struct Guid { a: u32, b: u16, c: u16, d: [u8; 8] }
+const IID_DEVICE: Guid = Guid { a: 0x189819f1, b: 0x1db6, c: 0x4b57, d: [0xbe, 0x54, 0x18, 0x21, 0x33, 0x9b, 0x85, 0xf7] }
+const IID_FACTORY4: Guid = Guid { a: 0x1bc6ea02, b: 0xef36, c: 0x464f, d: [0xbf, 0x0c, 0x21, 0xca, 0x39, 0xe5, 0x16, 0x8a] }
+
+shareable extern service Gpu {
+    fn create_device(adapter: u64, level: u32, iid: Guid, mut out: u64) -> i32 = "D3D12CreateDevice"
+    fn create_factory(flags: u32, iid: Guid, mut out: u64) -> i32 = "CreateDXGIFactory2"
+}
+@derive(Copy)
+@repr(C)
+pub struct QueueDesc { kind: i32, prio: i32, flags: u32, node: u32 }
+const IID_QUEUE: Guid = Guid { a: 0x0ec870a6, b: 0x5d7e, c: 0x4c22, d: [0x8c, 0xfc, 0x5b, 0xaa, 0xe0, 0x76, 0x16, 0xed] }
+
+shareable extern service Com {
+    @indirect fn release(f: u64, this: u64) -> u32
+    @indirect fn create_queue(f: u64, this: u64, desc: QueueDesc, iid: Guid, mut out: u64) -> i32
+}
+
+@c_fn("p2_thread")
+pub fn p2_thread(arg: u64) -> u32 {
+    provide { std.Unsafe } {
+        let p = std.ffi.MutPtr.from_raw<u64>(arg)
+        p.write(p.read() + 41)
+    }
+    7
+}
+
+pub fn vt(obj: u64, slot: u64) -> u64 needs { std.Unsafe } {
+    let table = std.ffi.Ptr.from_raw<u64>(obj).read()
+    std.ffi.Ptr.from_raw<u64>(table).read_at(slot)
+}
+
+pub fn main() needs { std.sys.Stdio } {
+    provide { std.Unsafe } { provide { K32, Gpu, Com } {
+        let id: u32 = 0
+        let addr = K32.VirtualAlloc(0, 4096, 0x3000, 4)
+        std.ffi.MutPtr.from_raw<u64>(addr).write(1)
+        let h = K32.CreateThread(0, 0, K32.thread_addr().raw(), addr, 0, mut id)
+        let _ = K32.Wait(h, 5000)
+        std.sys.Stdio.eprintln("thread wrote ${std.ffi.Ptr.from_raw<u64>(addr).read()}")
+        let dev: u64 = 0
+        let hr = Gpu.create_device(0, 0xb000, IID_DEVICE, mut dev)
+        std.sys.Stdio.eprintln("device hr=$hr ok=${dev != 0}")
+        let q: u64 = 0
+        let hr2 = Com.create_queue(vt(dev, 8), dev, QueueDesc { kind: 0, prio: 0, flags: 0, node: 0 }, IID_QUEUE, mut q)
+        std.sys.Stdio.eprintln("queue hr=$hr2 ok=${q != 0}")
+        let _ = Com.release(vt(q, 2), q)
+        let left = Com.release(vt(dev, 2), dev)
+        std.sys.Stdio.eprintln("left $left")
+    }
+}}
