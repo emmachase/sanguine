@@ -1,26 +1,27 @@
 /// Which face draws what: families by name, fallback, weights of variable fonts and the app's own fonts.
 namespace sg.dwrite
 
-/// Segoe UI Variable is drawn in three widths of detail, each a family of its own.
-@derive(Copy, Eq)
-enum Optical { Small, Text, Display }
-
-/// The sizes at which Windows itself changes from one to the other
-fn optical_for(size: f32) -> Optical {
-    if size <= 12.0 { .Small } else if size < 20.0 { .Text } else { .Display }
+/// The families to try, best first. Segoe UI Variable came with Windows 11. In the list of families it is three, for
+/// small, usual and large text, but each has the `opsz` axis and so all of them.
+fn families(font: str) -> Vec<str> {
+    let own: Vec<str> = if font == "" { [] }
+        else if font == sg.MONO { ["Cascadia Mono", "Consolas", "Courier New"] }
+        else if font == sg.SERIF { ["Georgia", "Times New Roman"] }
+        else { [font.clone(), "$font Text"] }
+    own.append_move(["Segoe UI Variable Text", "Segoe UI"])
+    own
 }
 
-/// The interface font's families, best first. The first of Windows 11, the second of Windows 10.
-fn interface_families(optical: Optical) -> Vec<str> {
-    let variable = match optical {
-        .Small => "Segoe UI Variable Small",
-        .Text => "Segoe UI Variable Text",
-        .Display => "Segoe UI Variable Display",
-    }
-    [variable, "Segoe UI"]
-}
+/// Optical sizes are points and come in quarters, so that whole pixels are exact and there aren't too many faces.
+const OPTICAL_STEPS: f32 = 4.0
+const POINTS: f32 = 0.75
+const ANY_SIZE: u32 = 0xffffffff
 
+fn optical_steps(size: f32) -> u32 { (std.num.max(size, 0.0) * POINTS * OPTICAL_STEPS + 0.5).to_u32() }
+
+// Four letters, the first in the lowest byte
 const WEIGHT_AXIS: u32 = 0x74686777
+const OPTICAL_AXIS: u32 = 0x7a73706f
 const NORMAL_STRETCH: u32 = 5
 const SIMULATE_BOLD: u32 = 1
 
@@ -35,17 +36,23 @@ fn wide(text: str) -> Vec<u16> {
     out
 }
 
-/// The place in `Engine.choices` for a family, weight and size.
-fn choose(mut e: Engine, spec: sg.TextSpec) -> u64 needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
-    let optical = optical_for(spec.size)
-    for i in 0..e.choices.len() {
-        let c: view FontChoice = e.choices[i]
-        if c.weight == spec.weight && c.italic == spec.italic && c.optical == optical && c.family == spec.font { return i }
+fn is_for(c: FontChoice, spec: sg.TextSpec, steps: u32) -> bool {
+    c.weight == spec.weight && c.italic == spec.italic && steps >= c.low && steps <= c.high
+        && c.family == spec.font && c.features == spec.features
+}
+
+/// The place in `choices` for everything in `spec`. They are the engine's, see [[shape_text]].
+fn choose(mut e: Engine, mut choices: Vec<FontChoice>, spec: sg.TextSpec) -> u64
+    needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    let steps = optical_steps(spec.size)
+    if e.last < choices.len() && is_for(choices[e.last], spec, steps) { return e.last }
+    for i in 0..choices.len() {
+        if is_for(choices[i], spec, steps) {
+            e.last = i
+            return i
+        }
     }
-    let wanted: Vec<str> = []
-    if spec.font != "" { wanted.push(spec.font.clone()) }
-    wanted.append_move(interface_families(optical))
-    for family in wanted {
+    for family in families(spec.font) {
         let name = wide(family)
         for i in 0..=e.added.len() {
             // The app's own come first, the newest before the others.
@@ -55,100 +62,174 @@ fn choose(mut e: Engine, spec: sg.TextSpec) -> u64 needs { Dw, Kernel, sg.com.Un
             let code = Dw.find_family(sg.com.slot(collection, 5), collection, name.view_of(), mut index, mut exists)
             sg.com.check(code, "FindFamilyName")?
             if exists == 0 { continue }
-            let base = family_face(mut e, collection, index, spec)?
-            let ascii = has_ascii(mut e, collection, name.view_of(), spec, base)?
-            e.choices.push(FontChoice {
-                family: spec.font.clone(), weight: spec.weight, italic: spec.italic, optical, name, collection, base, ascii,
-            })
-            return e.choices.len() - 1
+            let c = make_choice(mut e, collection, index, move name, spec, steps)?
+            choices.push(move c)
+            e.last = choices.len() - 1
+            return e.last
         }
     }
     fail sg.com.Failed { code: 0x80070002, what: "no interface font" }
 }
 
-fn family_face(mut e: Engine, collection: u64, index: u32, spec: sg.TextSpec) -> u32
+fn make_choice(mut e: Engine, collection: u64, index: u32, move name: Vec<u16>, spec: sg.TextSpec, steps: u32) -> FontChoice
+    needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    let settings = parse_settings(spec.features)
+    let weight = spec.weight
+    for s in settings { if s.tag == WEIGHT_AXIS && s.value >= 1.0 && s.value <= 999.0 { weight = s.value.to_u32() } }
+    let font = family_font(collection, index, weight, spec.italic)?
+    defer sg.com.release(mut font)
+    let ranges = font_ranges(font)?
+    let given: Vec<Feature> = []
+    for s in settings {
+        if !ranges.any({ r => r.tag == s.tag }) && given.len() < MOST_FEATURES {
+            given.push(.{ tag: s.tag, value: std.num.max(s.value, 0.0).to_u32() })
+        }
+    }
+    // All sizes outside of the axis look like its end.
+    let (low, high, optical): (u32, u32, f32) = (0, ANY_SIZE, 0.0)
+    if ranges.find_index({ r => r.tag == OPTICAL_AXIS }) is .Some(at) {
+        let first = (ranges[at].low * OPTICAL_STEPS).ceil().to_u32()
+        let last = (ranges[at].high * OPTICAL_STEPS).floor().to_u32()
+        let own = std.num.min(std.num.max(steps, first), last)
+        low = if own == first { 0 } else { own }
+        high = if own == last { ANY_SIZE } else { own }
+        optical = own.to_f32() / OPTICAL_STEPS
+    }
+    e.looks += 1
+    let look = Look { weight, italic: spec.italic, optical, settings, id: e.looks }
+    let base = face_number(mut e, font, look, 1.0)?
+    let ascii = has_ascii(mut e, collection, name.view_of(), look, base)?
+    .{
+        family: spec.font.clone(), weight: spec.weight, italic: spec.italic, features: spec.features.clone(), low, high,
+        look, name, collection, base, ascii, given, fallback: Map.new<str, u32>(),
+    }
+}
+
+fn family_font(collection: u64, index: u32, weight: u32, italic: bool) -> u64
     needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
     let family: u64 = 0
     sg.com.check(Dw.item(sg.com.slot(collection, 4), collection, index, mut family), "GetFontFamily")?
     defer sg.com.release(mut family)
     let font: u64 = 0
-    let code = Dw.first_font(
-        sg.com.slot(family, 7), family, spec.weight, NORMAL_STRETCH, style_number(spec.italic), mut font,
-    )
+    let code = Dw.first_font(sg.com.slot(family, 7), family, weight, NORMAL_STRETCH, style_number(italic), mut font)
     sg.com.check(code, "GetFirstMatchingFont")?
-    face_number(mut e, font, spec.weight, 1.0)?
+    font
+}
+
+/// The axes of a font and how far they go, none if it isn't variable.
+fn font_ranges(font: u64) -> Vec<AxisRange> needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    let named: u64 = 0
+    sg.com.check(Dw.create_object(sg.com.slot(font, 13), font, mut named), "CreateFontFace")?
+    defer sg.com.release(mut named)
+    let face = sg.com.query(named, IID_FACE5, "IDWriteFontFace5")?
+    defer sg.com.release(mut face)
+    if Dw.number(sg.com.slot(face, 55), face) & 0xff == 0 { return [] }
+    let resource: u64 = 0
+    sg.com.check(Dw.create_object(sg.com.slot(face, 56), face, mut resource), "GetFontResource")?
+    defer sg.com.release(mut resource)
+    let count = Dw.number(sg.com.slot(resource, 5), resource)
+    let out = Vec.filled<AxisRange>(count.to_u64(), .{})
+    sg.com.check(Dw.axis_ranges(sg.com.slot(resource, 7), resource, mut out.view_of_mut(), count), "GetFontAxisRanges")?
+    // Some are listed with a single value.
+    out.retain({ r => r.low < r.high })
+    out
 }
 
 /// Whether every printable character of ASCII comes from the family itself.
-fn has_ascii(mut e: Engine, collection: u64, name: [u16], spec: sg.TextSpec, base: u32) -> bool
+fn has_ascii(mut e: Engine, collection: u64, name: [u16], look: Look, base: u32) -> bool
     needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
     // This runs before the text to shape is loaded.
     let _ = load_text(mut e, ASCII)
-    let (length, face) = map_font(mut e, 0, collection, name, spec, base)?
+    let (length, face) = map_font(mut e, 0, collection, name, look, base)?
     length == e.length && face == base
 }
 
 /// The face for the text from `start` and how far it goes.
-fn map_font(mut e: Engine, start: u64, collection: u64, name: [u16], spec: sg.TextSpec, base: u32) -> (u64, u32)
+fn map_font(mut e: Engine, start: u64, collection: u64, name: [u16], look: Look, base: u32) -> (u64, u32)
     needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
     let length: u32 = 0
     let font: u64 = 0
     let scale: f32 = 1.0
     let code = Dw.map_characters(
         sg.com.slot(e.fallback, 3), e.fallback, e.page + SOURCE_AT, start.to_u32(), (e.length - start).to_u32(),
-        collection, name, spec.weight, style_number(spec.italic), NORMAL_STRETCH, mut length, mut font, mut scale,
+        collection, name, look.weight, style_number(look.italic), NORMAL_STRETCH, mut length, mut font, mut scale,
     )
     sg.com.check(code, "MapCharacters")?
     let count = if length == 0 { 1u64 } else { length.to_u64() }
     // No font has it: the family's own box for missing characters
     if font == 0 { return (count, base) }
-    (count, face_number(mut e, font, spec.weight, scale)?)
+    defer sg.com.release(mut font)
+    (count, face_number(mut e, font, look, scale)?)
 }
 
-/// The number of a font at a scale. Takes over the reference to `font`.
-fn face_number(mut e: Engine, move font: u64, weight: u32, scale: f32) -> u32
+/// The number of a font with a look at a scale.
+fn face_number(mut e: Engine, font: u64, look: Look, scale: f32) -> u32
     needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
-    defer sg.com.release(mut font)
     // DirectWrite makes a font object for every answer, but gives the same face again while somebody holds it.
     let named: u64 = 0
     sg.com.check(Dw.create_object(sg.com.slot(font, 13), font, mut named), "CreateFontFace")?
-    let key = KnownFace { face: named, weight, scale: scale.to_bits() }
+    let key = KnownFace { face: named, look: look.id, scale: scale.to_bits() }
     if e.known.get_view(key) is .Some(number) {
         sg.com.release(mut named)
         return number.to_owned()
     }
-    let face = named
-    if Dw.number(sg.com.slot(font, 4), font) != weight { face = reweigh(named, weight)? }
-    if face == named { let _ = sg.com.Unknown.call_add_ref(sg.com.slot(face, 1), face) }
+    let face = with_axes(named, look)?
+    // Another look may have led to the same.
+    let same = e.faces.find_index({ f => f.face == face && f.scale == scale })
+    let number = same ?? e.faces.len()
+    e.known.insert(key, number.to_u32())
+    if same is .Some(_) {
+        sg.com.release(mut face)
+    } else {
+        e.faces.push(describe_face(face, scale)?)
+    }
+    number.to_u32()
+}
+
+fn describe_face(face: u64, scale: f32) -> Face needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
     let m = Metrics {}
     Dw.face_metrics(sg.com.slot(face, 8), face, mut m)
     let em = scale / m.em.to_f32()
     let color: u64 = sg.com.query(face, IID_FACE2, "IDWriteFontFace2")?
     let is_color = Dw.number(sg.com.slot(color, 30), color) & 0xff != 0
     sg.com.release(mut color)
-    let number = e.faces.len().to_u32()
-    e.known.insert(key, number)
-    e.faces.push(Face {
+    .{
         face, scale, color: is_color, ascent: m.ascent.to_f32() * em, descent: m.descent.to_f32() * em,
-        line_gap: m.line_gap.to_f32() * em,
-    })
-    number
+        line_gap: m.line_gap.to_f32() * em, em: m.em.to_f32(),
+    }
 }
 
-/// A variable font in exactly the weight asked for, instead of the nearest one that has a name. Otherwise `face` itself.
-fn reweigh(face: u64, weight: u32) -> u64 needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+/// A variable font with the axes set, another reference to `face` if there is nothing to set.
+fn with_axes(face: u64, look: Look) -> u64 needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
     let old = sg.com.query(face, IID_FACE5, "IDWriteFontFace5")?
     defer sg.com.release(mut old)
     let count = Dw.number(sg.com.slot(old, 53), old)
-    if count == 0 || Dw.number(sg.com.slot(old, 55), old) & 0xff == 0 { return face }
     let axes = Vec.filled<AxisValue>(count.to_u64(), .{})
-    sg.com.check(Dw.axis_values(sg.com.slot(old, 54), old, mut axes.view_of_mut(), count), "GetFontAxisValues")?
-    let Option.Some(at) = axes.find_index({ a => a.tag == WEIGHT_AXIS }) else { return face }
-    axes[at].value = weight.to_f32()
+    if count > 0 && Dw.number(sg.com.slot(old, 55), old) & 0xff != 0 {
+        sg.com.check(Dw.axis_values(sg.com.slot(old, 54), old, mut axes.view_of_mut(), count), "GetFontAxisValues")?
+    }
+    let changed = false
+    let bold: u32 = 0
+    for a in mut axes {
+        let value = a.value
+        if a.tag == WEIGHT_AXIS {
+            value = look.weight.to_f32()
+            bold = SIMULATE_BOLD
+        }
+        if a.tag == OPTICAL_AXIS && look.optical > 0.0 { value = look.optical }
+        for s in look.settings { if s.tag == a.tag { value = s.value } }
+        if value != a.value { changed = true }
+        a.value = value
+    }
+    if !changed {
+        let _ = sg.com.Unknown.call_add_ref(sg.com.slot(face, 1), face)
+        return face
+    }
     let resource: u64 = 0
     sg.com.check(Dw.create_object(sg.com.slot(old, 56), old, mut resource), "GetFontResource")?
     defer sg.com.release(mut resource)
-    let simulations = Dw.number(sg.com.slot(old, 6), old) & ~SIMULATE_BOLD
+    // No need to fake what the axis does
+    let simulations = Dw.number(sg.com.slot(old, 6), old) & ~bold
     let new: u64 = 0
     let code = Dw.face_with_axes(sg.com.slot(resource, 13), resource, simulations, axes.view_of(), count, mut new)
     sg.com.check(code, "CreateFontFace")?

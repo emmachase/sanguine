@@ -1,0 +1,22 @@
+namespace sg.dwrite
+
+test "features and axes are read as in CSS" {
+    let s = parse_settings("tnum, ss01 2,liga 0 , wdth 87.5, \"calt\" off, 'zero' on")
+    assert s.len() == 6
+    // "tnum" with t in the lowest byte
+    assert s[0].tag == 0x6d756e74 && s[0].value == 1.0
+    assert s[1].value == 2.0 && s[2].value == 0.0 && s[3].value == 87.5
+    assert s[4].tag == 0x746c6163 && s[4].value == 0.0 && s[5].value == 1.0
+}
+
+test "what makes no sense in features is left out" {
+    assert parse_settings("").len() == 0
+    assert parse_settings("tnumx, a, liga x, liga 1 2, ,").len() == 0
+    let twice = parse_settings("liga 0, tnum, liga 1")
+    assert twice.len() == 2 && twice[1].value == 1.0
+}
+
+test "optical sizes are quarter points" {
+    // 14 pixels are 10.5 points
+    assert optical_steps(14.0) == 42 && optical_steps(12.0) == 36 && optical_steps(14.1) == 42
+}

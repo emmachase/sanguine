@@ -63,6 +63,22 @@ pub struct AxisValue { tag: u32 = 0, value: f32 = 0.0 }
 
 @derive(Copy)
 @repr(C)
+pub struct AxisRange { tag: u32 = 0, low: f32 = 0.0, high: f32 = 0.0 }
+
+/// `DWRITE_GLYPH_METRICS`, in the font's own units
+@derive(Copy)
+@repr(C)
+pub struct GlyphBox {
+    left: i32 = 0, advance: u32 = 0, right: i32 = 0, top: i32 = 0, height: u32 = 0, bottom: i32 = 0, origin: i32 = 0,
+}
+
+/// `DWRITE_FONT_FEATURE`
+@derive(Copy)
+@repr(C)
+pub struct Feature { tag: u32, value: u32 }
+
+@derive(Copy)
+@repr(C)
 pub struct Script { id: u16, shapes: u32 }
 
 pub shareable extern service Dw {
@@ -94,6 +110,8 @@ pub shareable extern service Dw {
     @indirect fn real(f: u64, this: u64) -> f32
     @indirect fn face_metrics(f: u64, this: u64, mut out: Metrics)
     @indirect fn axis_values(f: u64, this: u64, @ptr mut out: [AxisValue], count: u32) -> i32
+    @indirect fn axis_ranges(f: u64, this: u64, @ptr mut out: [AxisRange], count: u32) -> i32
+    @indirect fn glyph_box(f: u64, this: u64, ids: u64, count: u32, mut out: GlyphBox, sideways: i32) -> i32
     @indirect fn face_with_axes(f: u64, this: u64, simulations: u32, @ptr axes: [AxisValue], count: u32, mut out: u64) -> i32
 
     // Analysis

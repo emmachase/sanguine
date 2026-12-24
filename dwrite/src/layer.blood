@@ -46,8 +46,7 @@ pub layer DWrite: sg.Fonts, WindowsFonts needs { Dw, Kernel, sg.com.Unknown, std
         }
     }
 
-    /// DirectWrite draws at most 524288 pixels (Segoe UI's "W" at 900 px). A glyph, or a layer of an emoji, that is
-    /// larger comes out empty. Colored layers that should have the text's color are black.
+    /// Colored layers that should have the text's color are black.
     fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage) {
         std.sync.Shared.with_mutex(state) { mut e =>
             try { raster_glyph(mut e, font, glyph, px, sub, mut out)? } catch {

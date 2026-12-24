@@ -11,6 +11,11 @@ priv shareable extern service Layouts {
         f: u64, this: u64, @ptr text: [u16], length: u32, format: u64, w: f32, h: f32, mut out: u64,
     ) -> i32
     @indirect fn layout_metrics(f: u64, this: u64, mut out: LayoutMetrics) -> i32
+    @indirect fn create_variable_format(
+        f: u64, this: u64, @ptr family: [u16], collection: u64, @ptr axes: [AxisValue], count: u32, size: f32,
+        locale: u64, mut out: u64,
+    ) -> i32
+    @indirect fn automatic_axes(f: u64, this: u64, which: u32) -> i32
     @indirect fn glyph_origins(f: u64, this: u64, run: GlyphRun, measuring: u32, at: u64, transform: u64, out: u64) -> i32
 }
 
@@ -65,6 +70,12 @@ priv fn layout_width(e: Engine, text: str, family: str, size: f32, weight: u32) 
         sg.com.slot(f, 15), f, name.view_of(), 0, weight, 0, 5, size, e.page + LOCALE_AT, mut format,
     ), "CreateTextFormat")?
     defer sg.com.release(mut format)
+    width_in(e, text, format)?
+}
+
+priv fn width_in(e: Engine, text: str, format: u64) -> f32
+    needs { Dw, Layouts, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    let f = e.factory
     let units = std.utf16.utf8_to_utf16(text)
     let layout: u64 = 0
     sg.com.check(Layouts.create_layout(
@@ -74,6 +85,25 @@ priv fn layout_width(e: Engine, text: str, family: str, size: f32, weight: u32) 
     let m = LayoutMetrics {}
     sg.com.check(Layouts.layout_metrics(sg.com.slot(layout, 60), layout, mut m), "GetMetrics")?
     m.full_width
+}
+
+const IID_FACTORY6: sg.com.Guid =
+    sg.com.Guid { a: 0xf3744d80, b: 0x21f7, c: 0x42eb, d: [0xb3, 0x5d, 0x99, 0x5b, 0xc7, 0x2f, 0xc2, 0x23] }
+
+/// With the optical size DirectWrite chooses by itself
+priv fn variable_width(e: Engine, text: str, size: f32) -> f32
+    needs { Dw, Layouts, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    let f = sg.com.query(e.factory, IID_FACTORY6, "IDWriteFactory6")?
+    defer sg.com.release(mut f)
+    let format: u64 = 0
+    let name = wide("Segoe UI Variable")
+    let axes: Vec<AxisValue> = [.{ tag: WEIGHT_AXIS, value: 400.0 }]
+    sg.com.check(Layouts.create_variable_format(
+        sg.com.slot(f, 54), f, name.view_of(), 0, axes.view_of(), 1, size, e.page + LOCALE_AT, mut format,
+    ), "CreateTextFormat")?
+    defer sg.com.release(mut format)
+    sg.com.check(Layouts.automatic_axes(sg.com.slot(format, 42), format, 1), "SetAutomaticFontAxes")?
+    width_in(e, text, format)?
 }
 
 test "text is as wide as DirectWrite's own layout with Windows fonts" {
@@ -261,7 +291,7 @@ test "a letter is as tall as Windows fonts say" {
         let space = image(" ", 200.0, 0, .{})
         assert space.w == 0 && space.h == 0 && space.pixels.len() == 0
         let huge = image("H", 1000.0, 0, .{ font: "Segoe UI" })
-        assert huge.h >= 700 && huge.h <= 702
+        assert huge.h >= 700 && huge.h <= 702 && huge.scale == 1.0
     } }
 }
 
@@ -324,5 +354,130 @@ test "the user's gamma and contrast come from Windows" {
     provide { std.Unsafe } { provide { Native } {
         let c = WindowsFonts.contrast()?
         assert c.gamma >= 1.0 && c.gamma <= 2.2 && c.grayscale >= 0.0 && c.cleartype >= 0.0
+    } }
+}
+
+test "glyphs too large for DirectWrite come smaller with a scale, with Windows fonts" {
+    provide { std.Unsafe } { provide { Native } {
+        for px in [1500.0f32, 4000.0] {
+            let h = image("H", px, 0, .{ font: "Segoe UI" })
+            assert h.scale > 1.0 && h.w * h.h > 450000 && h.w * h.h <= 524288
+            assert near(h.h.to_f32() * h.scale, px * 1434.0 / 2048.0, h.scale * 2.0)
+            assert near(h.top.to_f32() * h.scale, px * -1434.0 / 2048.0, h.scale * 2.0)
+        }
+        // All layers of an emoji are there, so it looks like the small one.
+        let small = image("\u{1f600}", 500.0, 0, .{})
+        let large = image("\u{1f600}", 1600.0, 0, .{})
+        assert small.scale == 1.0 && large.scale > 1.0
+        let ratio = large.w.to_f32() * large.scale / small.w.to_f32()
+        assert near(ratio, 3.2, 0.03)
+        let middle = ((large.h / 2 * large.w + large.w / 2) * 4 + 3).to_u64()
+        assert large.pixels[middle] == 255
+        assert image(" ", 4000.0, 0, .{}).scale == 1.0
+        assert WindowsFonts.failure() == ""
+    } }
+}
+
+test "features change glyphs of Windows fonts" {
+    provide { std.Unsafe } { provide { Native } {
+        assert width(shaped("111", .{})) < width(shaped("000", .{})) - 1.0
+        assert near(width(shaped("111", .{ features: "tnum" })), width(shaped("000", .{ features: "tnum" })), 0.001)
+        assert shaped("nation", .{ font: "Calibri" }).glyphs.len() == 5
+        assert shaped("nation", .{ font: "Calibri", features: "liga 0" }).glyphs.len() == 6
+        // They reach every run, and other fonts don't mind them.
+        let mixed = shaped("111 \u{4f60} 111", .{ features: "tnum" })
+        let one = shaped("0", .{ features: "tnum" }).glyphs[0].advance
+        assert near(mixed.glyphs[0].advance, one, 0.001)
+        assert near(mixed.glyphs[mixed.glyphs.len() - 1].advance, one, 0.001)
+    } }
+}
+
+test "axes in features set those of variable Windows fonts" {
+    provide { std.Unsafe } { provide { Native } {
+        let usual = width(shaped("Hamburg", .{ font: "Bahnschrift" }))
+        assert width(shaped("Hamburg", .{ font: "Bahnschrift", features: "wdth 75" })) < usual * 0.9
+        // The same as asking for the weight
+        let heavy = shaped("Hamburg", .{ features: "wght 700" })
+        assert heavy.runs[0].font == shaped("Hamburg", .{ weight: 700 }).runs[0].font
+        assert heavy.runs[0].font != shaped("Hamburg", .{}).runs[0].font
+        // The font for large sizes is narrower.
+        assert width(shaped("Hamburg", .{ features: "opsz 36" })) < width(shaped("Hamburg", .{ features: "opsz 5" }))
+    } }
+}
+
+test "generic families are Windows fonts" {
+    provide { std.Unsafe } { provide { Native } {
+        assert near(width(shaped("iii", .{ font: sg.MONO })), width(shaped("mmm", .{ font: sg.MONO })), 0.001)
+        assert shaped("m", .{ font: sg.MONO }).runs[0].font == shaped("m", .{ font: "Cascadia Mono" }).runs[0].font
+        assert shaped("m", .{ font: sg.SERIF }).runs[0].font == shaped("m", .{ font: "Georgia" }).runs[0].font
+    } }
+}
+
+test "the interface font has the optical size DirectWrite would choose, with Windows fonts" {
+    provide { std.Unsafe } { provide { Dw, Kernel, Layouts, sg.com.Unknown } {
+        let e = open_engine()?
+        for size in [8.0f32, 11.0, 12.0, 13.0, 14.0, 19.0, 20.0, 21.0, 32.0, 48.0, 100.0] {
+            let out = sg.Shaped {}
+            shape_text(mut e, "Hamburgefonstiv 123", .{ size }, mut out)?
+            assert near(width(out), variable_width(e, "Hamburgefonstiv 123", size)?, size * 0.002)
+        }
+        close_engine(move e)
+    } }
+}
+
+test "widths don't jump between sizes of the interface font among Windows fonts" {
+    provide { std.Unsafe } { provide { Native } {
+        let before = width(shaped("Hamburgefons", .{ size: 10.0 })) / 10.0
+        for i in 41u32..130 {
+            let size = i.to_f32() * 0.25
+            let em = width(shaped("Hamburgefons", .{ size })) / size
+            assert near(em, before, 0.04)
+            before = em
+        }
+        // Beyond the ends of the axis it is one face.
+        assert shaped("a", .{ size: 60.0 }).runs[0].font == shaped("a", .{ size: 90.0 }).runs[0].font
+    } }
+}
+
+/// The font of every unit, as DirectWrite says for the whole text
+priv fn asked_fonts(mut e: Engine, c: FontChoice) -> Vec<u32>
+    needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    let out: Vec<u32> = []
+    while out.len() < e.length {
+        let (count, font) = map_font(mut e, out.len(), c.collection, c.name.view_of(), c.look, c.base)?
+        for i in 0..count { out.push(font) }
+    }
+    out
+}
+
+test "remembered fallbacks are what DirectWrite says for whole Windows texts" (seed: u64) {
+    provide { std.Unsafe } { provide { Dw, Kernel, sg.com.Unknown } {
+        let e = open_engine()?
+        // Joiners and the like by themselves aren't here: which font they get depends on the text around them.
+        let parts = [
+            "a", " ", "1", "#", ".", "(", "abc 12 ", "1\u{20e3}", "#\u{fe0f}\u{20e3}", "\u{2764}\u{fe0f}", "\u{2603}\u{fe0e}", "\u{301}", "\u{2764}",
+            "\u{1f44d}", "\u{1f3fd}", "\u{1f1e9}", "\u{1f1ea}", FAMILY, ARABIC, "\u{64e}", "\u{5e9}\u{5dc}", "\u{4f60}\u{597d}",
+            "\u{3001}", "\u{3053}\u{3099}", "\u{c548}", "\u{1112}\u{1161}\u{11ab}", "\u{915}\u{93f}", "\u{94d}\u{937}", "\u{e01}\u{e33}",
+            "\u{2192}", "\u{2026}", "\u{a0}", "\u{20000}", "\u{1d400}", "\u{e713}", "\u{10fffd}", "\u{2603}",
+        ]
+        let x = seed * 7919 + 17
+        for family in ["", "Calibri", "Segoe UI Emoji", "Segoe Fluent Icons"] {
+            for round in 0u64..200 {
+                let text = ""
+                for i in 0u64..(1 + round % 12) {
+                    x = (x * 1103515245 + 12345) % 2147483648
+                    text = "$text${parts[x / 65536 % parts.len()]}"
+                }
+                let choices = std.mem.take(mut e.choices)
+                let at = choose(mut e, mut choices, .{ font: family.clone() })?
+                let _ = load_text(mut e, text)
+                let asked = asked_fonts(mut e, choices[at])?
+                e.fonts.clear()
+                find_fonts(mut e, mut choices[at], text)?
+                assert e.fonts == asked
+                e.choices = choices
+            }
+        }
+        close_engine(move e)
     } }
 }
