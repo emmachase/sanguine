@@ -204,3 +204,15 @@ test "a range the wrong way around stays until it's moved" {
     kit_key(mut ui, .Left) { mut ui => if ui.range_slider("Price", mut a, mut b, range(0.0, 100.0)) { changes += 1 } }
     assert changes == 1 && a == 20.0 && b == 20.0
 }
+
+test "a slider that's disabled while it's dragged stays, also when it works again" {
+    let ui = Ui.new()
+    let v: f32 = 50.0
+    let r = range(0.0, 100.0)
+    let steps: Vec<(bool, Event)> = [(false, Event.Leave), (false, press_at(113.0, 16.0)), (false, .Move(vec2(133.0, 16.0))), (true, .Leave),
+        (true, .Move(vec2(150.0, 16.0))), (false, .Move(vec2(170.0, 16.0)))]
+    for (off, e) in steps {
+        kit_run(mut ui, [e.clone()]) { mut ui => ui.row(w: .Px(216.0)) { ui => let _ = ui.slider("Volume", mut v, r, disabled: off) } }
+    }
+    assert near(v, 60.0, 0.001)
+}

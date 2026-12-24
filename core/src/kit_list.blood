@@ -485,7 +485,7 @@ priv fn list_keys(mut ui: Ui, mut st: ListPlace, l: ListShape, a: Items, told: u
     if st.cursor != NO_ROW { st.cursor = if a.count > 0 { clamp_row(st.cursor, a.first, last) } else { NO_ROW } }
     open.cursor = st.cursor
     // What's dragged may be gone, or not be for dragging any more
-    if st.drag != NO_ROW && (!reorder || st.drag < a.first || st.drag > last) { st.drag = NO_ROW }
+    if st.drag != NO_ROW && (!reorder || st.drag < a.first || st.drag > last || is_disabled(ui, ui.here())) { st.drag = NO_ROW }
     let dragging = st.drag != NO_ROW
     let picks = st.picks
     let got = ui.take_key({ key, mods => is_list_key(key, mods, picks, reorder, a.cols > 1) && (key != .Escape || dragging) })
