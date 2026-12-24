@@ -92,7 +92,7 @@ fn pump() needs { Sys, std.Unsafe } {
 /// Opens the window hidden. Returns 0 and writes down the reason when that fails.
 fn make(mem: u64) -> u64 needs { Sys, std.Unsafe } {
     let o = own(mem)
-    if o.desktop != 0 { let _ = User.SetThreadDesktop(o.desktop) }
+    if o.desktop != 0 && User.SetThreadDesktop(o.desktop) == 0 { return give_up(mem, 2) }
     let _ = User.SetThreadDpiAwarenessContext(-4)
     let name = mem + AT_SCRATCH
     let class_name: [u16; 9] = ['S', 'a', 'n', 'g', 'u', 'i', 'n', 'e', 0]
