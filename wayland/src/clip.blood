@@ -1,0 +1,222 @@
+/// The clipboard and files dropped on the window. Both hand over data through pipes, which are read and written while
+/// the window waits, so a slow program on the other side never stops this one.
+namespace sg.wayland
+
+const TEXT: str = "text/plain;charset=utf-8"
+const FILES: str = "text/uri-list"
+
+/// What another program has for us.
+struct Offer { at: u64, text: str = "", files: bool = false }
+
+/// A pipe that's being read. `at` is the offer of a drop, 0 for the clipboard.
+struct Arriving { fd: i32, bytes: Vec<u8> = [], at: u64 = 0, pos: sg.Vec2 = .{} }
+
+/// A pipe that wants our copied text.
+struct Outgoing { fd: i32, bytes: Vec<u8>, sent: u64 = 0 }
+
+struct Clip {
+    manager: u64 = 0
+    device: u64 = 0
+    /// Of the last press or key, which copying has to name
+    serial: u32 = 0
+    offers: Vec<Offer> = []
+    /// The offers on the clipboard and over the window
+    selection: u64 = 0
+    dragged: u64 = 0
+    drag_pos: sg.Vec2 = .{}
+    /// What we copied
+    source: u64 = 0
+    copied: str = ""
+    reading: Vec<Arriving> = []
+    writing: Vec<Outgoing> = []
+}
+
+fn Window.put_on_clipboard(mut w: Window, move text: str) needs { Native, std.Unsafe } fails { Failed } {
+    if w.clip.device == 0 { return }
+    w.wire.end(mut w.clip.source, 1)
+    w.clip.copied = move text
+    w.clip.source = w.wire.make(w.clip.manager, 0, "wl_data_source", w.wire.version_of(w.clip.manager), [0])?
+    for kind in [TEXT, "text/plain", "UTF8_STRING"] { w.wire.say(w.clip.source, 0, [], kind) }
+    w.wire.send(w.clip.device, 1, [w.clip.source, w.clip.serial.to_u64()])
+}
+
+/// Asks for the clipboard's text, which comes as [[sg.Event.Paste]]. Nothing comes when there's no text.
+fn Window.paste(mut w: Window) needs { Native, std.Unsafe } {
+    for o in w.clip.offers {
+        if o.at == w.clip.selection && !o.text.is_empty() {
+            let kind = o.text.clone()
+            let at = o.at
+            w.receive(at, kind, 0)
+            return
+        }
+    }
+}
+
+/// Has an offer written into a pipe.
+priv fn Window.receive(mut w: Window, offer: u64, kind: str, drop: u64) needs { Native, std.Unsafe } {
+    let ends: [i32; 2] = [0, 0]
+    // Closed in programs we start, and never waits
+    if Sys.pipe2(mut ends, 0x80800) < 0 { return }
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(kind) ?? c""
+        w.wire.send(offer, 1, [c.as_ptr(), ends[1].to_u64()])
+    }
+    let _ = Sys.close(ends[1])
+    w.clip.reading.push(Arriving { fd: ends[0], at: drop, pos: w.clip.drag_pos })
+}
+
+/// Whether the event was for one of the clipboard's objects.
+fn Window.clip_event(mut w: Window, e: Incoming) -> bool needs { Native, std.Unsafe } fails { Failed } {
+    if e.from == w.clip.device {
+        w.device_event(e)
+        return true
+    }
+    if e.from == w.clip.source {
+        match e.op {
+            1 => {
+                let bytes: Vec<u8> = []
+                bytes.push_bytes(w.clip.copied)
+                w.clip.writing.push(Outgoing { fd: e.int(1), bytes: move bytes })
+            },
+            // Something else was copied
+            2 => w.wire.end(mut w.clip.source, 1),
+            _ => {},
+        }
+        return true
+    }
+    for o in mut w.clip.offers {
+        if o.at != e.from { continue }
+        if e.op == 0 {
+            let kind = e.text()
+            if kind == TEXT || (o.text.is_empty() && (kind == "UTF8_STRING" || kind == "text/plain")) { o.text = move kind }
+            else if kind == FILES { o.files = true }
+        }
+        return true
+    }
+    false
+}
+
+priv fn Window.device_event(mut w: Window, e: Incoming) needs { Native, std.Unsafe } {
+    match e.op {
+        0 => w.clip.offers.push(Offer { at: e.args[0] }),
+        1 => {
+            w.clip.dragged = e.args[4]
+            w.clip.drag_pos = sg.vec2(e.fixed(2), e.fixed(3))
+            if w.has_files(w.clip.dragged) {
+                w.wire.say(w.clip.dragged, 0, [e.args[0]], FILES)
+                if w.wire.version_of(w.clip.manager) >= 3 { w.wire.send(w.clip.dragged, 4, [1, 1]) }
+            } else if w.clip.dragged != 0 {
+                w.wire.send(w.clip.dragged, 0, [e.args[0], 0])
+            }
+        },
+        2 => {
+            let gone = std.mem.replace(mut w.clip.dragged, 0)
+            w.drop_offer(gone)
+        },
+        3 => w.clip.drag_pos = sg.vec2(e.fixed(1), e.fixed(2)),
+        4 => {
+            let dropped = std.mem.replace(mut w.clip.dragged, 0)
+            if w.has_files(dropped) { w.receive(dropped, FILES, dropped) } else { w.drop_offer(dropped) }
+        },
+        5 => {
+            let before = std.mem.replace(mut w.clip.selection, e.args[0])
+            if before != e.args[0] { w.drop_offer(before) }
+        },
+        _ => {},
+    }
+}
+
+priv fn Window.has_files(w: Window, offer: u64) -> bool {
+    w.clip.offers.any({ o => o.at == offer && o.files })
+}
+
+priv fn Window.drop_offer(mut w: Window, offer: u64) needs { Native, std.Unsafe } {
+    if offer == 0 { return }
+    w.clip.offers.retain({ o => o.at != offer })
+    let at = offer
+    w.wire.end(mut at, 2)
+}
+
+/// The pipes to wait for, after which [[Window.move_pipes]] gets the same entries back.
+fn Clip.add_fds(c: Clip, mut fds: Vec<PollFd>) {
+    for r in c.reading { fds.push(PollFd { fd: r.fd, events: 1 }) }
+    for o in c.writing { fds.push(PollFd { fd: o.fd, events: 4 }) }
+}
+
+fn Window.move_pipes(mut w: Window, fds: [PollFd]) needs { Native, std.Unsafe } {
+    let reading = std.mem.take(mut w.clip.reading)
+    let writing = std.mem.take(mut w.clip.writing)
+    let n: u64 = 0
+    for r in move reading {
+        let ready = fds[n].revents != 0
+        n += 1
+        if ready && read_some(mut r) { w.arrived(move r) } else { w.clip.reading.push(move r) }
+    }
+    for o in move writing {
+        let ready = fds[n].revents != 0
+        n += 1
+        if ready && write_some(mut o) {
+            let _ = Sys.close(o.fd)
+        } else {
+            w.clip.writing.push(move o)
+        }
+    }
+}
+
+/// True at the end.
+priv fn read_some(mut r: Arriving) -> bool needs { Sys } {
+    let part: [u8; 16384] = [0; 16384]
+    loop {
+        let n = Sys.read(r.fd, mut part)
+        if n == 0 { return true }
+        // Nothing more for now
+        if n < 0 { return false }
+        r.bytes.push_bytes(part[0..n.to_u64()])
+    }
+}
+
+/// True when everything is written or nobody reads it anymore. A pipe that can be written to takes 4 KB at once,
+/// more could wait.
+priv fn write_some(mut o: Outgoing) -> bool needs { Sys } {
+    let end = std.num.min(o.sent + 4096, o.bytes.len())
+    let n = Sys.write(o.fd, o.bytes.view_of()[o.sent..end])
+    if n < 0 { return true }
+    o.sent += n.to_u64()
+    o.sent == o.bytes.len()
+}
+
+priv fn Window.arrived(mut w: Window, move r: Arriving) needs { Native, std.Unsafe } {
+    let _ = Sys.close(r.fd)
+    let text = std.text.from_utf8_lossy(r.bytes.view_of())
+    if r.at == 0 {
+        w.events.push(.Paste(text.replace("\r\n", "\n")))
+        return
+    }
+    // finish, which says that the files were taken
+    if w.wire.version_of(w.clip.manager) >= 3 { w.wire.send(r.at, 3, []) }
+    w.drop_offer(r.at)
+    let paths = file_paths(text)
+    if paths.len() > 0 { w.events.push(.Drop { at: r.pos, paths: move paths }) }
+}
+
+/// The files in a list of URIs, one a line. Others and comments (`#`) are left out.
+pub fn file_paths(list: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in std.text.lines(list) {
+        if !line.starts_with("file://") { continue }
+        // What's before the next slash is the computer's name, mostly empty
+        let slash = std.text.find_byte_in(line, 7, line.len(), '/')
+        if slash == line.len() { continue }
+        let path: str = ""
+        std.enc.push_percent_decode_lossy(mut path, line[slash..])
+        out.push(move path)
+    }
+    out
+}
+
+fn Clip.drop_all(mut c: Clip) needs { Sys } {
+    for r in c.reading { let _ = Sys.close(r.fd) }
+    for o in c.writing { let _ = Sys.close(o.fd) }
+    c.reading.clear()
+    c.writing.clear()
+}

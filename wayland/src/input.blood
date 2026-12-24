@@ -1,0 +1,401 @@
+/// The seat: pointer, wheel and keyboard.
+namespace sg.wayland
+
+/// Points for a notch of a wheel, about three lines
+pub const NOTCH: f32 = 48.0
+/// How far from the edges a press resizes a window without the system's border
+const GRIP: f32 = 6.0
+const DOUBLE_CLICK: f64 = 0.4
+
+struct Mouse {
+    at: u64 = 0
+    pos: sg.Vec2 = .{}
+    /// The serial of the last `enter`, for cursors, and of the last press, for dragging windows
+    enter_serial: u32 = 0
+    press_serial: u32 = 0
+    /// Linux's codes of the buttons that are down
+    held: Vec<u32> = []
+    /// The edge under the pointer that would resize the window, see [[Window.drag_edge]]
+    edge: u32 = 0
+
+    // Double clicks
+    clicks: u32 = 0
+    click_code: u32 = 0
+    click_time: f64 = 0.0
+    click_at: sg.Vec2 = .{}
+
+    // The wheel, until the pointer's `frame`
+    scroll: sg.Vec2 = .{}
+    notches: sg.Vec2 = .{}
+    finger: bool = false
+    stopped: bool = false
+
+    // A touchpad goes on by itself after the fingers left. Compositors leave that to programs.
+    speed: sg.Vec2 = .{}
+    scroll_time: f64 = 0.0
+    glide_from: f64 = 0.0
+    /// When it moves next, [[FOREVER]] when it doesn't
+    glide_at: f64 = FOREVER
+}
+
+struct Keyboard {
+    at: u64 = 0
+    // libxkbcommon
+    lib: u64 = 0
+    context: u64 = 0
+    keymap: u64 = 0
+    state: u64 = 0
+    compose: u64 = 0
+    f_update: u64 = 0
+    f_sym: u64 = 0
+    f_text: u64 = 0
+    f_layout: u64 = 0
+    f_level: u64 = 0
+    f_repeats: u64 = 0
+    f_mod: u64 = 0
+
+    mods: sg.Mods = .{}
+    /// Seconds between repeats, 0 for never, and before the first
+    rate: f64 = 0.04
+    delay: f64 = 0.6
+    /// The code of the key that repeats
+    code: u32 = 0
+    repeat_at: f64 = FOREVER
+}
+
+/// The pointer and keyboard are there from now on, if there are any.
+fn Window.seat_has(mut w: Window, what: u32) needs { Native, std.Unsafe } fails { Failed } {
+    if (what & 1) != 0 && w.mouse.at == 0 {
+        w.mouse.at = w.wire.make(w.seat, 0, "wl_pointer", w.seat_version, [0])?
+        w.cursor_for(w.mouse.at)?
+    } else if (what & 1) == 0 && w.mouse.at != 0 {
+        w.cursor_gone()
+        w.wire.end(mut w.mouse.at, 1)
+    }
+    if (what & 2) != 0 && w.keys.at == 0 {
+        w.keys.at = w.wire.make(w.seat, 1, "wl_keyboard", w.seat_version, [0])?
+    } else if (what & 2) == 0 && w.keys.at != 0 {
+        w.keys.repeat_at = FOREVER
+        w.wire.end(mut w.keys.at, 0)
+    }
+}
+
+/// What needs the seat besides the pointer and keyboard.
+fn Window.start_seat(mut w: Window) needs { Native, std.Unsafe } fails { Failed } {
+    if w.seat != 0 && w.clip.manager != 0 {
+        w.clip.device = w.wire.make(w.clip.manager, 1, "wl_data_device", w.wire.version_of(w.clip.manager), [0, w.seat])?
+    }
+}
+
+// The pointer
+
+fn Window.mouse_event(mut w: Window, e: Incoming) needs { Native, std.Unsafe } fails { Failed } {
+    match e.op {
+        0 => {
+            w.mouse.enter_serial = e.uint(0)
+            w.cursor.shown = .None
+            w.moved(sg.vec2(e.fixed(2), e.fixed(3)))?
+        },
+        1 => w.pointer_left(),
+        2 => w.moved(sg.vec2(e.fixed(1), e.fixed(2)))?,
+        3 => w.button(e.uint(0), e.uint(2), e.uint(3) == 1),
+        4 => {
+            let by = e.fixed(2)
+            if e.uint(1) == 0 { w.mouse.scroll.y += by } else { w.mouse.scroll.x += by }
+            if w.seat_version < 5 { w.scrolled() }
+        },
+        5 => w.scrolled(),
+        6 => w.mouse.finger = e.uint(0) == 1 || e.uint(0) == 2,
+        7 => w.mouse.stopped = true,
+        // Whole notches, or in version 8 parts of them out of 120
+        8 => w.notch(e.uint(0), e.int(1).to_f32()),
+        9 => w.notch(e.uint(0), e.int(1).to_f32() / 120.0),
+        _ => {},
+    }
+}
+
+priv fn Window.notch(mut w: Window, axis: u32, by: f32) {
+    if axis == 0 { w.mouse.notches.y += by } else { w.mouse.notches.x += by }
+}
+
+priv fn Window.moved(mut w: Window, to: sg.Vec2) needs { Native, std.Unsafe } fails { Failed } {
+    w.mouse.pos = to
+    if w.mouse.held.len() == 0 {
+        let edge = if w.own_title_bar && !w.maximized && !w.fullscreen && !w.stuck { edge_at(to, w.size) } else { 0 }
+        // The tree sees the pointer leave where the edge begins
+        if edge != 0 && w.mouse.edge == 0 { w.events.push(.Leave) }
+        w.mouse.edge = edge
+        w.show_cursor()?
+    }
+    if w.mouse.edge == 0 { w.events.push(.Move(to)) }
+}
+
+/// Top 1, bottom 2, left 4, right 8.
+pub fn edge_at(p: sg.Vec2, size: sg.Vec2) -> u32 {
+    let across: u32 = if p.x < GRIP { 4 } else if p.x >= size.x - GRIP { 8 } else { 0 }
+    let down: u32 = if p.y < GRIP { 1 } else if p.y >= size.y - GRIP { 2 } else { 0 }
+    across | down
+}
+
+priv fn Window.pointer_left(mut w: Window) {
+    // Moving or resizing the window takes the release away from us
+    for code in std.mem.take(mut w.mouse.held) {
+        w.events.push(.Up { at: w.mouse.pos, button: button_of(code), mods: w.keys.mods })
+    }
+    if w.mouse.edge == 0 { w.events.push(.Leave) }
+    w.mouse.edge = 0
+}
+
+/// BTN_LEFT and the ones after it
+priv fn button_of(code: u32) -> sg.MouseButton {
+    match code {
+        0x111 => .Right,
+        0x112 => .Middle,
+        0x113 | 0x116 => .Back,
+        0x114 | 0x115 => .Forward,
+        _ => .Left,
+    }
+}
+
+priv fn Window.button(mut w: Window, serial: u32, code: u32, down: bool) needs { Native, std.Unsafe } {
+    w.clip.serial = serial
+    w.mouse.glide_at = FOREVER
+    let button = button_of(code)
+    if !down {
+        if (w.mouse.held.find_index { c => c == code }) is .Some(i) {
+            let _ = try w.mouse.held.swap_remove(i)
+            w.events.push(.Up { at: w.mouse.pos, button, mods: w.keys.mods })
+        }
+        return
+    }
+    w.mouse.press_serial = serial
+    if w.mouse.edge != 0 {
+        if button == .Left { w.drag_edge(w.mouse.edge) }
+        return
+    }
+    let now = seconds()
+    let near = w.mouse.pos.sub(w.mouse.click_at).length() < 5.0
+    let again = near && code == w.mouse.click_code && now - w.mouse.click_time < DOUBLE_CLICK
+    w.mouse.clicks = if again { w.mouse.clicks + 1 } else { 1 }
+    w.mouse.click_code = code
+    w.mouse.click_time = now
+    w.mouse.click_at = w.mouse.pos
+    w.mouse.held.push(code)
+    w.events.push(.Down { at: w.mouse.pos, button, clicks: w.mouse.clicks, mods: w.keys.mods })
+}
+
+/// Everything about the wheel since the last time belongs together.
+priv fn Window.scrolled(mut w: Window) needs { Sys } {
+    let by = std.mem.replace(mut w.mouse.scroll, .{})
+    let notches = std.mem.replace(mut w.mouse.notches, .{})
+    let stopped = std.mem.replace(mut w.mouse.stopped, false)
+    let now = seconds()
+    if notches.x != 0.0 || notches.y != 0.0 {
+        w.mouse.glide_at = FOREVER
+        w.wheel(notches.scale(NOTCH), false)
+    } else if by.x != 0.0 || by.y != 0.0 {
+        w.mouse.glide_at = FOREVER
+        if w.mouse.finger {
+            w.mouse.speed = speed_after(w.mouse.speed, by, now - w.mouse.scroll_time)
+            w.mouse.scroll_time = now
+        }
+        w.wheel(by, w.mouse.finger)
+    }
+    if stopped && w.mouse.finger && now - w.mouse.scroll_time < 0.05 && w.mouse.speed.length() > GLIDE_LEAST {
+        w.mouse.glide_from = now
+        w.mouse.glide_at = now + GLIDE_STEP
+    }
+}
+
+priv fn Window.wheel(mut w: Window, by: sg.Vec2, precise: bool) {
+    w.events.push(.Wheel { at: w.mouse.pos, dx: by.x, dy: by.y, precise, mods: w.keys.mods })
+}
+
+const GLIDE_STEP: f64 = 0.008
+/// Points a second below which it stops
+const GLIDE_LEAST: f32 = 20.0
+/// Seconds until the speed is down to a third
+const GLIDE_TIME: f32 = 0.325
+
+/// The speed in points a second after scrolling `by` in `secs`, smoothed over a few events. A pause starts over.
+pub fn speed_after(speed: sg.Vec2, by: sg.Vec2, secs: f64) -> sg.Vec2 {
+    if secs > 0.1 { return .{} }
+    let now = by.scale(1.0 / std.f32.max(secs.to_f32(), 0.001))
+    speed.scale(0.6).add(now.scale(0.4))
+}
+
+/// How far it goes from one time to another after the fingers left at 0, and the speed at the end.
+pub fn glide_step(speed: sg.Vec2, secs: f32) -> (sg.Vec2, sg.Vec2) {
+    let left = std.f32.exp(0.0 - secs / GLIDE_TIME)
+    (speed.scale(GLIDE_TIME * (1.0 - left)), speed.scale(left))
+}
+
+/// The next step of a touchpad's scrolling after the fingers left, if it's time.
+fn Window.glide(mut w: Window, now: f64) {
+    if now < w.mouse.glide_at { return }
+    let (by, speed) = glide_step(w.mouse.speed, (now - w.mouse.glide_from).to_f32())
+    w.mouse.speed = speed
+    w.mouse.glide_from = now
+    w.mouse.glide_at = if speed.length() > GLIDE_LEAST { now + GLIDE_STEP } else { FOREVER }
+    w.wheel(by, true)
+}
+
+// The keyboard
+
+/// Loads libxkbcommon and the user's dead keys.
+pub fn Keyboard.load() -> Keyboard needs { Native, std.Unsafe } fails { Failed } {
+    let lib = library("libxkbcommon.so.0")?
+    let context = Call.p1(symbol(lib, "xkb_context_new")?, 0)
+    if context == 0 { fail Failed { why: "libxkbcommon doesn't start" } }
+    let locale = text_at(Sys.getenv(c_text("LC_ALL").view_of()))
+    if locale.is_empty() { locale = text_at(Sys.getenv(c_text("LC_CTYPE").view_of())) }
+    if locale.is_empty() { locale = text_at(Sys.getenv(c_text("LANG").view_of())) }
+    if locale.is_empty() { locale = "C" }
+    let table = Call.with_text(symbol(lib, "xkb_compose_table_new_from_locale")?, context, c_text(locale).view_of(), 0, 0)
+    // Without one, dead keys type nothing
+    let compose = if table == 0 { 0 } else { Call.p2(symbol(lib, "xkb_compose_state_new")?, table, 0) }
+    Keyboard {
+        lib, context, compose,
+        f_update: symbol(lib, "xkb_state_update_mask")?,
+        f_sym: symbol(lib, "xkb_state_key_get_one_sym")?,
+        f_text: symbol(lib, "xkb_state_key_get_utf8")?,
+        f_layout: symbol(lib, "xkb_state_key_get_layout")?,
+        f_level: symbol(lib, "xkb_keymap_key_get_syms_by_level")?,
+        f_repeats: symbol(lib, "xkb_keymap_key_repeats")?,
+        f_mod: symbol(lib, "xkb_state_mod_name_is_active")?,
+    }
+}
+
+fn Keyboard.unload(mut k: Keyboard) needs { Native, std.Unsafe } {
+    k.drop_with("xkb_state_unref", k.state)
+    k.drop_with("xkb_keymap_unref", k.keymap)
+    k.drop_with("xkb_compose_state_unref", k.compose)
+    k.drop_with("xkb_context_unref", k.context)
+    k = Keyboard {}
+}
+
+priv fn Keyboard.drop_with(k: Keyboard, unref: str, object: u64) needs { Native, std.Unsafe } {
+    if object != 0 { let _ = Call.p1(symbol(k.lib, unref) ?? { return }, object) }
+}
+
+fn Window.key_event(mut w: Window, e: Incoming) needs { Native, std.Unsafe } fails { Failed } {
+    match e.op {
+        0 => w.keys.take_keymap(e.uint(0), e.int(1), e.uint(2).to_u64())?,
+        1 => {
+            w.active = true
+            w.clip.serial = e.uint(0)
+            w.events.push(.Focus(true))
+        },
+        2 => {
+            w.active = false
+            w.keys.repeat_at = FOREVER
+            w.keys.mods = .{}
+            w.events.push(.Focus(false))
+        },
+        3 => {
+            w.clip.serial = e.uint(0)
+            w.key(e.uint(2), e.uint(3) != 0)
+        },
+        4 => w.keys.take_mods(e),
+        5 => {
+            w.keys.rate = if e.int(0) > 0 { 1.0 / e.int(0).to_f64() } else { 0.0 }
+            w.keys.delay = e.int(1).to_f64() / 1000.0
+        },
+        _ => {},
+    }
+}
+
+/// The user's layout, as text in a file.
+priv fn Keyboard.take_keymap(mut k: Keyboard, format: u32, fd: i32, size: u64) needs { Native, std.Unsafe } fails { Failed } {
+    // Read only and private, as version 7 asks for
+    let text = if format == 1 { Sys.mmap(0, size, 1, 2, fd, 0) } else { std.u64.MAX }
+    if text != std.u64.MAX {
+        let keymap = Call.p4(symbol(k.lib, "xkb_keymap_new_from_string")?, k.context, text, 1, 0)
+        let _ = Sys.munmap(text, size)
+        if keymap != 0 {
+            k.drop_with("xkb_state_unref", k.state)
+            k.drop_with("xkb_keymap_unref", k.keymap)
+            k.keymap = keymap
+            k.state = Call.p1(symbol(k.lib, "xkb_state_new")?, keymap)
+        }
+    }
+    let _ = Sys.close(fd)
+}
+
+priv fn Keyboard.take_mods(mut k: Keyboard, e: Incoming) needs { Native, std.Unsafe } {
+    if k.state == 0 { return }
+    let _ = Call.i7(k.f_update, k.state, e.args[1], e.args[2], e.args[3], 0, 0, e.args[4])
+    k.mods = sg.Mods {
+        shift: k.has("Shift"),
+        ctrl: k.has("Control"),
+        alt: k.has("Mod1"),
+        super_key: k.has("Mod4"),
+    }
+}
+
+priv fn Keyboard.has(k: Keyboard, name: str) -> bool needs { Native, std.Unsafe } {
+    // XKB_STATE_MODS_EFFECTIVE
+    Call.with_text(k.f_mod, k.state, c_text(name).view_of(), 8, 0).to_i32() == 1
+}
+
+/// The symbol a key has in the layout that's on, without modifiers.
+priv fn Keyboard.plain(k: Keyboard, xkb: u64) -> u32 needs { Native, std.Unsafe } {
+    let layout = Call.p2(k.f_layout, k.state, xkb).to_u32()
+    let list: [u64; 1] = [0]
+    if Call.level(k.f_level, k.keymap, xkb.to_u32(), layout, 0, mut list) < 1 { return 0 }
+    std.ffi.Ptr.from_raw<u32>(list[0]).read()
+}
+
+priv fn Window.key(mut w: Window, code: u32, down: bool) needs { Native, std.Unsafe } {
+    if w.keys.state == 0 { return }
+    let xkb = code.to_u64() + 8
+    let sym = Call.p2(w.keys.f_sym, w.keys.state, xkb).to_u32()
+    let key = key_of(w.keys.plain(xkb), sym, code)
+    if !down {
+        if w.keys.code == code { w.keys.repeat_at = FOREVER }
+        w.events.push(.KeyUp { key, mods: w.keys.mods })
+        return
+    }
+    w.mouse.glide_at = FOREVER
+    w.events.push(.KeyDown { key, mods: w.keys.mods, repeat: false })
+    w.typed(xkb, sym)
+    if w.keys.rate > 0.0 && Call.i2(w.keys.f_repeats, w.keys.keymap, xkb) == 1 {
+        w.keys.code = code
+        w.keys.repeat_at = seconds() + w.keys.delay
+    }
+}
+
+/// Text from a key, through the user's dead keys.
+priv fn Window.typed(mut w: Window, xkb: u64, sym: u32) needs { Native, std.Unsafe } {
+    if w.keys.mods.ctrl || w.keys.mods.alt || w.keys.mods.super_key { return }
+    let room: [u8; 64] = [0; 64]
+    let n: i32 = 0
+    if w.keys.compose != 0 && w.keys.compose_with("xkb_compose_state_feed", sym.to_u64()) == 1 {
+        // Nothing, composing, composed, cancelled
+        let status = w.keys.compose_with("xkb_compose_state_get_status", 0)
+        if status == 1 || status == 3 { return }
+        if status == 2 {
+            n = Call.into_bytes(symbol(w.keys.lib, "xkb_compose_state_get_utf8") ?? { return }, w.keys.compose, mut room)
+            let _ = w.keys.compose_with("xkb_compose_state_reset", 0)
+        }
+    }
+    if n == 0 { n = Call.into_bytes_of(w.keys.f_text, w.keys.state, xkb, mut room) }
+    if n <= 0 || n > 63 { return }
+    let text = std.text.from_utf8_lossy(room[0..n.to_u64()])
+    if is_typed(text) { w.events.push(.Text(text)) }
+}
+
+priv fn Keyboard.compose_with(k: Keyboard, what: str, arg: u64) -> i32 needs { Native, std.Unsafe } {
+    Call.i2(symbol(k.lib, what) ?? { return 0 }, k.compose, arg)
+}
+
+/// Presses the held key again as often as it's time to.
+fn Window.repeat_keys(mut w: Window, now: f64) needs { Native, std.Unsafe } {
+    if now < w.keys.repeat_at { return }
+    // Doesn't catch up after the program was busy
+    w.keys.repeat_at = std.f64.max(w.keys.repeat_at + w.keys.rate, now)
+    let xkb = w.keys.code.to_u64() + 8
+    let sym = Call.p2(w.keys.f_sym, w.keys.state, xkb).to_u32()
+    w.events.push(.KeyDown { key: key_of(w.keys.plain(xkb), sym, w.keys.code), mods: w.keys.mods, repeat: true })
+    w.typed(xkb, sym)
+}

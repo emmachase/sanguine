@@ -39,6 +39,7 @@ pub struct Wire {
     priv f_flush: u64
     priv f_roundtrip: u64
     priv f_disconnect: u64
+    priv f_version: u64
     pub fd: i32 = -1
     /// Our tables, one block of memory
     priv tables: u64
@@ -81,6 +82,7 @@ pub fn connect() -> Wire needs { Native, std.Unsafe } fails { Failed } {
         f_flush: symbol(lib, "wl_display_flush")?,
         f_roundtrip: symbol(lib, "wl_display_roundtrip")?,
         f_disconnect: symbol(lib, "wl_display_disconnect")?,
+        f_version: symbol(lib, "wl_proxy_get_version")?,
         fd: Call.i1(symbol(lib, "wl_display_get_fd")?, display),
     }
     // wl_display.get_registry
@@ -150,6 +152,9 @@ pub fn Wire.forget(w: Wire, mut object: u64) needs { Native, std.Unsafe } {
     if object != 0 { let _ = Call.p1(w.destroy, object) }
     object = 0
 }
+
+/// The version an object was made with, which what it makes has too.
+pub fn Wire.version_of(w: Wire, object: u64) -> u32 needs { Call } { Call.p1(w.f_version, object).to_u32() }
 
 /// Takes a global the registry offered, at most in version `most`.
 pub fn Wire.bind(w: Wire, name: u32, interface: str, offered: u32, most: u32) -> u64

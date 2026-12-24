@@ -1,0 +1,138 @@
+/// The pointer's picture: by name where the compositor draws it, otherwise from the user's cursor theme.
+namespace sg.wayland
+
+struct CursorState {
+    /// wp_cursor_shape_manager_v1, 0 when themes have to do
+    manager: u64 = 0
+    device: u64 = 0
+    /// What the tree wants
+    want: sg.Cursor = .Default
+    /// What the compositor was told since the pointer came in, with the edge for resizing
+    shown: Option<(sg.Cursor, u32)> = .None
+
+    // libwayland-cursor
+    lib: u64 = 0
+    theme: u64 = 0
+    /// Pixels per point it was loaded for
+    theme_scale: u32 = 0
+    surface: u64 = 0
+}
+
+fn Window.cursor_for(mut w: Window, pointer: u64) needs { Native, std.Unsafe } fails { Failed } {
+    if w.cursor.manager != 0 {
+        w.cursor.device = w.wire.make(w.cursor.manager, 1, "wp_cursor_shape_device_v1", 1, [0, pointer])?
+    }
+}
+
+fn Window.cursor_gone(mut w: Window) needs { Native, std.Unsafe } { w.wire.end(mut w.cursor.device, 0) }
+
+fn Window.set_cursor(mut w: Window, want: sg.Cursor) needs { Native, std.Unsafe } fails { Failed } {
+    w.cursor.want = want
+    w.show_cursor()?
+}
+
+/// Tells the compositor when it's not what's shown.
+fn Window.show_cursor(mut w: Window) needs { Native, std.Unsafe } fails { Failed } {
+    if w.mouse.at == 0 || w.mouse.enter_serial == 0 { return }
+    let now = (w.cursor.want, w.mouse.edge)
+    if w.cursor.shown is .Some(s) && s.0 == now.0 && s.1 == now.1 { return }
+    w.cursor.shown = .Some(now)
+    let serial = w.mouse.enter_serial.to_u64()
+    if w.cursor.want == .Hidden && w.mouse.edge == 0 {
+        w.wire.send(w.mouse.at, 0, [serial, 0, 0, 0])
+    } else if w.cursor.device != 0 {
+        w.wire.send(w.cursor.device, 1, [serial, shape_of(w.cursor.want, w.mouse.edge).to_u64()])
+    } else {
+        w.show_theme_cursor(serial, theme_names(w.cursor.want, w.mouse.edge))?
+    }
+}
+
+/// The number in `wp_cursor_shape_device_v1`.
+pub fn shape_of(c: sg.Cursor, edge: u32) -> u32 {
+    match edge {
+        1 | 2 => return 27,
+        4 | 8 => return 26,
+        5 | 10 => return 29,
+        6 | 9 => return 28,
+        _ => {},
+    }
+    match c {
+        .Default | .Hidden => 1,
+        .Pointer => 4,
+        .Crosshair => 8,
+        .Text => 9,
+        .Move => 13,
+        .NotAllowed => 15,
+        .Grab => 16,
+        .Grabbing => 17,
+        .ResizeX => 26,
+        .ResizeY => 27,
+        .ResizeNesw => 28,
+        .ResizeNwse => 29,
+    }
+}
+
+/// What themes call it, the new name and the old one of X11.
+fn theme_names(c: sg.Cursor, edge: u32) -> (str, str) {
+    match shape_of(c, edge) {
+        4 => ("pointer", "hand2"),
+        8 => ("crosshair", "cross"),
+        9 => ("text", "xterm"),
+        13 => ("move", "fleur"),
+        15 => ("not-allowed", "crossed_circle"),
+        16 => ("grab", "openhand"),
+        17 => ("grabbing", "closedhand"),
+        26 => ("ew-resize", "sb_h_double_arrow"),
+        27 => ("ns-resize", "sb_v_double_arrow"),
+        28 => ("nesw-resize", "bottom_left_corner"),
+        29 => ("nwse-resize", "bottom_right_corner"),
+        _ => ("default", "left_ptr"),
+    }
+}
+
+priv fn Window.show_theme_cursor(mut w: Window, serial: u64, names: (str, str)) needs { Native, std.Unsafe } fails { Failed } {
+    if w.shm == 0 { return }
+    if w.cursor.lib == 0 {
+        // Without it the pointer keeps the picture it had, which is no reason to stop
+        w.cursor.lib = Sys.dlopen(c_text("libwayland-cursor.so.0").view_of(), 2)
+        if w.cursor.lib == 0 { return }
+    }
+    let scale = w.scale.ceil().to_u32()
+    if w.cursor.theme == 0 || w.cursor.theme_scale != scale {
+        w.cursor.drop_theme()
+        let size = env_number("XCURSOR_SIZE", 24) * scale.to_u64()
+        let name = Sys.getenv(c_text("XCURSOR_THEME").view_of())
+        w.cursor.theme = Call.p3(symbol(w.cursor.lib, "wl_cursor_theme_load")?, name, size, w.shm)
+        w.cursor.theme_scale = scale
+        if w.cursor.theme == 0 { return }
+    }
+    let find = symbol(w.cursor.lib, "wl_cursor_theme_get_cursor")?
+    let cursor = Call.with_text(find, w.cursor.theme, c_text(names.0).view_of(), 0, 0)
+    if cursor == 0 { cursor = Call.with_text(find, w.cursor.theme, c_text(names.1).view_of(), 0, 0) }
+    if cursor == 0 { return }
+    // wl_cursor: count, images. wl_cursor_image: width, height, the hot spot's x and y.
+    let image = std.ffi.Ptr.from_raw<u64>(std.ffi.Ptr.from_raw<u64>(cursor).read_at(1)).read()
+    let numbers = std.ffi.Ptr.from_raw<u32>(image)
+    let buffer = Call.p1(symbol(w.cursor.lib, "wl_cursor_image_get_buffer")?, image)
+    if buffer == 0 { return }
+    if w.cursor.surface == 0 {
+        w.cursor.surface = w.wire.make(w.compositor, 0, "wl_surface", w.wire.version_of(w.compositor), [0])?
+    }
+    let s = w.cursor.surface
+    w.wire.send(s, 8, [scale.to_u64()])
+    w.wire.send(s, 1, [buffer, 0, 0])
+    w.wire.send(s, 9, [0, 0, numbers.read_at(0).to_u64(), numbers.read_at(1).to_u64()])
+    w.wire.send(s, 6, [])
+    w.wire.send(w.mouse.at, 0, [serial, s, (numbers.read_at(2) / scale).to_u64(), (numbers.read_at(3) / scale).to_u64()])
+}
+
+priv fn env_number(name: str, fallback: u64) -> u64 needs { Sys, std.Unsafe } {
+    std.text.parse_u64(text_at(Sys.getenv(c_text(name).view_of()))) ?? fallback
+}
+
+priv fn CursorState.drop_theme(mut c: CursorState) needs { Native, std.Unsafe } {
+    if c.theme != 0 { let _ = Call.p1(symbol(c.lib, "wl_cursor_theme_destroy") ?? { return }, c.theme) }
+    c.theme = 0
+}
+
+fn CursorState.unload(mut c: CursorState) needs { Native, std.Unsafe } { c.drop_theme() }
