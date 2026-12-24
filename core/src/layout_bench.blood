@@ -1,0 +1,63 @@
+/// `blood bench -k layout`: a window of 5000 nodes, 2000 of them texts, in `Fonts.Mono`. Only [[layout]] is measured.
+namespace sg
+
+priv fn bench_window() -> Ui needs { Fonts } {
+    let ui = Ui.new()
+    ui.size = vec2(1200.0, 800.0)
+    ui.begin([], 0.0)
+    for i in 0u64..500 { bench_row(mut ui, i) }
+    layout(mut ui)
+    layout(mut ui)
+    ui
+}
+
+/// 10 nodes, 4 of them texts.
+priv fn bench_row(mut ui: Ui, i: u64) {
+    ui.col(key: "part$i", pad: 6.0) { ui => ui.row(gap: 8.0, align: .Center) { ui =>
+        ui.block(w: .Px(16.0), h: .Px(16.0))
+        ui.col(w: .Fill) { ui =>
+            ui.text("Row number $i", weight: .Bold)
+            ui.text("Something longer about row $i that has to be wrapped when there isn't much room for it")
+        }
+        ui.row(gap: 4.0) { ui =>
+            ui.text("Open")
+            ui.text("${i * 7} KB")
+            ui.block(w: .Px(12.0), h: .Px(12.0))
+        }
+    } }
+}
+
+/// Nothing changed, as when something was pressed or moves.
+pub fn bench_layout_same(mut b: std.perf.Bencher) -> u64 {
+    provide { Fonts.Mono } {
+        let ui = bench_window()
+        while b.step() { layout(mut ui) }
+        ui.nodes.len()
+    }
+}
+
+/// The window gets another width every time, so all long texts wrap again.
+pub fn bench_layout_resize(mut b: std.perf.Bencher) -> u64 {
+    provide { Fonts.Mono } {
+        let ui = bench_window()
+        let w: f32 = 300.0
+        while b.step() {
+            w = if w > 700.0 { 300.0 } else { w + 7.0 }
+            ui.nodes[0].style.w = .Px(w)
+            layout(mut ui)
+        }
+        ui.nodes.len()
+    }
+}
+
+/// Nothing is known yet, as in the first frame.
+pub fn bench_layout_first(mut b: std.perf.Bencher) -> u64 {
+    provide { Fonts.Mono } {
+        let ui = bench_window()
+        while b.step() {
+            ui.texts = Texts.new()
+            layout(mut ui)
+        }
+        ui.nodes.len()
+    }
+}

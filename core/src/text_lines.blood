@@ -1,0 +1,290 @@
+/// Where things are in a wrapped text, for painting and editing. All positions are from the text's top left, which is
+/// the node's top left plus its padding.
+namespace sg
+
+/// A glyph with its origin on the baseline.
+@derive(Copy)
+pub struct PlacedGlyph {
+    /// For [[Fonts.raster]]
+    pub font: u32
+    pub id: u32
+    pub x: f32
+    pub y: f32
+    pub advance: f32
+    /// The byte its cluster starts at
+    pub cluster: u32
+}
+
+/// Where a caret is drawn.
+@derive(Copy)
+pub struct CaretPos { pub x: f32, pub y: f32, pub h: f32, pub line: u32 }
+
+/// A place between two characters. Where a line was broken without a space, one offset is both the end of a line and
+/// the start of the next: `upstream` means the end.
+@derive(Copy, Eq)
+pub struct TextSpot { pub at: u32, pub upstream: bool = false }
+
+/// A grapheme on its line.
+@derive(Copy)
+struct TextCell { from: u32, to: u32, x: f32, w: f32, rtl: bool }
+
+/// The part of a run that's on a line.
+@derive(Copy)
+struct LinePart { run: u32, first: u32, last: u32, from: u32, to: u32, level: u8 }
+
+/// The first glyph of `run` whose cluster is at `byte` or after it, going the way the text reads.
+priv fn glyph_from(s: Shaped, run: TextRun, byte: u32) -> u32 {
+    let lo: u32 = 0
+    let hi = run.count
+    let rtl = run.level % 2 == 1
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let g = if rtl { run.first + run.count - 1 - mid } else { run.first + mid }
+        if s.glyphs[g].cluster < byte { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// The runs between two bytes from left to right, by rule L2 of UAX #9.
+priv fn Para.line_parts(p: Para, from: u32, to: u32) -> Vec<LinePart> {
+    let parts: Vec<LinePart> = []
+    // The runs before the line, without looking at all of them
+    let lo: u64 = 0
+    let hi = p.shaped.runs.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if p.shaped.runs[mid].end <= from { lo = mid + 1 } else { hi = mid }
+    }
+    let top: u8 = 0
+    let low_odd: u8 = 255
+    for r in lo..p.shaped.runs.len() {
+        let run = p.shaped.runs[r]
+        if run.start >= to { break }
+        let a = glyph_from(p.shaped, run, from)
+        let b = glyph_from(p.shaped, run, to)
+        let rtl = run.level % 2 == 1
+        parts.push(LinePart {
+            run: r.to_u32(),
+            first: if rtl { run.first + run.count - b } else { run.first + a },
+            last: if rtl { run.first + run.count - a } else { run.first + b },
+            from: std.num.max(run.start, from), to: std.num.min(run.end, to), level: run.level,
+        })
+        top = std.num.max(top, run.level)
+        if rtl { low_odd = std.num.min(low_odd, run.level) }
+    }
+    let level = top
+    while level >= low_odd && level > 0 {
+        let i: u64 = 0
+        while i < parts.len() {
+            let j = i
+            while j < parts.len() && parts[j].level >= level { j += 1 }
+            let a = i
+            let b = j
+            while a + 1 < b {
+                b -= 1
+                parts.swap(a, b)
+                a += 1
+            }
+            i = j + 1
+        }
+        level -= 1
+    }
+    parts
+}
+
+/// Adds the glyphs of a line to `out` from left to right.
+pub fn Para.glyphs(p: Para, line: u64, mut out: Vec<PlacedGlyph>) {
+    let l = p.lines[line]
+    let x = l.x
+    if l.dots && l.rtl { x = place_glyphs(p.dots, 0, p.dots.glyphs.len().to_u32(), 0, x, l.base, l.end, mut out) }
+    if p.shaped.runs.len() == 1 && !p.bidi {
+        let run = p.shaped.runs[0]
+        let a = run.first + glyph_from(p.shaped, run, l.start)
+        let b = run.first + glyph_from(p.shaped, run, l.end)
+        x = place_glyphs(p.shaped, a, b, run.font, x, l.base, NIL, mut out)
+    } else {
+        for part in p.line_parts(l.start, l.end) {
+            x = place_glyphs(p.shaped, part.first, part.last, p.shaped.runs[part.run].font, x, l.base, NIL, mut out)
+        }
+    }
+    if l.dots && !l.rtl { let _ = place_glyphs(p.dots, 0, p.dots.glyphs.len().to_u32(), 0, x, l.base, l.end, mut out) }
+}
+
+/// Glyphs `a` to `b` from `x` on, and where the next one goes. The dots are the ones with a `cluster`, and take their
+/// font from their run.
+priv fn place_glyphs(s: Shaped, a: u32, b: u32, font: u32, x: f32, y: f32, cluster: u32, mut out: Vec<PlacedGlyph>) -> f32 {
+    let pen = x
+    let font = if cluster == NIL || s.runs.is_empty() { font } else { s.runs[0].font }
+    for i in a..b {
+        let g = s.glyphs[i]
+        out.push(PlacedGlyph {
+            font, id: g.id, x: pen + g.dx, y: y + g.dy, advance: g.advance,
+            cluster: if cluster == NIL { g.cluster } else { cluster },
+        })
+        pen += g.advance
+    }
+    pen
+}
+
+/// The graphemes of a line in the order of the text, with the spaces it was broken at.
+priv fn Para.cells(p: Para, line: u64) -> Vec<TextCell> {
+    let l = p.lines[line]
+    // Clusters from left to right, then sorted
+    let clusters: Vec<TextCell> = []
+    let x = l.x
+    if l.dots && l.rtl {
+        for g in p.dots.glyphs { x += g.advance }
+    }
+    for part in p.line_parts(l.start, l.end) {
+        let rtl = part.level % 2 == 1
+        let i = part.first
+        let right_of = part.to
+        while i < part.last {
+            let from = p.shaped.glyphs[i].cluster
+            let w: f32 = 0.0
+            while i < part.last && p.shaped.glyphs[i].cluster == from {
+                w += p.shaped.glyphs[i].advance
+                i += 1
+            }
+            let to = if rtl { right_of } else if i < part.last { p.shaped.glyphs[i].cluster } else { part.to }
+            clusters.push(TextCell { from, to, x, w, rtl })
+            right_of = from
+            x += w
+        }
+    }
+    if p.bidi { clusters.sort_by { a, b => a.from.cmp(b.from) } }
+
+    let cells: Vec<TextCell> = []
+    let next = l.start.to_u64()
+    for c in clusters {
+        // The graphemes that start in this cluster share its width
+        let count: u32 = 0
+        let first = next
+        while next < c.to {
+            next = std.text.next_grapheme(p.text, next)
+            count += 1
+        }
+        if count == 0 {
+            if cells.len() > 0 { cells[cells.len() - 1].grow(c) }
+            continue
+        }
+        let w = c.w / count.to_f32()
+        let at = first
+        for i in 0..count {
+            let to = std.text.next_grapheme(p.text, at)
+            let nth = if c.rtl { count - 1 - i } else { i }
+            cells.push(TextCell { from: at.to_u32(), to: to.to_u32(), x: c.x + w * nth.to_f32(), w, rtl: c.rtl })
+            at = to
+        }
+    }
+    // The spaces are outside of the line
+    let at = l.end.to_u64()
+    let edge = if l.rtl { l.x } else { l.x + l.w }
+    while at < l.tail {
+        let to = after_char(p.text, at)
+        let w = adv_sum(p.adv, at, to)
+        if l.rtl { edge -= w }
+        cells.push(TextCell { from: at.to_u32(), to: to.to_u32(), x: edge, w, rtl: l.rtl })
+        if !l.rtl { edge += w }
+        at = to
+    }
+    cells
+}
+
+/// Takes in a cluster that belongs to the same grapheme.
+priv fn TextCell.grow(mut a: TextCell, b: TextCell) {
+    let right = (a.x + a.w).max(b.x + b.w)
+    a.x = a.x.min(b.x)
+    a.w = right - a.x
+}
+
+/// The line `spot` is on.
+pub fn Para.line_of(p: Para, spot: TextSpot) -> u64 {
+    let lo: u64 = 0
+    let hi = p.lines.len()
+    while lo + 1 < hi {
+        let mid = lo + (hi - lo) / 2
+        if p.lines[mid].start <= spot.at { lo = mid } else { hi = mid }
+    }
+    if spot.upstream && lo > 0 && p.lines[lo].start == spot.at && p.lines[lo - 1].tail == spot.at { lo - 1 } else { lo }
+}
+
+/// Where the caret is at `spot`. Inside a grapheme it's before it, inside cut off text at the end.
+pub fn Para.caret(p: Para, spot: TextSpot) -> CaretPos {
+    let line = p.line_of(spot)
+    let l = p.lines[line]
+    let x = l.x
+    let cells = p.cells(line)
+    if cells.len() > 0 {
+        let c = cells[cells.len() - 1]
+        // After the last one, unless it's before another
+        x = if c.rtl { c.x } else { c.x + c.w }
+        for c in cells {
+            if spot.at < c.to {
+                x = if c.rtl { c.x + c.w } else { c.x }
+                break
+            }
+        }
+    }
+    CaretPos { x, y: l.y, h: l.h, line: line.to_u32() }
+}
+
+/// The line at height `y`, the first or last when it's outside.
+pub fn Para.line_at(p: Para, y: f32) -> u64 {
+    let lo: u64 = 0
+    let hi = p.lines.len()
+    while lo + 1 < hi {
+        let mid = lo + (hi - lo) / 2
+        if p.lines[mid].y <= y { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+/// The place between characters that's nearest to a point.
+pub fn Para.hit(p: Para, at: Vec2) -> TextSpot { p.hit_line(p.line_at(at.y), at.x) }
+
+/// The same on a certain line, to move a caret up and down.
+pub fn Para.hit_line(p: Para, line: u64, x: f32) -> TextSpot {
+    let l = p.lines[line]
+    let best = TextSpot { at: l.start }
+    let far = std.f32.INFINITY
+    for c in p.cells(line) {
+        let left = (x - c.x).abs()
+        let right = (x - c.x - c.w).abs()
+        let near = left.min(right)
+        // The same edge belongs to two graphemes, the first one is as good
+        if near < far {
+            far = near
+            best = TextSpot { at: if (left <= right) != c.rtl { c.from } else { c.to } }
+        }
+    }
+    if line + 1 < p.lines.len() && best.at == p.lines[line + 1].start { best.upstream = true }
+    best
+}
+
+/// Adds rectangles as high as their lines that cover bytes `from` to `to`, for a selection. A newline is a narrow one.
+pub fn Para.rects(p: Para, from: u32, to: u32, mut out: Vec<Rect>) {
+    if from >= to { return }
+    for i in p.line_of(TextSpot { at: from })..p.lines.len() {
+        let l = p.lines[i]
+        if l.start >= to { break }
+        let first = out.len()
+        let cells = p.cells(i)
+        if p.bidi { cells.sort_by { a, b => if a.x < b.x { Ordering.Less } else { Ordering.Greater } } }
+        for c in cells {
+            if c.from >= to || c.to <= from { continue }
+            let n = out.len()
+            if n > first && (out[n - 1].right() - c.x).abs() < 0.01 {
+                out[n - 1].w = c.x + c.w - out[n - 1].x
+            } else {
+                out.push(rect(c.x, l.y, c.w, l.h))
+            }
+        }
+        let newline = i + 1 < p.lines.len() && p.lines[i + 1].start > l.tail
+        if newline && from <= l.tail && to > l.tail {
+            let w = l.h * 0.25
+            let n = out.len()
+            if n > first && !l.rtl { out[n - 1].w += w } else { out.push(rect(if l.rtl { l.x - w } else { l.x }, l.y, w, l.h)) }
+        }
+    }
+}

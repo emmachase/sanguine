@@ -1,0 +1,386 @@
+/// Shaping a text once, finding where it may be broken, and breaking it. The rules are the ones of UAX #14 that matter
+/// in an interface: at spaces, after hyphens, and around Chinese, Japanese and Korean characters.
+namespace sg
+
+/// How much wider than the box a line may be, so that rounding never breaks a text in the box made for it.
+const WRAP_SLACK: f32 = 0.02
+
+/// The scalar at `at`.
+@inline
+priv fn char_at(text: str, at: u64) -> u32 {
+    let b: [u8] = text
+    if b[at] < 128 { b[at].to_u32() } else { std.text.scalar_at(text, at) }
+}
+
+/// Where the grapheme at `at` ends.
+@inline
+priv fn after_char(text: str, at: u64) -> u64 {
+    let b: [u8] = text
+    if b[at] < 128 && b[at] != '\r' && (at + 1 == b.len() || b[at + 1] < 128) { return at + 1 }
+    std.text.next_grapheme(text, at)
+}
+
+/// How many bytes the newline at `at` has, 0 when there's none.
+@inline
+fn newline_len(b: [u8], at: u64) -> u64 {
+    let c = b[at]
+    if c == '\n' { return 1 }
+    if c == '\r' { return if at + 1 < b.len() && b[at + 1] == '\n' { 2 } else { 1 } }
+    // U+2028 and U+2029
+    if c == 0xe2 && at + 2 < b.len() && b[at + 1] == 0x80 && (b[at + 2] == 0xa8 || b[at + 2] == 0xa9) { return 3 }
+    0
+}
+
+/// Fills in everything about `p` that doesn't depend on a width.
+fn shape_para(mut p: Para, spec: TextSpec, spacing: f32) needs { Fonts } {
+    let len = p.text.len()
+    p.adv = Vec.filled(len, 0.0f32)
+    if is_plain(p.text) && len > 0 {
+        Fonts.shape(p.text, spec, mut p.shaped)
+    } else {
+        shape_pieces(mut p, spec)
+    }
+    if p.shaped.runs.is_empty() {
+        let blank = Shaped {}
+        Fonts.shape(" ", spec, mut blank)
+        if blank.runs.len() > 0 { p.set_metrics(blank.runs[0]) }
+    } else {
+        p.set_metrics(p.shaped.runs[0])
+    }
+    if spacing != 0.0 { space_out(mut p.shaped, spacing) }
+    for run in p.shaped.runs {
+        if run.level > 0 { p.bidi = true }
+    }
+    for g in p.shaped.glyphs { p.adv[g.cluster] += g.advance }
+    find_words(mut p)
+}
+
+priv fn Para.set_metrics(mut p: Para, run: TextRun) {
+    p.ascent = run.ascent
+    p.descent = run.descent
+    p.line_gap = run.line_gap
+}
+
+/// Has no newlines or tabs.
+priv fn is_plain(text: str) -> bool {
+    let b: [u8] = text
+    for i in 0..b.len() {
+        if b[i] < 32 || b[i] == 0xe2 {
+            if b[i] == '\t' || newline_len(b, i) > 0 { return false }
+        }
+    }
+    true
+}
+
+/// Shapes line by line, as [[Fonts.shape]] knows no newlines, with spaces for tabs.
+priv fn shape_pieces(mut p: Para, spec: TextSpec) needs { Fonts } {
+    let from: u64 = 0
+    let len = p.text.len()
+    while from < len {
+        let to = from
+        let brk: u64 = 0
+        let piece: str = ""
+        let kept_from = from
+        while to < len {
+            brk = newline_len(p.text, to)
+            if brk > 0 { break }
+            if p.text.byte(to) == '\t' {
+                piece.push(p.text[kept_from..to])
+                piece.push(" ")
+                kept_from = to + 1
+            }
+            to += 1
+        }
+        piece.push(p.text[kept_from..to])
+        if to > from {
+            let part = Shaped {}
+            Fonts.shape(piece, spec, mut part)
+            let first = p.shaped.glyphs.len().to_u32()
+            for g in part.glyphs {
+                let cluster = g.cluster + from.to_u32()
+                let tab = p.text.byte(cluster.to_u64()) == '\t'
+                p.shaped.glyphs.push(Glyph { cluster, advance: if tab { g.advance * 4.0 } else { g.advance }, ..g })
+            }
+            for r in part.runs {
+                p.shaped.runs.push(TextRun {
+                    first: r.first + first, start: r.start + from.to_u32(), end: r.end + from.to_u32(), ..r
+                })
+            }
+        }
+        from = to + brk
+    }
+}
+
+/// Adds `spacing` after every cluster.
+fn space_out(mut s: Shaped, spacing: f32) {
+    for run in s.runs {
+        for i in run.first..run.first + run.count {
+            let last = i + 1 == run.first + run.count || s.glyphs[i + 1].cluster != s.glyphs[i].cluster
+            if last { s.glyphs[i].advance += spacing }
+        }
+    }
+}
+
+@inline
+fn is_break_space(c: u32) -> bool {
+    c == ' ' || c == '\t' || (c >= 0x2000 && c <= 0x200b && c != 0x2007) || c == 0x3000 || c == 0x1680 || c == 0x205f
+}
+
+/// Characters of Chinese, Japanese and Korean, which may be broken between.
+fn is_cjk(c: u32) -> bool {
+    if c < 0x2e80 { return false }
+    c <= 0x9fff && c != 0x3000 || (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xf900 && c <= 0xfaff)
+        || (c >= 0xff01 && c <= 0xffef) || (c >= 0x20000 && c <= 0x3ffff)
+}
+
+/// Doesn't go to the start of a line: closing brackets, punctuation, small kana.
+fn no_line_start(c: u32) -> bool {
+    match c {
+        '!' | ')' | ',' | '.' | ':' | ';' | '?' | ']' | '}' | '%' | '"' | 0x27 => true,
+        0x2019 | 0x201d | 0x2025 | 0x2026 | 0x3001 | 0x3002 | 0x3005 | 0x3009 | 0x300b | 0x300d | 0x300f | 0x3011 => true,
+        0x3015 | 0x3017 | 0x301c | 0x3041 | 0x3043 | 0x3045 | 0x3047 | 0x3049 | 0x3063 | 0x3083 | 0x3085 | 0x3087 => true,
+        0x308e | 0x3099 | 0x309a | 0x309b | 0x309c | 0x309d | 0x309e | 0x30a1 | 0x30a3 | 0x30a5 | 0x30a7 | 0x30a9 => true,
+        0x30c3 | 0x30e3 | 0x30e5 | 0x30e7 | 0x30ee | 0x30f5 | 0x30f6 | 0x30fb | 0x30fc | 0x30fd | 0x30fe => true,
+        0xff01 | 0xff05 | 0xff09 | 0xff0c | 0xff0e | 0xff1a | 0xff1b | 0xff1f | 0xff3d | 0xff5d => true,
+        _ => false,
+    }
+}
+
+/// Doesn't go to the end of a line: opening brackets.
+fn no_line_end(c: u32) -> bool {
+    match c {
+        '(' | '[' | '{' | '"' | 0x27 | 0x2018 | 0x201c | 0x3008 | 0x300a | 0x300c | 0x300e | 0x3010 | 0x3014 | 0x3016 => true,
+        0xff08 | 0xff3b | 0xff5b => true,
+        _ => false,
+    }
+}
+
+@inline
+priv fn is_word_char(c: u32) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c >= 0xa0
+}
+
+/// Whether a line may end between `b` and `c`, with `a` before them. None is a space.
+@inline
+fn may_break(a: u32, b: u32, c: u32) -> bool {
+    if b < 128 && c < 128 && b != '-' { return false }
+    if b == '-' || b == 0x2010 || b == 0x2013 {
+        // Not after "--" and a minus, and not in dates
+        return is_word_char(a) && is_word_char(c) && !(c >= '0' && c <= '9')
+    }
+    if b == 0x2014 { return !no_line_start(c) }
+    (is_cjk(b) || is_cjk(c)) && !no_line_start(c) && !no_line_end(b)
+}
+
+priv fn adv_sum(adv: Vec<f32>, from: u64, to: u64) -> f32 {
+    let w: f32 = 0.0
+    for i in from..to { w += adv[i] }
+    w
+}
+
+/// Splits the text into [[TextWord]]s. Every line of the text has one, also when it's empty.
+priv fn find_words(mut p: Para) {
+    p.words.clear()
+    p.hard_lines = 1
+    let len = p.text.len()
+    let at: u64 = 0
+    let start: u64 = 0
+    let line_w: f32 = 0.0
+    // The two characters before
+    let a: u32 = 0
+    let b: u32 = 0
+    while at < len {
+        let c = char_at(p.text, at)
+        let brk = if c < 32 || c == 0x2028 || c == 0x2029 { newline_len(p.text, at) } else { 0 }
+        if brk > 0 {
+            // A line that ends with a space has its last word already
+            if start < at || !p.at_line_end(at) { line_w += p.push_word(start, at, at) }
+            p.end_line(line_w)
+            at += brk
+            start = at
+            line_w = 0.0
+            p.hard_lines += 1
+            a = 0
+            b = 0
+            continue
+        }
+        if is_break_space(c) {
+            let end = at
+            while at < len && is_break_space(char_at(p.text, at)) { at = after_char(p.text, at) }
+            line_w += p.push_word(start, end, at)
+            start = at
+            a = 0
+            b = 0
+            continue
+        }
+        if at > start && may_break(a, b, c) {
+            line_w += p.push_word(start, at, at)
+            start = at
+        }
+        a = b
+        b = c
+        at = after_char(p.text, at)
+    }
+    if start < len || !p.at_line_end(len) { line_w += p.push_word(start, len, len) }
+    p.end_line(line_w)
+}
+
+/// The last word ends at `at`, on the line `at` is on.
+priv fn Para.at_line_end(p: Para, at: u64) -> bool {
+    let n = p.words.len()
+    n > 0 && !p.words[n - 1].hard && p.words[n - 1].next == at
+}
+
+priv fn Para.push_word(mut p: Para, start: u64, end: u64, next: u64) -> f32 {
+    let w = adv_sum(p.adv, start, end)
+    let gap = adv_sum(p.adv, end, next)
+    p.words.push(TextWord { start: start.to_u32(), end: end.to_u32(), next: next.to_u32(), w, gap })
+    p.word_w = p.word_w.max(w)
+    w + gap
+}
+
+priv fn Para.end_line(mut p: Para, w: f32) {
+    p.words[p.words.len() - 1].hard = true
+    p.natural_w = p.natural_w.max(w)
+}
+
+/// Breaks the text into lines and places them. `spec.font` is only needed for the ellipsis.
+fn wrap_para(mut p: Para, fit: ParaFit, spec: TextSpec, spacing: f32) needs { Fonts } {
+    p.fit = fit
+    p.lines.clear()
+    let limit = if fit.nowrap { std.f32.INFINITY } else { fit.w + WRAP_SLACK }
+    let most = if fit.lines == 0 { 0xffff_ffffu64 } else { fit.lines.to_u64() }
+    let cut = false
+    let start = p.words[0].start
+    let w: f32 = 0.0
+    let gap: f32 = 0.0
+    let empty = true
+    for i in 0..p.words.len() {
+        if p.lines.len() == most {
+            cut = true
+            break
+        }
+        let word = p.words[i]
+        if !empty && w + gap + word.w > limit {
+            p.push_line(start, p.words[i - 1].end, p.words[i - 1].next, w)
+            start = word.start
+            w = 0.0
+            gap = 0.0
+            empty = true
+        }
+        if empty && word.w > limit {
+            // Doesn't fit on a line of its own
+            let at = word.start.to_u64()
+            while at < word.end {
+                let next = after_char(p.text, at)
+                let more = adv_sum(p.adv, at, next)
+                if at > start && w + more > limit {
+                    p.push_line(start, at.to_u32(), at.to_u32(), w)
+                    start = at.to_u32()
+                    w = 0.0
+                }
+                w += more
+                at = next
+            }
+        } else {
+            w += gap + word.w
+        }
+        gap = word.gap
+        empty = false
+        if word.hard {
+            // Spaces stay when nothing pushed them off the line
+            p.push_line(start, word.next, word.next, (w + gap).min(limit.max(w)))
+            if i + 1 < p.words.len() { start = p.words[i + 1].start }
+            w = 0.0
+            gap = 0.0
+            empty = true
+        }
+    }
+    if p.lines.len() > most { cut = true }
+    p.lines.truncate(most)
+    if fit.lines > 0 {
+        for i in 0..p.lines.len() {
+            let last = cut && i + 1 == p.lines.len()
+            if last || (fit.nowrap && p.lines[i].w > fit.w + WRAP_SLACK) { end_with_dots(mut p, i, spec, spacing) }
+        }
+    }
+    p.place_lines()
+}
+
+priv fn Para.push_line(mut p: Para, start: u32, end: u32, tail: u32, w: f32) {
+    p.lines.push(ParaLine { start, end, tail, w, x: 0.0, y: 0.0, base: 0.0, h: 0.0 })
+}
+
+/// Puts as much of the text as fits before an ellipsis on line `i`.
+priv fn end_with_dots(mut p: Para, i: u64, spec: TextSpec, spacing: f32) needs { Fonts } {
+    if p.dots.glyphs.is_empty() {
+        Fonts.shape("…", spec, mut p.dots)
+        if spacing != 0.0 { space_out(mut p.dots, spacing) }
+    }
+    let dots_w: f32 = 0.0
+    for g in p.dots.glyphs { dots_w += g.advance }
+    let at = p.lines[i].start.to_u64()
+    let w: f32 = 0.0
+    let len = p.text.len()
+    while at < len && newline_len(p.text, at) == 0 {
+        let next = after_char(p.text, at)
+        let more = adv_sum(p.adv, at, next)
+        if w + more + dots_w > p.fit.w + WRAP_SLACK { break }
+        w += more
+        at = next
+    }
+    // No space before the dots
+    while at > p.lines[i].start {
+        let before = std.text.prev_grapheme(p.text, at)
+        if !is_break_space(char_at(p.text, before)) { break }
+        w -= adv_sum(p.adv, before, at)
+        at = before
+    }
+    p.lines[i].end = at.to_u32()
+    p.lines[i].tail = at.to_u32()
+    p.lines[i].w = w + dots_w
+    p.lines[i].dots = true
+}
+
+/// Fills in where lines go, and the size of all of them.
+priv fn Para.place_lines(mut p: Para) {
+    let y: f32 = 0.0
+    let widest: f32 = 0.0
+    let run: u64 = 0
+    for i in 0..p.lines.len() {
+        let line = p.lines[i]
+        let ascent = p.ascent
+        let descent = p.descent
+        let line_gap = p.line_gap
+        if p.shaped.runs.len() > 1 {
+            // Runs can come from different fonts
+            while run < p.shaped.runs.len() && p.shaped.runs[run].end <= line.start { run += 1 }
+            let r = run
+            let level: u8 = 255
+            while r < p.shaped.runs.len() && p.shaped.runs[r].start < line.end {
+                ascent = ascent.max(p.shaped.runs[r].ascent)
+                descent = descent.max(p.shaped.runs[r].descent)
+                line_gap = line_gap.max(p.shaped.runs[r].line_gap)
+                level = std.num.min(level, p.shaped.runs[r].level)
+                r += 1
+            }
+            if p.bidi && level != 255 { p.lines[i].rtl = level % 2 == 1 }
+        } else if p.bidi {
+            p.lines[i].rtl = p.shaped.runs[0].level % 2 == 1
+        }
+        let h = or_else(p.line_h, ascent + descent + line_gap)
+        // Text from right to left starts at the right
+        let align = if p.fit.align == .Center { Align.Center }
+            else if p.fit.align == .End || p.lines[i].rtl { Align.End }
+            else { Align.Start }
+        let free = if p.fit.w == std.f32.INFINITY { 0.0 } else { (p.fit.w - line.w).max(0.0) }
+        p.lines[i].x = if align == .Center { free * 0.5 } else if align == .End { free } else { 0.0 }
+        p.lines[i].y = y
+        p.lines[i].h = h
+        p.lines[i].base = y + (h - ascent - descent) * 0.5 + ascent
+        y += h
+        widest = widest.max(line.w)
+    }
+    p.w = widest
+    p.h = y
+}

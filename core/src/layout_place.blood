@@ -1,0 +1,167 @@
+/// Nodes out of the flow. They come after everything else, in the order they were declared, so one inside another finds
+/// it in place.
+namespace sg
+
+/// How close to the window's edges a floating node may get.
+pub const WINDOW_MARGIN: f32 = 8.0
+
+/// The side a floating node is on, kept while it fits there so it doesn't flicker.
+@derive(Copy)
+struct PlacedSide { id: u64, wanted: Place, side: Place }
+
+/// `left`, `top`, `right` and `bottom` are from the edges of the parent, over its padding.
+fn place_absolute(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: u32) needs { Fonts } {
+    let s = ui.nodes[r].style
+    let from: [f32; 2] = [s.left, s.top]
+    let to: [f32; 2] = [s.right, s.bottom]
+    let parent = boxes[r].parent
+    let outer = if parent == NIL { [ui.size.x, ui.size.y] } else { boxes[parent].size }
+    layer_widths(mut ui, mut boxes, mut flex, r, absolute_size(boxes[r], 0, from[0], to[0], outer[0]))
+    layer_heights(mut ui, mut boxes, mut flex, r, absolute_size(boxes[r], 1, from[1], to[1], outer[1]))
+    for a in 0u64..2 {
+        boxes[r].at[a] = if is_set(from[a]) || !is_set(to[a]) { or_else(from[a], 0.0) } else {
+            outer[a] - to[a] - boxes[r].size[a]
+        }
+    }
+    if parent == NIL || !(boxes[parent].scrolls[0] || boxes[parent].scrolls[1]) { return }
+    // A board of absolute nodes scrolls too
+    for a in 0u64..2 {
+        boxes[parent].content[a] = boxes[parent].content[a].max(boxes[r].at[a] + boxes[r].size[a])
+    }
+    keep_scroll(mut ui, boxes[parent], parent)
+}
+
+priv fn absolute_size(b: LBox, a: u64, from: f32, to: f32, outer: f32) -> f32 {
+    let room = (outer - or_else(from, 0.0) - or_else(to, 0.0)).max(0.0)
+    let size = match b.len[a] {
+        .Fit => if is_set(from) && is_set(to) && !(fixed_size(b, a) is .Some(_)) { room } else { b.fit[a].min(room).max(b.low[a]) },
+        .Fill | .Share(_) => room,
+        .Px(v) => v,
+        .Part(p) => p * outer,
+    }
+    b.limit(a, size)
+}
+
+/// Where node `n` is in the window, with everything around it scrolled as it is.
+fn window_pos(ui: Ui, boxes: Vec<LBox>, n: u32) -> Vec2 {
+    let p = Vec2 {}
+    let at = n
+    while at != NIL {
+        p = p.add(vec2(boxes[at].at[0], boxes[at].at[1]))
+        at = boxes[at].parent
+        if at != NIL { p = p.sub(scroll_of(ui, boxes, at)) }
+    }
+    p
+}
+
+priv fn scroll_of(ui: Ui, boxes: Vec<LBox>, n: u32) -> Vec2 {
+    if boxes[n].scrolls[0] || boxes[n].scrolls[1] { ui.kept[ui.nodes[n].kept].scroll } else { Vec2 {} }
+}
+
+/// The node of this frame with this id, or [[NIL]].
+fn node_of(ui: Ui, id: u64) -> u32 {
+    let kept = ui.index.lookup(id) ?? NIL
+    if kept == NIL { return NIL }
+    let n = ui.kept[kept].node
+    if n != NIL && n < ui.nodes.len() && ui.nodes[n].id == id { n } else { NIL }
+}
+
+/// Next to its anchor: `self_align` lines it up with the anchor's edges, where `.Stretch` makes it at least as wide.
+/// `w: .Fill` is as wide as the anchor above and below it, and `h: .Fill` as high beside it.
+fn place_floating(mut ui: Ui, mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, r: u32) needs { Fonts } {
+    let wanted = ui.nodes[r].style.place
+    let align = ui.nodes[r].style.self_align ?? .Start
+    let offset = ui.nodes[r].style.offset
+    let parent = boxes[r].parent
+    let anchor = if ui.nodes[r].style.anchor == 0 { parent } else { node_of(ui, ui.nodes[r].style.anchor) }
+    if anchor == NIL { anchor = parent }
+    let win = rect(0.0, 0.0, ui.size.x, ui.size.y).inset(WINDOW_MARGIN)
+    let near = win
+    if anchor != NIL && wanted != .Center {
+        let p = window_pos(ui, boxes, anchor)
+        near = rect(p.x, p.y, boxes[anchor].size[0], boxes[anchor].size[1])
+    }
+    let beside = wanted == .LeftOf || wanted == .RightOf
+
+    let w = floating_size(boxes[r], 0, win.w, if beside { win.w } else { near.w })
+    if align == .Stretch && !beside { w = w.max(near.w) }
+    w = w.min(win.w)
+    layer_widths(mut ui, mut boxes, mut flex, r, w)
+    let h = floating_size(boxes[r], 1, win.h, if beside { near.h } else { win.h }).min(win.h)
+
+    let side = wanted
+    let x = win.x + (win.w - w) * 0.5
+    let y = win.y + (win.h - h) * 0.5
+    if wanted != .Center {
+        let before = (if beside { near.x - win.x } else { near.y - win.y }) - offset
+        let after = (if beside { win.right() - near.right() } else { win.bottom() - near.bottom() }) - offset
+        side = choose_side(ui, ui.nodes[r].id, wanted, if beside { w } else { h }, before, after)
+        ui.texts.sides.push(PlacedSide { id: ui.nodes[r].id, wanted, side })
+        if !beside {
+            let room = if side == .Above { before } else { after }
+            // With next to no room on both sides it goes over the anchor
+            if h > room && room >= h.min(MIN_ROOM) { h = room }
+        }
+        x = match side {
+            .RightOf => near.right() + offset,
+            .LeftOf => near.x - offset - w,
+            _ => line_up(align, near.x, near.w, w),
+        }
+        y = match side {
+            .Below => near.bottom() + offset,
+            .Above => near.y - offset - h,
+            _ => line_up(align, near.y, near.h, h),
+        }
+    }
+    layer_heights(mut ui, mut boxes, mut flex, r, h)
+    let p = vec2(x.min(win.right() - w).max(win.x), y.min(win.bottom() - h).max(win.y))
+    if parent != NIL { p = p.sub(window_pos(ui, boxes, parent)).add(scroll_of(ui, boxes, parent)) }
+    boxes[r].at = [p.x, p.y]
+}
+
+/// A floating node isn't made lower than this to fit beside its anchor.
+const MIN_ROOM: f32 = 48.0
+
+priv fn floating_size(b: LBox, a: u64, room: f32, near: f32) -> f32 {
+    let size = match b.len[a] {
+        .Fit => b.fit[a].min(room).max(b.low[a]),
+        .Fill | .Share(_) => near,
+        .Px(v) => v,
+        .Part(p) => p * room,
+    }
+    b.limit(a, size)
+}
+
+priv fn line_up(align: Align, at: f32, len: f32, size: f32) -> f32 {
+    match align {
+        .Center => at + (len - size) * 0.5,
+        .End => at + len - size,
+        _ => at,
+    }
+}
+
+/// The side it was on while it fits there, then the wanted one, then the other, then the one with more room.
+/// `before` is the room above or to the left, `after` below or to the right.
+priv fn choose_side(ui: Ui, id: u64, wanted: Place, size: f32, before: f32, after: f32) -> Place {
+    let first = wanted
+    for s in ui.texts.old_sides {
+        if s.id == id && s.wanted == wanted { first = s.side }
+    }
+    let room = if is_before(first) { before } else { after }
+    let other = if is_before(first) { after } else { before }
+    if size <= room + WRAP_SLACK { return first }
+    if size <= other + WRAP_SLACK { return opposite(first) }
+    if room > other || (room == other && first == wanted) { first } else { opposite(first) }
+}
+
+priv fn is_before(side: Place) -> bool { side is .Above | .LeftOf }
+
+priv fn opposite(side: Place) -> Place {
+    match side {
+        .Below => .Above,
+        .Above => .Below,
+        .LeftOf => .RightOf,
+        .RightOf => .LeftOf,
+        _ => side,
+    }
+}
