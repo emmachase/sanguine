@@ -141,7 +141,7 @@ pub fn Ui.text_of(ui: Ui, node: u64) -> view str {
 
 priv fn means_something(s: Style) -> bool {
     s.role != .None || !s.key.is_empty() || !s.label.is_empty() || s.pressable || s.focusable || s.scroll_x || s.scroll_y
-        || s.image.n != 0
+        || s.image.n != 0 || s.disabled
 }
 
 /// A box with a picture and nothing in it is a picture, also when nobody says so.

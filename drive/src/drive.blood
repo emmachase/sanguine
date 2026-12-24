@@ -498,13 +498,13 @@ priv fn Drive.run(mut d: Drive, mut ui: sg.Ui, move step: Step) -> Did fails { R
             if !d.blind_why.is_empty() { fail Refused { why: "no picture: ${d.blind_why}" } }
             // `count` of the step is the next picture, `spent` the time since the last one
             if d.pictures.len() >= count { return .Next }
-            if d.pictures.len() == d.count {
+            if d.pictures.len() < d.count { fail Refused { why: "no picture came from the app" } }
+            if d.count == 0 || every - d.spent <= 0.0001 {
                 d.count += 1
                 d.times.push((d.count - 1) * (every * 1000.0).round().to_u64())
                 d.spent = 0.0
                 return .Stay(.Look)
             }
-            if every - d.spent <= 0.0001 { fail Refused { why: "no picture came from the app" } }
             let dt = (every - d.spent).min(TICK)
             d.spent += dt
             .Stay(d.frame([], dt, false))

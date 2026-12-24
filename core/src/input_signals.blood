@@ -11,42 +11,50 @@ fn Ui.used(mut ui: Ui, happened: bool) -> bool {
     happened
 }
 
-/// What happened to the open node. Doesn't count as using it, the functions below do.
-pub fn Ui.signals(ui: Ui) -> Signals { ui.input.signals.lookup(ui.id()) ?? Signals {} }
+fn Ui.signals_here(ui: Ui) -> Signals { ui.input.signals.lookup(ui.id()) ?? Signals {} }
+
+/// Everything that happened to the open node. The node has to be `pressable` or ask with one of the functions below to
+/// get events.
+pub fn Ui.signals(mut ui: Ui) -> Signals {
+    let s = ui.signals_here()
+    let _ = ui.used(s.clicked || s.double_clicked || s.right_clicked || s.press_started || s.drag_started
+        || s.drag_ended || s.drag.x != 0.0 || s.drag.y != 0.0)
+    s
+}
 
 /// Pressed and released, or Enter or Space with the focus.
 pub fn Ui.clicked(mut ui: Ui) -> bool {
     ui.wants_input(ASK_PRESS)
-    ui.used(ui.signals().clicked)
+    ui.used(ui.signals_here().clicked)
 }
 
 /// The second click, which is also `clicked`.
 pub fn Ui.double_clicked(mut ui: Ui) -> bool {
     ui.wants_input(ASK_PRESS)
-    ui.used(ui.signals().double_clicked)
+    ui.used(ui.signals_here().double_clicked)
 }
 
 pub fn Ui.right_clicked(mut ui: Ui) -> bool {
     ui.wants_input(ASK_RIGHT)
-    ui.used(ui.signals().right_clicked)
+    ui.used(ui.signals_here().right_clicked)
 }
 
 /// The moment the button goes down. How often it was pressed quickly is in `ui.signals().clicks`.
 pub fn Ui.press_started(mut ui: Ui) -> bool {
     ui.wants_input(ASK_PRESS)
-    ui.used(ui.signals().press_started)
+    ui.used(ui.signals_here().press_started)
 }
 
 /// The pointer is over it or something in it.
 pub fn Ui.hovered(mut ui: Ui) -> bool {
     ui.input.read_hover = true
-    ui.signals().hovered
+    ui.signals_here().hovered
 }
 
 /// Held down, also while the pointer is outside.
 pub fn Ui.pressed(mut ui: Ui) -> bool {
     ui.wants_input(ASK_PRESS)
-    ui.signals().pressed
+    ui.signals_here().pressed
 }
 
 pub fn Ui.focused(mut ui: Ui) -> bool {
@@ -63,7 +71,7 @@ pub fn Ui.focus_within(mut ui: Ui) -> bool {
 /// How far it was dragged since the last frame. Nothing before the pointer moved 4 points, then all of it.
 pub fn Ui.drag(mut ui: Ui) -> Vec2 {
     ui.wants_input(ASK_DRAG)
-    let d = ui.signals().drag
+    let d = ui.signals_here().drag
     let _ = ui.used(d.x != 0.0 || d.y != 0.0)
     d
 }
@@ -71,20 +79,20 @@ pub fn Ui.drag(mut ui: Ui) -> Vec2 {
 /// How far it was dragged since the button went down.
 pub fn Ui.drag_total(mut ui: Ui) -> Vec2 {
     ui.wants_input(ASK_DRAG)
-    let s = ui.signals()
+    let s = ui.signals_here()
     let _ = ui.used(s.drag.x != 0.0 || s.drag.y != 0.0)
     s.drag_total
 }
 
 pub fn Ui.drag_started(mut ui: Ui) -> bool {
     ui.wants_input(ASK_DRAG)
-    ui.used(ui.signals().drag_started)
+    ui.used(ui.signals_here().drag_started)
 }
 
 /// Let go after dragging.
 pub fn Ui.drag_ended(mut ui: Ui) -> bool {
     ui.wants_input(ASK_DRAG)
-    ui.used(ui.signals().drag_ended)
+    ui.used(ui.signals_here().drag_ended)
 }
 
 /// Where the pointer is, from the open node's top left.
@@ -97,13 +105,13 @@ pub fn Ui.pointer(ui: Ui) -> Vec2 { ui.input.pointer }
 pub fn Ui.wheel(mut ui: Ui) -> Wheel {
     ui.wants_input(ASK_WHEEL)
     let _ = ui.used(ui.input.wheel_told == ui.id())
-    ui.signals().wheel
+    ui.signals_here().wheel
 }
 
 /// How much bigger two fingers, or the wheel with Ctrl, made it since the last frame. 1 for not at all.
 pub fn Ui.pinch(mut ui: Ui) -> f32 {
     ui.wants_input(ASK_PINCH)
-    let scale = ui.signals().pinch
+    let scale = ui.signals_here().pinch
     let _ = ui.used(scale != 1.0)
     scale
 }
@@ -111,13 +119,13 @@ pub fn Ui.pinch(mut ui: Ui) -> f32 {
 /// For popovers: the pointer was pressed somewhere else. Only the topmost one hears of it, and nothing else does.
 pub fn Ui.pressed_outside(mut ui: Ui) -> bool {
     ui.wants_input(ASK_OUTSIDE)
-    ui.used(ui.signals().outside)
+    ui.used(ui.signals_here().outside)
 }
 
 /// The same, or Escape. `if ui.dismissed() { app.menu_open = false }`
 pub fn Ui.dismissed(mut ui: Ui) -> bool {
     ui.wants_input(ASK_OUTSIDE | ASK_ESCAPE)
-    let s = ui.signals()
+    let s = ui.signals_here()
     ui.used(s.outside || s.escaped)
 }
 

@@ -1,0 +1,143 @@
+namespace sg
+
+test "a checkbox changes by pointer, label and Space" {
+    let ui = Ui.new()
+    let on = false
+    let changes: u64 = 0
+    // On the text, not on the box
+    kit_click(mut ui, vec2(60.0, 12.0)) { mut ui => ui.col { ui => if ui.checkbox("Remember", mut on) { changes += 1 } } }
+    assert on && changes == 1 && kit_said(ui, .Checkbox, "Remember").checked == .On
+    kit_key(mut ui, .Space) { mut ui => ui.col { ui => if ui.checkbox("Remember", mut on) { changes += 1 } } }
+    assert !on && changes == 2 && kit_said(ui, .Checkbox, "Remember").checked == .Off
+    kit_click(mut ui, vec2(60.0, 12.0)) { mut ui => ui.col(role: .Group, disabled: true) { ui => if ui.checkbox("Remember", mut on) { changes += 1 } } }
+    let s = kit_sem(ui, .Checkbox, "Remember")
+    assert !on && changes == 2 && s.disabled
+    assert near(kit_look(ui, s).opacity, OFF, 0.001)
+}
+
+test "a mixed checkbox turns all on first" {
+    let ui = Ui.new()
+    let state = Checked.Mixed
+    kit_run(mut ui, []) { mut ui => let _ = ui.checkbox_mixed("All", mut state) }
+    assert state == .Mixed && kit_said(ui, .Checkbox, "All").checked == .Mixed
+    let seen: Vec<Checked> = []
+    for _ in 0u64..3 {
+        kit_click(mut ui, vec2(8.0, 12.0)) { mut ui => let _ = ui.checkbox_mixed("All", mut state) }
+        seen.push(state)
+    }
+    assert seen[0] == .On && seen[1] == .Off && seen[2] == .On
+}
+
+test "a checkbox can do without a text, and wraps a long one beside the box" {
+    let ui = Ui.new()
+    let a = false
+    let b = false
+    kit_run(mut ui, []) { mut ui => ui.col(w: .Px(200.0), align: .Start) { ui =>
+        let _ = ui.checkbox("", mut a, label: "Row 1")
+        let _ = ui.checkbox(LONG_LABEL, mut b)
+    } }
+    assert kit_sem(ui, .Checkbox, "Row 1").bounds.w == 18.0
+    let long = kit_sem(ui, .Checkbox, LONG_LABEL).bounds
+    assert long.w <= 200.0 && long.h > 60.0
+    // The box is in the middle of the first line, which is 14 * 1.4 high
+    let row = kit_sem(ui, .Checkbox, LONG_LABEL).node
+    let cell = ui.nodes[row].first
+    let box = ui.kept[ui.nodes[ui.nodes[cell].first].kept].shown
+    let text = ui.kept[ui.nodes[ui.nodes[cell].next].kept].shown
+    assert (box.center().y - (text.y + 9.8)).abs() < 0.6
+}
+
+test "a switch slides its thumb, which gets longer while it's held" {
+    let ui = Ui.new()
+    let on = false
+    kit_run(mut ui, []) { mut ui => ui.row { ui => let _ = ui.switch("Wifi", mut on) } }
+    let s = kit_sem(ui, .Switch, "Wifi")
+    let thumb = kit_thumb_of(ui, s.node)
+    // 5 + 0.6 * 14 characters, a gap of 8 and a track of 36 by 20 with 3 around the thumb
+    assert thumb.w == 14.0 && near(thumb.x, 4.0 * 8.4 + 8.0 + 3.0, 0.01)
+    let at = vec2(s.bounds.right() - 5.0, s.bounds.center().y)
+    kit_run(mut ui, [press_at(at.x, at.y)]) { mut ui => ui.row { ui => let _ = ui.switch("Wifi", mut on) } }
+    assert !on && kit_thumb_of(ui, s.node).w == 18.0
+    kit_run(mut ui, [release_at(at.x, at.y)]) { mut ui => ui.row { ui => let _ = ui.switch("Wifi", mut on) } }
+    let moved = kit_thumb_of(ui, s.node)
+    assert on && moved.w == 14.0 && near(moved.x, 4.0 * 8.4 + 8.0 + 36.0 - 3.0 - 14.0, 0.01)
+    kit_key(mut ui, .Enter) { mut ui => ui.row { ui => let _ = ui.switch("Wifi", mut on) } }
+    assert !on && kit_said(ui, .Switch, "Wifi").checked == .Off
+}
+
+/// Where the node with the key "thumb" in `n` is.
+priv fn kit_thumb_of(ui: Ui, n: u32) -> Rect {
+    for i in n.to_u64()..ui.nodes.len() { if ui.nodes[i].style.key == "thumb" { return ui.kept[ui.nodes[i].kept].shown } }
+    Rect {}
+}
+
+test "radio buttons: arrows choose and go around, Tab stops once" {
+    let ui = Ui.new()
+    let size: u64 = 1
+    let seen: str = ""
+    for key in [Key.Tab, .Down, .Down, .Up, .Home, .End, .Tab] {
+        kit_key(mut ui, key) { mut ui => ui.col { ui =>
+            let _ = ui.radio_group("Size", mut size, ["Small", "Medium", "Large"])
+            let _ = ui.button("after")
+        } }
+        seen.push("${size}")
+    }
+    assert seen == "1202022"
+    assert kit_sem(ui, .Button, "after").focused
+    assert kit_said(ui, .Radio, "Large").checked == .On && kit_said(ui, .Radio, "Small").checked == .Off
+    assert kit_said(ui, .Radio, "Large").pos == 3 && kit_said(ui, .Radio, "Large").count == 3
+    assert kit_sem(ui, .RadioGroup, "Size").named == .Label
+}
+
+test "radio buttons: a press chooses and takes the focus, and none can be chosen" {
+    let ui = Ui.new()
+    let size: u64 = 99
+    let changes: u64 = 0
+    kit_run(mut ui, [type_key(.Tab)]) { mut ui => if ui.radio_group("Size", mut size, ["Small", "Medium"]) { changes += 1 } }
+    assert size == 99 && kit_sem(ui, .Radio, "Small").focused && kit_said(ui, .Radio, "Small").checked == .Off
+    let at = kit_sem(ui, .Radio, "Medium").bounds.center()
+    for _ in 0u64..2 {
+        kit_click(mut ui, at) { mut ui => if ui.radio_group("Size", mut size, ["Small", "Medium"]) { changes += 1 } }
+    }
+    assert size == 1 && changes == 1 && kit_sem(ui, .Radio, "Medium").focused && !ui.focus_shown
+}
+
+test "the marker of a segmented control is under the chosen one, and goes there on the press" {
+    let ui = Ui.new()
+    let view: u64 = 0
+    kit_run(mut ui, []) { mut ui => ui.row { ui => let _ = ui.segmented("View", mut view, ["List", "Grid", "Columns"]) } }
+    let list = kit_sem(ui, .Radio, "List").bounds
+    let last = kit_sem(ui, .Radio, "Columns").bounds
+    assert list.w == last.w
+    assert kit_marker(ui) == list && list.h == 26.0
+    kit_run(mut ui, [press_at(last.center().x, last.center().y)]) { mut ui =>
+        ui.row { ui => let _ = ui.segmented("View", mut view, ["List", "Grid", "Columns"]) }
+    }
+    assert view == 2 && kit_marker(ui) == last
+    kit_run(mut ui, [release_at(last.center().x, last.center().y)]) { mut ui =>
+        ui.row { ui => let _ = ui.segmented("View", mut view, ["List", "Grid", "Columns"]) }
+    }
+    kit_key(mut ui, .Left) { mut ui => ui.row { ui => let _ = ui.segmented("View", mut view, ["List", "Grid", "Columns"]) } }
+    assert view == 1 && kit_marker(ui) == kit_sem(ui, .Radio, "Grid").bounds
+}
+
+priv fn kit_marker(ui: Ui) -> Rect {
+    for i in 0..ui.nodes.len() { if ui.nodes[i].style.key == "at" { return ui.kept[ui.nodes[i].kept].shown } }
+    Rect {}
+}
+
+test "chosen texts can be read on what's behind them" {
+    for t in [Theme.dark(), Theme.light()] {
+        assert contrast(t.text, if t.is_dark() { t.line } else { t.panel }) >= 4.5
+    }
+}
+
+test "the ring of a checked box stands off from its color" {
+    let ui = Ui.new()
+    let on = true
+    kit_key(mut ui, .Tab) { mut ui => let _ = ui.checkbox("On", mut on) }
+    let row = kit_sem(ui, .Checkbox, "On").node
+    let look = ui.kept[ui.nodes[ui.nodes[ui.nodes[row].first].first].kept].look()
+    assert look.shadow.spread == 2.0 && look.shadow.color.a == 1.0
+    assert look.border == 2.0 && look.border_color.r == ui.theme.bg.r
+}

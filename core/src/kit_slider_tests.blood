@@ -1,0 +1,167 @@
+namespace sg
+
+// A slider in a row of 216 points: the thumb is 16, so it goes along 200 of them
+
+priv fn slider_view(mut ui: Ui, mut v: f32, r: Range, mut changes: u64) {
+    ui.row(w: .Px(216.0)) { ui => if ui.slider("Volume", mut v, r) { changes += 1 } }
+}
+
+test "a slider goes to where it's pressed and follows the pointer" {
+    let ui = Ui.new()
+    let v: f32 = 50.0
+    let changes: u64 = 0
+    let r = range(0.0, 100.0)
+    kit_run(mut ui, []) { mut ui => slider_view(mut ui, mut v, r, mut changes) }
+    let s = kit_sem(ui, .Slider, "Volume")
+    assert s.bounds == rect(0.0, 0.0, 216.0, 32.0)
+    kit_run(mut ui, [press_at(58.0, 3.0)]) { mut ui => slider_view(mut ui, mut v, r, mut changes) }
+    assert v == 25.0 && changes == 1
+    kit_run(mut ui, [Event.Move(vec2(158.0, 90.0))]) { mut ui => slider_view(mut ui, mut v, r, mut changes) }
+    assert v == 75.0 && changes == 2
+    kit_run(mut ui, [Event.Move(vec2(900.0, 3.0))]) { mut ui => slider_view(mut ui, mut v, r, mut changes) }
+    kit_run(mut ui, [release_at(900.0, 3.0)]) { mut ui => slider_view(mut ui, mut v, r, mut changes) }
+    assert v == 100.0 && changes == 3
+    kit_run(mut ui, [Event.Move(vec2(10.0, 3.0))]) { mut ui => slider_view(mut ui, mut v, r, mut changes) }
+    assert v == 100.0 && changes == 3 && kit_sem(ui, .Slider, "Volume").focused
+}
+
+test "taking the thumb off its middle doesn't move it" {
+    let ui = Ui.new()
+    let v: f32 = 50.0
+    let changes: u64 = 0
+    let r = range(0.0, 100.0)
+    kit_run(mut ui, []) { mut ui => slider_view(mut ui, mut v, r, mut changes) }
+    kit_run(mut ui, [press_at(113.0, 16.0)]) { mut ui => slider_view(mut ui, mut v, r, mut changes) }
+    assert v == 50.0 && changes == 0
+    kit_run(mut ui, [Event.Move(vec2(133.0, 16.0))]) { mut ui => slider_view(mut ui, mut v, r, mut changes) }
+    assert near(v, 60.0, 0.001) && changes == 1
+}
+
+test "a slider takes keys, and snaps to steps" {
+    let ui = Ui.new()
+    let v: f32 = 50.0
+    let changes: u64 = 0
+    let r = range(0.0, 100.0, step: 5.0)
+    let seen: str = ""
+    for key in [Key.Tab, .Right, .Up, .Left, .Down, .PageDown, .Home, .Left, .End, .PageUp] {
+        kit_key(mut ui, key) { mut ui => slider_view(mut ui, mut v, r, mut changes) }
+        seen.push("${r.text(v)} ")
+    }
+    assert seen == "50 55 60 55 50 0 0 0 100 100 " && changes == 6
+    kit_run(mut ui, [press_at(8.0 + 2.0 * 33.0, 16.0)]) { mut ui => slider_view(mut ui, mut v, r, mut changes) }
+    assert v == 35.0
+    let said = kit_said(ui, .Slider, "Volume")
+    assert said.now == 35.0 && said.min == 0.0 && said.max == 100.0 && said.step == 5.0 && said.value == "35"
+}
+
+test "the wheel only moves a slider that has the focus" {
+    let ui = Ui.new()
+    let v: f32 = 50.0
+    let changes: u64 = 0
+    let r = range(0.0, 100.0, step: 5.0)
+    kit_run(mut ui, []) { mut ui => slider_view(mut ui, mut v, r, mut changes) }
+    kit_run(mut ui, [wheel_at(50.0, 16.0, 50.0)]) { mut ui => slider_view(mut ui, mut v, r, mut changes) }
+    assert v == 50.0
+    kit_key(mut ui, .Tab) { mut ui => slider_view(mut ui, mut v, r, mut changes) }
+    kit_run(mut ui, [wheel_at(50.0, 16.0, 50.0)]) { mut ui => slider_view(mut ui, mut v, r, mut changes) }
+    assert v == 45.0
+}
+
+test "a disabled slider stays" {
+    let ui = Ui.new()
+    let v: f32 = 50.0
+    for _ in 0u64..2 {
+        kit_click(mut ui, vec2(20.0, 16.0)) { mut ui =>
+            ui.row(w: .Px(216.0)) { ui => let _ = ui.slider("Volume", mut v, range(0.0, 100.0), disabled: true) }
+        }
+    }
+    assert v == 50.0 && kit_look(ui, kit_sem(ui, .Slider, "Volume")).opacity == OFF
+}
+
+test "a slider that goes up has its start below" {
+    let ui = Ui.new()
+    let v: f32 = 0.0
+    kit_run(mut ui, []) { mut ui => ui.col(h: .Px(216.0), align: .Start) { ui => let _ = ui.slider_up("Bass", mut v, range(0.0, 10.0)) } }
+    kit_run(mut ui, [press_at(10.0, 58.0)]) { mut ui =>
+        ui.col(h: .Px(216.0), align: .Start) { ui => let _ = ui.slider_up("Bass", mut v, range(0.0, 10.0)) }
+    }
+    assert v == 7.5
+}
+
+test "a range has two thumbs that stay in order" {
+    let ui = Ui.new()
+    let a: f32 = 20.0
+    let b: f32 = 80.0
+    let r = range(0.0, 100.0)
+    // Two thumbs of 16 and 200 points for the values
+    kit_run(mut ui, []) { mut ui => ui.row(w: .Px(232.0)) { ui => let _ = ui.range_slider("Price", mut a, mut b, r) } }
+    assert kit_sem(ui, .Slider, "Price").bounds.x == 40.0 && kit_sem(ui, .Slider, "Price", 1).bounds.x == 176.0
+    // Nearer to the second one
+    kit_run(mut ui, [press_at(16.0 + 8.0 + 120.0, 16.0)]) { mut ui =>
+        ui.row(w: .Px(232.0)) { ui => let _ = ui.range_slider("Price", mut a, mut b, r) }
+    }
+    assert a == 20.0 && near(b, 60.0, 0.001) && kit_sem(ui, .Slider, "Price", 1).focused
+    // Not past the first
+    kit_run(mut ui, [Event.Move(vec2(5.0, 16.0))]) { mut ui =>
+        ui.row(w: .Px(232.0)) { ui => let _ = ui.range_slider("Price", mut a, mut b, r) }
+    }
+    kit_run(mut ui, [release_at(5.0, 16.0)]) { mut ui => ui.row(w: .Px(232.0)) { ui => let _ = ui.range_slider("Price", mut a, mut b, r) } }
+    assert a == 20.0 && b == 20.0
+    kit_key(mut ui, .End) { mut ui => ui.row(w: .Px(232.0)) { ui => let _ = ui.range_slider("Price", mut a, mut b, r) } }
+    assert b == 100.0
+    kit_run(mut ui, [type_key(.Tab, Mods { shift: true })]) { mut ui =>
+        ui.row(w: .Px(232.0)) { ui => let _ = ui.range_slider("Price", mut a, mut b, r) }
+    }
+    kit_key(mut ui, .Right) { mut ui => ui.row(w: .Px(232.0)) { ui => let _ = ui.range_slider("Price", mut a, mut b, r) } }
+    assert a == 21.0 && b == 100.0
+}
+
+priv fn stepper_view(mut ui: Ui, mut v: f32) { ui.row { ui => let _ = ui.stepper("Copies", mut v, range(1.0, 61.0, step: 1.0)) } }
+
+test "a stepper steps, is dragged, and repeats while it's held" {
+    let ui = Ui.new()
+    let v: f32 = 5.0
+    kit_run(mut ui, []) { mut ui => stepper_view(mut ui, mut v) }
+    let s = kit_sem(ui, .Slider, "Copies")
+    let w = s.bounds.w
+    let more = kit_sem(ui, .Button, "+").bounds.center()
+    kit_click(mut ui, more) { mut ui => stepper_view(mut ui, mut v) }
+    assert v == 6.0 && kit_sem(ui, .Slider, "Copies").focused
+    kit_click(mut ui, kit_sem(ui, .Button, "-").bounds.center()) { mut ui => stepper_view(mut ui, mut v) }
+    kit_key(mut ui, .Up) { mut ui => stepper_view(mut ui, mut v) }
+    assert v == 6.0
+    // A point is a fifth of a step
+    let mid = s.bounds.center()
+    kit_run(mut ui, [press_at(mid.x, mid.y)]) { mut ui => stepper_view(mut ui, mut v) }
+    kit_run(mut ui, [Event.Move(vec2(mid.x + 22.0, mid.y))]) { mut ui => stepper_view(mut ui, mut v) }
+    assert v == 10.0
+    kit_run(mut ui, [Event.Move(vec2(mid.x + 50.0, mid.y))]) { mut ui => stepper_view(mut ui, mut v) }
+    assert v == 16.0
+    kit_run(mut ui, [release_at(mid.x + 50.0, mid.y)]) { mut ui => stepper_view(mut ui, mut v) }
+    assert v == 16.0 && kit_sem(ui, .Slider, "Copies").bounds.w == w
+
+    kit_run(mut ui, [press_at(more.x, more.y)]) { mut ui => stepper_view(mut ui, mut v) }
+    let held = v
+    assert held == 17.0
+    let start = ui.now
+    // It says itself when it wants to be asked again
+    for _ in 0u64..5 {
+        ui.now = ui.wake_at
+        kit_run(mut ui, []) { mut ui => stepper_view(mut ui, mut v) }
+    }
+    assert v == 22.0 && ui.now - start > 0.4 && ui.now - start < 0.7
+}
+
+test "a knob is turned by dragging up or right, and doesn't jump when it's pressed" {
+    let ui = Ui.new()
+    let v: f32 = 0.0
+    let r = range(-10.0, 10.0)
+    kit_run(mut ui, []) { mut ui => ui.row { ui => let _ = ui.knob("Gain", mut v, r) } }
+    assert kit_sem(ui, .Slider, "Gain").bounds == rect(0.0, 0.0, 48.0, 48.0)
+    for e in [press_at(5.0, 40.0), Event.Move(vec2(15.0, 0.0)), release_at(15.0, 0.0), type_key(.Right)] {
+        kit_run(mut ui, [e.clone()]) { mut ui => ui.row { ui => let _ = ui.knob("Gain", mut v, r) } }
+        // 50 of 200 points are a quarter of the way
+        if e is .Down { .. } { assert v == 0.0 } else if e is .Move(_) { assert near(v, 5.0, 0.001) }
+    }
+    assert near(v, 5.2, 0.001) && kit_sem(ui, .Slider, "Gain").focused
+}
