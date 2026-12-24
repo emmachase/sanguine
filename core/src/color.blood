@@ -1,0 +1,74 @@
+/// Colors and gradients. Colors are sRGB, not premultiplied, and blended as sRGB like browsers do.
+namespace sg
+
+@derive(Copy)
+@repr(C)
+pub struct Color { pub r: f32 = 0.0, pub g: f32 = 0.0, pub b: f32 = 0.0, pub a: f32 = 0.0 }
+
+/// Marks a color as not set, for [[Look]].
+pub const NO_COLOR: Color = Color { a: UNSET }
+pub const CLEAR: Color = Color {}
+pub const WHITE: Color = rgb(0xffffff)
+pub const BLACK: Color = rgb(0x000000)
+
+/// `rgb(0xb3001b)`
+pub fn rgb(hex: u32) -> Color {
+    Color {
+        r: ((hex >> 16) & 255).to_f32() / 255.0,
+        g: ((hex >> 8) & 255).to_f32() / 255.0,
+        b: (hex & 255).to_f32() / 255.0,
+        a: 1.0,
+    }
+}
+
+pub fn Color.is_set(c: Color) -> bool { !c.a.is_nan() }
+pub fn Color.alpha(c: Color, a: f32) -> Color { Color { a: c.a * a, ..c } }
+pub fn Color.or_else(c: Color, fallback: Color) -> Color { if c.a.is_nan() { fallback } else { c } }
+
+pub fn Color.mix(a: Color, b: Color, t: f32) -> Color {
+    Color { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: a.a + (b.a - a.a) * t }
+}
+
+pub fn Color.lighten(c: Color, t: f32) -> Color { Color { a: c.a, ..c.mix(WHITE, t) } }
+pub fn Color.darken(c: Color, t: f32) -> Color { Color { a: c.a, ..c.mix(BLACK, t) } }
+
+/// Relative luminance as WCAG 2 defines it, for contrast checks.
+pub fn Color.luminance(c: Color) -> f32 {
+    0.2126 * srgb_to_linear(c.r) + 0.7152 * srgb_to_linear(c.g) + 0.0722 * srgb_to_linear(c.b)
+}
+
+pub fn srgb_to_linear(x: f32) -> f32 {
+    if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).pow(2.4) }
+}
+
+pub fn contrast(a: Color, b: Color) -> f32 {
+    let la = a.luminance()
+    let lb = b.luminance()
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+@derive(Copy, Eq)
+@repr(u32)
+pub enum GradientKind { None, Linear, Radial, Conic }
+
+/// Up to four color stops, painted over `bg`. `angle` is in turns: 0 points right, 0.25 down.
+@derive(Copy)
+pub struct Gradient {
+    pub kind: GradientKind = .None
+    pub angle: f32 = 0.25
+    /// Center of radial and conic gradients, as a part of the box.
+    pub at: Vec2 = Vec2 { x: 0.5, y: 0.5 }
+    pub c0: Color = NO_COLOR
+    pub c1: Color = NO_COLOR
+    pub c2: Color = NO_COLOR
+    pub c3: Color = NO_COLOR
+    /// Where each stop is, 0 to 1. Even when not set.
+    pub s0: f32 = UNSET
+    pub s1: f32 = UNSET
+    pub s2: f32 = UNSET
+    pub s3: f32 = UNSET
+}
+
+pub fn linear(from: Color, to: Color, angle: f32) -> Gradient { Gradient { kind: .Linear, angle, c0: from, c1: to } }
+pub fn radial(inner: Color, outer: Color) -> Gradient { Gradient { kind: .Radial, c0: inner, c1: outer } }
+pub fn conic(from: Color, to: Color) -> Gradient { Gradient { kind: .Conic, angle: 0.0, c0: from, c1: to } }

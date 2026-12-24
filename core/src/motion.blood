@@ -1,0 +1,8 @@
+/// Moves every animated value toward where layout and style want it, and plays entries and exits.
+namespace sg
+
+/// Forgets nodes that weren't declared, and puts those with an `exit` back until it's over.
+fn retire(mut ui: Ui) {}
+
+/// Advances [[Kept.channels]] by [[Ui.dt]] and works out [[Kept.shown]] and [[Kept.visible]].
+fn move_on(mut ui: Ui) {}

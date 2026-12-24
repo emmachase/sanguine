@@ -1,0 +1,25 @@
+/// Sizes and places every node: [[Node.rect]], [[Node.content]] and [[Node.para]].
+namespace sg
+
+/// Shaped and wrapped texts, kept from frame to frame.
+pub struct Texts { pub paras: Vec<Para> = [] }
+
+pub fn Texts.new() -> Texts { Texts {} }
+
+/// One text wrapped to a width.
+pub struct Para { pub shaped: Shaped, pub lines: Vec<ParaLine> = [], pub w: f32 = 0.0, pub h: f32 = 0.0 }
+
+@derive(Copy)
+pub struct ParaLine {
+    /// Range of bytes, without the spaces the line was broken at
+    pub start: u32
+    pub end: u32
+    /// Top and baseline from the top of the text
+    pub y: f32
+    pub base: f32
+    pub h: f32
+    pub x: f32
+    pub w: f32
+}
+
+fn layout(mut ui: Ui) needs { Fonts } {}

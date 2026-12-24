@@ -1,0 +1,36 @@
+namespace sg
+
+test "nodes keep their id when an unnamed sibling comes before them" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let first: u64 = 0
+        let second: u64 = 0
+        ui.begin([], 0.0)
+        ui.row(key: "a") { ui => first = ui.id() }
+        let _ = ui.finish()
+        ui.begin([], 0.016)
+        ui.text("new")
+        ui.row(key: "a") { ui => second = ui.id() }
+        let _ = ui.finish()
+        assert first == second && first != 0
+    }
+}
+
+@derive(bind.Pack)
+struct Toggle { on: bool = false, times: u32 = 0 }
+
+test "state lives as long as its node" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let times: u32 = 0
+        for i in 0u64..3 {
+            ui.begin([], 0.0)
+            ui.row(key: "a") { ui => ui.state(Toggle {}) { mut t =>
+                t.times += 1
+                times = t.times
+            } }
+            let _ = ui.finish()
+        }
+        assert times == 3
+    }
+}

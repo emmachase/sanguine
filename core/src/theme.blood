@@ -1,0 +1,24 @@
+/// Colors, sizes and motion that widgets share. Set `ui.theme` to change all of them.
+namespace sg
+
+@derive(Copy)
+pub struct Theme {
+    pub bg: Color = rgb(0x141113)
+    pub panel: Color = rgb(0x1d181b)
+    pub raised: Color = rgb(0x2a2327)
+    pub hover: Color = rgb(0x362d32)
+    pub line: Color = rgb(0x3d3338)
+    pub text: Color = rgb(0xf4eef0)
+    pub muted: Color = rgb(0xa8989f)
+    pub accent: Color = rgb(0xd11f3a)
+    pub accent_text: Color = WHITE
+    pub danger: Color = rgb(0xff5c5c)
+    pub good: Color = rgb(0x4cc38a)
+    pub size: f32 = 14.0
+    pub radius: f32 = 8.0
+    pub gap: f32 = 8.0
+    /// Position and size
+    pub layout_motion: Motion = .Spring { response: 0.35, bounce: 0.0 }
+    /// Everything else
+    pub motion: Motion = .Spring { response: 0.18, bounce: 0.0 }
+}

@@ -1,0 +1,39 @@
+/// One frame, from input to a [[Scene]]. A host calls [[Ui.begin]], lets the app declare, then [[Ui.finish]]:
+/// while that says `.Again` the app declares once more, so what's painted always includes what the input changed.
+namespace sg
+
+@derive(Copy, Eq)
+pub enum Outcome { Painted, Again }
+
+/// Routes the events against the last tree and opens the root. `now` is in seconds.
+pub fn Ui.begin(mut ui: Ui, move events: Vec<Event>, now: f64) {
+    if !ui.again {
+        ui.dt = (now - ui.now).to_f32().clamp(0.0, 0.05)
+        ui.now = now
+    }
+    ui.requests.clear()
+    route(mut ui, move events)
+    ui.again = false
+    ui.frame += 1
+    std.mem.swap(mut ui.nodes, mut ui.old_nodes)
+    std.mem.swap(mut ui.text_pool, mut ui.old_pool)
+    ui.nodes.clear()
+    ui.text_pool = ""
+    ui.marks.clear()
+    ui.open.clear()
+    ui.scope = 0
+    let _ = ui.start(Style { key: "window", role: .Window, w: .Px(ui.size.x), h: .Px(ui.size.y) })
+}
+
+pub fn Ui.finish(mut ui: Ui) -> Outcome needs { Fonts } {
+    ui.open.clear()
+    if ui.again { return .Again }
+    // Brings back nodes that play their exit, forgets the ones that are gone
+    retire(mut ui)
+    layout(mut ui)
+    move_on(mut ui)
+    settle_input(mut ui)
+    if ui.again { return .Again }
+    paint(mut ui)
+    .Painted
+}

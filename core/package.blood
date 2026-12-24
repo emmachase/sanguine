@@ -1,0 +1,7 @@
+/// The platform-independent part of Sanguine: the tree, layout, motion, input, painting and widgets.
+/// Has no FFI and reaches nothing outside the program.
+Package {
+    name: "sanguine"
+    version: "0.1.0"
+    src: "src"
+}

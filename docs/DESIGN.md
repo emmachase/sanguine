@@ -1,0 +1,114 @@
+# Sanguine's design
+
+Sanguine is a native GUI library written in Blood, with no C of its own. App code reads like immediate mode: a function
+declares the whole window every frame. Behind it is a retained tree, so nodes keep state, move smoothly and can be
+inspected. It draws with D3D12, Vulkan or Metal directly.
+
+The research behind these decisions is in `docs/research`. Where it differs from this file, this file wins.
+
+## What an app looks like
+
+```blood
+namespace counter
+
+struct App { count: i64 = 0 }
+
+fn view(mut app: App, mut ui: sg.Ui) {
+    let t = ui.theme
+    ui.col(w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 16.0) { ui =>
+        ui.text("${app.count}", size: 48.0, weight: .Bold)
+        ui.row(gap: 8.0) { ui =>
+            if ui.button("Less") { app.count -= 1 }
+            if ui.button("More") { app.count += 1 }
+        }
+    }
+}
+
+pub fn main() {
+    provide { std.Unsafe } { provide { sg.Native } {
+        let app = App {}
+        let win = sg.open(title: "Counter", w: 420.0, h: 280.0)
+        while win.frame() { view(mut app, mut win.ui) }
+    } }
+}
+```
+
+- Every element takes the same flat `Style` as labeled arguments. Labels are Blood's sugar for a last struct argument,
+  so `ui.row(gap: 8.0)` is `ui.row(.{ gap: 8.0 })`, and shared styles are functions that return a `Style`.
+- The app owns the loop. Files, network and anything else with effects go between frames, where every service is at
+  hand. `Ui` itself has no effects, so views run in tests without a window.
+- Containers return nothing. Inside one, `ui.clicked()`, `ui.hovered()`, `ui.drag()` and the like are about the open
+  node. Widgets that are pressed or edited return `bool`.
+- `hover:`, `press:`, `focus:`, `enter:` and `exit:` each take a `Look`, and everything moves there by itself.
+
+## A frame
+
+`Ui.begin(events, now)` → the app declares → `Ui.finish()`, see `core/src/frame.blood`:
+
+1. `route`: every event goes to **one** node of the last tree and becomes its `Signals`. One press, release or key per
+   pass, the rest waits for the next.
+2. The app declares. Reading a signal that says something happened sets `ui.again`.
+3. `retire`: nodes that weren't declared go, or play their `exit` as ghosts.
+4. `layout`: the final rectangles, relative to the parent. It never sees animated values.
+5. `move_on`: springs take what's shown toward the target.
+6. `settle_input`: what's under the pointer now that things have moved.
+7. `paint`: writes the `Scene`.
+
+If input was used, the app declares again before anything is painted (3 passes at most), so nothing shown is a frame
+old. When nothing moves and nothing arrives, the host sleeps in the system: 0% CPU and GPU.
+
+## Identity
+
+`id = hash(parent, scope, key)`, or the label for things that are pressed, or how many unnamed siblings with the same
+role came before. Lists use `ui.each(item.id) { ui => .. }`. Widgets with state that matters (text fields, scroll areas,
+popovers) have a required key. The same key twice gets a different id and is reported by the lint.
+
+## Motion
+
+- What's animated is relative to the parent, so nested moves don't add up. Springs in closed form keep their speed when
+  the target changes and give the same result at any frame rate.
+- Snaps instead: the first frame of a node or window, resizing the window, scrolling by touch, dragging, typing, and
+  position and size with reduced motion.
+- Boxes are painted at their shown size with true corners and borders, never scaled. Text wraps once, at its final width.
+- By hand: `motion: .None` or another motion on any node (and everything inside it), `ui.animate(key, to, motion)` for any
+  number, and `ui.drive(..)` when a gesture owns the value.
+
+## Painting
+
+One instance type (`Quad`, 128 bytes), one buffer and one shader for boxes, shadows, gradients, images, glyphs, lines
+and SDF shapes. Instances are drawn in declaration order, so there's nothing to sort and usually one draw call.
+Opacity groups, blurs and custom shaders are separate steps between. Colors blend as sRGB, like in browsers and design
+tools.
+
+## Text
+
+The platform only shapes and rasterizes (`service Fonts`). Breaking lines, aligning, carets, selection and caching are
+in the core, so text behaves the same everywhere.
+
+## Packages
+
+| Package | Folder | What it has | FFI |
+|---|---|---|---|
+| `sanguine` | `core` | Tree, layout, motion, input, painting, widgets, semantics | no |
+| `sanguine.win` | `win` | Win32 window, D3D12, DirectWrite | yes |
+| `sanguine.linux` | `linux` | Wayland, Vulkan, FreeType and HarfBuzz | yes |
+| `sanguine.mac` | `mac` | AppKit, Metal, Core Text | yes |
+| `sanguine.drive` | `drive` | Agent protocol, snapshots, lint, record and replay | no |
+| `sanguine.run` | `run` | `sg.open`, the loop, choosing the platform | no |
+| `sg` | `tools/sg` | The command line tool | no |
+
+All of them use `namespace sg` or one below it (`sg.win`, `sg.d3d12`, ..).
+
+## Small programs
+
+The linker drops what isn't reached, so that's the feature system:
+
+- No registry, no table of widgets, no `match` over kinds of widgets. The core knows boxes, text and marks.
+- Widgets are functions that handle their own events. The core never calls the text editor or any widget.
+- A shader's bytes are only named by the function that needs it.
+- `docs/size.md` tracks how big a window is and what each widget adds.
+
+## Using it from another project
+
+Blood lets only packages on your own disk use raw memory (`ffi: Ffi {}` in their `package.blood`), never ones fetched by
+URL, and COM needs raw memory. So Sanguine is added as a Git submodule or a folder in the app's workspace.

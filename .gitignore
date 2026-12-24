@@ -1,0 +1,8 @@
+/.blood/
+**/.blood/
+*.exe
+*.pdb
+*.ilk
+/out/
+__pycache__/
+/.claude/

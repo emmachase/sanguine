@@ -1,0 +1,113 @@
+/// The two halves of the tree: what the app declared this frame ([[Node]]), and what outlives a frame ([[Kept]]).
+namespace sg
+
+/// No node, in links between nodes.
+pub const NIL: u32 = 0xffff_ffff
+
+/// One node of this frame. In declaration order, so a parent comes before what's inside it.
+pub struct Node {
+    pub id: u64
+    pub parent: u32
+    pub first: u32 = NIL
+    pub last: u32 = NIL
+    pub next: u32 = NIL
+    /// Index in [[Ui.kept]]
+    pub kept: u32
+    pub style: Style
+    /// Range in [[Ui.text_pool]], empty when this isn't text
+    pub text_from: u32 = 0
+    pub text_to: u32 = 0
+    /// What a [[Painter]] recorded for it, a range in [[Ui.marks]]
+    pub marks_from: u32 = 0
+    pub marks_to: u32 = 0
+
+    // Filled in by layout
+    /// Relative to the parent, before scrolling
+    pub rect: Rect = .{}
+    /// The size of what's inside, for scrolling
+    pub content: Vec2 = .{}
+    /// Index in [[Ui.lines]] of its text
+    pub para: u32 = NIL
+}
+
+/// The animated values of a node, by index in [[Channels]].
+@derive(Copy, Eq)
+@repr(u32)
+pub enum Channel {
+    X, Y, W, H,
+    MoveX, MoveY, Scale, Rotate, Opacity, Blur,
+    BgR, BgG, BgB, BgA,
+    FgR, FgG, FgB, FgA,
+    BorderR, BorderG, BorderB, BorderA,
+    Border, Radius,
+    ShadowR, ShadowG, ShadowB, ShadowA, ShadowX, ShadowY, ShadowBlur, ShadowSpread,
+}
+pub const CHANNELS: u64 = 32
+
+/// Where every animated value is, how fast it moves and where it's going.
+@derive(Copy)
+pub struct Channels {
+    pub now: [f32; 32] = [0.0f32; 32]
+    pub speed: [f32; 32] = [0.0f32; 32]
+    pub to: [f32; 32] = [0.0f32; 32]
+}
+
+/// What outlives a frame about a node.
+pub struct Kept {
+    pub id: u64
+    /// The frames it was first and last declared in
+    pub born: u64
+    pub seen: u64
+    /// Its index in this frame's nodes, or [[NIL]] while it plays its `exit`
+    pub node: u32 = NIL
+    pub channels: Channels = .{}
+    /// Any channel still moves
+    pub moving: bool = false
+    /// Where it was painted last, in the window. For hit testing and anchors.
+    pub shown: Rect = .{}
+    /// The part of it that wasn't cut off
+    pub visible: Rect = .{}
+    pub scroll: Vec2 = .{}
+    pub scroll_to: Vec2 = .{}
+    pub scroll_max: Vec2 = .{}
+    /// Whatever [[Ui.state]] keeps here, packed
+    pub state: Vec<u8> = []
+}
+
+/// What happened to a node since the last frame.
+@derive(Copy)
+pub struct Signals {
+    /// Pressed and released on it, or Enter or Space with the focus
+    pub clicked: bool = false
+    pub double_clicked: bool = false
+    pub right_clicked: bool = false
+    pub hovered: bool = false
+    /// Held down, also while the pointer is outside
+    pub pressed: bool = false
+    pub focused: bool = false
+    /// How far the pointer moved while holding it, since the last frame and in total
+    pub drag: Vec2 = .{}
+    pub drag_total: Vec2 = .{}
+    pub drag_started: bool = false
+    pub drag_ended: bool = false
+    /// Where the pointer is, from the node's top left
+    pub at: Vec2 = .{}
+    pub submitted: bool = false
+    pub changed: bool = false
+}
+
+/// The parts of an id: FNV-1a over the parent's id and the key.
+@overflow(wrap)
+pub fn id_of(parent: u64, key: [u8]) -> u64 {
+    let h: u64 = parent ^ 0xcbf2_9ce4_8422_2325
+    for b in key { h = (h ^ b.to_u64()) * 0x0000_0100_0000_01b3 }
+    if h == 0 { 1 } else { h }
+}
+
+@overflow(wrap)
+pub fn id_nth(parent: u64, kind: u64, n: u64) -> u64 {
+    let h = (parent ^ (kind * 0x9e37_79b9_7f4a_7c15)) + n + 1
+    h = (h ^ (h >> 30)) * 0xbf58_476d_1ce4_e5b9
+    h = (h ^ (h >> 27)) * 0x94d0_49bb_1331_11eb
+    h ^ (h >> 31)
+}

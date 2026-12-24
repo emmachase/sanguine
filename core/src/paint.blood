@@ -1,0 +1,11 @@
+/// Writes the [[Scene]] from the tree.
+namespace sg
+
+/// One thing drawn by [[Ui.canvas]], in points from its node's top left.
+pub enum Mark {
+    Quad(Quad)
+    Label { at: Vec2, text: str, size: f32, color: Color }
+    Custom { shader: ShaderId, numbers: [f32; 16] }
+}
+
+fn paint(mut ui: Ui) needs { Fonts } {}

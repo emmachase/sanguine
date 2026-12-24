@@ -1,0 +1,35 @@
+/// Turns events into [[Signals]] of nodes: hit testing, capture, focus, scrolling.
+namespace sg
+
+pub struct Input {
+    pub pointer: Vec2 = Vec2 { x: -1.0, y: -1.0 }
+    pub mods: Mods = .{}
+    /// The node under the pointer and the one holding it, 0 for none
+    pub hot: u64 = 0
+    pub held: u64 = 0
+    /// What happened this frame, by node id
+    pub signals: Map<u64, Signals>
+    /// Keys and text for the node with the focus, which takes them out as it uses them
+    pub keys: Vec<Event> = []
+}
+
+pub fn Input.new() -> Input { Input { signals: Map.new() } }
+
+/// Gives each event to one node of the last tree.
+fn route(mut ui: Ui, move events: Vec<Event>) {
+    for e in move events {
+        match move e {
+            .Resize { w, h, scale } => {
+                ui.size = vec2(w, h)
+                ui.scale = scale
+            }
+            _ => {}
+        }
+    }
+}
+
+/// After layout: what's under the pointer now, and where the focus goes when its node is gone.
+fn settle_input(mut ui: Ui) {}
+
+/// What happened to the open node.
+pub fn Ui.signals(ui: Ui) -> Signals { ui.input.signals.lookup(ui.id()) ?? Signals {} }

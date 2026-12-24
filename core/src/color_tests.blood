@@ -1,0 +1,17 @@
+namespace sg
+
+test "hex colors keep their channels" {
+    let c = rgb(0xb3001b)
+    assert c.r == 179.0 / 255.0 && c.g == 0.0 && c.b == 27.0 / 255.0 && c.a == 1.0
+}
+
+test "white on black has the highest contrast" { assert contrast(WHITE, BLACK) > 20.9 }
+
+test "a color that isn't set falls back" {
+    assert !NO_COLOR.is_set()
+    assert NO_COLOR.or_else(WHITE).r == 1.0
+}
+
+test "rectangles that are apart share nothing" {
+    assert rect(0.0, 0.0, 10.0, 10.0).intersect(rect(20.0, 0.0, 5.0, 5.0)).is_empty()
+}

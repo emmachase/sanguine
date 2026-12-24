@@ -1,0 +1,186 @@
+/// The tree while the app declares it. Everything an app calls is a method on [[Ui]].
+namespace sg
+
+pub struct Ui {
+    // This frame
+    pub nodes: Vec<Node> = []
+    /// The nodes from the root to the one being declared
+    pub open: Vec<u32> = []
+    /// Texts of all nodes, behind each other
+    pub text_pool: str = ""
+    // Last frame, for nodes that play their `exit`
+    pub old_nodes: Vec<Node> = []
+    pub old_pool: str = ""
+
+    // What outlives a frame
+    pub kept: Vec<Kept> = []
+    /// From id to index in `kept`
+    pub index: Map<u64, u32>
+    pub frame: u64 = 0
+    /// Seconds since the window opened, stands still while nothing moves
+    pub now: f64 = 0.0
+    /// Seconds since the last frame, for motion
+    pub dt: f32 = 0.0
+
+    // The window
+    pub size: Vec2 = Vec2 { x: 800.0, y: 600.0 }
+    pub scale: f32 = 1.0
+    pub dark: bool = true
+    pub reduced_motion: bool = false
+    pub active: bool = true
+
+    // Results
+    pub scene: Scene = .{}
+    pub requests: Vec<Request> = []
+    /// Mixed into the ids of nodes, see [[Ui.each]]
+    pub scope: u64 = 0
+    /// Another frame is wanted even if nothing happens
+    pub awake: bool = false
+    /// Input changed something, so declare once more before painting
+    pub again: bool = false
+    /// The node that has the keyboard, 0 for none
+    pub focus: u64 = 0
+    /// The focus came from the keyboard, so it should be seen
+    pub focus_shown: bool = false
+
+    // The parts, each with a file of its own
+    pub input: Input
+    pub texts: Texts
+    pub marks: Vec<Mark> = []
+    pub theme: Theme = .{}
+}
+
+pub fn Ui.new() -> Ui { Ui { index: Map.new(), input: Input.new(), texts: Texts.new() } }
+
+/// The kept half of `id`, made when it's new.
+fn Ui.keep(mut ui: Ui, id: u64) -> u32 {
+    let found = ui.index.lookup(id)
+    let k = if found is .Some(k) { k } else {
+        let k = ui.kept.len().to_u32()
+        ui.kept.push(Kept { id, born: ui.frame, seen: 0 })
+        ui.index.insert(id, k)
+        k
+    }
+    if ui.kept[k].seen == ui.frame && ui.frame > 0 {
+        // The same key twice: tell them apart, the lint reports it
+        return ui.keep(id_nth(id, 0x5a, ui.nodes.len()))
+    }
+    ui.kept[k].seen = ui.frame
+    k
+}
+
+/// Starts a node inside the open one. Everything until [[Ui.shut]] is inside it. Widgets are made of this,
+/// apps use [[Ui.row]] and the like.
+pub fn Ui.start(mut ui: Ui, move style: Style) -> u32 {
+    let n = ui.nodes.len().to_u32()
+    let parent = if ui.open.len() == 0 { NIL } else { ui.open[ui.open.len() - 1] }
+    let parent_id = (if parent == NIL { 0 } else { ui.nodes[parent].id }) ^ ui.scope
+    let id = if style.key.len() > 0 {
+        id_of(parent_id, style.key)
+    } else if style.pressable && style.label.len() > 0 {
+        id_of(parent_id, style.label)
+    } else {
+        id_nth(parent_id, style.role.hash(), ui.siblings(parent, style.role))
+    }
+    let kept = ui.keep(id)
+    ui.kept[kept].node = n
+    let true_id = ui.kept[kept].id
+    ui.nodes.push(Node { id: true_id, parent, kept, style: move style })
+    if parent != NIL {
+        let last = ui.nodes[parent].last
+        if last == NIL { ui.nodes[parent].first = n } else { ui.nodes[last].next = n }
+        ui.nodes[parent].last = n
+    }
+    ui.open.push(n)
+    n
+}
+
+/// How many children without a key and with this role `parent` already has.
+fn Ui.siblings(ui: Ui, parent: u32, role: Role) -> u64 {
+    if parent == NIL { return 0 }
+    let count: u64 = 0
+    let at = ui.nodes[parent].first
+    while at != NIL {
+        if ui.nodes[at].style.key.is_empty() && ui.nodes[at].style.role == role { count += 1 }
+        at = ui.nodes[at].next
+    }
+    count
+}
+
+pub fn Ui.shut(mut ui: Ui) { ui.open.truncate(ui.open.len() - 1) }
+
+/// A column, the plain container.
+pub fn Ui.col(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) {
+    style.flow = .Column
+    let _ = ui.start(move style)
+    body(mut ui)
+    ui.shut()
+}
+
+pub fn Ui.row(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) {
+    style.flow = .Row
+    let _ = ui.start(move style)
+    body(mut ui)
+    ui.shut()
+}
+
+pub fn Ui.stack(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) {
+    style.flow = .Stack
+    let _ = ui.start(move style)
+    body(mut ui)
+    ui.shut()
+}
+
+pub fn Ui.grid(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) {
+    style.flow = .Grid
+    let _ = ui.start(move style)
+    body(mut ui)
+    ui.shut()
+}
+
+/// A box with nothing in it: a spacer, a line, a swatch.
+pub fn Ui.block(mut ui: Ui, move style: Style = .{}) {
+    let _ = ui.start(move style)
+    ui.shut()
+}
+
+pub fn Ui.text(mut ui: Ui, text: str, move style: Style = .{}) {
+    if style.role == .None { style.role = .Text }
+    let n = ui.start(move style)
+    ui.nodes[n].text_from = ui.text_pool.len().to_u32()
+    ui.text_pool.push(text)
+    ui.nodes[n].text_to = ui.text_pool.len().to_u32()
+    ui.shut()
+}
+
+/// The id of the node being declared, to anchor something to it or to talk to it from elsewhere.
+pub fn Ui.id(ui: Ui) -> u64 { ui.nodes[ui.open[ui.open.len() - 1]].id }
+
+/// The node being declared.
+@inline
+pub fn Ui.here(ui: Ui) -> u32 { ui.open[ui.open.len() - 1] }
+
+/// Keys everything inside with `id` too, without making a box. For lists: `ui.each(item.id) { ui => row(mut ui, item) }`
+pub fn Ui.each(mut ui: Ui, id: u64, body: (mut Ui) -> ()) {
+    let before = ui.scope
+    ui.scope = id_nth(before, 0x11, id)
+    body(mut ui)
+    ui.scope = before
+}
+
+/// Something small that belongs to the open node and lives as long as it: `ui.state(Toggle {}) { mut t => .. }`.
+/// `T` needs `@derive(bind.Pack)`.
+pub fn Ui.state<T: bind.Pack>(mut ui: Ui, move first: T, body: (mut T) -> ()) {
+    let k = ui.nodes[ui.here()].kept
+    let value = unpack_or(ui.kept[k].state, move first)
+    body(mut value)
+    let packed: Vec<u8> = []
+    value.pack(mut packed.items)
+    ui.kept[k].state = move packed
+}
+
+priv fn unpack_or<T: bind.Pack>(bytes: [u8], move first: T) -> T {
+    if bytes.len() == 0 { return first }
+    let r = bind.reader(bytes) catch { _ => return first }
+    bind.Pack.unpack<T>(bytes, mut r) ?? first
+}

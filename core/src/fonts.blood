@@ -1,0 +1,88 @@
+/// The only thing the tree needs from the platform while it lays out: shaped text. Breaking lines, aligning, carets
+/// and caching happen in the core, so text behaves the same everywhere and wrapping again needs no shaping.
+namespace sg
+
+/// Everything that changes which glyphs come out.
+pub struct TextSpec {
+    /// A family, empty for the system's
+    pub font: str = ""
+    pub size: f32 = 14.0
+    /// 100 to 900
+    pub weight: u32 = 400
+    pub italic: bool = false
+}
+
+@derive(Copy)
+pub struct Glyph {
+    pub id: u32
+    /// How far to move the pen, in points
+    pub advance: f32
+    /// From the pen to the glyph's origin
+    pub dx: f32 = 0.0
+    pub dy: f32 = 0.0
+    /// The byte its cluster starts at. Glyphs of a run are in visual order.
+    pub cluster: u32
+}
+
+/// Glyphs of one font and direction.
+@derive(Copy)
+pub struct TextRun {
+    /// Made up by the [[Fonts]] layer, passed back to [[Fonts.raster]]
+    pub font: u32
+    /// Range in [[Shaped.glyphs]]
+    pub first: u32
+    pub count: u32
+    /// Range of bytes
+    pub start: u32
+    pub end: u32
+    pub ascent: f32
+    pub descent: f32
+    pub line_gap: f32
+    /// The bidi level, odd is right to left
+    pub level: u8 = 0
+}
+
+/// Text as one endless line, runs in logical order.
+pub struct Shaped { pub glyphs: Vec<Glyph> = [], pub runs: Vec<TextRun> = [] }
+
+/// One rasterized glyph.
+pub struct GlyphImage {
+    pub w: u32 = 0
+    pub h: u32 = 0
+    /// From the origin on the baseline to the top left pixel, y down
+    pub left: i32 = 0
+    pub top: i32 = 0
+    /// `pixels` is premultiplied BGRA, otherwise one byte of coverage per pixel
+    pub color: bool = false
+    pub pixels: Vec<u8> = []
+}
+
+pub service Fonts {
+    /// Text has no line breaks in it. Fills `out`, which is empty.
+    fn shape(text: str, spec: TextSpec, mut out: Shaped);
+    /// `px` is the size in pixels, `sub` the horizontal position in quarters of a pixel.
+    fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: GlyphImage);
+}
+
+/// Every character is a box 0.6 em wide, for tests that shouldn't depend on installed fonts.
+pub layer Fonts.Mono: Fonts {
+    fn shape(text: str, spec: TextSpec, mut out: Shaped) {
+        let at: u64 = 0
+        while at < text.len() {
+            let c = std.text.decode_char(text, at)
+            out.glyphs.push(Glyph { id: c.c, advance: spec.size * 0.6, cluster: at.to_u32() })
+            at += c.len
+        }
+        out.runs.push(TextRun {
+            font: 0, first: 0, count: out.glyphs.len().to_u32(), start: 0, end: text.len().to_u32(),
+            ascent: spec.size * 0.8, descent: spec.size * 0.2, line_gap: spec.size * 0.2,
+        })
+    }
+    fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: GlyphImage) {
+        if glyph == ' ' { return }
+        out.w = (px * 0.5).to_u32()
+        out.h = (px * 0.7).to_u32()
+        out.top = 0 - out.h.to_i32()
+        for i in 0..(out.w * out.h) { out.pixels.push(255) }
+    }
+}

@@ -1,0 +1,250 @@
+/// How a node is laid out, looks and moves. One flat struct, so any element takes any of it as labeled arguments:
+/// `ui.row(gap: 8.0, pad: 12.0, bg: t.panel, radius: 8.0, hover: .{ bg: t.panel_hot }) { ui => .. }`
+namespace sg
+
+/// A width or height.
+@derive(Copy)
+pub enum Len {
+    /// As big as what's inside
+    Fit
+    /// A share of the space that's left, the same as `.Share(1.0)`
+    Fill
+    Share(f32)
+    Px(f32)
+    /// A part of the parent, 0 to 1
+    Part(f32)
+}
+
+@derive(Copy, Eq)
+pub enum Align { Start, Center, End, Stretch }
+
+@derive(Copy, Eq)
+pub enum Justify { Start, Center, End, Between, Around, Evenly }
+
+/// What a node does with its children.
+@derive(Copy, Eq)
+pub enum Flow {
+    Column
+    Row
+    /// On top of each other, each placed by `align` and `justify`
+    Stack
+    /// `cols` equal columns, or as many of at least `col_min` as fit
+    Grid
+}
+
+@derive(Copy)
+@repr(C)
+pub struct Shadow {
+    pub color: Color = NO_COLOR
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub blur: f32 = 0.0
+    pub spread: f32 = 0.0
+}
+
+/// What can change about a node without laying it out again. Anything not set stays as it was in [[Style]].
+/// Used for `hover`, `press`, `focus`, `enter` (where it comes from) and `exit` (where it goes).
+@derive(Copy)
+pub struct Look {
+    pub bg: Color = NO_COLOR
+    pub fg: Color = NO_COLOR
+    pub border_color: Color = NO_COLOR
+    pub border: f32 = UNSET
+    pub radius: f32 = UNSET
+    pub opacity: f32 = UNSET
+    pub scale: f32 = UNSET
+    /// In turns
+    pub rotate: f32 = UNSET
+    /// Moves what's painted, not the layout
+    pub x: f32 = UNSET
+    pub y: f32 = UNSET
+    pub blur: f32 = UNSET
+    pub shadow: Shadow = .{}
+}
+
+/// How values get from where they are to where they should be.
+@derive(Copy)
+pub enum Motion {
+    /// What the theme says, a quick spring
+    Default
+    /// Jumps there
+    None
+    /// `response` is about how many seconds it takes, `bounce` 0 doesn't overshoot and 1 never stops
+    Spring { response: f32, bounce: f32 }
+    /// A cubic Bezier curve over `secs`
+    Ease { secs: f32, x1: f32, y1: f32, x2: f32, y2: f32 }
+}
+
+pub const SNAPPY: Motion = .Spring { response: 0.25, bounce: 0.0 }
+pub const SMOOTH: Motion = .Spring { response: 0.45, bounce: 0.0 }
+pub const BOUNCY: Motion = .Spring { response: 0.45, bounce: 0.3 }
+
+/// Where a floating node goes, relative to what it's anchored to.
+@derive(Copy, Eq)
+pub enum Place {
+    /// In the flow of its parent
+    Inline
+    /// Out of the flow, at `left`/`top`/`right`/`bottom` in the parent
+    Absolute
+    /// Above everything, next to `anchor`. Flips to the other side when there's no room.
+    Below, Above, LeftOf, RightOf
+    /// Above everything, in the middle of the window
+    Center
+}
+
+@derive(Copy, Eq)
+pub enum Cursor { Default, Pointer, Text, Move, Grab, Grabbing, NotAllowed, Crosshair, ResizeX, ResizeY, ResizeNwse, ResizeNesw, Hidden }
+
+@derive(Copy, Eq)
+pub enum Weight { Theme, Light, Regular, Medium, Semibold, Bold }
+
+/// What a node is to someone who can't see it, and to the agent driver.
+@derive(Copy, Eq, Hash)
+@repr(u8)
+pub enum Role {
+    None, Window, Group, Text, Heading, Button, Link, Checkbox, Switch, Radio, Slider, TextField, TextArea, Combo, List,
+    ListItem, Menu, MenuItem, Tab, TabList, TabPanel, Dialog, Tooltip, Progress, Image, ScrollArea, Table, Row, Cell, Tree, TreeItem, Canvas,
+}
+
+pub struct Style {
+    // Identity
+    /// Tells this node from its siblings. Needed for lists whose items move, come or go.
+    pub key: str = ""
+    /// The accessible name, when the text inside doesn't say it
+    pub label: str = ""
+    pub role: Role = .None
+
+    // Size and flow
+    pub flow: Flow = .Column
+    pub w: Len = .Fit
+    pub h: Len = .Fit
+    pub min_w: f32 = UNSET
+    pub max_w: f32 = UNSET
+    pub min_h: f32 = UNSET
+    pub max_h: f32 = UNSET
+    /// Width divided by height
+    pub aspect: f32 = UNSET
+    pub gap: f32 = 0.0
+    /// Between lines of a wrapping row and between rows of a grid, otherwise the same as `gap`
+    pub gap_cross: f32 = UNSET
+    pub pad: f32 = 0.0
+    pub pad_x: f32 = UNSET
+    pub pad_y: f32 = UNSET
+    pub pad_l: f32 = UNSET
+    pub pad_t: f32 = UNSET
+    pub pad_r: f32 = UNSET
+    pub pad_b: f32 = UNSET
+    /// Across the flow
+    pub align: Align = .Stretch
+    /// Along the flow
+    pub justify: Justify = .Start
+    /// Overrides the parent's `align` for this one
+    pub self_align: Option<Align> = .None
+    pub wrap: bool = false
+    pub cols: u32 = 0
+    pub col_min: f32 = UNSET
+    pub scroll_x: bool = false
+    pub scroll_y: bool = false
+    /// Cuts off what sticks out
+    pub clip: bool = false
+
+    // Placement out of the flow
+    pub place: Place = .Inline
+    pub left: f32 = UNSET
+    pub top: f32 = UNSET
+    pub right: f32 = UNSET
+    pub bottom: f32 = UNSET
+    /// The node to be placed next to, or the parent when 0
+    pub anchor: u64 = 0
+    pub offset: f32 = 0.0
+
+    // Looks, the same as in [[Look]]
+    pub bg: Color = CLEAR
+    pub fg: Color = NO_COLOR
+    pub border_color: Color = NO_COLOR
+    pub border: f32 = 0.0
+    pub radius: f32 = 0.0
+    pub opacity: f32 = 1.0
+    pub scale: f32 = 1.0
+    pub rotate: f32 = 0.0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub blur: f32 = 0.0
+    pub shadow: Shadow = .{}
+
+    // Looks that aren't in [[Look]]
+    /// Per corner, over `radius`
+    pub corners: Option<Corners> = .None
+    /// Per side, over `border`
+    pub borders: Option<Edges> = .None
+    pub gradient: Gradient = .{}
+    /// 0 for circular corners, 1 for corners with continuous curvature
+    pub smooth: f32 = 0.0
+    /// Blurs what's behind
+    pub backdrop: f32 = 0.0
+
+    // Text, inherited by what's inside when not set
+    pub size: f32 = UNSET
+    pub weight: Weight = .Theme
+    pub italic: bool = false
+    pub font: str = ""
+    pub line_height: f32 = UNSET
+    pub spacing: f32 = UNSET
+    pub text_align: Align = .Start
+    /// How many lines at most, 0 for all. The last one gets an ellipsis.
+    pub lines: u32 = 0
+    pub nowrap: bool = false
+
+    // States
+    pub hover: Look = .{}
+    pub press: Look = .{}
+    pub focus: Look = .{}
+    pub enter: Look = .{}
+    pub exit: Look = .{}
+
+    // Behavior
+    pub motion: Motion = .Default
+    /// Overrides `motion` for position and size only
+    pub layout_motion: Motion = .Default
+    /// Reacts to the pointer, and to Enter and Space when focusable
+    pub pressable: bool = false
+    pub focusable: bool = false
+    pub disabled: bool = false
+    pub cursor: Cursor = .Default
+    /// The pointer goes through
+    pub ghost: bool = false
+    /// Tab stays inside, and what's outside can't be pressed
+    pub modal: bool = false
+}
+
+/// The inner margins after `pad_l` over `pad_x` over `pad`.
+pub fn Style.padding(s: Style) -> Edges {
+    let x = or_else(s.pad_x, s.pad)
+    let y = or_else(s.pad_y, s.pad)
+    Edges { l: or_else(s.pad_l, x), t: or_else(s.pad_t, y), r: or_else(s.pad_r, x), b: or_else(s.pad_b, y) }
+}
+
+pub fn Style.look(s: Style) -> Look {
+    Look {
+        bg: s.bg, fg: s.fg, border_color: s.border_color, border: s.border, radius: s.radius, opacity: s.opacity,
+        scale: s.scale, rotate: s.rotate, x: s.x, y: s.y, blur: s.blur, shadow: s.shadow,
+    }
+}
+
+/// `over` where it says something, `base` elsewhere.
+pub fn Look.under(base: Look, over: Look) -> Look {
+    Look {
+        bg: over.bg.or_else(base.bg),
+        fg: over.fg.or_else(base.fg),
+        border_color: over.border_color.or_else(base.border_color),
+        border: or_else(over.border, base.border),
+        radius: or_else(over.radius, base.radius),
+        opacity: or_else(over.opacity, base.opacity),
+        scale: or_else(over.scale, base.scale),
+        rotate: or_else(over.rotate, base.rotate),
+        x: or_else(over.x, base.x),
+        y: or_else(over.y, base.y),
+        blur: or_else(over.blur, base.blur),
+        shadow: if over.shadow.color.is_set() { over.shadow } else { base.shadow },
+    }
+}

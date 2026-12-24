@@ -1,0 +1,66 @@
+/// Points, rectangles and the "not set" number. Everything is in points (1/96 inch at 100%), with y down.
+namespace sg
+
+/// Marks a number in a [[Style]] or [[Look]] as not set. Compare with [[is_set]], never with `==`.
+pub const UNSET: f32 = std.f32.from_bits(0x7fc0_0000)
+
+@inline(always)
+pub fn is_set(x: f32) -> bool { !x.is_nan() }
+
+@inline(always)
+pub fn or_else(x: f32, fallback: f32) -> f32 { if x.is_nan() { fallback } else { x } }
+
+@derive(Copy, Eq)
+@repr(C)
+pub struct Vec2 { pub x: f32 = 0.0, pub y: f32 = 0.0 }
+
+pub fn vec2(x: f32, y: f32) -> Vec2 { Vec2 { x, y } }
+pub fn Vec2.add(a: Vec2, b: Vec2) -> Vec2 { Vec2 { x: a.x + b.x, y: a.y + b.y } }
+pub fn Vec2.sub(a: Vec2, b: Vec2) -> Vec2 { Vec2 { x: a.x - b.x, y: a.y - b.y } }
+pub fn Vec2.scale(a: Vec2, k: f32) -> Vec2 { Vec2 { x: a.x * k, y: a.y * k } }
+pub fn Vec2.length(a: Vec2) -> f32 { (a.x * a.x + a.y * a.y).sqrt() }
+
+@derive(Copy, Eq)
+@repr(C)
+pub struct Rect { pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32 = 0.0, pub h: f32 = 0.0 }
+
+pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect { Rect { x, y, w, h } }
+pub fn Rect.right(r: Rect) -> f32 { r.x + r.w }
+pub fn Rect.bottom(r: Rect) -> f32 { r.y + r.h }
+pub fn Rect.center(r: Rect) -> Vec2 { Vec2 { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 } }
+pub fn Rect.is_empty(r: Rect) -> bool { r.w <= 0.0 || r.h <= 0.0 }
+pub fn Rect.contains(r: Rect, p: Vec2) -> bool { p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h }
+pub fn Rect.offset(r: Rect, by: Vec2) -> Rect { Rect { x: r.x + by.x, y: r.y + by.y, ..r } }
+pub fn Rect.inset(r: Rect, by: f32) -> Rect {
+    Rect { x: r.x + by, y: r.y + by, w: (r.w - by * 2.0).max(0.0), h: (r.h - by * 2.0).max(0.0) }
+}
+
+/// The part two rectangles share, empty when they are apart.
+pub fn Rect.intersect(a: Rect, b: Rect) -> Rect {
+    let x = a.x.max(b.x)
+    let y = a.y.max(b.y)
+    Rect { x, y, w: (a.right().min(b.right()) - x).max(0.0), h: (a.bottom().min(b.bottom()) - y).max(0.0) }
+}
+
+pub fn Rect.union(a: Rect, b: Rect) -> Rect {
+    if a.is_empty() { return b }
+    if b.is_empty() { return a }
+    let x = a.x.min(b.x)
+    let y = a.y.min(b.y)
+    Rect { x, y, w: a.right().max(b.right()) - x, h: a.bottom().max(b.bottom()) - y }
+}
+
+/// Widths of the four sides.
+@derive(Copy, Eq)
+@repr(C)
+pub struct Edges { pub l: f32 = 0.0, pub t: f32 = 0.0, pub r: f32 = 0.0, pub b: f32 = 0.0 }
+
+pub fn Edges.width(e: Edges) -> f32 { e.l + e.r }
+pub fn Edges.height(e: Edges) -> f32 { e.t + e.b }
+
+/// The radius of each corner, clockwise from the top left.
+@derive(Copy, Eq)
+@repr(C)
+pub struct Corners { pub tl: f32 = 0.0, pub tr: f32 = 0.0, pub br: f32 = 0.0, pub bl: f32 = 0.0 }
+
+pub fn corners(all: f32) -> Corners { Corners { tl: all, tr: all, br: all, bl: all } }
