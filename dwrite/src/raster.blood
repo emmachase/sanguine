@@ -1,0 +1,149 @@
+/// From a glyph to pixels.
+namespace sg.dwrite
+
+const NATURAL_SYMMETRIC: u32 = 5
+const GRAYSCALE: u32 = 1
+/// The texture with one byte per pixel. Its name in DirectWrite is about aliased text, but it's for grayscale too.
+const ONE_BYTE: u32 = 0
+const NO_COLOR: i32 = -2003283956
+/// The palette index of layers in the color of the text
+const TEXT_COLOR: u32 = 0xffff
+
+@derive(Copy)
+struct ColorLayer { analysis: u64, bounds: Rect, bgra: [u32; 4] }
+
+fn raster_glyph(mut e: Engine, font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage)
+    needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    let face = e.faces[font.to_u64()]
+    // One glyph at the origin
+    reserve_glyphs(mut e, 1)
+    std.ffi.MutPtr.from_raw<u16>(e.glyphs.ids).write(glyph.to_u16())
+    std.ffi.MutPtr.from_raw<u64>(e.glyphs.offsets).write(0)
+    std.ffi.MutPtr.from_raw<f32>(e.glyphs.advances).write(0.0)
+    let run = GlyphRun {
+        face: face.face, size: px * face.scale, count: 1, ids: e.glyphs.ids, advances: e.glyphs.advances,
+        offsets: e.glyphs.offsets,
+    }
+    let x = sub.to_f32() * 0.25
+    if face.color && raster_color(mut e, run, x, mut out)? { return }
+    let analysis = analyze_glyph(e, run, x, 0.0)?
+    defer sg.com.release(mut analysis)
+    let r = glyph_bounds(analysis)?
+    if is_empty(r) { return }
+    place_image(r, mut out)
+    read_coverage(analysis, r, mut out.pixels)?
+}
+
+fn analyze_glyph(e: Engine, run: GlyphRun, x: f32, y: f32) -> u64 needs { Dw, std.Unsafe } fails { sg.com.Failed } {
+    let out: u64 = 0
+    let f = e.factory
+    let code = Dw.analyze_glyph(sg.com.slot(f, 30), f, run, 0, NATURAL_SYMMETRIC, 0, 0, GRAYSCALE, x, y, mut out)
+    sg.com.check(code, "CreateGlyphRunAnalysis")?
+    out
+}
+
+fn glyph_bounds(analysis: u64) -> Rect needs { Dw, std.Unsafe } fails { sg.com.Failed } {
+    let r = Rect {}
+    sg.com.check(Dw.bounds(sg.com.slot(analysis, 3), analysis, ONE_BYTE, mut r), "GetAlphaTextureBounds")?
+    r
+}
+
+fn read_coverage(analysis: u64, r: Rect, mut out: Vec<u8>) needs { Dw, std.Unsafe } fails { sg.com.Failed } {
+    let size = (r.right - r.left).to_u64() * (r.bottom - r.top).to_u64()
+    out.clear()
+    out.resize_u8(size, 0)
+    let code = Dw.texture(sg.com.slot(analysis, 4), analysis, ONE_BYTE, r, mut out.view_of_mut(), size.to_u32())
+    sg.com.check(code, "CreateAlphaTexture")?
+}
+
+fn is_empty(r: Rect) -> bool { r.right <= r.left || r.bottom <= r.top }
+
+fn place_image(r: Rect, mut out: sg.GlyphImage) {
+    out.w = (r.right - r.left).to_u32()
+    out.h = (r.bottom - r.top).to_u32()
+    out.left = r.left
+    out.top = r.top
+}
+
+/// Draws a glyph's color layers over each other. False if it has none.
+fn raster_color(mut e: Engine, run: GlyphRun, x: f32, mut out: sg.GlyphImage) -> bool
+    needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    let steps: u64 = 0
+    let f = e.factory
+    let code = Dw.color_layers(sg.com.slot(f, 28), f, x, 0.0, run, 0, 0, 0, 0, mut steps)
+    if code == NO_COLOR { return false }
+    sg.com.check(code, "TranslateColorGlyphRun")?
+    defer sg.com.release(mut steps)
+    let layers: Vec<ColorLayer> = []
+    let whole = Rect { left: 0x7fffffff, top: 0x7fffffff, right: -0x7fffffff, bottom: -0x7fffffff }
+    let done = try {
+        read_layers(e, steps, mut layers, mut whole)?
+        blend_layers(mut e, layers, whole, mut out)?
+        Option<sg.com.Failed>.None
+    } catch { failed => .Some(failed) }
+    for i in 0..layers.len() { sg.com.release(mut layers[i].analysis) }
+    match move done { .Some(failed) => fail failed, .None => true }
+}
+
+fn read_layers(e: Engine, steps: u64, mut layers: Vec<ColorLayer>, mut whole: Rect)
+    needs { Dw, std.Unsafe } fails { sg.com.Failed } {
+    loop {
+        let more: i32 = 0
+        sg.com.check(Dw.next_layer(sg.com.slot(steps, 3), steps, mut more), "MoveNext")?
+        if more == 0 { return }
+        let at: u64 = 0
+        sg.com.check(Dw.create_object(sg.com.slot(steps, 4), steps, mut at), "GetCurrentRun")?
+        let c = std.ffi.Ptr.from_raw<ColorRun>(at).read()
+        // There is no text color to know here, so such layers are black.
+        let text = c.palette & 0xffff == TEXT_COLOR
+        let bgra: [u32; 4] = if text { [0, 0, 0, 255] } else { [byte(c.b), byte(c.g), byte(c.r), byte(c.a)] }
+        let analysis = analyze_glyph(e, c.run, c.x, c.y)?
+        layers.push(.{ analysis, bounds: .{}, bgra })
+        let r = glyph_bounds(analysis)?
+        layers[layers.len() - 1].bounds = r
+        if is_empty(r) { continue }
+        whole.left = std.num.min(whole.left, r.left)
+        whole.top = std.num.min(whole.top, r.top)
+        whole.right = std.num.max(whole.right, r.right)
+        whole.bottom = std.num.max(whole.bottom, r.bottom)
+    }
+}
+
+fn byte(x: f32) -> u32 { (x * 255.0 + 0.5).to_u32() }
+
+fn blend_layers(mut e: Engine, layers: Vec<ColorLayer>, whole: Rect, mut out: sg.GlyphImage)
+    needs { Dw, std.Unsafe } fails { sg.com.Failed } {
+    out.color = true
+    if is_empty(whole) { return }
+    place_image(whole, mut out)
+    out.pixels.resize_u8(out.w.to_u64() * out.h.to_u64() * 4, 0)
+    for l in layers {
+        if is_empty(l.bounds) { continue }
+        read_coverage(l.analysis, l.bounds, mut e.layer)?
+        blend_layer(e.layer.view_of(), l, whole, mut out)
+    }
+}
+
+/// `over` with premultiplied colors
+fn blend_layer(coverage: [u8], l: ColorLayer, whole: Rect, mut out: sg.GlyphImage) {
+    let w = (l.bounds.right - l.bounds.left).to_u64()
+    let h = (l.bounds.bottom - l.bounds.top).to_u64()
+    let left = (l.bounds.left - whole.left).to_u64()
+    let top = (l.bounds.top - whole.top).to_u64()
+    for y in 0..h {
+        for x in 0..w {
+            let a = over_255(coverage[y * w + x].to_u32() * l.bgra[3])
+            if a == 0 { continue }
+            let at = ((top + y) * out.w.to_u64() + left + x) * 4
+            for i in 0u64..4 {
+                let own = if i == 3 { a } else { over_255(l.bgra[i] * a) }
+                let below = out.pixels[at + i].to_u32()
+                out.pixels[at + i] = (own + over_255(below * (255 - a))).to_u8()
+            }
+        }
+    }
+}
+
+/// Divides by 255 and rounds
+@inline
+fn over_255(x: u32) -> u32 { (x + 127) / 255 }

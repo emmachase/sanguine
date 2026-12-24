@@ -1,0 +1,114 @@
+/// What the layer keeps between calls: DirectWrite's objects, the fonts in use and memory for one line of text.
+namespace sg.dwrite
+
+/// Memory DirectWrite reads and writes, `room` units of text.
+@derive(Copy)
+struct TextMemory { room: u64 = 0, base: u64 = 0, text: u64 = 0, props: u64 = 0, clusters: u64 = 0, shaping: u64 = 0 }
+
+/// The same for `room` glyphs.
+@derive(Copy)
+struct GlyphMemory { room: u64 = 0, base: u64 = 0, ids: u64 = 0, shaping: u64 = 0, advances: u64 = 0, offsets: u64 = 0 }
+
+/// A face at a scale, which is what runs call `font`. Lengths are in em and have the scale in them.
+@derive(Copy)
+struct Face {
+    face: u64
+    scale: f32
+    /// May have color layers
+    color: bool
+    ascent: f32
+    descent: f32
+    line_gap: f32
+}
+
+/// A family in a weight, found once.
+struct FontChoice {
+    family: str
+    weight: u32
+    italic: bool
+    optical: Optical
+    name: Vec<u16>
+    collection: u64
+    /// The number of the family's own face
+    base: u32
+    /// Whether it has all of ASCII, which then needs no search for a fallback
+    ascii: bool
+}
+
+@derive(Copy, Eq, Hash)
+struct KnownFace { face: u64, weight: u32, scale: u32 }
+
+pub struct Engine {
+    factory: u64 = 0
+    analyzer: u64 = 0
+    fallback: u64 = 0
+    system: u64 = 0
+    /// Loads fonts from bytes, 0 until there is one
+    loader: u64 = 0
+    page: u64 = 0
+    text: TextMemory = .{}
+    glyphs: GlyphMemory = .{}
+    /// How many units of text there are, and for each its byte and its font
+    length: u64 = 0
+    bytes: Vec<u32> = []
+    fonts: Vec<u32> = []
+    choices: Vec<FontChoice> = []
+    faces: Vec<Face> = []
+    /// Faces as fonts give them, held so that they come back the same, and their place in `faces`
+    known: Map<KnownFace, u32>
+    /// Collections of the app's own fonts
+    added: Vec<u64> = []
+    /// Coverage of one color layer
+    layer: Vec<u8> = []
+}
+
+fn open_engine() -> Engine needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    let e = Engine { known: Map.new<KnownFace, u32>() }
+    sg.com.check(Dw.create_factory(0, IID_FACTORY5, mut e.factory), "DWriteCreateFactory")?
+    let f = e.factory
+    sg.com.check(Dw.create_object(sg.com.slot(f, 21), f, mut e.analyzer), "CreateTextAnalyzer")?
+    sg.com.check(Dw.create_object(sg.com.slot(f, 26), f, mut e.fallback), "GetSystemFontFallback")?
+    sg.com.check(Dw.system_collection(sg.com.slot(f, 3), f, mut e.system, 0), "GetSystemFontCollection")?
+    e.page = make_objects()
+    e
+}
+
+fn close_engine(move e: Engine) needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } {
+    e.known.for_each { key, _ =>
+        let face = key.face
+        sg.com.release(mut face)
+    }
+    for i in 0..e.faces.len() { sg.com.release(mut e.faces[i].face) }
+    for i in 0..e.added.len() { sg.com.release(mut e.added[i]) }
+    if e.loader != 0 { let _ = Dw.use_object(sg.com.slot(e.factory, 14), e.factory, e.loader) }
+    sg.com.release(mut e.loader)
+    sg.com.release(mut e.system)
+    sg.com.release(mut e.fallback)
+    sg.com.release(mut e.analyzer)
+    sg.com.release(mut e.factory)
+    unreserve(mut e.text.base)
+    unreserve(mut e.glyphs.base)
+    unreserve(mut e.page)
+}
+
+/// Makes room for `units` of text. What was there is lost.
+fn reserve_text(mut e: Engine, units: u64) needs { Kernel, std.Unsafe } {
+    if units <= e.text.room { return }
+    unreserve(mut e.text.base)
+    let room = (units + 1023) / 1024 * 1024
+    let base = reserve(room * 10)
+    let clusters = base + room * 6
+    e.text = .{ room, base, props: base, text: base + room * 4, clusters, shaping: base + room * 8 }
+    let source = std.ffi.MutPtr.from_raw<Source>(e.page + SOURCE_AT)
+    source.write(.{ text: e.text.text, ..source.read() })
+    let sink = std.ffi.MutPtr.from_raw<Sink>(e.page + SINK_AT)
+    sink.write(.{ props: e.text.props, ..sink.read() })
+}
+
+fn reserve_glyphs(mut e: Engine, count: u64) needs { Kernel } {
+    if count <= e.glyphs.room { return }
+    unreserve(mut e.glyphs.base)
+    let room = (count + 1023) / 1024 * 1024
+    let base = reserve(room * 16)
+    e.glyphs = .{ room, base, offsets: base, advances: base + room * 8, ids: base + room * 12, shaping: base + room * 14 }
+}
