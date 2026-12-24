@@ -92,11 +92,12 @@ pub fn Ui.text_field_with(
 /// A field to search with: a button empties it, and so does Escape.
 pub fn Ui.search_field(mut ui: Ui, name: str, mut text: str, move options: FieldOptions = .{}) -> bool {
     options.clear = true
+    let read_only = options.read_only
     let id = ui.field_id(if options.style.key.is_empty() { name } else { options.style.key })
     let changed = ui.text_field_with(name, mut text, move options) { ui, end =>
         if end == .Before { ui.icon(FIND_PATH, fg: ui.theme.muted) }
     }
-    if text.is_empty() || ui.focus != id { return changed }
+    if read_only || text.is_empty() || ui.focus != id { return changed }
     let found = ui.input.keys.find_index { e => e is .KeyDown { key: .Escape, .. } }
     if found is .Some(i) {
         let _ = ui.input.keys.try_remove(i)
