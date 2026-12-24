@@ -1,0 +1,65 @@
+namespace gallery
+
+struct Moving {
+    cards: Vec<u64> = [1, 2, 3, 4, 5, 6]
+    next: u64 = 7
+    wide: bool = false
+    open: bool = true
+    seed: u64 = 1
+}
+
+fn Moving.shuffle(mut m: Moving) {
+    for i in 0..m.cards.len() {
+        m.seed = (m.seed * 48271) % 2147483647
+        let j = m.seed % m.cards.len()
+        let a = m.cards[i]
+        m.cards[i] = m.cards[j]
+        m.cards[j] = a
+    }
+}
+
+fn motion_page(mut m: Moving, mut ui: sg.Ui) {
+    let t = ui.theme
+    panel(mut ui, "Cards that come, go and find their place") { ui =>
+        ui.row(gap: 10.0) { ui =>
+            if ui.button("Add", tone: .Accent) {
+                m.cards.insert(m.cards.len() / 2, m.next) catch { _ => {} }
+                m.next += 1
+            }
+            if ui.button("Remove", disabled: m.cards.is_empty()) { let _ = m.cards.try_remove(m.cards.len() / 2) }
+            if ui.button("Shuffle") { m.shuffle() }
+        }
+        ui.row(key: "cards", gap: 12.0, wrap: true) { ui =>
+            for i in 0..m.cards.len() {
+                let id = m.cards[i]
+                ui.each(id) { ui =>
+                    ui.stack(
+                        w: .Px(84.0), h: .Px(84.0), radius: 16.0, align: .Center, justify: .Center,
+                        gradient: sg.linear(sg.oklch(0.7, 0.15, id.to_f32() * 0.11), sg.oklch(0.5, 0.17, id.to_f32() * 0.11 + 0.05), 0.125),
+                        enter: .{ scale: 0.3, opacity: 0.0 }, exit: .{ scale: 0.3, opacity: 0.0, blur: 6.0 }, hover: .{ scale: 1.08, rotate: 0.01 },
+                        layout_motion: sg.BOUNCY,
+                    ) { ui => ui.text("$id", size: 26.0, weight: .Bold, fg: sg.WHITE) }
+                }
+            }
+        }
+    }
+    ui.grid(cols: 2, gap: 24.0) { ui =>
+        panel(mut ui, "Layouts change smoothly") { ui =>
+            let _ = ui.switch("Wide", mut m.wide)
+            ui.row(h: .Px(90.0), gap: 10.0, w: .Fill) { ui =>
+                ui.block(w: if m.wide { .Share(3.0) } else { .Fill }, h: .Fill, radius: 12.0, bg: t.accent)
+                ui.block(w: .Fill, h: .Fill, radius: if m.wide { 40.0 } else { 12.0 }, bg: t.raised)
+            }
+        }
+        panel(mut ui, "Things fold away") { ui =>
+            let _ = ui.switch("Details", mut m.open)
+            if m.open {
+                ui.col(key: "details", pad: 14.0, radius: 12.0, bg: t.raised, gap: 4.0, enter: .{ opacity: 0.0, y: -10.0 }, exit: .{ opacity: 0.0, y: -10.0 }) { ui =>
+                    ui.text("What leaves is still painted until it's gone,", size: 13.0)
+                    ui.text("and what's below moves up meanwhile.", size: 13.0, fg: t.muted)
+                }
+            }
+            ui.text("This line follows.", fg: t.muted)
+        }
+    }
+}

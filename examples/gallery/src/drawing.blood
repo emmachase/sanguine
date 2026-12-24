@@ -1,0 +1,97 @@
+namespace gallery
+
+struct Drawing {
+    flow: sg.ShaderId = sg.ShaderId { n: 0 }
+    photo: sg.ImageId = sg.ImageId { n: 0 }
+    melt: f32 = 14.0
+}
+
+const PHOTO_W: u32 = 320
+const PHOTO_H: u32 = 200
+
+/// A moon over hills, computed so that no file is needed.
+fn photo() -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(PHOTO_W.to_u64() * PHOTO_H.to_u64() * 4)
+    for y in 0..PHOTO_H { for x in 0..PHOTO_W {
+        let u = x.to_f32() / PHOTO_H.to_f32()
+        let v = y.to_f32() / PHOTO_H.to_f32()
+        let c = sg.rgb(0x1b1030).mix(sg.rgb(0xe2574c), v * v)
+        let d = ((u - 1.1) * (u - 1.1) + (v - 0.35) * (v - 0.35)).sqrt()
+        c = c.mix(sg.rgb(0xffe9d6), ((0.17 - d) * 80.0).clamp(0.0, 1.0))
+        c = c.mix(sg.rgb(0xffb199), ((0.5 - d) * 0.7).clamp(0.0, 1.0))
+        if v > 0.72 + 0.07 * (u * 5.0).sin() { c = sg.rgb(0x3a1430) }
+        if v > 0.82 + 0.06 * (u * 7.0 + 2.0).sin() { c = sg.rgb(0x1a0a1a) }
+        out.push((c.r * 255.0).to_u8())
+        out.push((c.g * 255.0).to_u8())
+        out.push((c.b * 255.0).to_u8())
+        out.push(255)
+    } }
+    out
+}
+
+priv fn tile(mut ui: sg.Ui, name: str, body: (mut sg.Ui) -> ()) {
+    ui.col(key: name.clone(), gap: 8.0, align: .Center) { ui =>
+        body(mut ui)
+        ui.text(name, size: 12.0, fg: ui.theme.muted)
+    }
+}
+
+fn drawing_page(mut d: Drawing, mut ui: sg.Ui) {
+    let t = ui.theme
+    panel(mut ui, "Boxes") { ui =>
+        ui.grid(col_min: 130.0, gap: 20.0, align: .Center) { ui =>
+            tile(mut ui, "Linear") { ui => ui.block(w: .Px(110.0), h: .Px(80.0), radius: 14.0, gradient: sg.linear(sg.rgb(0xff8a5c), t.accent, 0.125)) }
+            tile(mut ui, "Radial") { ui => ui.block(w: .Px(110.0), h: .Px(80.0), radius: 14.0, gradient: sg.radial(sg.rgb(0xffd7a8), sg.rgb(0x7a1230))) }
+            tile(mut ui, "Conic") { ui => ui.block(w: .Px(80.0), h: .Px(80.0), radius: 40.0, gradient: sg.conic(t.accent, sg.rgb(0xffc36b))) }
+            tile(mut ui, "Shadow") { ui => ui.block(w: .Px(110.0), h: .Px(80.0), radius: 14.0, bg: t.raised, shadow: sg.Shadow { y: 10.0, blur: 30.0, color: sg.BLACK.alpha(0.5) }) }
+            tile(mut ui, "Glow") { ui => ui.block(w: .Px(110.0), h: .Px(80.0), radius: 14.0, bg: t.raised, border: 1.0, border_color: t.accent, shadow: sg.Shadow { blur: 26.0, color: t.accent.alpha(0.7) }) }
+            tile(mut ui, "Corners") { ui => ui.block(w: .Px(110.0), h: .Px(80.0), corners: .Some(sg.Corners { tl: 40.0, tr: 4.0, br: 40.0, bl: 4.0 }), bg: t.accent) }
+        }
+    }
+    ui.grid(cols: 2, gap: 24.0) { ui =>
+        panel(mut ui, "A shape from distances") { ui =>
+            let now = ui.elapsed().to_f32()
+            ui.canvas(w: .Fill, h: .Px(150.0), label: "Two drops that melt together") { mut p =>
+                let m = p.size.scale(0.5)
+                let a = now * 1.2
+                p.sdf(gradient: sg.linear(sg.rgb(0xff7a6b), t.accent)) { mut s =>
+                    s.circle(sg.vec2(m.x - 34.0 * a.cos(), m.y), 34.0)
+                    s.join_circle(sg.vec2(m.x + 44.0 * a.cos(), m.y + 14.0 * a.sin()), 24.0, smooth: d.melt)
+                    s.cut_circle(sg.vec2(m.x, m.y - 10.0), 8.0, smooth: 4.0)
+                }
+            }
+            let _ = ui.slider("Melt", mut d.melt, sg.range(0.0, 40.0))
+        }
+        panel(mut ui, "Lines and stars") { ui =>
+            ui.canvas(w: .Fill, h: .Px(190.0), label: "A curve, a dashed line, a pie and stars") { mut p =>
+                let points: Vec<sg.Vec2> = []
+                for i in 0u64..80 {
+                    let x = i.to_f32() / 79.0
+                    points.push(sg.vec2(x * p.size.x, 50.0 - 34.0 * (x * 14.0).sin() * (1.0 - x * 0.7)))
+                }
+                p.polyline(points, width: 3.0, color: t.accent, cap: .Round)
+                p.line(sg.vec2(0.0, 100.0), sg.vec2(p.size.x, 100.0), width: 2.0, color: t.muted, dash: 8.0, space: 6.0)
+                p.pie(sg.vec2(34.0, 150.0), 28.0, -0.25, 0.7, color: t.good)
+                for i in 0u32..4 {
+                    let at = sg.vec2(110.0 + i.to_f32() * 62.0, 150.0)
+                    p.sdf(color: sg.rgb(0xffc36b)) { mut s => s.star(at, 26.0, 12.0, 5 + i, 0.0) }
+                }
+            }
+        }
+        panel(mut ui, "A picture behind glass") { ui =>
+            ui.stack(w: .Fill, h: .Px(200.0), radius: 14.0, clip: true, image: d.photo, label: "A moon over hills", align: .End, justify: .Center) { ui =>
+                ui.col(w: .Part(0.8), pad: 14.0, radius: 12.0, backdrop: 14.0, bg: sg.WHITE.alpha(0.16), border: 1.0, border_color: sg.WHITE.alpha(0.3), fg: sg.WHITE, y: -14.0) { ui =>
+                    ui.text("Full moon", weight: .Semibold)
+                    ui.text("What's behind is blurred as it moves", size: 12.0)
+                }
+            }
+        }
+        panel(mut ui, "Its own shader") { ui =>
+            let now = ui.elapsed().to_f32()
+            ui.canvas(w: .Fill, h: .Px(200.0), label: "Slow warm currents") { mut p =>
+                let flow = Flow { time: now, dark: [0.13, 0.03, 0.07, 1.0], bright: [t.accent.r, t.accent.g, t.accent.b, 1.0] }
+                p.shader(d.flow, sg.rect(0.0, 0.0, p.size.x, p.size.y), flow.numbers())
+            }
+        }
+    }
+}

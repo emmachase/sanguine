@@ -345,7 +345,13 @@ fn Window.do_requests(mut win: Window) needs { Native, std.Unsafe } {
 }
 
 /// A shader for `p.shader(..)` in a canvas, from the bytes that `shaders custom` made of an HLSL file.
-pub fn Window.add_shader(mut win: Window, move code: Vec<u8>) -> ShaderId { screen_shader(mut win.screen, move code) }
+pub fn Window.add_shader(mut win: Window, move code: Vec<u8>) -> ShaderId needs { Native, std.Unsafe } {
+    // A driven one otherwise only gets a renderer when somebody wants a picture
+    if win.screen.gpu.is_empty() && win.driver.drive is .Some(_) {
+        win.screen = (try screen_open(0)).ok() ?? return ShaderId { n: 0 }
+    }
+    screen_shader(mut win.screen, move code)
+}
 
 /// Lets something happen in the next frame, as if the user did it.
 pub fn Window.send(mut win: Window, move event: Event) { win.queue.push(move event) }
