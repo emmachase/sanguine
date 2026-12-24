@@ -1,0 +1,38 @@
+/// Edges of the tree, layout, motion and input: things that vanish, get huge or change while they are used.
+namespace sg
+
+/// One pass after the other until it's painted, `dt` seconds later.
+fn edge_frame(mut ui: Ui, move events: Vec<Event>, dt: f64, view: (mut Ui) -> ()) {
+    provide { Fonts.Mono } {
+        ui.begin(move events, ui.now + dt)
+        for _ in 0u64..9 {
+            view(mut ui)
+            if ui.finish() == .Painted { return }
+            ui.begin([], ui.now)
+        }
+        assert false
+    }
+}
+
+fn edge_kept(ui: Ui, key: str) -> Kept {
+    for n in ui.nodes { if n.style.key == key { return ui.kept[n.kept].clone() } }
+    assert key == "there"
+    Kept { id: 0, born: 0, seen: 0 }
+}
+
+test "a key that scrolls comes together with a smaller tree" {
+    let ui = Ui.new()
+    edge_frame(mut ui, [], 0.016) { mut ui => for _ in 0u64..50 { ui.block(h: .Px(1.0)) } }
+    edge_frame(mut ui, [type_key(.PageDown)], 0.016) { mut ui => ui.block(h: .Px(1.0)) }
+    assert ui.nodes.len() == 2
+}
+
+test "far down, scrolling comes to rest too" {
+    let ui = Ui.new()
+    for i in 0u64..600 {
+        if i == 2 { ui.set_scroll(top_id("s"), vec2(0.0, 9000100.0)) }
+        if i == 1 { ui.jump_scroll(top_id("s"), vec2(0.0, 9000000.0)) }
+        edge_frame(mut ui, [], 0.007) { mut ui => ui.col(key: "s", h: .Px(100.0), scroll_y: true) { ui => ui.block(h: .Px(10000000.0)) } }
+    }
+    assert edge_kept(ui, "s").scroll.y == 9000100.0 && !ui.awake
+}
