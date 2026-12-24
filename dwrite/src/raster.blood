@@ -12,16 +12,32 @@ const TEXT_COLOR: u32 = 0xffff
 @derive(Copy)
 struct ColorLayer { analysis: u64, bounds: Rect, bgra: [u32; 4] }
 
+/// DirectWrite's limit is 524288 pixels for one glyph, and larger ones are empty without an error. This leaves room for
+/// boxes that turn out a little larger than the font says.
+const MOST_PIXELS: f32 = 510000.0
+
 fn raster_glyph(mut e: Engine, font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage)
     needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
-    // `out` may be used again from another glyph.
-    out.w = 0
-    out.h = 0
-    out.color = false
-    out.pixels.clear()
+    reserve_glyphs(mut e, 1)
+    let part: f32 = 1.0
+    for attempt in 0u32..4 {
+        // `out` may be used again from another glyph.
+        out.w = 0
+        out.h = 0
+        out.color = false
+        out.pixels.clear()
+        out.scale = 1.0 / part
+        let fits = raster_part(mut e, font, glyph, px * part, sub.to_f32() * 0.25 * part, mut out)?
+        if fits >= 1.0 { return }
+        part *= fits
+    }
+}
+
+/// Draws the glyph, or returns how much smaller it has to be.
+fn raster_part(mut e: Engine, font: u32, glyph: u32, px: f32, x: f32, mut out: sg.GlyphImage) -> f32
+    needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
     let face = e.faces[font.to_u64()]
     // One glyph at the origin
-    reserve_glyphs(mut e, 1)
     std.ffi.MutPtr.from_raw<u16>(e.glyphs.ids).write(glyph.to_u16())
     std.ffi.MutPtr.from_raw<u64>(e.glyphs.offsets).write(0)
     std.ffi.MutPtr.from_raw<f32>(e.glyphs.advances).write(0.0)
@@ -29,14 +45,25 @@ fn raster_glyph(mut e: Engine, font: u32, glyph: u32, px: f32, sub: u32, mut out
         face: face.face, size: px * face.scale, count: 1, ids: e.glyphs.ids, advances: e.glyphs.advances,
         offsets: e.glyphs.offsets,
     }
-    let x = sub.to_f32() * 0.25
-    if face.color && raster_color(mut e, run, x, mut out)? { return }
+    if face.color && raster_color(mut e, face, run, x, mut out)? is .Some(fits) { return fits }
     let analysis = analyze_glyph(e, run, x, 0.0)?
     defer sg.com.release(mut analysis)
     let r = glyph_bounds(analysis)?
-    if is_empty(r) { return }
+    if is_empty(r) { return part_that_fits(face, run)? }
     place_image(r, mut out)
     read_coverage(analysis, r, mut out.pixels)?
+    1.0
+}
+
+/// For a glyph that came out empty: 1 if it is, otherwise how much smaller it has to be.
+fn part_that_fits(face: Face, run: GlyphRun) -> f32 needs { Dw, std.Unsafe } fails { sg.com.Failed } {
+    let b = GlyphBox {}
+    sg.com.check(Dw.glyph_box(sg.com.slot(run.face, 10), run.face, run.ids, 1, mut b, 0), "GetDesignGlyphMetrics")?
+    let unit = run.size / face.em
+    let w = (b.advance.to_i32() - b.left - b.right).to_f32() * unit
+    let h = (b.height.to_i32() - b.top - b.bottom).to_f32() * unit
+    if w <= 0.0 || h <= 0.0 || w * h < MOST_PIXELS { return 1.0 }
+    (MOST_PIXELS / (w * h)).sqrt() * 0.99
 }
 
 fn analyze_glyph(e: Engine, run: GlyphRun, x: f32, y: f32) -> u64 needs { Dw, std.Unsafe } fails { sg.com.Failed } {
@@ -70,27 +97,30 @@ fn place_image(r: Rect, mut out: sg.GlyphImage) {
     out.top = r.top
 }
 
-/// Draws a glyph's color layers over each other. False if it has none.
-fn raster_color(mut e: Engine, run: GlyphRun, x: f32, mut out: sg.GlyphImage) -> bool
+/// Draws a glyph's color layers over each other. None if it has none, otherwise like [[raster_part]].
+fn raster_color(mut e: Engine, face: Face, run: GlyphRun, x: f32, mut out: sg.GlyphImage) -> Option<f32>
     needs { Dw, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
     let steps: u64 = 0
     let f = e.factory
     let code = Dw.color_layers(sg.com.slot(f, 28), f, x, 0.0, run, 0, 0, 0, 0, mut steps)
-    if code == NO_COLOR { return false }
+    if code == NO_COLOR { return .None }
     sg.com.check(code, "TranslateColorGlyphRun")?
     defer sg.com.release(mut steps)
     let layers: Vec<ColorLayer> = []
     let whole = Rect { left: 0x7fffffff, top: 0x7fffffff, right: -0x7fffffff, bottom: -0x7fffffff }
+    let fits: f32 = 1.0
     let done = try {
-        read_layers(e, steps, mut layers, mut whole)?
-        blend_layers(mut e, layers, whole, mut out)?
+        read_layers(e, face, steps, mut layers, mut whole, mut fits)?
+        if fits >= 1.0 { blend_layers(mut e, layers, whole, mut out)? }
         Option<sg.com.Failed>.None
     } catch { failed => .Some(failed) }
     for l in mut layers { sg.com.release(mut l.analysis) }
-    match move done { .Some(failed) => fail failed, .None => true }
+    match move done { .Some(failed) => fail failed, .None => .Some(fits) }
 }
 
-fn read_layers(e: Engine, steps: u64, mut layers: Vec<ColorLayer>, mut whole: Rect)
+fn read_layers(
+    e: Engine, face: Face, steps: u64, mut layers: Vec<ColorLayer>, mut whole: Rect, mut fits: f32,
+)
     needs { Dw, std.Unsafe } fails { sg.com.Failed } {
     loop {
         let more: i32 = 0
@@ -106,7 +136,10 @@ fn read_layers(e: Engine, steps: u64, mut layers: Vec<ColorLayer>, mut whole: Re
         layers.push(.{ analysis, bounds: .{}, bgra })
         let r = glyph_bounds(analysis)?
         layers[layers.len() - 1].bounds = r
-        if is_empty(r) { continue }
+        if is_empty(r) {
+            fits = std.num.min(fits, part_that_fits(face, c.run)?)
+            continue
+        }
         whole.left = std.num.min(whole.left, r.left)
         whole.top = std.num.min(whole.top, r.top)
         whole.right = std.num.max(whole.right, r.right)

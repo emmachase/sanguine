@@ -57,6 +57,9 @@ pub struct GlyphImage {
     /// `pixels` is premultiplied BGRA, otherwise one byte of coverage per pixel
     pub color: bool = false
     pub pixels: Vec<u8> = []
+    /// More than 1 when the glyph is too large for the system: then this is a smaller picture of it, and `w`, `h`, `left`
+    /// and `top` have to be multiplied by this when it's drawn.
+    pub scale: f32 = 1.0
 }
 
 pub service Fonts {
