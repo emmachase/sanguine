@@ -146,7 +146,7 @@ pub bundle Native = { Memory, Calls, Loader }
 
 /// The functions of the system, all 0 where there's no Metal.
 pub fn system_ways() -> Ways needs { Loader, std.Unsafe } {
-    if !std.os.macos() { return .{} }
+    if !(std.os.target() is .MacOs) { return .{} }
     // RTLD_DEFAULT
     let all: i64 = -2
     let name_at = Loader.dlsym(all, c"kCGColorSpaceSRGB")

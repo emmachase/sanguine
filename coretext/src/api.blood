@@ -1,6 +1,11 @@
 /// Core Foundation, Core Text and Core Graphics as they are called here. They are plain C functions, with every object an
 /// address. What a function with `Create` or `Copy` in its name returns has to be released, everything else not.
+///
+/// What calls one asks for the system first, although nothing here runs elsewhere: a program for several systems has all of
+/// it inside, and the linker on Windows wants every function that's named anywhere. What's behind the question is left out.
 namespace sg.coretext
+
+const NOT_HERE: str = "Core Text is only on macOS"
 
 /// CGPoint and CGSize
 @derive(Copy)
@@ -137,11 +142,13 @@ struct Names {
 
 /// A name's own address is that of a variable holding it. 0 when this macOS doesn't have it.
 fn name_at(name: std.ffi.CStr) -> u64 needs { Sys, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return 0 }
     let at = Sys.dlsym(-2, name)
     if at == 0 { 0 } else { std.ffi.Ptr.from_raw<u64>(at).read() }
 }
 
 fn find_names() -> Names needs { Sys, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return .{} }
     Names {
         font: name_at(c"kCTFontAttributeName"), paragraph: name_at(c"kCTParagraphStyleAttributeName"),
         family: name_at(c"kCTFontFamilyNameAttribute"), traits: name_at(c"kCTFontTraitsAttribute"),
@@ -159,26 +166,36 @@ fn find_names() -> Names needs { Sys, std.Unsafe } {
 // ---- Short ways to make things, which all have to be let go ----
 
 fn let_go(mut object: u64) needs { Cf } {
+    if !(std.os.target() is .MacOs) { return }
     if object != 0 { Cf.CFRelease(object) }
     object = 0
 }
 
 fn make_string(text: str) -> u64 needs { Cf } {
+    if !(std.os.target() is .MacOs) { return 0 }
     let units = std.utf16.utf8_to_utf16(text)
     Cf.CFStringCreateWithCharacters(0, units.view_of(), units.len().to_i64())
 }
 
 fn read_string(string: u64) -> str needs { Cf } {
+    if !(std.os.target() is .MacOs) { return "" }
     if string == 0 { return "" }
     let units = Vec.filled<u16>(Cf.CFStringGetLength(string).to_u64(), 0)
     Cf.CFStringGetCharacters(string, .{ count: units.len().to_i64() }, mut units.view_of_mut())
     std.utf16.utf16_to_utf8_lossy(units.view_of())
 }
 
-fn make_real(x: f64) -> u64 needs { Cf } { Cf.CFNumberCreate(0, AS_F64, [x]) }
-fn make_whole(x: i64) -> u64 needs { Cf } { Cf.whole_number(0, AS_I64, [x]) }
+fn make_real(x: f64) -> u64 needs { Cf } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    Cf.CFNumberCreate(0, AS_F64, [x])
+}
+fn make_whole(x: i64) -> u64 needs { Cf } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    Cf.whole_number(0, AS_I64, [x])
+}
 
 fn read_real(number: u64) -> f64 needs { Cf } {
+    if !(std.os.target() is .MacOs) { return 0.0 }
     let out: [f64; 1] = [0.0]
     if number != 0 { let _ = Cf.CFNumberGetValue(number, AS_F64, mut out) }
     out[0]
@@ -186,6 +203,7 @@ fn read_real(number: u64) -> f64 needs { Cf } {
 
 /// Lets go of `values`, which the dictionary holds then. The keys are left alone.
 fn make_dictionary(n: Names, keys: [u64], move values: Vec<u64>) -> u64 needs { Cf } {
+    if !(std.os.target() is .MacOs) { return 0 }
     let made = Cf.CFDictionaryCreate(0, keys, values.view_of(), keys.len.to_i64(), n.key_calls, n.value_calls)
     for v in mut values { let_go(mut v) }
     made

@@ -24,11 +24,11 @@ priv fn theirs<T>(move r: Result<T, sg.com.Failed>) -> T fails { sg.metal.Failed
     }
 }
 
-priv fn compare_all() needs { sg.d3d12.Native, sg.metal.Native, sg.metal.Pretend, sg.Fonts, std.Unsafe } fails { sg.metal.Failed } {
+priv fn compare_all() needs { sg.d3d12.Native, sg.metal.Native, sg.metal.pretend.Pretend, sg.Fonts, std.Unsafe } fails { sg.metal.Failed } {
     let there = theirs(try sg.d3d12.open_headless(64, 64, .{ card: .Warp }))?
     there.use_blur()
     there.use_images()
-    let here = sg.metal.open_with(sg.metal.pretend_ways(), 0, 64, 64)?
+    let here = sg.metal.open_with(sg.metal.pretend.ways(), 0, 64, 64)?
     here.use_blur()
     here.use_images()
     let rings = there.add_shader(sg.pictures.rings_shader())
@@ -43,7 +43,7 @@ priv fn compare_all() needs { sg.d3d12.Native, sg.metal.Native, sg.metal.Pretend
     }
     there.close()
     here.close()
-    assert sg.metal.pretend_trouble() == ""
+    assert sg.metal.pretend.trouble_so_far() == ""
 }
 
 /// What went wrong, for the message of a failed test
@@ -51,7 +51,7 @@ priv fn why(r: Result<(), sg.metal.Failed>) -> str { if r is .Err(e) { e.what.cl
 
 @target(os: "windows")
 test "Metal draws what Direct3D draws" {
-    provide { std.Unsafe } { provide { sg.dwrite.Native } { provide { sg.d3d12.Native, sg.metal.Native, sg.metal.Pretend } {
+    provide { std.Unsafe } { provide { sg.dwrite.Native } { provide { sg.d3d12.Native, sg.metal.Native, sg.metal.pretend.Pretend } {
         assert why(try compare_all()) == ""
     } } }
 }

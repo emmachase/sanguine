@@ -34,6 +34,7 @@ pub shareable extern service Unix {
     fn calloc(count: u64, size: u64) -> u64 = "calloc"
     fn free(at: u64) = "free"
     fn copy_out(@ptr mut to: [u8], from: u64, bytes: u64) -> u64 = "memmove"
+    fn read(from: i32, @ptr mut to: [u8], count: u64) -> i64 = "read"
     fn write(to: i32, @ptr bytes: [u8], count: u64) -> i64 = "write"
     fn exit(code: i32) = "exit"
     fn usleep(us: u32) -> i32 = "usleep"
@@ -77,9 +78,15 @@ pub bundle Native = { Objc, Unix, Msg, Callbacks }
 
 // ---- Short ways to call ----
 
-fn msg() -> u64 needs { Objc } { Objc.msg_address().raw() }
-fn sel(name: std.ffi.CStr) -> u64 needs { Objc } { Objc.sel_registerName(name) }
-fn class(name: std.ffi.CStr) -> u64 needs { Objc } { Objc.objc_getClass(name) }
+// These ask for the system because a program for several systems has all of this in it, and the linker on Windows wants
+// every function that's named anywhere. What's behind the question is left out elsewhere.
+fn msg() -> u64 needs { Objc } { if std.os.target() is .MacOs { Objc.msg_address().raw() } else { 0 } }
+fn sel(name: std.ffi.CStr) -> u64 needs { Objc } { if std.os.target() is .MacOs { Objc.sel_registerName(name) } else { 0 } }
+fn class(name: std.ffi.CStr) -> u64 needs { Objc } { if std.os.target() is .MacOs { Objc.objc_getClass(name) } else { 0 } }
+
+/// Everything AppKit makes on the way goes with the pool that was opened last.
+fn open_pool() -> u64 needs { Objc } { if std.os.target() is .MacOs { Objc.objc_autoreleasePoolPush() } else { 0 } }
+fn close_pool(pool: u64) needs { Objc } { if std.os.target() is .MacOs { Objc.objc_autoreleasePoolPop(pool) } }
 
 fn get(this: u64, name: std.ffi.CStr) -> u64 needs { Objc, Msg } { Msg.p0(msg(), this, sel(name)) }
 /// With one argument, whether it returns something or not
@@ -112,7 +119,7 @@ fn text_of(string: u64) -> str needs { Objc, Msg, Unix, std.Unsafe } {
     if at == 0 { return "" }
     let out: Vec<u8> = Vec.filled(call(string, c"lengthOfBytesUsingEncoding:", 4), 0)
     let n = out.len()
-    let _ = Unix.copy_out(mut out.view_of_mut(), at, n)
+    if std.os.target() is .MacOs { let _ = Unix.copy_out(mut out.view_of_mut(), at, n) }
     std.text.from_utf8_lossy(out.view_of())
 }
 

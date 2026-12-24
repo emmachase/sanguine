@@ -19,40 +19,15 @@ pub layer CoreText: sg.Fonts, MacFonts needs { Native, std.Unsafe } {
     let state: std.sync.Shared<std.sync.Mutex<Engine>> = share_engine()
     defer unshare_engine(move state)
 
-    /// Text that can't be shaped comes out empty, see [[MacFonts.failure]].
     fn shape(text: str, spec: sg.TextSpec, mut out: sg.Shaped) {
-        // The frameworks leave things to the pool of the thread, which other threads than the first don't have.
-        let pool = Sys.push_pool()
-        defer Sys.pop_pool(pool)
-        std.sync.Shared.with_mutex(state) { mut e =>
-            try { shape_text(mut e, text, spec, mut out)? } catch {
-                Failed { what } => {
-                    out = .{}
-                    e.failure = what.clone()
-                }
-            }
-        }
+        std.sync.Shared.with_mutex(state) { mut e => shape_with(mut e, text, spec, mut out) }
     }
 
-    /// Parts of colored glyphs that should have the text's color are black.
     fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage) {
-        let pool = Sys.push_pool()
-        defer Sys.pop_pool(pool)
-        std.sync.Shared.with_mutex(state) { mut e =>
-            try { raster_glyph(mut e, font, glyph, px, sub, mut out)? } catch {
-                Failed { what } => {
-                    out = .{}
-                    e.failure = what.clone()
-                }
-            }
-        }
+        std.sync.Shared.with_mutex(state) { mut e => raster_with(mut e, font, glyph, px, sub, mut out) }
     }
 
-    fn add(file: [u8]) -> bool {
-        let pool = Sys.push_pool()
-        defer Sys.pop_pool(pool)
-        std.sync.Shared.with_mutex(state) { mut e => add_fonts(mut e, file) }
-    }
+    fn add(file: [u8]) -> bool { std.sync.Shared.with_mutex(state) { mut e => add_with(mut e, file) } }
 
     fn failure() -> str { std.sync.Shared.with_mutex(state) { mut e => e.failure.clone() } }
 }
@@ -64,3 +39,39 @@ fn share_engine() -> std.sync.Shared<std.sync.Mutex<Engine>> needs { Native, std
 fn unshare_engine(move state: std.sync.Shared<std.sync.Mutex<Engine>>) needs { Native, std.Unsafe } {
     std.sync.Shared.release_mutex_with(move state) { move e => close_engine(move e) }
 }
+
+// ---- What the layer does, for programs that keep the engine themselves ----
+
+/// Text that can't be shaped comes out empty, see [[MacFonts.failure]].
+pub fn shape_with(mut e: Engine, text: str, spec: sg.TextSpec, mut out: sg.Shaped) needs { Native, std.Unsafe } {
+    // The frameworks leave things to the pool of the thread, which other threads than the first don't have.
+    let pool = open_pool()
+    defer close_pool(pool)
+    try { shape_text(mut e, text, spec, mut out)? } catch {
+        Failed { what } => {
+            out = .{}
+            e.failure = what.clone()
+        }
+    }
+}
+
+/// Parts of colored glyphs that should have the text's color are black.
+pub fn raster_with(mut e: Engine, font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage) needs { Native, std.Unsafe } {
+    let pool = open_pool()
+    defer close_pool(pool)
+    try { raster_glyph(mut e, font, glyph, px, sub, mut out)? } catch {
+        Failed { what } => {
+            out = .{}
+            e.failure = what.clone()
+        }
+    }
+}
+
+pub fn add_with(mut e: Engine, file: [u8]) -> bool needs { Native, std.Unsafe } {
+    let pool = open_pool()
+    defer close_pool(pool)
+    add_fonts(mut e, file)
+}
+
+priv fn open_pool() -> u64 needs { Sys } { if std.os.target() is .MacOs { Sys.push_pool() } else { 0 } }
+priv fn close_pool(pool: u64) needs { Sys } { if std.os.target() is .MacOs { Sys.pop_pool(pool) } }

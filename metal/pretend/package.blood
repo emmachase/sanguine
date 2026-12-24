@@ -1,0 +1,15 @@
+/// A Metal in C++ that runs the renderer and its shaders on a PC, for tests. It's a package of its own because apps get all
+/// C++ of the packages they use, also what they never call.
+Package {
+    name: "sanguine.metal.pretend"
+    src: "src"
+    deps: [Dep { name: "sanguine" }, Dep { name: "sanguine.metal", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["pretend_*"]
+        windows: Link {
+            c_sources: ["pretend.cpp"]
+            include_dirs: ["."]
+            c_flags: ["-std=c++20", "-O2", "-Wno-unknown-attributes", "-Wno-c23-extensions"]
+        }
+    }
+}

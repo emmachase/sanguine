@@ -1,0 +1,104 @@
+/// A window on macOS, as the loop wants one, and what draws into it.
+namespace sg
+
+/// What `sanguine.cocoa`, `sanguine.coretext` and `sanguine.metal` need of the system
+pub bundle MacParts = { sg.cocoa.Native, sg.cocoa.Dialogs, sg.coretext.Native, sg.metal.Native }
+
+fn mac_open(o: WindowOptions) -> sg.cocoa.Window needs { Native, std.Unsafe } fails { CantOpen } {
+    try {
+        sg.cocoa.open(sg.cocoa.Options {
+            title: o.title.clone(), w: o.w, h: o.h, min_w: o.min_w, min_h: o.min_h, max_w: o.max_w, max_h: o.max_h,
+            fixed: o.fixed, own_bar: o.own_bar, see_through: o.backdrop != .None,
+            placement: if o.placement is .Some(p) {
+                .Some(sg.cocoa.Placement { x: p.x, y: p.y, w: p.w, h: p.h, maximized: p.maximized })
+            } else { .None },
+        })?
+    } catch { sg.cocoa.NotOpened { step } => fail CantOpen { why: mac_reason(step) } }
+}
+
+priv fn mac_reason(step: sg.cocoa.Step) -> str {
+    match step {
+        .Thread => "Windows on macOS only work on the program's first thread.",
+        .Memory => "macOS has no memory left for it.",
+        .Class => "macOS didn't take the description of its class.",
+        .Window => "macOS refused to make it.",
+    }
+}
+
+fn mac_wait(hosts: Vec<Host>, secs: f64) needs { Native, std.Unsafe } {
+    let windows: Vec<sg.cocoa.Window> = []
+    for h in hosts { windows.push(h.mac) }
+    let _ = sg.cocoa.wait(windows, secs)
+}
+
+fn mac_placement(w: sg.cocoa.Window) -> Placement needs { std.Unsafe } {
+    let p = w.placement()
+    Placement { x: p.x, y: p.y, w: p.w, h: p.h, maximized: p.maximized }
+}
+
+fn mac_request(w: sg.cocoa.Window, request: Request) needs { Native, std.Unsafe } {
+    match request {
+        .Copy(text) => w.to_clipboard(text),
+        .Paste => w.ask_clipboard(),
+        .Cursor(cursor) => w.cursor(cursor),
+        .Ime(caret) => w.ime(caret),
+        .OpenUrl(url) => w.open_url(url),
+        .Title(text) => w.title(text),
+        // Goes to [[Asking]]
+        .Ask { .. } => {},
+    }
+}
+
+fn mac_ask(w: sg.cocoa.Window, key: str, question: Question) -> bool
+needs { sg.cocoa.Native, sg.cocoa.Dialogs, std.Unsafe } {
+    if question is .Menu { items } { w.ask_menu(key, items) } else { w.ask_file(key, question) }
+    true
+}
+
+fn mac_bar(w: sg.cocoa.Window, areas: [BarArea]) needs { Native, std.Unsafe } {
+    let out: Vec<sg.cocoa.Area> = []
+    for a in areas {
+        let part: sg.cocoa.Part = match a.part {
+            .Bar => .Bar, .Minimize => .Minimize, .Maximize => .Maximize, .Close => .Close, .Inside => .Inside,
+        }
+        out.push(sg.cocoa.area(part, a.rect))
+    }
+    w.areas(out)
+}
+
+/// A box would keep whoever drives the program waiting.
+fn mac_give_up(title: str, why: str) needs { sg.cocoa.Native, std.Unsafe } {
+    sg.cocoa.give_reason(title, why, !sg.cocoa.started_with("--drive"))
+}
+
+// ---- The renderer ----
+
+/// It asks the window about itself with every frame, so it has it too.
+struct MacScreen { gpu: sg.metal.Gpu, win: sg.cocoa.Window }
+
+fn mac_screen(win: sg.cocoa.Window) -> MacScreen needs { Basics, std.Unsafe } fails { CantOpen } {
+    try {
+        let layer = win.layer()
+        let gpu = if layer == 0 { sg.metal.open_headless(1, 1)? } else { sg.metal.open_window(layer, 1, 1)? }
+        gpu.use_blur()
+        gpu.use_images()
+        // Core Text gives plain coverage, and macOS has no setting for contrast
+        gpu.set_text(1.0, 0.0)
+        MacScreen { gpu: move gpu, win }
+    } catch { sg.metal.Failed { code, what } => fail CantOpen { why: cant_draw(what, "$code") } }
+}
+
+fn MacScreen.draw(mut s: MacScreen, scene: Scene) -> Outlook needs { Basics, std.Unsafe } {
+    s.gpu.hidden = s.win.is_hidden()
+    s.gpu.with_window = s.win.is_resizing()
+    let done = try s.gpu.render(scene)
+    match done {
+        .Ok(d) => if d.lost { .Lost } else if d.missed { .Later } else if d.hidden { .Covered } else { .Shown },
+        .Err(e) => not_drawn(e.what, "${e.code}"),
+    }
+}
+
+/// Until the display refreshes. Before macOS 14 only the renderer knows when there's room for another frame.
+fn MacScreen.wait(mut s: MacScreen) needs { Basics, std.Unsafe } {
+    if !s.win.wait_for_refresh(0.1) { let _ = s.gpu.wait_for_frame(100) }
+}

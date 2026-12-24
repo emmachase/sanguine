@@ -1,0 +1,34 @@
+/// What can be tested without a Metal. The rest is in metal/pretend.
+namespace sg.metal
+
+test "blur plans reach the variance asked for" {
+    assert blur_plan(3.0).down == 0
+    for sigma in [3.6f32, 5.0, 8.0, 16.0, 40.0, 90.0] {
+        let p = blur_plan(sigma)
+        assert p.down >= 2
+        assert p.offset >= 1.0 && p.offset < 3.0
+        assert (blur_variance(p.down, p.offset).sqrt() / sigma - 1.0).abs() < 0.001
+    }
+}
+
+test "pixels are premultiplied" {
+    let out: Vec<u8> = Vec.filled(8, 9)
+    premultiply([255, 100, 0, 128, 1, 2, 3, 255], mut out)
+    assert out == [128, 50, 0, 128, 1, 2, 3, 255]
+}
+
+test "records are as big as the shaders think" {
+    assert std.mem.size_of<sg.Quad>() == 48
+    assert std.mem.size_of<sg.Clip>() == 48
+    assert std.mem.size_of<sg.Affine>() == 48
+    assert std.mem.size_of<Constants>() == 64
+}
+
+test "the numbers of an app's shader are read where tools/shaders puts them" {
+    // By hand: b would cross 4, so it begins the second entry. c fills up the rest of it.
+    let read = reading_params("struct Params { float3 a; float2 b; float c, d; Color e; }; // } \n") ?? "failed"
+    assert read == "    u.a = d[0].xyz;\n    u.b = d[1].xy;\n    u.c = d[1].z;\n    u.d = d[1].w;\n    u.e = d[2].xyzw;\n"
+    assert (reading_params("float4 shade(Pixel p, Params u) { return 1; }") ?? "failed") == ""
+    assert (try reading_params("struct Params { float4x4 m; };")).is_err()
+    assert (try reading_params("struct Params { float4 a, b, c, d; float e; };")).is_err()
+}

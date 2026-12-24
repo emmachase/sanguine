@@ -1,9 +1,9 @@
-/// The renderer of the loop: Direct3D or Vulkan.
+/// The renderer of the loop: Direct3D, Vulkan or Metal.
 namespace sg
 
 /// What draws into one window, or into memory.
 /// None or one of them: `Vec`s because those can be changed in place
-struct Screen { gpu: Vec<sg.d3d12.Gpu> = [], vulkan: Vec<sg.vulkan.Gpu> = [] }
+struct Screen { gpu: Vec<sg.d3d12.Gpu> = [], vulkan: Vec<sg.vulkan.Gpu> = [], mac: Vec<MacScreen> = [] }
 
 /// What became of a frame.
 @derive(Copy, Eq)
@@ -40,13 +40,14 @@ fn screen_open(h: Host) -> Screen needs { Basics, std.Unsafe } fails { CantOpen 
             gpu.use_images()
             Screen { vulkan: [move gpu] }
         } catch { sg.vulkan.Failed { code, what } => fail CantOpen { why: cant_draw(what, "$code") } },
+        .MacOs => Screen { mac: [mac_screen(h.mac)?] },
         _ => fail CantOpen { why: NO_PLATFORM },
     }
 }
 
 fn cant_draw(what: str, code: str) -> str { "The graphics card can't be used: $what failed with $code." }
 
-fn Screen.is_open(s: Screen) -> bool { !s.gpu.is_empty() || !s.vulkan.is_empty() }
+fn Screen.is_open(s: Screen) -> bool { !s.gpu.is_empty() || !s.vulkan.is_empty() || !s.mac.is_empty() }
 
 /// Draws the scene and shows it.
 fn screen_draw(mut s: Screen, scene: Scene) -> Outlook needs { Basics, std.Unsafe } {
@@ -66,11 +67,12 @@ fn screen_draw(mut s: Screen, scene: Scene) -> Outlook needs { Basics, std.Unsaf
                 .Err(e) => not_drawn(e.what, "${e.code}"),
             }
         },
+        .MacOs => s.mac[0].draw(scene),
         _ => .Same,
     }
 }
 
-priv fn not_drawn(what: str, code: str) -> Outlook needs { Systems, std.Unsafe } {
+fn not_drawn(what: str, code: str) -> Outlook needs { Systems, std.Unsafe } {
     host_complain("A frame couldn't be drawn: $what failed with $code")
     .Same
 }
@@ -92,6 +94,10 @@ fn screen_pixels(mut s: Screen) -> Option<(u32, u32, Vec<u8>)> needs { Basics, s
             let rgba = (try s.vulkan[0].read_back()).ok() ?? return .None
             .Some((s.vulkan[0].w, s.vulkan[0].h, move rgba))
         },
+        .MacOs => {
+            let rgba = (try s.mac[0].gpu.read_back()).ok() ?? return .None
+            .Some((s.mac[0].gpu.w, s.mac[0].gpu.h, move rgba))
+        },
         _ => .None,
     }
 }
@@ -100,17 +106,21 @@ fn screen_pixels(mut s: Screen) -> Option<(u32, u32, Vec<u8>)> needs { Basics, s
 /// is, elsewhere it's [[host_pace]].
 fn screen_wait(mut s: Screen) needs { Basics, std.Unsafe } {
     if std.os.target() is .Windows { for gpu in mut s.gpu { let _ = gpu.wait_for_frame(100) } }
+    if std.os.target() is .MacOs { for one in mut s.mac { one.wait() } }
 }
 
 fn screen_shader(mut s: Screen, move code: Vec<u8>) -> ShaderId {
     if !s.gpu.is_empty() { return s.gpu[0].add_shader(move code) }
     if !s.vulkan.is_empty() { return s.vulkan[0].add_shader(move code) }
+    if std.os.target() is .MacOs { if !s.mac.is_empty() { return s.mac[0].gpu.add_shader(move code) } }
     ShaderId { n: 0 }
 }
 
 fn screen_close(mut s: Screen) needs { Basics, std.Unsafe } {
     if std.os.target() is .Windows { for gpu in mut s.gpu { gpu.close() } }
     if std.os.target() is .Linux { for gpu in mut s.vulkan { gpu.close() } }
+    if std.os.target() is .MacOs { for one in mut s.mac { one.gpu.close() } }
     s.gpu.clear()
     s.vulkan.clear()
+    s.mac.clear()
 }
