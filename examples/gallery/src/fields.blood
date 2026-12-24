@@ -7,9 +7,21 @@ struct Form {
     find: str = ""
     note: str = "Sleeps badly. Pale in the morning, better by night.\nTwo small marks on the neck, 中文 and עברית too."
     weight: f32 = 58.5
-    bed: str = "12"
-    given: str = ""
-    keys: Option<sp.Shortcut> = .None
+    code: str = "MH-1872"
+    /// Who the code belongs to, and whether it was looked up for nothing
+    donor: str = ""
+    nobody: bool = false
+    note_keys: Option<sp.Shortcut> = sp.Shortcut.parse("Ctrl+Shift+N")
+}
+
+const CODES: [(str, str); 3] = [("LW-1878", "Lucy Westenra, A+"), ("MH-1872", "Mina Harker, 0\u{2212}"), ("RR-1838", "R. M. Renfield, B+")]
+
+priv fn look_up(mut f: Form) {
+    f.donor = ""
+    for (code, who) in CODES {
+        if f.code.trim().upper() == code { f.donor = who.clone() }
+    }
+    f.nobody = f.donor.is_empty()
 }
 
 fn fields_page(mut f: Form, mut ui: sp.Ui) {
@@ -24,13 +36,25 @@ fn fields_page(mut f: Form, mut ui: sp.Ui) {
         panel(mut ui, "Numbers and keys") { ui =>
             let _ = ui.number_field("Weight", mut f.weight, sp.range(30.0, 200.0, step: 0.5), titled: true, after: "kg", style: .{ w: .Fill })
             ui.row(w: .Fill, align: .Baseline, gap: 8.0) { ui =>
-                let _ = ui.text_field("Bed", mut f.bed, titled: true, helper: if f.given.is_empty() { "Free" } else { "Taken by ${f.given}" }, style: .{ w: .Fill })
-                if ui.button("Assign") { f.given = f.name.clone() }
+                let changed = ui.text_field(
+                    "Donor code", mut f.code, titled: true, helper: if f.donor.is_empty() { "Try LW-1878 or RR-1838 too" } else { f.donor.clone() },
+                    error: if f.nobody { "Nobody has this code" } else { "" }, style: .{ w: .Fill },
+                )
+                let entered = ui.submitted()
+                if changed {
+                    f.donor = ""
+                    f.nobody = false
+                }
+                if ui.button("Look up") || entered { look_up(mut f) }
             }
-            let _ = ui.shortcut_field("Quick add", mut f.keys, titled: true, helper: "Click it, then press the keys", style: .{ w: .Fill })
+            let _ = ui.shortcut_field(
+                "Shortcut for a new note", mut f.note_keys, titled: true,
+                helper: if f.note_keys is .Some(_) { "Press it anywhere on this page" } else { "Click it, then press the keys" }, style: .{ w: .Fill },
+            )
         }
     }
     panel(mut ui, "Notes") { ui =>
-        let _ = ui.text_area("Note", mut f.note, min_lines: 5, limit: 400, counter: true, style: .{ w: .Fill })
+        if f.note_keys is .Some(keys) && ui.shortcut_of(keys) { ui.set_focus(ui.id_inside("note")) }
+        let _ = ui.text_area("Note", mut f.note, min_lines: 5, limit: 400, counter: true, style: .{ key: "note", w: .Fill })
     }
 }
