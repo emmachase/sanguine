@@ -1,0 +1,29 @@
+/// The renderer and the fonts of the loop. STUBS until `sg.d3d12.Gpu` and `sg.dwrite` are merged: this file is all that
+/// changes then. Nothing is drawn so far, so a window is just its frame.
+namespace sg
+
+/// The layer that shapes text. Will be the one of `sg.dwrite`.
+pub bundle ScreenFonts = { Fonts.Mono }
+
+/// What draws into one window.
+struct Screen {
+    /// When the next frame may begin, only for the stub
+    due: f64 = 0.0
+}
+
+/// `transparent` when something behind the window should show through.
+fn screen_open(window: u64, transparent: bool) -> Screen needs { Native, std.Unsafe } fails { CantOpen } { Screen {} }
+
+/// Draws the scene and shows it. `w` and `h` are the inside of the window in pixels, which may have changed.
+/// The renderer has to handle a lost device in here by itself.
+fn screen_draw(mut s: Screen, scene: Scene, w: u32, h: u32) needs { Native, std.Unsafe } {}
+
+/// Sleeps until the next frame may begin, at most `step` seconds or so. With a swapchain this waits for its handle,
+/// exactly once for each time it presented.
+fn screen_wait(mut s: Screen, step: f64) needs { Native, std.Unsafe } {
+    let now = host_now()
+    if s.due > now { host_sleep(s.due - now) }
+    s.due = host_now() + step
+}
+
+fn screen_close(mut s: Screen) needs { Native, std.Unsafe } {}

@@ -1,0 +1,314 @@
+/// Windows and the loop: `while win.frame() { view(mut app, mut win.ui) }`.
+namespace sg
+
+/// Sizes are of the inside, in points. 0 is no limit.
+pub struct WindowOptions {
+    pub title: str = ""
+    pub w: f32 = 800.0
+    pub h: f32 = 600.0
+    pub min_w: f32 = 0.0
+    pub min_h: f32 = 0.0
+    pub max_w: f32 = 0.0
+    pub max_h: f32 = 0.0
+    /// The user can't resize it
+    pub fixed: bool = false
+    /// The app draws the title bar itself, see [[BAR]]
+    pub own_bar: bool = false
+    /// What's behind transparent parts
+    pub backdrop: Backdrop = .None
+    /// The color of the title bar. `.None` is the system's.
+    pub dark: Option<bool> = .None
+    /// Doesn't take the focus when it opens
+    pub quiet: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum Backdrop { None, Mica, Acrylic }
+
+/// Keys for the parts of an own title bar. The node with [[BAR]] moves the window, what can be pressed on it still can.
+/// The buttons do what they say by themselves, so all the app gives them is a look.
+pub const BAR: str = "window:bar"
+pub const BAR_MINIMIZE: str = "window:minimize"
+pub const BAR_MAXIMIZE: str = "window:maximize"
+pub const BAR_CLOSE: str = "window:close"
+
+/// Why there's no window, for people.
+pub struct CantOpen { pub why: str }
+
+pub struct Window {
+    pub ui: Ui
+    /// The user wants to close it. That's what happens after this frame, unless the app calls [[Window.keep_open]].
+    pub closing: bool = false
+    /// Without a window on the screen, this is what was copied
+    pub clipboard: str = ""
+
+    priv kept: bool = false
+    priv sure: bool = false
+    priv ended: bool = false
+    priv begun: bool = false
+    priv shown: bool = false
+    /// How often the app declared this frame
+    priv passes: u32 = 0
+    /// Events that don't come from the platform
+    priv queue: Vec<Event> = []
+    /// The time the tree lives in
+    priv clock: f64 = 0.0
+    /// When the last frame began, in the platform's time
+    priv last: f64 = 0.0
+    /// It slept until something happened
+    priv rested: bool = false
+    priv options: WindowOptions
+    priv areas: Vec<BarArea> = []
+    /// `.None` without a window on the screen
+    priv host: Option<Host> = .None
+    priv screen: Screen = .{}
+    priv driver: Driver = .{}
+}
+
+/// Opens a window, or says why not and ends the program. Started with `--drive` there's no window, and the driver is
+/// who sees and presses.
+pub fn open(move options: WindowOptions = .{}) -> Window needs { Native, std.Unsafe } {
+    try { try_open(move options)? } catch { CantOpen { why } => {
+        host_give_up("Can't open the window", why)
+        headless(.{})
+    } }
+}
+
+/// The same for apps that can go on without.
+pub fn try_open(move options: WindowOptions = .{}) -> Window needs { Native, std.Unsafe } fails { CantOpen } {
+    if host_started_with("--drive") {
+        let win = headless(move options)
+        win.driver.driven = true
+        return win
+    }
+    let host = host_open(options)?
+    let screen = try { screen_open(host_handle(host), options.backdrop != .None)? } catch { CantOpen { why } => {
+        host_close(mut host)
+        fail CantOpen { why: why.clone() }
+    } }
+    if options.dark is .Some(dark) { host_dark(host, dark) }
+    Window { ui: Ui.new(), last: host_now(), host: .Some(host), screen: move screen, options: move options }
+}
+
+/// A window that's nowhere to be seen, for tests. Time stands still until [[Window.pass]], and what happens comes from
+/// [[Window.send]].
+pub fn headless(move options: WindowOptions = .{}) -> Window {
+    let size: Event = .Resize { w: options.w, h: options.h, scale: 1.0 }
+    Window { ui: Ui.new(), queue: [size], options: move options }
+}
+
+/// Paints what the app declared, sleeps until something happens or the next step of a motion is due, and starts
+/// the next frame. False when the window is closed.
+pub fn Window.frame(mut win: Window) -> bool needs { Native, std.Unsafe } {
+    if win.ended { return false }
+    let again = win.end_frame()
+    if win.ended { return false }
+    if !again {
+        if win.host is .Some(host) && win.may_rest() {
+            host_wait([host])
+            win.rested = true
+        }
+        win.next_turn()
+    }
+    win.begin_frame()
+    !win.ended
+}
+
+/// The same for several windows, at most 30. Those that are closed leave the list, and it's false when none is left:
+/// `while sg.frames(mut windows) { for win in mut windows { .. } }`
+pub fn frames(mut windows: Vec<Window>) -> bool needs { Native, std.Unsafe } {
+    let again = false
+    let hosts: Vec<Host> = []
+    let rest = true
+    for win in mut windows {
+        if win.end_frame() { again = true }
+        if !win.ended {
+            if win.host is .Some(host) { hosts.push(host) }
+            if !win.may_rest() { rest = false }
+        }
+    }
+    windows.retain({ win => !win.ended })
+    if windows.len() == 0 { return false }
+    if !again && rest && hosts.len() > 0 { host_wait(hosts) }
+    for win in mut windows {
+        if !again {
+            win.rested = rest
+            win.next_turn()
+        }
+        win.begin_frame()
+    }
+    windows.retain({ win => !win.ended })
+    windows.len() > 0
+}
+
+/// Nothing moves, or nobody can see it.
+fn Window.may_rest(win: Window) -> bool needs { Native, std.Unsafe } {
+    let .Some(host) = win.host else { return false }
+    win.begun && win.queue.len() == 0 && (!win.ui.awake || host_minimized(host))
+}
+
+/// The most passes of one frame before it's painted as it is.
+const MAX_PASSES: u32 = 3
+
+/// Finishes the last declaration. True when the app has to declare once more before anything is painted.
+fn Window.end_frame(mut win: Window) -> bool needs { Native, std.Unsafe } {
+    if !win.begun || win.ended { return false }
+    win.passes += 1
+    if win.passes >= MAX_PASSES { win.ui.again = false }
+    let outcome = win.ui.finish()
+    // Also those of a pass that isn't painted, because only that one knew about the press
+    win.do_requests()
+    if outcome == .Again && win.passes < MAX_PASSES { return true }
+    win.passes = 0
+    win.ui.again = false
+    if outcome == .Painted { win.show_frame() }
+    if win.closing {
+        if win.kept && !win.sure {
+            win.closing = false
+            win.kept = false
+        } else {
+            win.shut()
+        }
+    }
+    false
+}
+
+/// Puts the painted scene on the screen, and the window too when it's the first.
+fn Window.show_frame(mut win: Window) needs { Native, std.Unsafe } {
+    let .Some(host) = win.host else { return }
+    if host_minimized(host) { return }
+    let w = (win.ui.size.x * win.ui.scale).round().to_u32()
+    let h = (win.ui.size.y * win.ui.scale).round().to_u32()
+    screen_draw(mut win.screen, win.ui.scene, w, h)
+    host_presented(host, w, h)
+    if win.options.own_bar {
+        let areas = bar_areas(win.ui)
+        if areas != win.areas {
+            host_bar(host, areas)
+            win.areas = move areas
+        }
+    }
+    if !win.shown {
+        win.shown = true
+        host_show(host, win.options.quiet)
+    }
+}
+
+/// Collects what happened and moves the clock.
+fn Window.next_turn(mut win: Window) needs { Native, std.Unsafe } {
+    let .Some(host) = win.host else {
+        if !win.begun { return }
+        let turn = driver_next(mut win.driver, win.ui)
+        win.clock += turn.secs
+        for e in move turn.events { win.queue.push(move e) }
+        if turn.stop { win.close() }
+        return
+    }
+    let step = 1.0 / host_refresh_rate(host).to_f64()
+    if win.begun && !host_minimized(host) { screen_wait(mut win.screen, step) }
+    for e in host_events(host) { win.queue.push(e.clone()) }
+    let now = host_now()
+    // A motion that starts after a rest starts at its beginning, however long the rest was
+    win.clock += if win.rested { (now - win.last).min(step) } else { now - win.last }
+    win.last = now
+    win.rested = false
+}
+
+fn Window.begin_frame(mut win: Window) {
+    let events = std.mem.take(mut win.queue)
+    for e in events { if e is .Close { win.closing = true } }
+    win.ui.begin(move events, win.clock)
+    win.begun = true
+}
+
+fn Window.shut(mut win: Window) needs { Native, std.Unsafe } {
+    win.ended = true
+    // The swapchain has to go before its window
+    screen_close(mut win.screen)
+    if win.host is .Some(host) { host_close(mut host) }
+    win.host = .None
+}
+
+/// Closes the window after this frame.
+pub fn Window.close(mut win: Window) {
+    win.closing = true
+    win.sure = true
+}
+
+/// Refuses to close, for example to ask whether to save first. Only counts while `win.closing`.
+pub fn Window.keep_open(mut win: Window) { if win.closing { win.kept = true } }
+
+pub fn Window.is_open(win: Window) -> bool { !win.ended }
+
+fn Window.do_requests(mut win: Window) needs { Native, std.Unsafe } {
+    for i in 0..win.ui.requests.len() {
+        let request = win.ui.requests[i].clone()
+        match win.host {
+            .Some(host) => host_request(host, request),
+            .None => match request {
+                .Copy(text) => win.clipboard = text.clone(),
+                .Paste => win.queue.push(.Paste(win.clipboard.clone())),
+                _ => {},
+            },
+        }
+    }
+}
+
+/// Lets something happen in the next frame, as if the user did it.
+pub fn Window.send(mut win: Window, move event: Event) { win.queue.push(move event) }
+
+/// Moves the time of a window without a screen forward, for the next frame.
+pub fn Window.pass(mut win: Window, secs: f64) { win.driver.secs += secs }
+
+/// Wakes the loop from another thread. It can be copied, and outlives the window without harm.
+@derive(Copy)
+pub struct Waker { priv host: Option<HostWaker> }
+
+pub fn Window.waker(win: Window) -> Waker needs { Native, std.Unsafe } {
+    Waker { host: if win.host is .Some(host) { .Some(host_waker(host)) } else { .None } }
+}
+
+pub fn Waker.wake(waker: Waker) needs { Native } { if waker.host is .Some(host) { host_wake(host) } }
+
+pub fn Window.minimize(win: Window) needs { Native, std.Unsafe } { if win.host is .Some(host) { host_minimize(host) } }
+/// Or back to the size before.
+pub fn Window.maximize(win: Window) needs { Native, std.Unsafe } { if win.host is .Some(host) { host_maximize(host) } }
+pub fn Window.is_maximized(win: Window) -> bool needs { Native, std.Unsafe } {
+    win.host is .Some(host) && host_maximized(host)
+}
+
+/// Gives the inside another size, in points.
+pub fn Window.resize(mut win: Window, w: f32, h: f32) needs { Native, std.Unsafe } {
+    if win.host is .Some(host) { host_resize(host, w, h) } else { win.queue.push(.Resize { w, h, scale: win.ui.scale }) }
+}
+
+@derive(Copy, Eq)
+pub enum BarPart { Bar, Minimize, Maximize, Close, Inside }
+
+@derive(Copy, Eq)
+struct BarArea { part: BarPart, rect: Rect }
+
+/// The parts of the app's title bar, in the order they are painted.
+fn bar_areas(ui: Ui) -> Vec<BarArea> {
+    let areas: Vec<BarArea> = []
+    let bar = Rect {}
+    for node in ui.nodes {
+        let rect = ui.kept[node.kept].visible
+        let part: Option<BarPart> = if node.style.key == BAR {
+            bar = rect
+            .Some(.Bar)
+        } else if node.style.key == BAR_MINIMIZE {
+            .Some(.Minimize)
+        } else if node.style.key == BAR_MAXIMIZE {
+            .Some(.Maximize)
+        } else if node.style.key == BAR_CLOSE {
+            .Some(.Close)
+        } else if (node.style.pressable || node.style.focusable) && !rect.intersect(bar).is_empty() {
+            .Some(.Inside)
+        } else {
+            .None
+        }
+        if part is .Some(p) && !rect.is_empty() { areas.push(BarArea { part: p, rect }) }
+    }
+    areas
+}

@@ -1,0 +1,8 @@
+/// The smallest app: a number and two buttons.
+Package {
+    name: "counter"
+    entry: "counter.main"
+    src: "src"
+    deps: [Dep { name: "sanguine" }, Dep { name: "sanguine.run", allow_ffi: true }]
+    ffi: Ffi {}
+}

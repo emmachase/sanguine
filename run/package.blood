@@ -1,0 +1,7 @@
+/// What apps use: opening windows, the loop around them, and which platform is under it.
+Package {
+    name: "sanguine.run"
+    src: "src"
+    deps: [Dep { name: "sanguine" }, Dep { name: "sanguine.win", allow_ffi: true }]
+    ffi: Ffi {}
+}
