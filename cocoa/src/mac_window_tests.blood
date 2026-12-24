@@ -1,9 +1,11 @@
-/// These need macOS and somebody logged in. The window never takes the focus.
+/// These need macOS and somebody logged in. The windows never take the focus. They do nothing when tests run on another
+/// thread than the first, and then the sample has to do.
 namespace sg.cocoa
 
 @target(os: "macos")
 test "a window opens, has a size, hears a wake and closes on macOS" {
     provide { std.Unsafe } { provide { Native } {
+        if !on_first_thread() { return }
         let w = open(.{ title: "Test", w: 320.0, h: 200.0 })?
         assert w.layer() != 0 && is(w.layer(), c"isOpaque")
         let sized = false
@@ -29,6 +31,7 @@ test "a window opens, has a size, hears a wake and closes on macOS" {
 @target(os: "macos")
 test "a screen's refresh comes, on macOS 14 and later" {
     provide { std.Unsafe } { provide { Native } {
+        if !on_first_thread() { return }
         let w = open(.{ w: 200.0, h: 100.0 })?
         w.show(.Quiet)
         if state(w.mem).link != 0 { assert w.wait_for_refresh(2.0) }

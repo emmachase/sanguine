@@ -15,7 +15,7 @@ pub fn main() needs { std.sys.Stdio } {
     provide { std.Unsafe } { provide { Needed } { provide { sg.coretext.CoreText } {
         try { run()? } catch {
             sg.metal.Failed { code, what } => std.sys.Stdio.eprintln("$what: $code"),
-            sg.cocoa.NotOpened { step } => std.sys.Stdio.eprintln("no window"),
+            sg.cocoa.NotOpened { step } => std.sys.Stdio.eprintln(if step == .Thread { "not on the first thread" } else { "no window" }),
         }
         std.sys.Stdio.eprintln("fonts: '${sg.coretext.MacFonts.failure()}'")
     } } }

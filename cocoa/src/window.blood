@@ -43,7 +43,13 @@ pub enum Look { Light, Dark, System }
 pub struct NotOpened { pub step: Step }
 
 @derive(Copy, Eq)
-pub enum Step { Memory, Class, Window }
+pub enum Step {
+    /// Not the program's first thread
+    Thread
+    Memory
+    Class
+    Window
+}
 
 /// A handle. All of its functions do nothing after [[Window.close]].
 @derive(Copy, Eq)
@@ -58,6 +64,7 @@ const STYLE_WHOLE: u64 = 0x8000
 pub fn open(options: Options) -> Window needs { Native, std.Unsafe } fails { NotOpened } {
     let pool = Objc.objc_autoreleasePoolPush()
     defer Objc.objc_autoreleasePoolPop(pool)
+    if !on_first_thread() { fail NotOpened { step: .Thread } }
     start_app()
     let views = view_class()
     if views == 0 { fail NotOpened { step: .Class } }
@@ -113,6 +120,8 @@ pub fn open(options: Options) -> Window needs { Native, std.Unsafe } fails { Not
     refresh(mem)
     w
 }
+
+fn on_first_thread() -> bool needs { Native } { is(class(c"NSThread"), c"isMainThread") }
 
 fn set_limits(window: u64, l: Limits) needs { Native } {
     if l.min_w > 0.0 || l.min_h > 0.0 {
