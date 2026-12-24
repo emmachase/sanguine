@@ -3,7 +3,8 @@ protocols that WSLg lacks, or with --old less than WSLg, and nothing shows up on
     python3 tools/linux/fake_compositor.py [--old] out/sample [picture.png]
 With --counter it's examples/counter that has to draw with Vulkan, react, rest, resize and close:
     python3 tools/linux/fake_compositor.py --counter out/counter [picture.png]
-and with --bar it's run/sample, for its own title bar, movement, a task and a dialog."""
+and with --bar it's run/sample, for its own title bar, movement, a task and a menu. With --desk that has a fake desktop too,
+see fake_desktop.py, for dialogs, the theme, the tray, notifications and a second instance."""
 import ctypes, mmap, os, pathlib, select, socket, struct, subprocess, sys, tempfile, threading, time, zlib
 
 # Requests of the core protocol: name signature [interface it makes]
@@ -30,11 +31,11 @@ CORE = {
 MAKES = {"get_xdg_surface": "xdg_surface", "get_toplevel": "xdg_toplevel", "get_viewport": "wp_viewport",
          "get_toplevel_decoration": "zxdg_toplevel_decoration_v1", "get_fractional_scale": "wp_fractional_scale_v1",
          "get_text_input": "zwp_text_input_v3", "get_pinch_gesture": "zwp_pointer_gesture_pinch_v1",
-         "get_pointer": "wp_cursor_shape_device_v1"}
+         "get_pointer": "wp_cursor_shape_device_v1", "export_toplevel": "zxdg_exported_v2"}
 GLOBALS = [("wl_compositor", 6), ("wl_shm", 1), ("wl_output", 4), ("wl_seat", 9), ("wl_data_device_manager", 3),
            ("xdg_wm_base", 7), ("wp_viewporter", 1), ("wp_fractional_scale_manager_v1", 1),
            ("zxdg_decoration_manager_v1", 1), ("wp_cursor_shape_manager_v1", 2), ("zwp_text_input_manager_v3", 1),
-           ("zwp_pointer_gestures_v1", 3)]
+           ("zwp_pointer_gestures_v1", 3), ("zxdg_exporter_v2", 1), ("xdg_activation_v1", 1)]
 OLD = [("wl_compositor", 4), ("wl_shm", 1), ("wl_output", 2), ("wl_seat", 5), ("wl_data_device_manager", 2),
        ("xdg_wm_base", 1)]
 
@@ -68,9 +69,11 @@ class Compositor:
         self.sock, self.data, self.fds = sock, b"", []
         self.objects, self.tables, self.log = {1: "wl_display"}, requests(), []
         self.pools, self.buffers, self.mimes, self.next, self.serial = {}, {}, {}, 0xfeffffff, 100
-        self.attached, self.shown, self.frames = None, (0, 0, b""), 0
+        self.attached, self.shown, self.frames, self.first = None, (0, 0, b""), 0, None
         # Like a compositor whose window is behind others: takes frames, but doesn't ask for more
         self.covered = False
+        # Gives a window its size without being told to
+        self.answers = False
 
     def id(self, interface, first=False):
         """The newest object with this interface, or the oldest."""
@@ -175,6 +178,10 @@ class Compositor:
             self.attached = args[0]
         elif name == "commit" and self.attached:
             self.show()
+        elif name == "commit" and self.answers and self.id("xdg_toplevel") and not self.calls("ack_configure"):
+            self.configure(0, 0, [4])
+        elif name == "export_toplevel":
+            self.send(args[0], 0, "s", "abc")
         elif name == "offer":
             self.mimes.setdefault(to, []).append(args[0])
 
@@ -192,6 +199,7 @@ class Compositor:
         pool, offset, w, h, stride, _ = self.buffers[self.attached]
         self.shown = w, h, pool[offset:offset + stride * h]
         self.frames += 1
+        self.first = self.first or self.shown
         self.send(self.attached, 0)
         self.attached = None
         if not self.covered:
@@ -504,11 +512,114 @@ def play_bar(c, check, picture, pid):
         pass
 
 
+def play_desk(c, check, picture, pid, d, env):
+    """Everything around the window, with the desktop `d`."""
+    from gi.repository import GLib
+    c.pump(0.5)
+    c.configure(0, 0, [4])
+    c.pump_for(2)
+    background = lambda frame: frame[2][(150 * frame[0] + 200) * 4:][:3]
+    check("is light from its first frame", sum(background(c.first)) > 600 and sum(background(c.shown)) > 600)
+    d.setting("org.freedesktop.appearance", "color-scheme", GLib.Variant("u", 1))
+    c.pump_for(0.5)
+    check("and gets dark while it runs", sum(background(c.shown)) < 200)
+    surface, pointer = c.id("wl_surface", first=True), "wl_pointer"
+    def press(x, y):
+        c.together((pointer, 0, "uoff", c.tick(), surface, x, y), (pointer, 5))
+        c.pump_for(0.1)
+        for down in (1, 0):
+            c.together((pointer, 3, "uuuu", c.tick(), 0, 0x110, down), (pointer, 5))
+            c.pump_for(0.05)
+        c.pump_for(0.5)
+
+    press(20, 95)
+    call = d.next()
+    check("asks for files in front of its window", call[:3] == ("OpenFile", "wayland:abc", "Open") and call[3]["modal"])
+    d.respond(call, 0, uris=GLib.Variant("as", ["file:///tmp/a.txt"]))
+    c.pump_for(0.3)
+
+    press(100, 95)
+    before = c.shown[2]
+    if picture:
+        png(picture, *c.shown)
+    used = ticks(pid)
+    c.pump_for(2)
+    check("rests with its menu open", ticks(pid) - used <= 1)
+    # The menu starts at the pointer: 5 of border and padding, then the first item
+    press(130, 115)
+    check("the menu closes when something is chosen", c.shown[2] != before)
+    press(100, 95)
+    press(380, 190)
+
+    d.link("org.freedesktop.Notifications", "/org/freedesktop/Notifications", d.xml.NOTES)
+    d.link("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", d.xml.WATCHER)
+    press(180, 95)
+    call = d.next()
+    check("has an icon", call[0] == "RegisterStatusNotifierItem")
+    item, host = call, d.links["org.kde.StatusNotifierWatcher"]
+    for member, args in (("ProvideXdgActivationToken", GLib.Variant("(s)", ("tok",))), ("Activate", GLib.Variant("(ii)", (0, 0)))):
+        host.call(call[1], "/StatusNotifierItem", "org.kde.StatusNotifierItem", member, args, None, 0, 1000, None, None)
+    c.pump_for(0.5)
+    check("a click on it brings the window to the front", c.calls("activate") == [["tok", surface]])
+    press(260, 95)
+    call = d.next()
+    check("notifies", call[0] == "Notify" and call[4:6] == ("Sample", "Press this"))
+    where = ("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications")
+    d.signal(*where, "ActivationToken", "(us)", 41, "note")
+    d.signal(*where, "ActionInvoked", "(us)", 41, "default")
+    c.pump_for(0.5)
+    check("a click on that does too", c.calls("activate")[1:] == [["note", surface]])
+
+    second = subprocess.Popen([sys.argv[1], "--file", "b.txt"], env=dict(env, XDG_ACTIVATION_TOKEN="second"))
+    end = time.monotonic() + 5
+    while second.poll() is None and time.monotonic() < end:
+        c.pump_for(0.05)
+    check("a second one ends at once", second.poll() == 0)
+    second.kill()
+    c.pump_for(0.5)
+    check("and brings the first to the front", c.calls("activate")[2:] == [["second", surface]])
+    used = ticks(pid)
+    c.pump_for(2)
+    check("rests with all that", ticks(pid) - used <= 1)
+
+    # Closing hides it, since there's the icon
+    frames = c.frames
+    c.send("xdg_toplevel", 1)
+    c.pump_for(0.5)
+    check("goes off the screen", c.id("xdg_toplevel") == 0 and c.id("xdg_surface") == 0 and c.calls("attach")[-1] == [0, 0, 0])
+    used = ticks(pid)
+    c.pump_for(2)
+    check("rests there", ticks(pid) - used <= 1 and c.frames == frames)
+    d.setting("org.freedesktop.appearance", "color-scheme", GLib.Variant("u", 2))
+    c.pump_for(0.3)
+    ask = lambda path, interface, member, signature, *args: host.call(call[1], path, interface, member,
+        GLib.Variant(signature, args), None, 0, 1000, None, None)
+    call = item
+    ask("/StatusNotifierItem", "org.kde.StatusNotifierItem", "ProvideXdgActivationToken", "(s)", "back")
+    ask("/MenuBar", "com.canonical.dbusmenu", "Event", "(isvu)", 1, "clicked", GLib.Variant("i", 0), 0)
+    c.pump_for(0.5)
+    check("asks to be a window again", c.id("xdg_toplevel") != 0 and c.calls("set_title")[-1] == ["Sample"] and c.frames == frames)
+    c.configure(500, 300, [4])
+    c.pump_for(0.5)
+    check("and is shown with what changed", c.frames > frames and sum(background(c.shown)) > 600 and c.shown[:2] == (500, 300))
+    check("in front", c.calls("activate")[3:] == [["back", surface]])
+    used = ticks(pid)
+    c.pump_for(2)
+    check("rests again", ticks(pid) - used <= 1)
+    ask("/MenuBar", "com.canonical.dbusmenu", "Event", "(isvu)", 3, "clicked", GLib.Variant("i", 0), 0)
+    try:
+        c.pump_for(1)
+    except (EOFError, ConnectionError):
+        pass
+
+
 def serve_others(listener):
     """Mesa connects once more by itself to ask which card the compositor uses."""
     def serve(sock):
         try:
-            Compositor(sock, GLOBALS).pump_for(60)
+            c = Compositor(sock, GLOBALS)
+            c.answers = True
+            c.pump_for(60)
         except (EOFError, OSError):
             sock.close()
     while True:
@@ -521,6 +632,9 @@ def serve_others(listener):
 def main():
     old, counter = "--old" in sys.argv, "--counter" in sys.argv
     bar = "--bar" in sys.argv
+    desk = "--desk" in sys.argv
+    if desk:
+        sys.argv.remove("--desk")
     if counter:
         sys.argv.remove("--counter")
     if bar:
@@ -535,8 +649,15 @@ def main():
         listener = socket.socket(socket.AF_UNIX)
         listener.bind(folder + "/wayland-fake")
         listener.listen(1)
-        env = dict(os.environ, XDG_RUNTIME_DIR=folder, WAYLAND_DISPLAY="wayland-fake", LC_ALL="en_US.UTF-8")
-        client = subprocess.Popen([sys.argv[1]] + ([] if counter or bar else ["20"]), env=env, stderr=subprocess.PIPE, text=True)
+        env = dict(os.environ, XDG_RUNTIME_DIR=folder, WAYLAND_DISPLAY="wayland-fake", LC_ALL="en_US.UTF-8",
+                   DBUS_SESSION_BUS_ADDRESS=f"unix:path={folder}/bus")
+        if desk:
+            import fake_desktop
+            d = fake_desktop.Desktop(folder)
+            d.xml = fake_desktop
+            d.settings["org.freedesktop.appearance"]["color-scheme"] = fake_desktop.GLib.Variant("u", 2)
+            d.portal()
+        client = subprocess.Popen([sys.argv[1]] + ([] if counter or bar or desk else ["20"]), env=env, stderr=subprocess.PIPE, text=True)
         listener.settimeout(5)
         c = Compositor(listener.accept()[0], OLD if old else GLOBALS)
         listener.settimeout(None)
@@ -545,6 +666,8 @@ def main():
             picture = sys.argv[2] if len(sys.argv) > 2 else None
             if counter:
                 play_counter(c, check, picture, client.pid)
+            elif desk:
+                play_desk(c, check, picture, client.pid, d, env)
             elif bar:
                 play_bar(c, check, picture, client.pid)
             else:
@@ -553,6 +676,8 @@ def main():
             check("stayed until the end", False)
         finally:
             c.sock.close()
+            if desk:
+                d.daemon.kill()
             try:
                 output = client.communicate(timeout=3)[1]
             except subprocess.TimeoutExpired:
@@ -564,8 +689,12 @@ def main():
         frames = [int(l.split()[0]) for l in output.splitlines() if l.endswith(" frames")]
         check("about 50 frames in the second it moved", len(frames) == 1 and 40 <= frames[0] <= 60)
         check("a task woke it", "heard from a task" in output)
-        check("there are no dialogs yet, and it says so", output.count("cancelled true") == 1)
-    if counter or bar:
+        check("there's nobody to ask, and it says so", "Nobody can answer" in output and "open cancelled" in output)
+    if desk:
+        said_so = [l for l in output.splitlines() if l.split()[0] in ("open", "menu", "tray", "sanguine-sample")]
+        check("was told everything", said_so == ["open /tmp/a.txt", "menu item 0", "menu cancelled", "tray item 0",
+                                                 f"sanguine-sample {os.getcwd()}|--file|b.txt", "tray item 0", "tray item 2"])
+    if counter or bar or desk:
         check("ended by itself", client.returncode == 0)
         sys.exit(not all(said.values()))
     lines = output.splitlines()

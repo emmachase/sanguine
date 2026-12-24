@@ -43,6 +43,15 @@ zwp_pointer_gestures_v1 1
 zwp_pointer_gesture_pinch_v1 1
 >destroy
 <begin uuou,update uffff,end uui
+zxdg_exporter_v2 1
+>destroy,export_toplevel no
+<
+zxdg_exported_v2 1
+>destroy
+<handle s
+xdg_activation_v1 1
+>destroy,get_activation_token n,activate so
+<
 zwp_text_input_manager_v3 1
 >destroy,get_text_input no
 <

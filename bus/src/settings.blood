@@ -1,0 +1,96 @@
+/// The desktop's theme and whether things may move, from the portal that every desktop has for its settings.
+namespace sg.bus
+
+const PORTAL: str = "org.freedesktop.portal.Desktop"
+/// What all calls to it start with
+const PORTAL_AT: str = "org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal"
+
+/// The settings we want, in the order they are asked for. GNOME has its own switch for animations, which its portal had no
+/// setting for until 2025.
+const WANTED: str = "org.freedesktop.appearance color-scheme,org.freedesktop.appearance reduced-motion,org.gnome.desktop.interface enable-animations"
+
+/// `sg_bus_settings` remembers the number of its first call, whether that's answered, and what reduces motion: a bit for
+/// each of [[WANTED]].
+fn ask_settings(desk: u64) needs { Native, std.Unsafe } {
+    let first: u32 = 0
+    for one in std.text.split(WANTED, ",") {
+        let words = std.text.split(one, " ")
+        listen(desk, "type='signal',sender='$PORTAL',member='SettingChanged',arg0='${words[0]}',arg1='${words[1]}'")
+        let w = Writer {}
+        w.text(words[0])
+        w.text(words[1])
+        // Newer ones have ReadOne too, but all have this
+        let serial = call(desk, "$PORTAL_AT.Settings Read", "ss", w)
+        if first == 0 { first = serial }
+    }
+    remember_settings(desk, first, false, 0)
+}
+
+priv fn remember_settings(desk: u64, first: u32, answered: bool, reduced: u32) needs { Native, std.Unsafe } {
+    let w = Writer {}
+    w.uint(first)
+    w.flag(answered)
+    w.uint(reduced)
+    remember(desk, SETTINGS, Libc.settings_address().raw(), w.bytes.view_of())
+}
+
+/// Waits a moment for the theme, so that the first frame has it.
+pub fn settle(desk: u64, secs: f64) needs { Native, std.Unsafe } {
+    let end = sg.wayland.seconds() + secs
+    loop {
+        turn(desk)
+        let entry = wait_entry(desk) ?? return
+        let r = Reader { bytes: memory(desk, SETTINGS) }
+        let _ = r.uint()
+        let left = end - sg.wayland.seconds()
+        if r.flag() || left <= 0.0 { return }
+        let fds: Vec<sg.wayland.PollFd> = [entry]
+        sg.wayland.sleep_on(mut fds, left)
+    }
+}
+
+@c_fn("sg_bus_settings")
+pub fn sg_bus_settings(desk: u64, what: u32, at: u64, len: u64) -> u32 {
+    provide { std.Unsafe } { provide { Native } {
+        if what == M_MESSAGE && hear_settings(desk, read_message(sg.wayland.bytes_at(at, len).view_of())) { 1 } else { 0 }
+    } }
+}
+
+priv fn hear_settings(desk: u64, m: Message) -> bool needs { Native, std.Unsafe } {
+    let r = Reader { bytes: memory(desk, SETTINGS) }
+    let (first, answered, reduced) = (r.uint(), r.flag(), r.uint())
+    let body = m.body.clone()
+    let which: u64 = 0
+    if m.is_signal("SettingChanged") {
+        let name = "${body.text()} ${body.text()}"
+        for one in std.text.split(WANTED, ",") {
+            if one == name { break }
+            which += 1
+        }
+    } else {
+        // Between the calls are those to [[listen]]
+        let later = m.reply_to.to_u64().wrapping_sub(first.to_u64())
+        if later > 4 || later % 2 != 0 { return false }
+        which = later / 2
+        if which == 0 { answered = true }
+    }
+    // An error has a text, which isn't any of these
+    let kind = body.kind()
+    if kind == "v" { kind = body.kind() }
+    let is_number = kind == "u" || kind == "b"
+    let v = body.uint()
+    if m.kind != ERROR && is_number && !body.broken {
+        if which == 0 {
+            // 0 is no wish, which means light everywhere, 1 dark and 2 light
+            tell(desk, .{ kind: T_DARK, n: if v == 1 { 1 } else { 0 } })
+        } else if which < 3 {
+            let before = reduced
+            let now = if which == 1 { v == 1 } else { v == 0 }
+            let bit = 1u32 << which.to_u32()
+            reduced = if now { reduced | bit } else { reduced & ~bit }
+            if (reduced != 0) != (before != 0) { tell(desk, .{ kind: T_REDUCED, n: if now { 1 } else { 0 } }) }
+        }
+    }
+    remember_settings(desk, first, answered, reduced)
+    true
+}

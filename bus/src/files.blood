@@ -1,0 +1,203 @@
+/// Dialogs for files and folders, which the desktop's portal shows. Only in the program when the app calls [[ask_file]].
+namespace sg.bus
+
+/// How long the portal may take to say that it opens a dialog, in seconds. It may have to start first.
+const PORTAL_STARTS: f64 = 30.0
+
+/// The dialog that's open, as `sg_bus_files` remembers it.
+@derive(bind.Pack)
+struct FileAsk {
+    key: str
+    /// The number of the call, 0 once it's answered
+    serial: u32
+    /// The object that says what became of the dialog
+    handle: str = ""
+}
+
+const RESPONSES: str = "type='signal',sender='org.freedesktop.portal.Desktop',interface='org.freedesktop.portal.Request',member='Response'"
+
+/// Answers later with an [[sg.Event.Answer]] with this key. `parent` is the window the dialog is for, from
+/// [[sg.wayland.Window.handle]], or empty. A window has one dialog at a time, a second is cancelled at once. False when
+/// there's no bus, and then no answer comes. Menus aren't for this.
+pub fn ask_file(desk: u64, key: str, question: sg.Question, parent: str) -> bool needs { Native, std.Unsafe } {
+    if !is_open(desk) { return false }
+    if own(desk).parts[FILES].call != 0 {
+        tell(desk, .{ kind: T_CANCELLED, key: key.clone() })
+        return true
+    }
+    listen(desk, RESPONSES)
+    listen(desk, owner_rule(PORTAL))
+    let w = file_call(question, parent, "sanguine${next_count(desk)}")
+    let member = if question is .SaveFile { .. } { "SaveFile" } else { "OpenFile" }
+    let serial = call(desk, "$PORTAL_AT.FileChooser $member", "ssa{sv}", w)
+    remember_file(desk, .{ key: key.clone(), serial })
+    wake_at(desk, sg.wayland.seconds() + PORTAL_STARTS)
+    true
+}
+
+priv fn remember_file(desk: u64, ask: FileAsk) needs { Native, std.Unsafe } {
+    remember(desk, FILES, Libc.files_address().raw(), packed(ask).view_of())
+}
+
+/// What the portal is asked: the window, the title and the rest by name.
+fn file_call(question: sg.Question, parent: str, token: str) -> Writer {
+    let w = Writer {}
+    w.text(parent)
+    match question {
+        .OpenFile { title, kinds, many, folder } => {
+            let options = w.file_options(title, folder, kinds.view_of(), token)
+            w.option("multiple", many)
+            w.close(options)
+        },
+        .SaveFile { title, kinds, name, folder } => {
+            let options = w.file_options(title, folder, kinds.view_of(), token)
+            if !name.is_empty() {
+                w.entry("current_name", "s")
+                w.text(name)
+            }
+            w.close(options)
+        },
+        .PickFolder { title, folder } => {
+            let options = w.file_options(title, folder, [], token)
+            w.option("directory", true)
+            w.close(options)
+        },
+        .Menu { .. } => {},
+    }
+    w
+}
+
+priv fn Writer.option(mut w: Writer, name: str, on: bool) {
+    w.entry(name, "b")
+    w.flag(on)
+}
+
+/// The title and what all of them have among their options.
+priv fn Writer.file_options(mut w: Writer, title: str, folder: str, kinds: [sg.FileKind], token: str) -> OpenList {
+    w.text(title)
+    let options = w.open(8)
+    w.entry("handle_token", "s")
+    w.text(token)
+    w.option("modal", true)
+    if folder.starts_with("/") {
+        // Bytes with a zero, since names of files don't have to be text
+        w.entry("current_folder", "ay")
+        let path = w.open(1)
+        w.bytes.push_bytes(folder)
+        w.byte(0)
+        w.close(path)
+    }
+    if kinds.len > 0 {
+        w.entry("filters", "a(sa(us))")
+        let all = w.open(8)
+        for k in kinds { w.file_kind(k) }
+        w.close(all)
+    }
+    options
+}
+
+/// `(sa(us))`: the name and patterns, whose 0 says that they are patterns.
+priv fn Writer.file_kind(mut w: Writer, kind: sg.FileKind) {
+    w.align(8)
+    w.text(kind.name)
+    let patterns = w.open(8)
+    for ending in kind.endings {
+        w.align(8)
+        w.uint(0)
+        w.text(pattern_of(ending))
+    }
+    if kind.endings.is_empty() {
+        w.align(8)
+        w.uint(0)
+        w.text("*")
+    }
+    w.close(patterns)
+}
+
+/// `*.[pP][nN][gG]`, since nobody else ignores the case.
+fn pattern_of(ending: str) -> str {
+    let out = b"*.".to_vec()
+    for c in std.bytes.of_str(ending) {
+        let (small, large) = (c | 32, c & ~32)
+        if small >= 'a' && small <= 'z' {
+            out.push('[')
+            out.push(small)
+            out.push(large)
+            out.push(']')
+        } else { out.push(c) }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+@c_fn("sg_bus_files")
+pub fn sg_bus_files(desk: u64, what: u32, at: u64, len: u64) -> u32 {
+    provide { std.Unsafe } { provide { Native } {
+        let ask = unpacked<FileAsk>(memory(desk, FILES).view_of()) ?? return 0
+        if what == M_LOST || (what == M_TIME && ask.serial != 0) {
+            no_dialog(desk, ask, "the desktop doesn't answer")
+            return 1
+        }
+        if what != M_MESSAGE { return 0 }
+        if hear_files(desk, move ask, read_message(sg.wayland.bytes_at(at, len).view_of())) { 1 } else { 0 }
+    } }
+}
+
+priv fn hear_files(desk: u64, move ask: FileAsk, m: Message) -> bool needs { Native, std.Unsafe } {
+    if ask.serial != 0 && m.reply_to == ask.serial {
+        let body = m.body.clone()
+        let said = body.text()
+        if m.kind == ERROR {
+            no_dialog(desk, ask, "$said (${m.field(F_ERROR)})")
+        } else {
+            // From now on it takes as long as the user does
+            wake_at(desk, sg.wayland.FOREVER)
+            remember_file(desk, .{ key: ask.key.clone(), serial: 0, handle: move said })
+        }
+        return true
+    }
+    // It's gone, and its dialog with it. That it comes is what the first call does.
+    if owner_changed(m, PORTAL) == .Some(false) {
+        no_dialog(desk, ask, "the desktop's portal ended")
+        return false
+    }
+    if !m.is_signal("Response") || ask.handle.is_empty() || m.field(F_PATH) != ask.handle { return false }
+    end_file(desk)
+    let paths = chosen_files(m.body)
+    if paths.is_empty() {
+        tell(desk, .{ kind: T_CANCELLED, key: ask.key.clone() })
+    } else {
+        tell(desk, .{ kind: T_PATHS, key: ask.key.clone(), paths: move paths })
+    }
+    true
+}
+
+/// `ua{sv}`: 0 when something was chosen, and `uris` in the rest. Those of files that aren't on this computer are left out.
+fn chosen_files(body: Reader) -> Vec<str> {
+    let r = body.clone()
+    if r.uint() != 0 { return [] }
+    let end = r.open(8)
+    while r.more(end) {
+        r.align(8)
+        let name = r.text()
+        if name != "uris" {
+            let _ = r.holds("")
+        } else if r.holds("as") {
+            return sg.wayland.file_paths(std.text.join(r.texts(), "\n"))
+        }
+    }
+    []
+}
+
+priv fn no_dialog(desk: u64, ask: FileAsk, why: str) needs { Native, std.Unsafe } {
+    let _ = sg.wayland.complain("No dialog for \"${ask.key}\": $why")
+    end_file(desk)
+    tell(desk, .{ kind: T_CANCELLED, key: ask.key.clone() })
+}
+
+/// Before the answer, so the app can ask the next thing as soon as it has it.
+priv fn end_file(desk: u64) needs { Native, std.Unsafe } {
+    wake_at(desk, sg.wayland.FOREVER)
+    listen(desk, RESPONSES, false)
+    listen(desk, owner_rule(PORTAL), false)
+    forget(desk, FILES)
+}

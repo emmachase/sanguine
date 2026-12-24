@@ -2,7 +2,7 @@ namespace sg.wayland
 
 test "Wayland's protocol tables have what the code counts on" {
     let list = protocols()
-    assert list.len() == 15
+    assert list.len() == 18
     // The numbers that Window sends are places in these lists
     assert list[1].name == "xdg_surface" && list[1].requests[4].name == "ack_configure"
     assert list[2].name == "xdg_toplevel" && list[2].version == 6 && list[2].requests.len() == 14

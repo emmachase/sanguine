@@ -20,7 +20,9 @@ pub fn Window.placement(win: Window) -> Placement needs { Native, std.Unsafe } {
 /// answers and [[Ui.wake_at]]. To make closing do this: `if win.closing { win.keep_open(); win.hide() }`.
 pub fn Window.hide(mut win: Window) needs { Native, std.Unsafe } {
     win.showing = false
-    if win.host.is_open() { host_hide(win.host) } else { win.queue.push(.Visible(false)) }
+    // There a frame would bring it back, and the word that it's hidden only comes with the next turn
+    if std.os.target() is .Linux { win.there = false }
+    if win.host.is_open() { host_hide(mut win.host) } else { win.queue.push(.Visible(false)) }
 }
 
 /// Shows it once the next frame is drawn, and brings it to the front.

@@ -1,0 +1,137 @@
+/// Messages: calls, what's returned or went wrong, and signals. A header with some fields, and values.
+namespace sg.bus
+
+pub const CALL: u8 = 1
+pub const RETURN: u8 = 2
+pub const ERROR: u8 = 3
+pub const SIGNAL: u8 = 4
+
+/// More than this isn't for us, in bytes. The bus allows 128 MB.
+const LARGEST: u64 = 16_777_216
+
+/// How big a whole message is, once its first 16 bytes are there. 0 when it can't be one.
+pub fn message_size(first: [u8]) -> u64 {
+    // l is for little-endian, which everything on this machine is
+    if first.len < 16 || first[0] != 'l' { return 0 }
+    let r = Reader { bytes: first.to_vec(), at: 4 }
+    let body = r.uint().to_u64()
+    let _ = r.uint()
+    let fields = r.uint().to_u64()
+    let size = 16 + (fields + 7) / 8 * 8 + body
+    if size > LARGEST { 0 } else { size }
+}
+
+/// One that arrived. Its texts are looked up when somebody asks for them.
+pub struct Message {
+    bytes: Vec<u8>
+    pub kind: u8
+    /// Its number, for the answer
+    pub serial: u32
+    /// The number of the call it answers, or 0
+    pub reply_to: u32 = 0
+    pub body: Reader = .{}
+}
+
+// The numbers of the fields in a header
+const F_PATH: u8 = 1
+const F_INTERFACE: u8 = 2
+const F_MEMBER: u8 = 3
+const F_ERROR: u8 = 4
+const F_REPLY_TO: u8 = 5
+const F_TO: u8 = 6
+const F_FROM: u8 = 7
+const F_SIGNATURE: u8 = 8
+
+pub fn read_message(bytes: [u8]) -> Message {
+    let r = Reader { bytes: bytes.to_vec(), at: 8 }
+    let m = Message { bytes: bytes.to_vec(), kind: bytes[1], serial: r.uint() }
+    m.reply_to = pass_fields(mut r, 0).1
+    r.align(8)
+    m.body = Reader { bytes: bytes[(if r.broken { bytes.len } else { r.at })..].to_vec(), broken: r.broken }
+    m
+}
+
+/// The text of a field, empty when it's not there.
+pub fn Message.field(m: Message, code: u8) -> str {
+    let r = Reader { bytes: m.bytes.clone(), at: 12 }
+    pass_fields(mut r, code).0
+}
+
+/// Goes over the fields of a header, for the text of one and the number of the call that's answered.
+priv fn pass_fields(mut r: Reader, wanted: u8) -> (str, u32) {
+    let (text, reply_to) = ("", 0u32)
+    let end = r.open(8)
+    while r.more(end) {
+        r.align(8)
+        let code = r.byte()
+        let kind = r.kind()
+        // The bus only lets through what it knows
+        let one = if kind == "g" { r.kind() } else if kind == "u" {
+            let v = r.uint()
+            if code == F_REPLY_TO { reply_to = v }
+            continue
+        } else { r.text() }
+        if code == wanted { text = move one }
+    }
+    (move text, reply_to)
+}
+
+/// Whoever called doesn't want to hear about it.
+pub fn Message.is_silent(m: Message) -> bool { m.bytes[2] & 1 != 0 }
+
+pub fn Message.is_signal(m: Message, member: str) -> bool { m.kind == SIGNAL && m.field(F_MEMBER) == member }
+
+/// `route` is path, interface, member, an error's name and who it's for, as far as the message has them. The empty ones
+/// are left out.
+pub fn write_message(kind: u8, serial: u32, reply_to: u32, route: Vec<str>, signature: str, body: Writer) -> Vec<u8> {
+    let w = Writer {}
+    w.byte('l')
+    w.byte(kind)
+    // Nobody answers those that aren't calls
+    w.byte(if kind == CALL { 0 } else { 1 })
+    w.byte(1)
+    w.uint(body.bytes.len().to_u32())
+    w.uint(serial)
+    let fields = w.open(8)
+    for i in 0..route.len() {
+        if route[i].is_empty() { continue }
+        w.align(8)
+        // The answered call's number comes between
+        w.byte(if i == 4 { F_TO } else { i.to_u8() + 1 })
+        w.kind(if i == 0 { "o" } else { "s" })
+        w.text(route[i])
+    }
+    if reply_to != 0 {
+        w.align(8)
+        w.byte(F_REPLY_TO)
+        w.kind("u")
+        w.uint(reply_to)
+    }
+    if !signature.is_empty() {
+        w.align(8)
+        w.byte(F_SIGNATURE)
+        w.kind("g")
+        w.kind(signature)
+    }
+    w.close(fields)
+    w.align(8)
+    w.bytes.append_copy(body.bytes)
+    std.mem.take(mut w.bytes)
+}
+
+/// Where the bus is, from `DBUS_SESSION_BUS_ADDRESS`: the name of a socket, which starts with a zero when it isn't a file.
+/// Several are separated by `;`, and those of other kinds, like over the network, are left out.
+pub fn socket_names(address: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in std.text.split(address, ";") {
+        if !one.starts_with("unix:") { continue }
+        for part in std.text.split(one[5..].clone(), ",") {
+            let name = if part.starts_with("path=") { "" } else if part.starts_with("abstract=") { "\0" } else { continue }
+            let from = (part.find("=") ?? continue) + 1
+            std.enc.push_percent_decode_lossy(mut name, part[from..])
+            // As much as fits into an address
+            if name.len() < 108 { out.push(move name) }
+        }
+    }
+    out
+}

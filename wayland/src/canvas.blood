@@ -51,7 +51,7 @@ priv fn make_page(w: Window) -> Page needs { Native, std.Unsafe } fails { Failed
     if at == std.u64.MAX { fail Failed { why: "There's no memory for the window's picture" } }
     let pool = w.wire.make(w.shm, 0, "wl_shm_pool", 1, [0, fd.to_u64(), size])?
     // ARGB8888 or XRGB8888, named after the numbers they are, so the bytes are BGRA
-    let format: u64 = if w.see_through { 0 } else { 1 }
+    let format: u64 = if w.options.see_through { 0 } else { 1 }
     let buffer = w.wire.make(pool, 0, "wl_buffer", 1, [0, 0, w.px_w.to_u64(), w.px_h.to_u64(), stride, format])?
     w.wire.end(mut pool, 1)
     let _ = Sys.close(fd)

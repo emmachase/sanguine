@@ -209,6 +209,7 @@ fn Window.end_frame(mut win: Window) -> bool needs { Native, std.Unsafe } {
     if !win.begun || win.ended { return false }
     win.passes += 1
     if win.passes >= MAX_PASSES { win.ui.again = false }
+    if std.os.target() is .Linux { Asking.declare(mut win.host, mut win.ui) }
     let outcome = win.ui.finish()
     // Also those of a pass that isn't painted, because only that one knew about the press
     win.do_requests()
@@ -231,6 +232,7 @@ fn Window.end_frame(mut win: Window) -> bool needs { Native, std.Unsafe } {
 /// Puts the painted scene on the screen, and the window too when it's the first.
 fn Window.show_frame(mut win: Window) needs { Native, std.Unsafe } {
     if !win.host.is_open() || (!win.seen() && !win.showing) { return }
+    if std.os.target() is .Linux { if host_is_away(win.host) { win.ui.scene.same = false } }
     if !win.ui.scene.same {
         if !host_ready(win.host) {
             win.owed = true
@@ -274,7 +276,7 @@ fn Window.show_frame(mut win: Window) needs { Native, std.Unsafe } {
     }
     if win.showing {
         let large = !win.shown && win.options.placement is .Some(p) && p.maximized
-        host_show(win.host, win.options.quiet && !win.shown, large)
+        host_show(mut win.host, win.options.quiet && !win.shown, large)
         // Nobody tells that a window didn't get the keyboard
         if win.options.quiet && !win.shown { win.ui.active = false }
         win.showing = false
@@ -361,8 +363,10 @@ fn Window.do_requests(mut win: Window) needs { Native, std.Unsafe } {
         let request = win.ui.requests[i].clone()
         if win.host.is_open() {
             match request {
-                .Ask { key, question } => if !Asking.ask(win.host, key, question) {
-                    host_complain("Nobody can answer \"$key\": provide { sg.Dialogs } around the loop, and not on Linux yet")
+                .Ask { key, question } => if !Asking.ask(mut win.host, key, question) {
+                    if std.os.target() is .Linux {
+                        host_complain("Nobody can answer \"$key\": it takes provide { sg.Dialogs } around the loop and a session bus")
+                    } else { host_complain("Nobody can answer \"$key\": provide { sg.Dialogs } around the loop") }
                     win.queue.push(.Answer { key: key.clone(), answer: .Cancelled })
                 },
                 _ => host_request(mut win.host, request),

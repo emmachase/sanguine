@@ -16,6 +16,16 @@ pub struct WaylandHost {
     large: bool = false
     /// The compositor is gone
     gone: bool = false
+    /// The connection to the desktop, see [[sg.bus.open]]. 0 once it's closed.
+    desk: u64 = 0
+    /// It had its moment to say which theme it is
+    settled: bool = false
+    /// Lets the window come to the front once, see [[sg.wayland.Window.activate]]
+    token: str = ""
+    /// The open [[Question.Menu]], if there's one: its key and its items
+    menu: Vec<str> = []
+    /// Where the pointer was when it opened
+    menu_at: Option<Vec2> = .None
 }
 
 fn way_open(o: WindowOptions) -> WaylandHost needs { Native, std.Unsafe } fails { CantOpen } {
@@ -25,6 +35,8 @@ fn way_open(o: WindowOptions) -> WaylandHost needs { Native, std.Unsafe } fails 
         w = p.w.to_f32()
         h = p.h.to_f32()
     }
+    // First, so that it answers while the window opens
+    let desk = sg.bus.open()
     try {
         let win = sg.wayland.open(sg.wayland.Options {
             title: o.title.clone(), app_id: sg.wayland.program_name(), w, h,
@@ -32,8 +44,17 @@ fn way_open(o: WindowOptions) -> WaylandHost needs { Native, std.Unsafe } fails 
             max_w: if o.fixed { o.w } else { o.max_w }, max_h: if o.fixed { o.h } else { o.max_h },
             own_title_bar: o.own_bar, see_through: o.backdrop != .None,
         })?
-        WaylandHost { win: move win, large: o.placement is .Some(p) && p.maximized }
-    } catch { sg.wayland.Failed { why } => fail CantOpen { why: why.clone() } }
+        WaylandHost { win: move win, desk, token: sg.bus.start_token(), large: o.placement is .Some(p) && p.maximized }
+    } catch { sg.wayland.Failed { why } => {
+        sg.bus.close(desk)
+        fail CantOpen { why: why.clone() }
+    } }
+}
+
+fn WaylandHost.close(mut w: WaylandHost) needs { Native, std.Unsafe } {
+    w.win.close()
+    sg.bus.close(w.desk)
+    w.desk = 0
 }
 
 /// Notes that the compositor is gone.
@@ -46,8 +67,10 @@ priv fn WaylandHost.lose(mut w: WaylandHost, why: str) needs { Native, std.Unsaf
 priv fn WaylandHost.look(mut w: WaylandHost) -> bool needs { Native, std.Unsafe } {
     if w.gone { return true }
     try { w.win.collect()? } catch { sg.wayland.Failed { why } => w.lose(why) }
+    sg.bus.turn(w.desk)
     // Usually nothing has to be done when the compositor is ready for the next frame, but a covered window is seen again
     w.gone || w.win.has_events() || !w.got.is_empty() || w.win.take_wake() || (w.covered && w.win.frame_due)
+        || sg.bus.has_events(w.desk) || (!w.menu.is_empty() && w.menu_at is .None)
 }
 
 fn way_wait(mut hosts: Vec<Host>, secs: f64) needs { Native, std.Unsafe } {
@@ -58,7 +81,7 @@ fn way_wait(mut hosts: Vec<Host>, secs: f64) needs { Native, std.Unsafe } {
         for h in mut hosts {
             for w in mut h.way {
                 if w.look() { found = true }
-                due = due.min(w.win.next_due())
+                due = due.min(w.win.next_due()).min(sg.bus.next_due(w.desk))
             }
         }
         let now = sg.wayland.seconds()
@@ -72,6 +95,10 @@ fn way_wait(mut hosts: Vec<Host>, secs: f64) needs { Native, std.Unsafe } {
                 ready = ready && w.win.before_sleep(mut fds)
                 ends.push(fds.len())
             }
+        }
+        // What comes from the desktop is read by the next look
+        for h in hosts {
+            for w in h.way { if sg.bus.wait_entry(w.desk) is .Some(entry) { fds.push(entry) } }
         }
         if ready { sg.wayland.sleep_on(mut fds, due - now) }
         let (i, start): (u64, u64) = (0, 0)
@@ -118,9 +145,27 @@ fn WaylandHost.events(mut w: WaylandHost) -> Vec<Event> needs { Native, std.Unsa
     if !w.gone {
         try { for e in w.win.wait(0.0)? { w.got.push(e.clone()) } } catch { sg.wayland.Failed { why } => w.lose(why) }
     }
+    w.hear_desk()
     let out: Vec<Event> = []
     for e in std.mem.take(mut w.got) { if !w.bar_takes(e) { out.push(e.clone()) } }
     out
+}
+
+/// How long the first frame waits for the theme, in seconds. Mostly it's there by then.
+const SETTLE: f64 = 0.1
+
+priv fn WaylandHost.hear_desk(mut w: WaylandHost) needs { Native, std.Unsafe } {
+    if w.settled { sg.bus.turn(w.desk) } else { sg.bus.settle(w.desk, SETTLE) }
+    w.settled = true
+    for e in sg.bus.take(w.desk) {
+        match e {
+            .Of(event) => w.got.push(event.clone()),
+            .Token { token, now } => {
+                w.token = token.clone()
+                if now { w.come_forward(false) }
+            },
+        }
+    }
 }
 
 /// The innermost part at a point. The bar comes before what lies on it.
@@ -165,4 +210,37 @@ fn WaylandHost.request(mut w: WaylandHost, request: Request) needs { Native, std
 /// Without a place, which nobody can know. The size is in points.
 fn WaylandHost.placement(w: WaylandHost) -> Placement {
     Placement { w: w.win.size.x.to_i32(), h: w.win.size.y.to_i32(), maximized: w.win.maximized }
+}
+
+/// Brings the window to the front, if somebody gave us the right to.
+fn WaylandHost.come_forward(mut w: WaylandHost, quiet: bool) needs { Native, std.Unsafe } {
+    let token = std.mem.take(mut w.token)
+    if !quiet { w.win.activate(token) }
+}
+
+/// Only reached by apps with [[Dialogs]], like all below.
+fn WaylandHost.ask(mut w: WaylandHost, key: str, question: Question) -> bool
+needs { sg.wayland.Native, sg.bus.Libc, std.Unsafe } {
+    if question is .Menu { items } {
+        if !w.menu.is_empty() { w.got.push(.Answer { key: w.menu[0].clone(), answer: .Cancelled }) }
+        w.menu = [key.clone()]
+        w.menu.append_cloned(items)
+        w.menu_at = .None
+        return true
+    }
+    let name = try { w.win.name_for_others()? } catch { sg.wayland.Failed { why } => {
+        // The next look at the compositor finds it out too
+        let _ = sg.wayland.complain(why)
+        ""
+    } }
+    sg.bus.ask_file(w.desk, key, question, name)
+}
+
+fn WaylandHost.declare_menu(mut w: WaylandHost, mut ui: Ui) {
+    if w.menu.is_empty() { return }
+    let at = w.menu_at ?? ui.pointer()
+    w.menu_at = .Some(at)
+    let answer = drawn_menu(mut ui, w.menu.view_of()[1..], at) ?? return
+    w.got.push(.Answer { key: w.menu[0].clone(), answer: move answer })
+    w.menu.clear()
 }

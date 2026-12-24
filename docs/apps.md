@@ -88,6 +88,8 @@ The loop sleeps while nothing happens. `ui.wake_in(60.0)` asks for a frame in a 
 - `win.single("name")` is false when the app already runs. That one then gets the folder and arguments of this one as
   `ui.answer("name")`.
 - `win.tray(key, tip, items)` puts an icon next to the clock. Its items are answered like a menu's, a click is the first.
+  GNOME shows such icons only with an extension, and the app isn't told: hide the window there only if the app can be
+  opened again, with `win.single` for example.
 - `win.notify(title, text)` shows a message of the system's, `ui.toast(text)` one inside of the window.
 - `sg.start_at_login("Notes", true, "--hidden")`, and `sg.open(hidden: true)` for a window that waits in the tray.
 - An own title bar: `sg.open(own_bar: true)`, and in the view a row with `key: sg.BAR` that has buttons with the keys

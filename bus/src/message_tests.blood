@@ -1,0 +1,104 @@
+namespace sg.bus
+
+test "a call is written as the specification says" {
+    let bus = "org.freedesktop.DBus"
+    let bytes = write_message(CALL, 1, 0, ["/org/freedesktop/DBus", bus.clone(), "Hello", "", bus.clone()], "", .{})
+    // Fields of 30 + 2, 29 + 3, 14 + 2 and 29 bytes, filled up to 112
+    assert bytes.len() == 128
+    assert bytes.view_of()[0..16] == b"l\x01\x00\x01\x00\x00\x00\x00\x01\x00\x00\x00\x6d\x00\x00\x00"
+    assert bytes.view_of()[16..48] == b"\x01\x01o\x00\x15\x00\x00\x00/org/freedesktop/DBus\x00\x00\x00"
+    assert bytes.view_of()[80..96] == b"\x03\x01s\x00\x05\x00\x00\x00Hello\x00\x00\x00"
+    assert bytes.view_of()[96..104] == b"\x06\x01s\x00\x14\x00\x00\x00"
+    assert message_size(bytes.view_of()[0..16]) == 128
+}
+
+test "a message comes back as it was" {
+    let w = Writer {}
+    w.text("gr\u{fc}n")
+    w.int(-7)
+    let bytes = write_message(ERROR, 5, 77, ["", "", "", "a.b.C", ":1.2"], "si", w)
+    let m = read_message(bytes.view_of())
+    assert m.kind == ERROR && m.reply_to == 77 && m.field(F_ERROR) == "a.b.C" && m.serial == 5 && m.is_silent()
+    assert m.field(F_SIGNATURE) == "si" && m.field(F_PATH).is_empty() && m.field(F_TO) == ":1.2"
+    assert m.body.text() == "gr\u{fc}n" && m.body.int() == -7 && !m.body.broken
+    // Nothing is left
+    assert m.body.byte() == 0 && m.body.broken
+    assert message_size(bytes.view_of()[0..16]) == bytes.len()
+}
+
+test "values are at multiples of their size" {
+    let w = Writer {}
+    w.byte(1)
+    w.uint(2)
+    let list = w.open(8)
+    w.entry("ab", "b")
+    w.flag(true)
+    w.close(list)
+    // 1 and three zeros, 2, the size, four zeros, then 4 + 3, 1 + 1 + 1, two zeros and the flag
+    assert w.bytes.view_of()[0..12] == b"\x01\x00\x00\x00\x02\x00\x00\x00\x10\x00\x00\x00"
+    assert w.bytes.view_of()[12..] == b"\x00\x00\x00\x00\x02\x00\x00\x00ab\x00\x01b\x00\x00\x00\x01\x00\x00\x00"
+    let r = Reader { bytes: std.mem.take(mut w.bytes) }
+    assert r.byte() == 1 && r.uint() == 2
+    let end = r.open(8)
+    assert r.more(end)
+    r.align(8)
+    assert r.text() == "ab" && r.holds("b") && r.flag() && !r.more(end) && !r.broken
+}
+
+test "values nobody wants are passed over" {
+    let w = Writer {}
+    // a(sa(us)) with one kind of file, a v with an ay in it, a v with (ddd), an empty a{sv} and the text behind them
+    let all = w.open(8)
+    w.align(8)
+    w.text("Pictures")
+    let inner = w.open(8)
+    for ending in ["*.png", "*.jpg"] {
+        w.align(8)
+        w.uint(0)
+        w.text(ending)
+    }
+    w.close(inner)
+    w.close(all)
+    w.kind("ay")
+    let bytes = w.open(1)
+    for b in b"abc" { w.byte(b) }
+    w.close(bytes)
+    w.kind("(ddd)")
+    w.align(8)
+    for i in 0..3 { w.bytes.push_u64_le(0) }
+    let none = w.open(8)
+    w.close(none)
+    w.text("end")
+    let r = Reader { bytes: std.mem.take(mut w.bytes) }
+    r.skip("a(sa(us))vva{sv}")
+    assert r.text() == "end" && !r.broken
+}
+
+test "what's cut off or wrong ends in nothing instead of a crash" {
+    let r = Reader { bytes: b"\xff\xff\xff\xff".to_vec() }
+    assert r.text() == "" && r.broken && r.uint() == 0
+    let list = Reader { bytes: b"\x10\x00\x00\x00ab".to_vec() }
+    let end = list.open(1)
+    assert !list.more(end) && list.broken
+    let unknown = Reader { bytes: b"\x01!\x00".to_vec() }
+    assert !unknown.holds("s") && unknown.broken
+    assert message_size(b"B\x01\x00\x01") == 0 && message_size(b"l\x01\x00\x01\xff\xff\xff\xff\x01\x00\x00\x00\x00\x00\x00\x00") == 0
+    let m = read_message(b"l\x01\x00\x01\x00\x00\x00\x00\x01\x00\x00\x00\xff\x00\x00\x00\x01")
+    assert m.field(F_PATH).is_empty() && m.body.broken
+    // A v in a v in a v ..
+    let deep = Reader { bytes: [if i % 3 == 0 { 1 } else if i % 3 == 1 { 'v' } else { 0 } for i in 0u64..3000] }
+    deep.skip("v")
+    assert deep.broken
+}
+
+test "a zero in a text doesn't get to the bus" {
+    let w = Writer {}
+    w.text("a\0b")
+    assert w.bytes.view_of() == b"\x02\x00\x00\x00ab\x00"
+}
+
+test "the bus is where the address says" {
+    assert socket_names("unix:path=/run/user/1000/bus") == ["/run/user/1000/bus"]
+    assert socket_names("tcp:host=x,port=1;unix:abstract=/tmp/dbus-a%2db,guid=12;unix:guid=1,path=/b") == ["\0/tmp/dbus-a-b", "/b"]
+    assert socket_names("").is_empty() && socket_names("unix:tmpdir=/tmp").is_empty()
+}

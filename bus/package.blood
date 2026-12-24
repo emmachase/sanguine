@@ -1,0 +1,8 @@
+/// What a Linux desktop offers an app, over D-Bus: its theme, file dialogs, notifications, the tray, a single instance.
+/// Speaks D-Bus itself, without a library.
+Package {
+    name: "sanguine.bus"
+    src: "src"
+    deps: [Dep { name: "sanguine" }, Dep { name: "sanguine.wayland", allow_ffi: true }]
+    ffi: Ffi { symbols: ["socket", "connect", "send", "recv", "getuid", "getpid", "readlink", "mkdir", "unlink", "sg_bus_*", "@indirect"] }
+}
