@@ -1,0 +1,25 @@
+/// Shapes for boxes that aren't rounded rectangles: `style.outline`, made of [[SdfOp]]s that follow the box's size.
+namespace sg
+
+/// From `ui.outline`, valid until the end of the frame. 0 is the rounded box.
+@derive(Copy, Eq)
+pub struct OutlineId { pub n: u32 }
+
+/// An operation in points from the box's top left. To every number in `a` and `b` that of `part` is added, times the
+/// box's width where it's the first or third of four and times the height where it's the second or fourth. So
+/// `op.a = [-8, 8, 6, 0]`, `part.a = [1, 0, 0, 0]` is a circle of radius 6, 8 points from the top right corner.
+@derive(Copy)
+pub struct OutlineOp { pub op: SdfOp, pub part: SdfOp }
+
+pub struct Outline { pub ops: Vec<OutlineOp> = [] }
+
+/// In points from the window's top left when the box is at `box`, both without scale.
+pub fn OutlineOp.at(o: OutlineOp, box: Rect) -> SdfOp {
+    let out = o.op
+    for i in 0..4 {
+        let side = if i % 2 == 0 { box.w } else { box.h }
+        out.a[i] += o.part.a[i] * side
+        out.b[i] += o.part.b[i] * side
+    }
+    out
+}
