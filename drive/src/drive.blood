@@ -610,7 +610,7 @@ priv fn Drive.check_still(mut d: Drive, ui: sg.Ui) -> Did {
     .Next
 }
 
-priv fn Drive.lint_pass(mut d: Drive, ui: sg.Ui) {
+fn Drive.lint_pass(mut d: Drive, ui: sg.Ui) {
     let nth = d.settings.len()
     d.settings.push(Setting { w: ui.size.x, scale: ui.scale, dark: ui.dark })
     let found = lint(ui, mut d.refs)
@@ -623,9 +623,9 @@ priv fn Drive.lint_pass(mut d: Drive, ui: sg.Ui) {
     }
     d.notes = []
     for f in move found {
-        let known = d.seen.find_index { s => s.finding.rule == f.rule && s.finding.id == f.id && s.finding.who == f.who }
-        // The same rule can complain twice about a node in one pass, that's two findings
-        if known is .Some(i) && !d.seen[i].at.contains(nth) { d.seen[i].at.push(nth) } else { d.seen.push(Seen { finding: move f, at: [nth] }) }
+        // The same in another window, though with other numbers
+        let known = d.seen.find_index { s => !s.at.contains(nth) && s.finding.is_like(f) }
+        if known is .Some(i) { d.seen[i].at.push(nth) } else { d.seen.push(Seen { finding: move f, at: [nth] }) }
     }
 }
 

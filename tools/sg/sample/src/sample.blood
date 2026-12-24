@@ -44,21 +44,20 @@ fn view(mut app: App, mut ui: sg.Ui) {
     if button(app, mut ui, "clear", "Clear done", left == app.tasks.len()) { app.tasks.retain({ t => !t.done }) }
 }
 
-/// Everything below each other, 24 high or as high as it says.
-priv fn place(mut ui: sg.Ui, n: u32, x: f32, y: f32, w: f32) -> f32 {
+/// Everything below each other in `w`, 20 high or as high as it says. `top` is where the parent is.
+priv fn place(mut ui: sg.Ui, n: u32, x: f32, y: f32, w: f32, top: f32) -> f32 {
     let inside: f32 = 0.0
     let at = ui.nodes[n].first
     let gap: f32 = if ui.nodes[n].style.role is .List | .Window { 8.0 } else { 0.0 }
     while at != sg.NIL {
         if inside > 0.0 { inside += gap }
-        inside += place(mut ui, at, x + 8.0, y + 4.0 + inside, w - 16.0)
+        inside += place(mut ui, at, x + 8.0, y + 4.0 + inside, w - 16.0, y)
         at = ui.nodes[at].next
     }
     let h = if n == 0 { ui.size.y } else if ui.nodes[n].style.h is .Px(h) { h } else if inside > 0.0 { inside + 8.0 } else { 20.0 }
     let r = sg.rect(x, y, w, h)
     let p = ui.nodes[n].parent
-    let origin = if p == sg.NIL { sg.vec2(0.0, 0.0) } else { sg.vec2(x - 8.0, y) }
-    ui.nodes[n].rect = sg.rect(r.x - origin.x, 4.0, w, h)
+    ui.nodes[n].rect = if p == sg.NIL { r } else { sg.rect(8.0, y - top, w, h) }
     let k = ui.nodes[n].kept
     ui.kept[k].shown = r
     ui.kept[k].laid = r
@@ -101,7 +100,7 @@ fn App.frame(mut app: App, mut ui: sg.Ui, events: Vec<sg.Event>, secs: f64) {
         passed = 0.0
         view(mut app, mut ui)
         ui.open.clear()
-        let _ = place(mut ui, 0, 0.0, 0.0, ui.size.x)
+        let _ = place(mut ui, 0, 0.0, 0.0, ui.size.x, 0.0)
         sg.arrange(mut ui)
         app.clicked = 0
     }
@@ -118,7 +117,7 @@ priv fn draw(ui: sg.Ui) -> sg.drive.Picture {
     let out = sg.drive.picture((ui.size.x * ui.scale).to_u64(), (ui.size.y * ui.scale).to_u64(), 0x212529ff)
     for n in ui.order {
         let bg = ui.nodes[n].style.bg
-        if !bg.is_set() { continue }
+        if !bg.is_set() || bg.a == 0.0 { continue }
         let r = ui.kept[ui.nodes[n].kept].visible
         let fill = sg.drive.picture((r.w * ui.scale).to_u64(), (r.h * ui.scale).to_u64(), pixel(bg))
         out.paste(fill, (r.x * ui.scale).to_u64(), (r.y * ui.scale).to_u64())

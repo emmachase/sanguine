@@ -40,14 +40,14 @@ pub fn main() {
 
 priv const TESTS: str = r#"namespace @name
 
-/// Runs commands of `sg` against the view, without a window.
+/// Runs commands of `sg` against the view, without a window, and gives the last answer or the first complaint.
 priv fn told(mut app: App, commands: [str]) -> str {
     let ui = sg.Ui.new()
     let d = sg.drive.Drive.new()
     let text = ""
     for line in commands {
         text = provide { sg.Fonts.Mono } { d.tell(mut ui, line) { ui => view(mut app, mut ui) } }
-        assert d.ok
+        if !d.ok { return "$line: $text" }
     }
     text
 }
@@ -141,11 +141,11 @@ priv fn find_library(given: str) -> str needs { std.sys.Fs, std.sys.Process } fa
     fail Trouble { why: "can't find Sanguine from here, say where it is: sg new <folder> --sanguine <path>" }
 }
 
-/// Without folders that start with a dot, and without packages inside the package, which are samples.
+/// Without folders that start with a dot, packages inside the package, which are samples, and the library's own tests.
 priv fn copy_folder(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(to)?
     for e in std.sys.Fs.list(from)? {
-        if e.name.starts_with(".") { continue }
+        if e.name.starts_with(".") || e.name.ends_with("_tests.blood") { continue }
         let path = "$from/${e.name}"
         if e.kind is .Dir {
             if !there("$path/package.blood") { copy_folder(path, "$to/${e.name}")? }
