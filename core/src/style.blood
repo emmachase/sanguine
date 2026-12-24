@@ -231,6 +231,8 @@ pub struct Style {
     pub smooth: f32 = 0.0
     /// Blurs what's behind
     pub backdrop: f32 = 0.0
+    /// Makes `blur` and `backdrop` grow with the distance from a shape, up to what they say
+    pub blur_by: BlurBy = BlurBy {}
     /// Another shape than the rounded box, from [[Ui.outline]]. Fill, border, shadow, `clip` and the pointer follow it.
     pub outline: OutlineId = OutlineId { n: 0 }
     /// Fades out this far from each side, together with everything inside

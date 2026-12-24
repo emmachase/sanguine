@@ -144,6 +144,7 @@ priv fn under_looks(base: Style, mut s: Style) {
     if !s.shadow.color.is_set() { s.shadow = base.shadow }
     if s.smooth == 0.0 { s.smooth = base.smooth }
     if s.backdrop == 0.0 { s.backdrop = base.backdrop }
+    if s.blur_by == (BlurBy {}) { s.blur_by = base.blur_by }
     if s.outline.n == 0 { s.outline = base.outline }
     if s.fade == (Edges {}) { s.fade = base.fade }
     if s.mask.kind == .None { s.mask = base.mask }

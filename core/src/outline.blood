@@ -14,6 +14,22 @@ pub struct OutlineOp {
     pub part: SdfOp
     /// 0, or it's about the node inside with the key before this one in [[Outline.keys]]
     pub child: u32 = 0
+    /// That node is next to this one and not inside
+    pub beside: bool = false
+}
+
+/// How a blur grows: nothing up to the edge of `from`, then along a smooth step, and from `reach` points away as much as
+/// `blur` or `backdrop` say. With a negative `reach` it grows inside the shape instead.
+/// ```
+/// let near = ui.outline { s => s.beside("picture") { s => s.fill(16.0) } }
+/// ui.block(image: photo, blur: 32.0, blur_by: .{ from: near, reach: 500.0 }, ..)
+/// ```
+/// A bar at the top that what scrolls under it fades into has `s.beyond(.Bottom)` and its height, negative, as the reach.
+@derive(Copy, Eq)
+pub struct BlurBy {
+    /// From [[Ui.outline]]. Without one it's the box itself.
+    pub from: OutlineId = OutlineId {}
+    pub reach: f32 = 0.0
 }
 
 pub struct Outline { pub ops: Vec<OutlineOp> = [], pub keys: Vec<str> = [] }
@@ -41,11 +57,13 @@ pub fn OutlineOp.at(o: OutlineOp, box: Rect) -> SdfOp {
     out
 }
 
-/// What an operation is about: `box`, which is all of node `n`, or a node inside of it as it's painted now. Nothing
-/// while that one isn't there.
+/// What an operation is about: `box`, which is all of node `n`, or a node inside or next to it as it's painted now.
+/// Nothing while that one isn't there.
 fn Ui.outline_box(ui: Ui, n: u32, o: Outline, op: OutlineOp, box: Rect) -> Option<Rect> {
     if op.child == 0 { return .Some(box) }
-    let at = ui.nodes[n].first
+    let around = if op.beside { ui.nodes[n].parent } else { n }
+    if around == NIL { return .None }
+    let at = ui.nodes[around].first
     while at != NIL && ui.nodes[at].style.key != o.keys[op.child - 1] { at = ui.nodes[at].next }
     if at == NIL { return .None }
     let k = ui.nodes[at].kept

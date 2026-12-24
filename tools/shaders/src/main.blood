@@ -5,7 +5,7 @@
 /// The environment variable SPECTRIN_DXC names another dxc.exe.
 namespace sp.shaders
 
-const OWN: [str; 3] = ["main", "blur", "mips"]
+const OWN: [str; 4] = ["main", "blur", "grow", "mips"]
 const GENERATED: str = "// Made by tools/shaders, don't edit.\n"
 
 /// spectrin's shaders, DXIL for `spectrin.d3d12` and SPIR-V for `spectrin.vulkan`.
@@ -21,8 +21,8 @@ needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { DxcFailed, std.sys.Io
     let out = "$GENERATED/// The shaders in shaders/ as $kind.\nnamespace $space\n\n"
     for name in OWN {
         for entry in ["vs", "ps"] {
-            // Both draw the same triangle over everything
-            if name == "mips" && entry == "vs" { continue }
+            // Pictures' smaller sizes draw the same triangle as a blur, and one that grows is drawn like any quad
+            if (name == "mips" || name == "grow") && entry == "vs" { continue }
             let bytes = compile("$root/shaders/$name.hlsl", "$root/shaders", entry, target)?
             out.push(const_bytes("${name.upper()}_${entry.upper()}", bytes))
         }

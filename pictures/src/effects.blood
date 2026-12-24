@@ -58,6 +58,39 @@ fn layers() -> sp.Scene {
     s
 }
 
+/// Entries that say how a blur grows: with the distance from the rounded box `r`, which may be turned
+fn grows(mut s: sp.Scene, r: sp.Rect, radius: f32, xform: u32, reach: f32) -> u32 {
+    let c = r.center()
+    let at = put(mut s, [[1.0, 0.0, 0.0, 0.0], [c.x, c.y, r.w * 0.5, r.h * 0.5], [radius, radius, radius, radius]])
+    put(mut s, [[at.to_f32(), 1.0, xform.to_f32(), reach]])
+}
+
+/// Blurs that grow with the distance from a box, to the bottom, from the edge inward, and in a layer
+fn growing() -> sp.Scene {
+    let s = blank(720, 480, 0xf4f1ee)
+    confetti(mut s, sp.rect(10.0, 10.0, 460.0, 460.0))
+    let middle = sp.rect(180.0, 180.0, 120.0, 100.0)
+    let by = grows(mut s, middle, 24.0, 0, 160.0)
+    let q = aside(mut s, sp.Quad { rect: sp.rect(0.0, 0.0, 480.0, 480.0), color: hex(0xffffff) })
+    s.steps.push(.Backdrop { quad: q, blur: 24.0, by })
+
+    // Turned, with round corners, and at its strongest in the middle
+    confetti(mut s, sp.rect(490.0, 10.0, 220.0, 220.0))
+    let x = around(mut s, 600.0, 120.0, 0.06, 1.0, 1.0)
+    let r = sp.rect(520.0, 40.0, 160.0, 160.0)
+    let by = grows(mut s, r, 30.0, x, -60.0)
+    let e = round_ext(mut s, even(30.0), even(0.0), sp.WHITE)
+    let q = aside(mut s, sp.Quad { rect: r, color: hex(0xffffff), a: e, xform: x })
+    s.steps.push(.Backdrop { quad: q, blur: 12.0, by })
+
+    // A layer at part of its opacity, that gets softer downward
+    let by = grows(mut s, sp.rect(-9000.0, -9750.0, 20000.0, 10000.0), 0.0, 0, 200.0)
+    s.steps.push(.Begin { bounds: sp.rect(480.0, 220.0, 240.0, 260.0), opacity: 0.8, blur: 16.0, by })
+    confetti(mut s, sp.rect(500.0, 250.0, 200.0, 220.0))
+    s.steps.push(.End)
+    s
+}
+
 fn customs(id: sp.ShaderId) -> sp.Scene {
     let s = blank(400, 200, 0x202020)
     for i in 0u32..2 {

@@ -89,6 +89,9 @@ pub struct Gpu {
     priv pass_vs: Vec<u8> = []
     priv blur_ps: Vec<u8> = []
     priv blur_pipeline: u64 = 0
+    priv grow_ps: Vec<u8> = []
+    priv grow_pipeline: u64 = 0
+    priv copy_pipeline: u64 = 0
     priv mips_ps: Vec<u8> = []
     priv mips_pipeline: u64 = 0
     priv shaders: Vec<Shader> = []
@@ -498,6 +501,8 @@ fn Gpu.let_go(mut gpu: Gpu) needs { Native, std.Unsafe } {
     sp.com.release(mut gpu.swapchain)
     sp.com.release(mut gpu.queries)
     sp.com.release(mut gpu.blur_pipeline)
+    sp.com.release(mut gpu.grow_pipeline)
+    sp.com.release(mut gpu.copy_pipeline)
     sp.com.release(mut gpu.mips_pipeline)
     sp.com.release(mut gpu.main)
     sp.com.release(mut gpu.root)

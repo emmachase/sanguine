@@ -4,6 +4,8 @@ struct Drawing {
     flow: sp.ShaderId = sp.ShaderId { n: 0 }
     photo: sp.ImageId = sp.ImageId { n: 0 }
     melt: f32 = 14.0
+    soft: f32 = 20.0
+    reach: f32 = 180.0
 }
 
 const PHOTO_W: u32 = 800
@@ -103,6 +105,20 @@ fn drawing_page(mut d: Drawing, mut ui: sp.Ui) {
                     ui.text("What's behind is blurred as it moves", size: 12.0)
                 }
             }
+        }
+        panel(mut ui, "A blur that grows with the distance") { ui =>
+            ui.stack(w: .Fill, h: .Px(200.0), radius: 14.0, clip: true, align: .Center, justify: .Center) { ui =>
+                let near = ui.outline { s => s.beside("picture") { s => s.fill(16.0) } }
+                ui.block(
+                    w: .Fill, h: .Fill, image: d.photo, label: " ", blur: d.soft, blur_by: .{ from: near, reach: d.reach },
+                )
+                ui.block(
+                    key: "picture", w: .Px(128.0), h: .Px(80.0), radius: 16.0, image: d.photo, label: "A moon over hills",
+                    border: 1.0, border_color: sp.WHITE.alpha(0.4), hover: .{ scale: 1.35 },
+                )
+            }
+            let _ = ui.slider("Strength", mut d.soft, sp.range(0.0, 40.0))
+            let _ = ui.slider("Reach", mut d.reach, sp.range(20.0, 400.0))
         }
         panel(mut ui, "Its own shader") { ui =>
             let now = ui.elapsed().to_f32()

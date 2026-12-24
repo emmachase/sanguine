@@ -168,10 +168,13 @@ pub enum Step {
     /// pixels of the window, with room for the blur. `clip` cuts the result, and what's inside doesn't refer to it.
     /// When `keep` isn't 0 and the same as in the last scene, what's inside hasn't changed and the renderer may use
     /// the layer it still has, also when opacity, blur or clip are different.
-    Begin { bounds: Rect, opacity: f32, blur: f32, clip: u32 = 0, keep: u64 = 0 }
+    /// `by` isn't 0 for a blur that grows with the distance from a shape: an index in [[Scene.data]] of the first operation
+    /// (see [[SdfOp]]), how many, their xform, and how far away the blur is as strong as `blur`, along a smooth step from
+    /// the edge. When that's negative it grows inside the shape and not outside.
+    Begin { bounds: Rect, opacity: f32, blur: f32, clip: u32 = 0, keep: u64 = 0, by: u32 = 0 }
     End
-    /// Blurs what's painted so far inside quad `quad`
-    Backdrop { quad: u32, blur: f32 }
+    /// Blurs what's painted so far inside quad `quad`. `by` as for `Begin`.
+    Backdrop { quad: u32, blur: f32, by: u32 = 0 }
 }
 
 pub struct Scene {

@@ -38,8 +38,9 @@ pub struct Sdf {
     keys: Vec<str> = []
     /// Added to points, as a part of the box
     origin: Vec2 = .{}
-    /// The node inside that shapes are about, see [[Sdf.child]]
+    /// The node that shapes are about, see [[Sdf.child]] and [[Sdf.beside]]
     child: u32 = 0
+    beside: bool = false
 }
 
 /// Makes a shape for `outline:` in a style, for this frame. It follows the size of the box it's used for:
@@ -92,12 +93,20 @@ pub fn Sdf.from_part(mut s: Sdf, part: Vec2, body: (mut Sdf) -> ()) {
 /// }
 /// ```
 /// They're left out while it isn't there. Only for boxes, a drawing has nothing inside.
-pub fn Sdf.child(mut s: Sdf, key: str, body: (mut Sdf) -> ()) {
+pub fn Sdf.child(mut s: Sdf, key: str, body: (mut Sdf) -> ()) { s.about(key, false, body) }
+
+/// The same about the node with this key that has the same parent as the box.
+pub fn Sdf.beside(mut s: Sdf, key: str, body: (mut Sdf) -> ()) { s.about(key, true, body) }
+
+priv fn Sdf.about(mut s: Sdf, key: str, beside: bool, body: (mut Sdf) -> ()) {
     let before = s.child
+    let was_beside = s.beside
     s.keys.push(key.clone())
     s.child = s.keys.len().to_u32()
+    s.beside = beside
     body(mut s)
     s.child = before
+    s.beside = was_beside
 }
 
 /// The whole box with round corners.
@@ -108,6 +117,22 @@ pub fn Sdf.fill_inside(mut s: Sdf, sides: Edges, radius: f32, join: SdfJoin = .{
     let a = [(sides.l - sides.r) * 0.5, (sides.t - sides.b) * 0.5, 0.0 - (sides.l + sides.r) * 0.5, 0.0 - (sides.t + sides.b) * 0.5]
     s.add_parts(SDF_BOX, join, a, radii_of(radius, join), [0.5f32; 4])
 }
+
+/// Everything beyond a side of the box, or beyond a line this far outside of it. For cutting, and for a blur that grows
+/// in one direction, see [[BlurBy]].
+pub fn Sdf.beyond(mut s: Sdf, side: Edge, by: f32 = 0.0, join: SdfJoin = .{}) {
+    let far = FAR * 0.5 + by
+    let (a, part) = match side {
+        .Left => ([0.0 - far, 0.0f32, FAR * 0.5, FAR * 0.5], [0.0f32, 0.5, 0.0, 0.5])
+        .Right => ([far, 0.0f32, FAR * 0.5, FAR * 0.5], [1.0f32, 0.5, 0.0, 0.5])
+        .Top => ([0.0f32, 0.0 - far, FAR * 0.5, FAR * 0.5], [0.5f32, 0.0, 0.5, 0.0])
+        .Bottom => ([0.0f32, far, FAR * 0.5, FAR * 0.5], [0.5f32, 1.0, 0.5, 0.0])
+    }
+    s.add_parts(SDF_BOX, join, a, [0.0f32; 4], part)
+}
+
+/// Farther than any window
+const FAR: f32 = 32768.0
 
 /// The ellipse that touches all sides, or keeps these distances from them.
 pub fn Sdf.oval(mut s: Sdf, sides: Edges, join: SdfJoin = .{}) {
@@ -130,7 +155,7 @@ priv fn Sdf.add_parts(mut s: Sdf, shape: f32, j: SdfJoin, a: [f32; 4], b: [f32; 
     let part_b = if shape == SDF_TRIANGLE { [s.origin.x, s.origin.y, 0.0, 0.0] } else { [0.0f32; 4] }
     s.ops.push(OutlineOp {
         op: SdfOp { head: [shape, how, j.smooth, j.round], a, b }, part: SdfOp { head: [0.0f32; 4], a: part_a, b: part_b },
-        child: s.child,
+        child: s.child, beside: s.beside,
     })
 }
 
@@ -250,6 +275,24 @@ fn Brush.place_outline(mut b: Brush, ui: Ui, n: u32, s: Spot, outline: Outline, 
         b.put_sdf_op(op, at)
     }
     PlacedOutline { first, count, reach: at.px_rect(reach) }
+}
+
+/// Writes how the blur of the box `r` of node `n` grows, for [[Step]]s. 0 when it's the same everywhere.
+fn Brush.growth(mut b: Brush, ui: Ui, n: u32, s: Spot, r: Rect, radii: Corners) -> u32 {
+    let by = ui.nodes[n].style.blur_by
+    if by == (BlurBy {}) { return 0 }
+    let shape = by.from.n.to_u64()
+    let (first, count) = if shape != 0 && shape <= ui.outlines.len() {
+        let o = b.place_outline(ui, n, s, ui.outlines[shape - 1], r)
+        (o.first, o.count)
+    } else {
+        let c = r.center()
+        let at = b.put([SDF_BOX, 0.0f32, 0.0, 0.0])
+        let _ = b.put([c.x, c.y, r.w * 0.5, r.h * 0.5])
+        let _ = b.put([radii.tl, radii.tr, radii.br, radii.bl])
+        (at, 1u32)
+    }
+    b.put([first.to_f32(), count.to_f32(), s.xform.to_f32(), by.reach * s.k])
 }
 
 /// Fill and border of a box with an outline.

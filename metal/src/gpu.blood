@@ -98,6 +98,9 @@ pub struct Gpu {
     /// What the app turned on, see blur.blood, image.blood and custom.blood
     priv blur_code: str = ""
     priv blur_pipeline: u64 = 0
+    priv grow_code: str = ""
+    priv grow_pipeline: u64 = 0
+    priv copy_pipeline: u64 = 0
     priv mips_code: str = ""
     priv mips_pipeline: u64 = 0
     priv shaders: Vec<Shader> = []
@@ -439,6 +442,8 @@ fn Gpu.let_go(mut gpu: Gpu) needs { Native, std.Unsafe } {
     w.release(mut gpu.drawable)
     w.release(mut gpu.nothing.object)
     w.release(mut gpu.blur_pipeline)
+    w.release(mut gpu.grow_pipeline)
+    w.release(mut gpu.copy_pipeline)
     w.release(mut gpu.mips_pipeline)
     w.release(mut gpu.main)
     w.release(mut gpu.table)

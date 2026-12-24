@@ -767,3 +767,56 @@ test "an outline has corners of its own, and room for a node inside" {
         }
     }
 }
+
+test "a blur grows with the distance from a neighbor, a side or the box itself" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        ui.scale = 2.0
+        paint_view(mut ui) { ui =>
+            let near = ui.outline { s => s.beside("picture") { s => s.fill(4.0) } }
+            ui.block(w: .Px(100.0), h: .Px(80.0), bg: RED, blur: 6.0, blur_by: .{ from: near, reach: 50.0 })
+            ui.block(key: "picture", left: 30.0, top: 20.0, w: .Px(20.0), h: .Px(10.0), bg: BLUE)
+        }
+        assert ui.scene.steps[0] is .Begin { blur: s, by: at, .. } && s == 12.0 && at > 0
+        let e = if ui.scene.steps[0] is .Begin { by, .. } { entry(ui, by) } else { [0.0f32; 4] }
+        // One operation, not turned, at its strongest 100 pixels away
+        assert e[1] == 1.0 && e[2] == 0.0 && e[3] == 100.0
+        let op = e[0].to_u32()
+        assert entry(ui, op)[0] == 1.0
+        assert same_entry(entry(ui, op + 1), [80.0, 50.0, 20.0, 10.0]) && same_entry(entry(ui, op + 2), [8.0, 8.0, 8.0, 8.0])
+
+        ui.scale = 1.0
+        paint_view(mut ui) { ui =>
+            let below = ui.outline { s => s.beyond(.Bottom) }
+            ui.block(w: .Px(100.0), h: .Px(40.0), backdrop: 9.0, blur_by: .{ from: below, reach: 40.0 })
+            ui.block(w: .Px(60.0), h: .Px(40.0), backdrop: 9.0, radius: 7.0, blur_by: .{ reach: -10.0 })
+        }
+        let down = if ui.scene.steps[0] is .Backdrop { by, .. } { entry(ui, by) } else { [0.0f32; 4] }
+        let half = entry(ui, down[0].to_u32() + 1)
+        // Its upper edge is the lower one of the box, and it goes on far to all other sides
+        assert half[1] - half[3] == 40.0 && half[0] == 50.0 && half[2] > 10000.0 && half[3] > 10000.0
+        let own = if ui.scene.steps[1] is .Backdrop { by, .. } { entry(ui, by) } else { [0.0f32; 4] }
+        assert own[1] == 1.0 && own[3] == -10.0
+        let r = if ui.scene.steps[1] is .Backdrop { quad, .. } { ui.scene.quads[quad].rect } else { Rect {} }
+        assert r.w == 60.0 && r.h == 40.0
+        assert same_entry(entry(ui, own[0].to_u32() + 1), [r.x + 30.0, r.y + 20.0, 30.0, 20.0])
+        assert same_entry(entry(ui, own[0].to_u32() + 2), [7.0, 7.0, 7.0, 7.0])
+    }
+}
+
+test "a layer is kept while only the shape its blur grows from moves" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let keeps: Vec<u64> = []
+        for x in [10.0f32, 10.0, 25.0, 40.0] {
+            paint_view(mut ui) { ui =>
+                let near = ui.outline { s => s.beside("picture") { s => s.fill(0.0) } }
+                ui.block(w: .Px(100.0), h: .Px(80.0), bg: RED, blur: 6.0, blur_by: .{ from: near, reach: 50.0 })
+                ui.block(key: "picture", left: x, top: 20.0, w: .Px(20.0), h: .Px(10.0), bg: BLUE, layout_motion: .None)
+            }
+            keeps.push(first_keep(ui))
+        }
+        assert keeps[0] != 0 && keeps[1] == keeps[0] && keeps[2] == keeps[0] && keeps[3] == keeps[0]
+        assert !ui.scene.same
+    }
+}

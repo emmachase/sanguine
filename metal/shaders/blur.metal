@@ -1,7 +1,8 @@
 // The passes of a blur, the port of shaders/blur.hlsl, see there. The texture is bound by itself, not by its slot, and
 // `first` isn't used. The constants are read as there:
 //   origin: top left of the area in the source, in its texels   scale: 1 / size of the source
-//   numbers: 0 Gaussian, 1 down, 2 up   px: sigma, or the offset of the taps in texels of the source
+//   numbers: 0 Gaussian, 1 down, 2 up, and for a blur that grows 3 down, 4 wider at the same size, 5 only a copy
+//   px: sigma, or the offset of the taps in texels of the source
 //   gamma.xy, pad.xy: the least and the most of the area that may be read   gamma.zw: direction of the Gaussian
 };
 
@@ -39,6 +40,18 @@ fragment float4 blur_ps(Pass v [[stage_in]], constant Frame& f [[buffer(0)]], te
         p *= 2.0;
         return (4.0 * tap(from, f, p) + tap(from, f, p + o) + tap(from, f, p - o) + tap(from, f, p + float2(o, -o))
             + tap(from, f, p + float2(-o, o))) / 8.0;
+    }
+    if (f.numbers == 5) return tap(from, f, p);
+    if (f.numbers >= 3) {
+        // [1 7 21 35 35 21 7 1] / 128 or [1 4 6 4 1] / 16 each way, two texels per tap
+        bool down = f.numbers == 3;
+        float x[4] = { -2.625, -0.875, 0.875, 2.625 }, w[4] = { 0.0625, 0.4375, 0.4375, 0.0625 };
+        if (down) p *= 2.0;
+        else { x[0] = -1.2; x[1] = 0.0; x[2] = 1.2; w[0] = w[2] = 0.3125; w[1] = 0.375; }
+        c = float4(0.0);
+        int n = down ? 4 : 3;
+        for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) c += tap(from, f, p + float2(x[i], x[j])) * (w[i] * w[j]);
+        return c;
     }
     p *= 0.5;
     float h = 0.5 * o;

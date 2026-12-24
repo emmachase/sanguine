@@ -4,6 +4,7 @@ namespace sp.d3d12
 /// Turns on layers with a blur and backdrops.
 pub fn Gpu.use_blur(mut gpu: Gpu) {
     if gpu.blur_ps.is_empty() { gpu.blur_ps.push_bytes(BLUR_PS) }
+    if gpu.grow_ps.is_empty() { gpu.grow_ps.push_bytes(GROW_PS) }
     if gpu.pass_vs.is_empty() { gpu.pass_vs.push_bytes(BLUR_VS) }
 }
 
@@ -95,7 +96,7 @@ needs { Native, std.Unsafe } fails { sp.com.Failed } {
 }
 
 /// Reads all of the last pass.
-priv fn Gpu.blurred_constants(gpu: Gpu, b: Blurred, offset: f32) -> Constants {
+fn Gpu.blurred_constants(gpu: Gpu, b: Blurred, offset: f32) -> Constants {
     let t = gpu.pool[b.pool].texture
     Constants {
         scale_x: 1.0 / t.w.to_f32(), scale_y: 1.0 / t.h.to_f32(), first: t.slot, px: offset,
@@ -104,9 +105,9 @@ priv fn Gpu.blurred_constants(gpu: Gpu, b: Blurred, offset: f32) -> Constants {
 }
 
 /// One pass into a texture of `w` by `h`, which can be read afterwards.
-priv fn Gpu.blur_pass(mut gpu: Gpu, c: Constants, mode: u32, w: i32, h: i32) -> Blurred
+fn Gpu.blur_pass(mut gpu: Gpu, c: Constants, mode: u32, w: i32, h: i32) -> Blurred
 needs { Native, std.Unsafe } fails { sp.com.Failed } {
-    let i = gpu.take_pooled(w.to_u32(), h.to_u32(), FMT_RGBA16F)?
+    let i = gpu.take_pooled(w.to_u32(), h.to_u32(), if mode == ONLY_COPY { FMT_BGRA8 } else { FMT_RGBA16F })?
     gpu.pool_state(i, STATE_TARGET)
     gpu.set_target(gpu.pool[i].texture.view, w.to_u32(), h.to_u32())
     gpu.set_constants(Constants { numbers: mode, ..c })

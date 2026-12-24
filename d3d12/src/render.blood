@@ -34,6 +34,8 @@ struct Layer {
     blur: f32 = 0.0
     clip: u32 = 0
     keep: u64 = 0
+    /// How the blur grows, see [[sp.Step.Begin]]
+    by: u32 = 0
     kind: LayerKind = .Own
 }
 
@@ -242,7 +244,16 @@ fn round_up(x: u64, to: u64) -> u64 { (x + to - 1) / to * to }
 /// Copies the scene's arrays into the frame's memory, and the new glyphs into the atlas.
 priv fn Gpu.fill_buffer(mut gpu: Gpu, scene: sp.Scene) needs { Native, std.Unsafe } fails { sp.com.Failed } {
     let added: u64 = 0
-    for step in scene.steps { if step is .Begin { .. } | .Backdrop { .. } { added += 1 } }
+    let growing: u64 = 0
+    for step in scene.steps {
+        let by = match step {
+            .Begin { by: b, .. } => b
+            .Backdrop { by: b, .. } => b
+            _ => continue
+        }
+        added += 1
+        if by != 0 { growing += 1 }
+    }
     let quads = scene.quads.len() * 48
     let clips = scene.clips.len() * 48
     let xforms = scene.xforms.len() * 48
@@ -250,7 +261,7 @@ priv fn Gpu.fill_buffer(mut gpu: Gpu, scene: sp.Scene) needs { Native, std.Unsaf
     let xforms_at = round_up(clips, 256)
     let quads_at = xforms_at + round_up(xforms, 256)
     let data_at = quads_at + round_up(quads + added * STEP_QUADS * 48, 256)
-    let glyphs_at = round_up(data_at + data + added * STEP_DATA * 16, 512)
+    let glyphs_at = round_up(data_at + data + (added * STEP_DATA + growing * GROW_DATA) * 16, 512)
     gpu.reserve(glyphs_at + patch_bytes(scene.atlas) + 512)?
 
     let f = gpu.flights[gpu.flight]
@@ -372,9 +383,11 @@ priv fn Gpu.draw_step(mut gpu: Gpu, scene: sp.Scene, step: sp.Step) needs { Nati
     match step {
         .Quads { first, count } => gpu.draw_quads(first, count),
         .Custom { quad, shader, data } => gpu.draw_custom(quad, shader, data)?,
-        .Begin { bounds, opacity, blur, clip, keep } => gpu.begin_layer(bounds, opacity, blur, clip, keep)?,
+        .Begin { bounds, opacity, blur, clip, keep, by } => {
+            gpu.begin_layer(bounds, Layer { opacity, blur, clip, keep, by })?
+        },
         .End => gpu.end_layer()?,
-        .Backdrop { quad, blur } => gpu.blur_behind(scene, quad, blur)?,
+        .Backdrop { quad, blur, by } => gpu.blur_behind(scene, quad, blur, by)?,
     }
 }
 

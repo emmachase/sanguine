@@ -72,8 +72,10 @@ fn on_grid(x0: f32, y0: f32, x1: f32, y1: f32, to: f32) -> (i32, i32, i32, i32) 
     (x.to_i32(), y.to_i32(), ((x1 / to).ceil() * to - x).to_i32(), ((y1 / to).ceil() * to - y).to_i32())
 }
 
-fn Gpu.begin_layer(mut gpu: Gpu, bounds: sp.Rect, opacity: f32, blur: f32, clip: u32, keep: u64)
+/// Of `asked` only what a [[sp.Step.Begin]] says is read.
+fn Gpu.begin_layer(mut gpu: Gpu, bounds: sp.Rect, asked: Layer)
 needs { Native, std.Unsafe } fails { Failed } {
+    let Layer { opacity, blur, clip, keep, by, .. } = asked
     let up = gpu.top_layer()
     let sigma = if blur < LEAST_BLUR { 0.0 } else { blur }
     if sigma > 0.0 && gpu.blur_code.is_empty() {
@@ -107,7 +109,7 @@ needs { Native, std.Unsafe } fails { Failed } {
         y1 = bounds.bottom()
     }
     let (x, y, w, h) = on_grid(x0, y0, x1, y1, 1.0)
-    let l = Layer { x, y, w, h, opacity, blur: sigma, clip, keep }
+    let l = Layer { x, y, w, h, opacity, blur: sigma, clip, keep, by }
     let kept = gpu.find_kept(l, x, y, 0.0)
     if kept != NO_POOL {
         gpu.frame.drawn.reused += 1
@@ -120,7 +122,7 @@ needs { Native, std.Unsafe } fails { Failed } {
 }
 
 /// The layer as it was in the last frame, blurred by `sigma`, or NO_POOL.
-priv fn Gpu.find_kept(mut gpu: Gpu, l: Layer, x: i32, y: i32, sigma: f32) -> u32 {
+fn Gpu.find_kept(mut gpu: Gpu, l: Layer, x: i32, y: i32, sigma: f32) -> u32 {
     if l.keep == 0 { return NO_POOL }
     for i in 0..gpu.pool.len() {
         let p = gpu.pool[i]
@@ -133,7 +135,7 @@ priv fn Gpu.find_kept(mut gpu: Gpu, l: Layer, x: i32, y: i32, sigma: f32) -> u32
     NO_POOL
 }
 
-priv fn Gpu.hold(mut gpu: Gpu, b: Blurred, keep: u64, x: i32, y: i32, sigma: f32) {
+fn Gpu.hold(mut gpu: Gpu, b: Blurred, keep: u64, x: i32, y: i32, sigma: f32) {
     gpu.pool[b.pool].held = b
     gpu.pool[b.pool].keep = keep
     gpu.pool[b.pool].x = x
@@ -150,6 +152,7 @@ fn Gpu.end_layer(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
     let shown = Blurred { pool: l.pool, w: l.w, h: l.h, size: 1.0 }
     let (x, y) = (l.x, l.y)
     if l.kind == .Own && l.keep != 0 { gpu.hold(shown, l.keep, x, y, 0.0) }
+    if l.blur > 0.0 && l.by != 0 { return gpu.end_growing(l)? }
     if l.blur > 0.0 {
         let (bx, by, w, h) = on_grid(l.x.to_f32(), l.y.to_f32(), (l.x + l.w).to_f32(), (l.y + l.h).to_f32(),
             blur_plan(l.blur).step())
@@ -179,7 +182,7 @@ fn Gpu.end_layer(mut gpu: Gpu) needs { Native, std.Unsafe } fails { Failed } {
 const ON_SCREEN: u32 = 0x80000000
 
 /// Adds the two entries that place a texture on the screen.
-priv fn Gpu.screen_mapping(mut gpu: Gpu, b: Blurred, x: i32, y: i32) -> u32 needs { std.Unsafe } {
+fn Gpu.screen_mapping(mut gpu: Gpu, b: Blurred, x: i32, y: i32) -> u32 needs { std.Unsafe } {
     let t = gpu.pool[b.pool].texture
     let tw = 1.0 / t.w.to_f32()
     let th = 1.0 / t.h.to_f32()
@@ -188,7 +191,7 @@ priv fn Gpu.screen_mapping(mut gpu: Gpu, b: Blurred, x: i32, y: i32) -> u32 need
     first
 }
 
-fn Gpu.blur_behind(mut gpu: Gpu, scene: sp.Scene, quad: u32, sigma: f32)
+fn Gpu.blur_behind(mut gpu: Gpu, scene: sp.Scene, quad: u32, sigma: f32, by: u32)
 needs { Native, std.Unsafe } fails { Failed } {
     if gpu.is_unseen() || sigma < LEAST_BLUR { return }
     if gpu.blur_code.is_empty() {
@@ -206,10 +209,15 @@ needs { Native, std.Unsafe } fails { Failed } {
     let y0 = (seen.y - reach).max(l.y.to_f32())
     let x1 = (seen.right() + reach).min((l.x + l.w).to_f32())
     let y1 = (seen.bottom() + reach).min((l.y + l.h).to_f32())
-    let (x, y, w, h) = on_grid(x0, y0, x1, y1, blur_plan(sigma).step())
+    let copies = copies_for(sigma)
+    let (x, y, w, h) = on_grid(x0, y0, x1, y1, if by != 0 { copies_step(copies) } else { blur_plan(sigma).step() })
     let from = gpu.layer_texture()
     let there = Sides { l: l.x - x, t: l.y - y, r: l.x - x + l.w, b: l.y - y + l.h }
-    let shown = gpu.blur(from, x - l.x, y - l.y, there, w, h, sigma)?
+    // What's painted into can't be read too, so the sharp picture is copied for a blur that grows
+    let made: Vec<Blurred> = if by != 0 { gpu.make_copies(from, x - l.x, y - l.y, there, w, h, copies)? } else { [] }
+    let shown = if by != 0 { gpu.only_copy(from, x - l.x, y - l.y, there, w, h)? } else {
+        gpu.blur(from, x - l.x, y - l.y, there, w, h, sigma)?
+    }
 
     let round: u32 = 0
     if q.a != 0 {
@@ -218,6 +226,11 @@ needs { Native, std.Unsafe } fails { Failed } {
         let _ = gpu.add_data([0.0, 0.0, 0.0, 0.0])
         let _ = gpu.add_data([0.0, 0.0, 0.0, 0.0])
         let _ = gpu.add_data(scene.data[q.a + 3])
+    }
+    if by != 0 {
+        let i = gpu.add_quad(sp.Quad { color: 0xffffffff, a: round, ..q })
+        gpu.draw_growing(i, by, sigma, true, Placed { shown, x, y }, made, Placed { shown, x, y })?
+        return
     }
     let at = gpu.screen_mapping(shown, x, y)
     let i = gpu.add_quad(sp.Quad {

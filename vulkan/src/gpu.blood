@@ -129,6 +129,9 @@ pub struct Gpu {
     pass_vs: Vec<u8> = []
     blur_ps: Vec<u8> = []
     blur_pipeline: u64 = 0
+    grow_ps: Vec<u8> = []
+    grow_pipeline: u64 = 0
+    copy_pipeline: u64 = 0
     mips_ps: Vec<u8> = []
     mips_pipeline: u64 = 0
     shaders: Vec<Shader> = []
@@ -727,7 +730,7 @@ fn Gpu.let_go(mut gpu: Gpu) needs { Native, std.Unsafe } {
         drop_one(vk.drop_semaphore, device, f.acquired)
     }
     gpu.drop_swapchain()
-    for p in [gpu.main, gpu.blur_pipeline, gpu.mips_pipeline] { drop_one(vk.drop_pipeline, device, p) }
+    for p in [gpu.main, gpu.blur_pipeline, gpu.grow_pipeline, gpu.copy_pipeline, gpu.mips_pipeline] { drop_one(vk.drop_pipeline, device, p) }
     for p in gpu.passes { drop_one(vk.drop_pass, device, p) }
     drop_one(vk.drop_queries, device, gpu.queries)
     drop_one(vk.drop_pool, device, gpu.pool)
@@ -745,6 +748,8 @@ fn Gpu.let_go(mut gpu: Gpu) needs { Native, std.Unsafe } {
     }
     gpu.main = 0
     gpu.blur_pipeline = 0
+    gpu.grow_pipeline = 0
+    gpu.copy_pipeline = 0
     gpu.mips_pipeline = 0
     gpu.passes = [0; 3]
     gpu.samplers = [0; 3]

@@ -160,6 +160,76 @@ test "a blurred layer has the sigma asked for" {
     provide { std.Unsafe } { provide { Native } { assert why(try check_blur_sigma()) == "" } }
 }
 
+/// How much of a Gaussian of `sigma` is below `x`
+priv fn below(x: f32, sigma: f32) -> f32 {
+    // Abramowitz and Stegun 7.1.26, off by at most 1.5e-7
+    let z = (x / sigma).abs() * 0.70710678
+    let t = 1.0 / (1.0 + 0.3275911 * z)
+    let tail = 0.5 * t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))))
+        * (0.0 - z * z).exp()
+    if x > 0.0 { 1.0 - tail } else { tail }
+}
+
+/// Bars that a blur which grows from top to bottom makes soft. Every row has one sigma, so the exact row is known.
+priv fn growing_page(behind: bool, sigma: f32) -> sp.Scene {
+    let s = page(512, 256, 0x000000)
+    // The shape is all above row 16, and the blur is at its strongest from row 240
+    s.data.push([1.0, 0.0, 0.0, 0.0])
+    s.data.push([256.0, -984.0, 4000.0, 1000.0])
+    s.data.push([0.0, 0.0, 0.0, 0.0])
+    s.data.push([1.0, 1.0, 0.0, 224.0])
+    if !behind { s.steps.push(.Begin { bounds: sp.rect(0.0, -200.0, 512.0, 656.0), opacity: 1.0, blur: sigma, by: 4 }) }
+    for x in BARS { just(mut s, plain(x, -200.0, 24.0, 656.0, 0xffffff)) }
+    if behind {
+        s.steps.push(.Backdrop { quad: s.quads.len().to_u32(), blur: sigma, by: 4 })
+        s.quads.push(plain(0.0, 0.0, 512.0, 256.0, 0xffffff))
+    } else { s.steps.push(.End) }
+    s
+}
+
+const BARS: [f32; 4] = [120.0, 180.0, 208.0, 320.0]
+
+/// Pixel `x` of the bars after a Gaussian over pixels
+priv fn bars_blurred(x: f32, sigma: f32) -> f32 {
+    let out: f32 = 0.0
+    if sigma >= 1.5 {
+        for b in BARS { out += below(x + 0.5 - b, sigma) - below(x + 0.5 - b - 24.0, sigma) }
+        return out
+    }
+    let all: f32 = 0.0
+    for i in 0u32..13 {
+        let at = i.to_f32() - 6.0
+        let w = (-0.5 * at * at / (sigma * sigma)).exp()
+        all += w
+        for b in BARS { if x + at >= b && x + at < b + 24.0 { out += w } }
+    }
+    out / all
+}
+
+priv fn check_growing() needs { Native, std.Unsafe } fails { Failed } {
+    for sigma in [1.0f32, 3.0, 24.0, 60.0] { for behind in [false, true] {
+        let got = drawn_by(TESTING, growing_page(behind, sigma))?
+        let (worst, sum): (f32, f32) = (0.0, 0.0)
+        for y in 0u32..256 {
+            let t = ((y.to_f32() + 0.5 - 16.0) / 224.0).clamp(0.0, 1.0)
+            let own = (sigma * t * t * (3.0 - 2.0 * t)).max(0.001)
+            // What a backdrop doesn't see left and right of the window is what's at its edge, black here too
+            for x in 0u32..512 {
+                let want = bars_blurred(x.to_f32(), own)
+                let off = (red_at(got, 512, x, y).to_f32() - want * 255.0).abs()
+                worst = worst.max(off)
+                sum += off
+            }
+        }
+        close_to("growing to $sigma, behind $behind, at worst", worst, 0.0, 5.5)?
+        close_to("growing to $sigma, behind $behind, on average", sum / (512.0 * 256.0), 0.0, 0.5)?
+    } }
+}
+
+test "a blur that grows is the exact one in every row" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_growing()) == "" } }
+}
+
 test "blur plans reach the variance asked for" {
     assert blur_plan(3.0).down == 0
     for sigma in [3.6f32, 5.0, 8.0, 16.0, 40.0, 90.0] {

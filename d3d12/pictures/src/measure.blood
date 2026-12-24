@@ -41,5 +41,11 @@ fn measure(warp: bool) needs { sp.d3d12.Native, std.Unsafe, sp.Fonts, std.sys.St
         let t = frames(mut gpu, mut s, if warp { 5 } else { 100 })?
         std.sys.Stdio.eprintln("blur of $sigma behind everything: CPU ${t.cpu} ms, card ${t.card} ms")
     }
+    for (sigma, layer) in [(8.0f32, false), (20.0, false), (60.0, false), (60.0, true)] {
+        let s = sp.pictures.busy_growing(3840, 2160, 1000, sigma, layer)
+        let t = frames(mut gpu, mut s, if warp { 5 } else { 100 })?
+        let what = if layer { "in a kept layer" } else { "behind everything" }
+        std.sys.Stdio.eprintln("blur growing to $sigma $what: CPU ${t.cpu} ms, card ${t.card} ms")
+    }
     gpu.close()
 }

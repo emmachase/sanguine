@@ -101,6 +101,17 @@ A node doesn't have to be a rounded box. `outline` gives it a shape from SDF ope
 border, shadow, clip and pointer follow that. `fade` and `mask` let content run out softly. Cutting by any of them is a
 factor in the shader (`Clip`), so it costs no layer.
 
+`blur` and `backdrop` are the same everywhere, or grow with the distance from a shape with `blur_by`: sharp up to its
+edge, and at full strength `reach` points away. The shape follows its box, so it moves and grows along.
+
+```blood
+let near = ui.outline { s => s.beside("picture") { s => s.fill(16.0) } }
+ui.block(image: photo, blur: 32.0, blur_by: .{ from: near, reach: 500.0 })
+```
+
+`s.beyond(.Bottom)` is everything below a box. With a negative reach the blur grows inside the shape, or inside the box
+itself when there's no `from`.
+
 Pictures: `ui.images.add(w, h, move rgba)` once, `image: id` with `fit` in a style. The core keeps the pixels in case the
 graphics device is lost. The host calls `ui.sent()` after each render and `ui.resend()` after a loss.
 

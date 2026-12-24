@@ -45,6 +45,8 @@ struct OpenLayer {
     spot: Spot
     opacity: f32
     blur: f32
+    /// How the blur grows, see [[Brush.growth]]
+    by: u32
     /// What the layer around it covers so far, and whether anything before differed
     around: Rect
     changed: bool
@@ -258,9 +260,9 @@ fn Brush.aside(mut b: Brush, step: Step) {
 
 /// Opens a layer and returns where painting goes on inside it. The clips around it cut the finished layer, so nothing
 /// inside needs them, and a blur gets what's just outside too.
-fn Brush.begin_layer(mut b: Brush, s: Spot, opacity: f32, blur: f32) -> Spot {
+fn Brush.begin_layer(mut b: Brush, s: Spot, opacity: f32, blur: f32, by: u32) -> Spot {
     b.flush()
-    b.layers.push(OpenLayer { at: b.scene.steps.len(), spot: s, opacity, blur, around: b.reach, changed: b.changed })
+    b.layers.push(OpenLayer { at: b.scene.steps.len(), spot: s, opacity, blur, by, around: b.reach, changed: b.changed })
     b.scene.steps.push(.Begin { bounds: Rect {}, opacity, blur })
     b.reach = Rect {}
     // To know whether what's inside differs, it can't share anything with what came before
@@ -305,7 +307,7 @@ fn Brush.end_layer(mut b: Brush) {
         s.clip
     } else { b.cut_clip(s) }
     if l.frame is .Some(c) { clip = b.put_clip(Clip { parent: clip, ..c }) }
-    b.scene.steps[l.at] = .Begin { bounds, opacity: l.opacity, blur: l.blur, clip, keep }
+    b.scene.steps[l.at] = .Begin { bounds, opacity: l.opacity, blur: l.blur, clip, keep, by: l.by }
     b.reach = l.around.union(bounds)
 }
 

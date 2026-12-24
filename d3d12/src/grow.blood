@@ -1,0 +1,143 @@
+/// A blur that grows with the distance from a shape: copies of the picture, each blurred evenly, that shaders/grow.hlsl
+/// mixes for every pixel. Only the mixing depends on the shape, so a kept layer's copies are good while that moves.
+namespace sp.d3d12
+
+/// Modes of shaders/blur.hlsl
+const HALVE: u32 = 3
+const WIDEN: u32 = 4
+const ONLY_COPY: u32 = 5
+
+/// Up to this sigma a Gaussian of the sharp picture is taken, as in shaders/grow.hlsl
+const NEAR_BLUR: f32 = 1.25
+/// Enough for a sigma of 354
+const MOST_COPIES: u32 = 16
+/// Entries that such a blur adds to `Scene.data`: 1, and 3 each for the sharp picture and the copies
+const GROW_DATA: u64 = 52
+
+/// The variance of copy `k`: every size, a power of 2 smaller, comes as it is and then blurred once more.
+fn copy_variance(k: u32) -> f32 {
+    let size = (1u32 << (k / 2 + 1)).to_f32()
+    size * size * (if k % 2 == 1 { 23.0f32 } else { 11.0 }) / 12.0 - 7.0 / 12.0
+}
+
+/// How many copies it takes for a sigma up to this
+fn copies_for(sigma: f32) -> u32 {
+    if sigma <= NEAR_BLUR { return 0 }
+    let n: u32 = 1
+    while n < MOST_COPIES && copy_variance(n - 1) < sigma * sigma { n += 1 }
+    n
+}
+
+/// The grid the area has to lie on
+fn copies_step(count: u32) -> f32 { (1u32 << ((count + 1) / 2)).to_f32() }
+
+/// A texture and the pixel of the scene at its top left
+@derive(Copy)
+struct Placed { shown: Blurred, x: i32, y: i32 }
+
+/// The arguments are those of [[Gpu.blur]].
+fn Gpu.make_copies(mut gpu: Gpu, from: Texture, x: i32, y: i32, there: IntRect, w: i32, h: i32, count: u32) -> Vec<Blurred>
+needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    let out: Vec<Blurred> = []
+    if count == 0 { return out }
+    if gpu.blur_pipeline == 0 {
+        gpu.blur_pipeline = gpu.make_pipeline(gpu.pass_vs, gpu.blur_ps, FMT_RGBA16F, REPLACE)?
+    }
+    gpu.set_pipeline(gpu.blur_pipeline)
+    Calls.set_u32(sp.com.slot(gpu.list, 20), gpu.list, 4)
+    let c = gpu.source_constants(from, x, y, there, w, h)
+    let last = Blurred { pool: 0, w, h, size: 1.0 }
+    for k in 0..count {
+        if k % 2 == 0 {
+            // From the one before the last, which is as it came
+            last = Blurred { size: last.size * 0.5, ..gpu.blur_pass(c, HALVE, last.w / 2, last.h / 2)? }
+            c = gpu.blurred_constants(last, 0.0)
+            out.push(last)
+        } else { out.push(Blurred { size: last.size, ..gpu.blur_pass(c, WIDEN, last.w, last.h)? }) }
+    }
+    out
+}
+
+/// The sharp picture in a texture of its own.
+fn Gpu.only_copy(mut gpu: Gpu, from: Texture, x: i32, y: i32, there: IntRect, w: i32, h: i32) -> Blurred
+needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    if gpu.copy_pipeline == 0 {
+        gpu.copy_pipeline = gpu.make_pipeline(gpu.pass_vs, gpu.blur_ps, FMT_BGRA8, REPLACE)?
+    }
+    gpu.set_pipeline(gpu.copy_pipeline)
+    Calls.set_u32(sp.com.slot(gpu.list, 20), gpu.list, 4)
+    gpu.blur_pass(gpu.source_constants(from, x, y, there, w, h), ONLY_COPY, w, h)?
+}
+
+priv fn Gpu.source_constants(gpu: Gpu, from: Texture, x: i32, y: i32, there: IntRect, w: i32, h: i32) -> Constants {
+    Constants {
+        origin_x: x.to_f32(), origin_y: y.to_f32(), scale_x: 1.0 / from.w.to_f32(), scale_y: 1.0 / from.h.to_f32(),
+        first: from.slot, gamma: [there.l.to_f32().max(0.0), there.t.to_f32().max(0.0), 0.0, 0.0],
+        pad: [std.num.min(there.r, w).to_f32(), std.num.min(there.b, h).to_f32(), 0.0, 0.0],
+    }
+}
+
+/// Paints a finished layer whose blur grows into the one below.
+fn Gpu.end_growing(mut gpu: Gpu, l: Layer) needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    let count = copies_for(l.blur)
+    let (x, y, w, h) = on_grid(l.x.to_f32(), l.y.to_f32(), (l.x + l.w).to_f32(), (l.y + l.h).to_f32(), copies_step(count))
+    let copies = gpu.kept_copies(l, x, y, count)
+    if copies.len() < count.to_u64() {
+        let there = IntRect { l: l.x - x, t: l.y - y, r: l.x - x + l.w, b: l.y - y + l.h }
+        copies = gpu.make_copies(gpu.pool[l.pool].texture, x - l.x, y - l.y, there, w, h, count)?
+        if l.keep != 0 { for k in 0..count { gpu.hold(copies[k], l.keep, x, y, copy_mark(k)) } }
+    }
+    let i = gpu.add_quad(sp.Quad {
+        rect: sp.rect(l.x.to_f32(), l.y.to_f32(), l.w.to_f32(), l.h.to_f32()),
+        color: sp.WHITE.alpha(l.opacity.min(1.0)).pack(), clip: l.clip,
+    })
+    let sharp = Blurred { pool: l.pool, w: l.w, h: l.h, size: 1.0 }
+    gpu.draw_growing(i, l.by, l.blur, false, Placed { shown: sharp, x: l.x, y: l.y }, copies, Placed { shown: sharp, x, y })?
+    if l.keep != 0 {
+        gpu.pool[l.pool].busy = true
+        for c in copies { gpu.pool[c.pool].busy = true }
+    }
+}
+
+/// What [[Pooled.sigma]] is for copy `k` of a kept layer
+priv fn copy_mark(k: u32) -> f32 { -1.0 - k.to_f32() }
+
+/// All copies from the last frame, or none.
+priv fn Gpu.kept_copies(mut gpu: Gpu, l: Layer, x: i32, y: i32, count: u32) -> Vec<Blurred> {
+    let out: Vec<Blurred> = []
+    for k in 0..count {
+        let i = gpu.find_kept(l, x, y, copy_mark(k))
+        if i == NO_POOL { break }
+        out.push(gpu.pool[i].held)
+    }
+    if out.len() == count.to_u64() { return out }
+    for c in out {
+        gpu.pool[c.pool].keep = 0
+        gpu.pool[c.pool].busy = false
+    }
+    []
+}
+
+/// Fills quad `i` with the blur and gives its textures back. `at` is where the copies are, all in the same place.
+fn Gpu.draw_growing(
+    mut gpu: Gpu, i: u32, by: u32, sigma: f32, over: bool, sharp: Placed, copies: Vec<Blurred>, at: Placed,
+) needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    if gpu.grow_pipeline == 0 { gpu.grow_pipeline = gpu.make_pipeline(MAIN_VS, gpu.grow_ps, FMT_BGRA8, OVER)? }
+    let numbers = gpu.add_data([by.to_f32(), sigma, copies.len().to_f32(), if over { 1.0f32 } else { 0.0 }])
+    gpu.add_source(sharp.shown, sharp.x, sharp.y)
+    for c in copies { gpu.add_source(c, at.x, at.y) }
+    gpu.bind_layer()
+    gpu.set_pipeline(gpu.grow_pipeline)
+    gpu.set_constants(gpu.constants(i, numbers))
+    Calls.draw(sp.com.slot(gpu.list, 12), gpu.list, 4, 1, 0, 0)
+    gpu.frame.drawn.draws += 1
+    gpu.set_pipeline(gpu.main)
+    gpu.pool[sharp.shown.pool].busy = false
+    for c in copies { gpu.pool[c.pool].busy = false }
+}
+
+priv fn Gpu.add_source(mut gpu: Gpu, b: Blurred, x: i32, y: i32) needs { std.Unsafe } {
+    let t = gpu.pool[b.pool].texture
+    let _ = gpu.add_data([t.slot.to_f32(), t.w.to_f32(), t.h.to_f32(), 0.0])
+    let _ = gpu.screen_mapping(b, x, y)
+}

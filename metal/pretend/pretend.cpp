@@ -128,6 +128,11 @@ namespace blur_shader {
 #include "../shaders/common.metal"
 #include "../shaders/blur.metal"
 }
+namespace grow_shader {
+#include "../shaders/common.metal"
+#include "../shaders/grow.metal"
+}
+#undef NEAR
 namespace mips_shader {
 #include "../shaders/common.metal"
 #include "../shaders/mips.metal"
@@ -154,6 +159,9 @@ static const char MAIN[] = {
     , 0 };
 static const char BLUR[] = {
 #embed "../shaders/blur.metal"
+    , 0 };
+static const char GROW[] = {
+#embed "../shaders/grow.metal"
     , 0 };
 static const char MIPS[] = {
 #embed "../shaders/mips.metal"
@@ -204,6 +212,9 @@ static std::map<std::string, Entry> functions_of(const std::string& source) {
     } else if (source == common + BLUR) {
         out["pass_vs"].vertex = [](const Bound& b, u32 v, u32, float* xy, u32* n) { run_pass_vertex(blur_shader::pass_vs, v, xy, n); };
         out["blur_ps"].fragment = [](const Bound& b, At at, float* o) { run_pass(blur_shader::blur_ps, b, at, o); };
+    } else if (source == common + GROW) {
+        out["main_vs"].vertex = [](const Bound& b, u32 v, u32 i, float* xy, u32* n) { run_vertex(grow_shader::main_vs, b, v, i, xy, n); };
+        out["grow_ps"].fragment = [](const Bound& b, At at, float* o) { run_fragment(grow_shader::grow_ps, b, at, o); };
     } else if (source == common + MIPS) {
         out["pass_vs"].vertex = [](const Bound& b, u32 v, u32, float* xy, u32* n) { run_pass_vertex(mips_shader::pass_vs, v, xy, n); };
         out["mips_ps"].fragment = [](const Bound& b, At at, float* o) { run_pass(mips_shader::mips_ps, b, at, o); };

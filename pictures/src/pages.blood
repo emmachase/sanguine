@@ -11,7 +11,7 @@ pub fn pages(rings: sp.ShaderId) -> Vec<Page> needs { sp.Fonts } {
         Page { name: "strokes", scene: strokes() }, Page { name: "paths", scene: paths() },
         Page { name: "gradients", scene: gradients() }, Page { name: "clips", scene: clips() },
         Page { name: "images", scene: images() }, Page { name: "text", scene: text() },
-        Page { name: "layers", scene: layers() }, Page { name: "custom", scene: customs(rings) },
+        Page { name: "layers", scene: layers() }, Page { name: "growing", scene: growing() }, Page { name: "custom", scene: customs(rings) },
     ]
 }
 
@@ -37,6 +37,23 @@ pub fn busy(w: u32, h: u32, count: u32, blur: f32 = 0.0) -> sp.Scene needs { sp.
     if blur > 0.0 {
         let q = aside(mut s, sp.Quad { rect: sp.rect(0.0, 0.0, w.to_f32(), h.to_f32()), color: hex(0xffffff) })
         s.steps.push(.Backdrop { quad: q, blur })
+    }
+    s
+}
+
+/// The same page with a blur that grows with the distance from a box in the middle, as a backdrop, or in a layer that
+/// can be kept.
+pub fn busy_growing(w: u32, h: u32, count: u32, blur: f32, layer: bool) -> sp.Scene needs { sp.Fonts } {
+    let s = busy(w, h, count)
+    let whole = sp.rect(0.0, 0.0, w.to_f32(), h.to_f32())
+    let c = whole.center()
+    let by = grows(mut s, sp.rect(c.x - 400.0, c.y - 300.0, 800.0, 600.0), 32.0, 0, 1000.0)
+    if layer {
+        s.steps.insert(0, .Begin { bounds: whole, opacity: 1.0, blur, keep: 1, by }) ?? ()
+        s.steps.push(.End)
+    } else {
+        let q = aside(mut s, sp.Quad { rect: whole, color: hex(0xffffff) })
+        s.steps.push(.Backdrop { quad: q, blur, by })
     }
     s
 }

@@ -3,7 +3,8 @@
 //
 // The constants are read differently here:
 //   origin: top left of the area in the source, in its texels   scale: 1 / size of the source   first: its slot
-//   numbers: 0 Gaussian, 1 down, 2 up   px: sigma, or the offset of the taps in texels of the source
+//   numbers: 0 Gaussian, 1 down, 2 up, and for a blur that grows 3 down, 4 wider at the same size, 5 only a copy
+//   px: sigma, or the offset of the taps in texels of the source
 //   gamma.xy, pad.xy: the least and the most of the area that may be read   gamma.zw: direction of the Gaussian
 #include "common.hlsl"
 
@@ -35,6 +36,18 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
     if (f.numbers == 1) {
         p *= 2;
         return (4 * tap(p) + tap(p + o) + tap(p - o) + tap(p + float2(o, -o)) + tap(p + float2(-o, o))) / 8;
+    }
+    if (f.numbers == 5) return tap(p);
+    if (f.numbers >= 3) {
+        // [1 7 21 35 35 21 7 1] / 128 or [1 4 6 4 1] / 16 each way, two texels per tap
+        bool down = f.numbers == 3;
+        float x[4] = { -2.625, -0.875, 0.875, 2.625 }, w[4] = { 0.0625, 0.4375, 0.4375, 0.0625 };
+        if (down) p *= 2;
+        else { x[0] = -1.2; x[1] = 0; x[2] = 1.2; w[0] = w[2] = 0.3125; w[1] = 0.375; }
+        c = 0;
+        int n = down ? 4 : 3;
+        [loop] for (int j = 0; j < n; j++) [loop] for (int i = 0; i < n; i++) c += tap(p + float2(x[i], x[j])) * (w[i] * w[j]);
+        return c;
     }
     p *= 0.5;
     float h = 0.5 * o;

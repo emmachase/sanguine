@@ -75,11 +75,8 @@ priv fn copy_ghost(mut ui: Ui, i: u64, parent: u32) -> u32 {
         span.to = span.to - ui.old_nodes[i].text_from + text_from
         ui.spans.push(move span)
     }
-    // `n` counts from 1
-    if style.outline.n > 0 && style.outline.n <= ui.old_outlines.len() {
-        ui.outlines.push(ui.old_outlines[style.outline.n - 1].clone())
-        style.outline = OutlineId { n: ui.outlines.len().to_u32() }
-    }
+    style.outline = ui.old_outline(style.outline)
+    style.blur_by.from = ui.old_outline(style.blur_by.from)
     let marks_from = ui.marks.len().to_u32()
     let old_from = ui.old_nodes[i].marks_from
     let old_to = ui.old_nodes[i].marks_to
@@ -153,4 +150,12 @@ priv fn forget(mut ui: Ui, k: u32) {
     ui.motions.runs.give_back(mut ui.kept[k].motion)
     ui.kept[k] = Kept { id: 0, born: 0, seen: 0 }
     ui.motions.free.push(k)
+}
+
+/// An outline of the last frame in this one.
+priv fn Ui.old_outline(mut ui: Ui, o: OutlineId) -> OutlineId {
+    // `n` counts from 1
+    if o.n == 0 || o.n > ui.old_outlines.len() { return OutlineId {} }
+    ui.outlines.push(ui.old_outlines[o.n - 1].clone())
+    OutlineId { n: ui.outlines.len().to_u32() }
 }

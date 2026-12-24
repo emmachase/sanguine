@@ -189,7 +189,8 @@ priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
                 frame = .Some(Clip { rect: edge, radii: if edge == within { inner_radii(radii, border) } else { Corners {} }, xform: s.xform })
             }
         }
-        s = b.begin_layer(s, s.opacity * opacity, blur)
+        let by = if blur > 0.05 { b.growth(ui, n, s, r, radii) } else { 0 }
+        s = b.begin_layer(s, s.opacity * opacity, blur, by)
         b.layers[b.layers.len() - 1].frame = frame
     } else { s.opacity *= opacity }
 
@@ -200,7 +201,7 @@ priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
         if style.backdrop > 0.0 {
             // The step takes a box, so the outline comes in as a clip
             let q = b.boxed(b.clip_to_outline(s, o, 0.0), o.reach, .{})
-            b.backdrop(s, q, style.backdrop)
+            b.backdrop(s, q, style.backdrop, b.growth(ui, n, s, r, radii))
         }
         if spill == 0.0 { b.outline_shadow(s, o, shadow) }
         if style.gradient.kind != .None { look.gradient = b.gradient(style.gradient, r, look.fill, s.opacity) }
@@ -217,7 +218,7 @@ priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
     } else {
         if style.backdrop > 0.0 && touches(r, s.cut) {
             let q = b.boxed(s, r, BoxLook { border: Edges {}, ..look })
-            b.backdrop(s, q, style.backdrop)
+            b.backdrop(s, q, style.backdrop, b.growth(ui, n, s, r, radii))
         }
         if shadowed && spill == 0.0 { b.shadow(s, r, radii, shadow, false) }
         if !out {
@@ -245,12 +246,12 @@ priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
     if node.first != NIL { b.open.push(OpenNode { node: n, spot: inner, hidden, layered }) } else if layered { b.end_layer() }
 }
 
-priv fn Brush.backdrop(mut b: Brush, s: Spot, move q: Quad, blur: f32) {
+priv fn Brush.backdrop(mut b: Brush, s: Spot, move q: Quad, blur: f32, by: u32) {
     if q.rect.is_empty() { return }
     q.color = WHITE.alpha(s.opacity).pack()
     b.flush()
     let quad = b.put_quad(q)
-    b.aside(.Backdrop { quad, blur: blur * s.k })
+    b.aside(.Backdrop { quad, blur: blur * s.k, by })
 }
 
 @inline

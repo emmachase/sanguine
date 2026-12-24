@@ -2,7 +2,10 @@
 namespace sp.metal
 
 /// Turns on layers with a blur and backdrops.
-pub fn Gpu.use_blur(mut gpu: Gpu) { if gpu.blur_code.is_empty() { gpu.blur_code = shader_text([COMMON, BLUR]) } }
+pub fn Gpu.use_blur(mut gpu: Gpu) {
+    if gpu.blur_code.is_empty() { gpu.blur_code = shader_text([COMMON, BLUR]) }
+    if gpu.grow_code.is_empty() { gpu.grow_code = shader_text([COMMON, GROW]) }
+}
 
 /// Less can't be seen
 const LEAST_BLUR: f32 = 0.1
@@ -90,7 +93,7 @@ needs { Native, std.Unsafe } fails { Failed } {
 }
 
 /// Reads all of the last pass.
-priv fn Gpu.blurred_constants(gpu: Gpu, b: Blurred, offset: f32) -> Constants {
+fn Gpu.blurred_constants(gpu: Gpu, b: Blurred, offset: f32) -> Constants {
     let t = gpu.pool[b.pool].texture
     Constants {
         scale_x: 1.0 / t.w.to_f32(), scale_y: 1.0 / t.h.to_f32(), px: offset,
@@ -99,11 +102,11 @@ priv fn Gpu.blurred_constants(gpu: Gpu, b: Blurred, offset: f32) -> Constants {
 }
 
 /// One pass into a texture of `w` by `h`, which can be read afterwards.
-priv fn Gpu.blur_pass(mut gpu: Gpu, from: Texture, c: Constants, mode: u32, w: i32, h: i32) -> Blurred
+fn Gpu.blur_pass(mut gpu: Gpu, from: Texture, c: Constants, mode: u32, w: i32, h: i32) -> Blurred
 needs { Native, std.Unsafe } fails { Failed } {
-    let i = gpu.take_pooled(w.to_u32(), h.to_u32(), FMT_RGBA16F)?
+    let i = gpu.take_pooled(w.to_u32(), h.to_u32(), if mode == ONLY_COPY { FMT_BGRA8 } else { FMT_RGBA16F })?
     gpu.begin_pass(gpu.pool[i].texture.object, 0, w.to_u32(), h.to_u32(), LOAD_WHATEVER, sp.CLEAR)
-    gpu.set_pipeline(gpu.blur_pipeline)
+    gpu.set_pipeline(if mode == ONLY_COPY { gpu.copy_pipeline } else { gpu.blur_pipeline })
     gpu.bind_source(from)
     gpu.set_constants(Constants { numbers: mode, ..c })
     gpu.draw_vertices(TRIANGLES, 3, 1)

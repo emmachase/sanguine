@@ -4,6 +4,7 @@ namespace sp.vulkan
 /// Turns on layers with a blur and backdrops.
 pub fn Gpu.use_blur(mut gpu: Gpu) {
     if gpu.blur_ps.is_empty() { gpu.blur_ps.push_bytes(BLUR_PS) }
+    if gpu.grow_ps.is_empty() { gpu.grow_ps.push_bytes(GROW_PS) }
     if gpu.pass_vs.is_empty() { gpu.pass_vs.push_bytes(BLUR_VS) }
 }
 
@@ -93,7 +94,7 @@ needs { Native, std.Unsafe } fails { Failed } {
 }
 
 /// Reads all of the last pass.
-priv fn Gpu.blurred_constants(gpu: Gpu, b: Blurred, offset: f32) -> Constants {
+fn Gpu.blurred_constants(gpu: Gpu, b: Blurred, offset: f32) -> Constants {
     let t = gpu.layers[b.pool].texture
     Constants {
         scale_x: 1.0 / t.w.to_f32(), scale_y: 1.0 / t.h.to_f32(), first: t.slot, px: offset,
@@ -102,12 +103,13 @@ priv fn Gpu.blurred_constants(gpu: Gpu, b: Blurred, offset: f32) -> Constants {
 }
 
 /// One pass into a texture of `w` by `h`, which can be read afterwards.
-priv fn Gpu.blur_pass(mut gpu: Gpu, c: Constants, mode: u32, w: i32, h: i32) -> Blurred
+fn Gpu.blur_pass(mut gpu: Gpu, c: Constants, mode: u32, w: i32, h: i32) -> Blurred
 needs { Native, std.Unsafe } fails { Failed } {
-    let i = gpu.take_pooled(w.to_u32(), h.to_u32(), FMT_RGBA16F)?
+    let format = if mode == ONLY_COPY { gpu.format } else { FMT_RGBA16F }
+    let i = gpu.take_pooled(w.to_u32(), h.to_u32(), format)?
     gpu.pool_state(i, .Target)
-    gpu.set_target(gpu.layers[i].texture.framebuffer, FMT_RGBA16F, w.to_u32(), h.to_u32())
-    gpu.set_pipeline(gpu.blur_pipeline)
+    gpu.set_target(gpu.layers[i].texture.framebuffer, format, w.to_u32(), h.to_u32())
+    gpu.set_pipeline(if mode == ONLY_COPY { gpu.copy_pipeline } else { gpu.blur_pipeline })
     gpu.set_constants(Constants { numbers: mode, ..c })
     gpu.draw(3, 1)
     gpu.pool_state(i, .Read)
