@@ -72,7 +72,8 @@ pub fn Ui.tabs(mut ui: Ui, key: str, mut current: u64, labels: [str], move how: 
     for i in 0..labels.len() {
         if st.drag != 0 && i == to && to < from { ui.block(key: "room", w: .Px(st.wide)) }
         let lifted = st.drag == ids[i]
-        let one = OneTab { mark: marks[i], i, count: labels.len(), on: current == i, lifted, held, h, strip }
+        let way_in = current == i || (i == 0 && current >= labels.len())
+        let one = OneTab { mark: marks[i], i, count: labels.len(), on: current == i, way_in, lifted, held, h, strip }
         let did = one_tab(mut ui, labels[i], one, how)
         if did.chosen {
             current = i
@@ -133,7 +134,7 @@ pub fn Moved.follow(m: Moved, i: u64) -> u64 {
 
 /// One tab while it's declared.
 @derive(Copy)
-struct OneTab { mark: u64, i: u64, count: u64, on: bool, lifted: bool, held: f32, h: f32, strip: u64 }
+struct OneTab { mark: u64, i: u64, count: u64, on: bool, way_in: bool, lifted: bool, held: f32, h: f32, strip: u64 }
 
 @derive(Copy)
 struct TabDid { chosen: bool, lifted: bool, dropped: bool }
@@ -158,7 +159,7 @@ priv fn one_tab(mut ui: Ui, label: str, o: OneTab, how: TabsLook) -> TabDid {
         w: if how.fill { .Fill } else { .Fit }, pad_x: t.gap * 1.5, weight: .Medium, fg: if o.on { t.text } else { t.muted },
         hover: .{ fg: t.text, bg: t.text.alpha(0.06) }, press: .{ bg: t.text.alpha(0.12) }, bg: t.text.alpha(0.0),
         // Inside, what's around it cuts it off
-        focus: .{ border: 2.0, border_color: t.ring }, cursor: .Pointer, pressable: true, focusable: o.on, radius: t.radius * 0.5,
+        focus: .{ border: 2.0, border_color: t.ring }, cursor: .Pointer, pressable: true, focusable: o.way_in, radius: t.radius * 0.5,
         layout_motion: t.layout_motion, enter: .{ opacity: 0.0 },
     }
     if how.closable { s.pad_r = t.gap * 0.75 }
@@ -207,8 +208,12 @@ priv fn close_mark(mut ui: Ui) -> bool {
 
 /// Left and Right choose the one beside, Home and End the first and last. Only the chosen tab has the focus.
 priv fn tab_keys(mut ui: Ui, strip: u64, ids: Vec<u64>, mut current: u64, how: TabsLook) {
-    // Without a chosen one the keyboard couldn't get in
-    if ids.is_empty() || current >= ids.len() { return }
+    if ids.is_empty() { return }
+    if current >= ids.len() {
+        // The first one lets the keyboard in, and these keys choose it
+        if ui.take_key_of(ids[0], { key, mods => mods.is_plain() && key is .Left | .Right | .Home | .End }) is .Some(_) { current = 0 }
+        return
+    }
     let count = ids.len()
     let closable = how.closable
     let reorder = how.reorder
