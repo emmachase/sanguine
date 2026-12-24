@@ -12,6 +12,7 @@ pub struct Shelf {
     tabs: Vec<str> = ["Letters", "Diary", "Telegrams"]
     ids: Vec<u64> = [1, 2, 3]
     view: u64 = 0
+    kind: u64 = 0
     tile: u64 = 2
     color: sp.Color = sp.rgb(0xd11f3a)
     day: sp.Day = sp.day(1893, 5, 3)
@@ -38,6 +39,7 @@ fn collections_page(mut s: Shelf, mut ui: sp.Ui) {
     }
     panel(mut ui, "Tabs that close and move") { ui => papers(mut s, mut ui) }
     panel(mut ui, "Tabs with pictures") { ui => views(mut s, mut ui) }
+    panel(mut ui, "Stacked tabs") { ui => kinds(mut s, mut ui) }
     panel(mut ui, "Tiles") { ui =>
         ui.tiles("tiles", 12, sp.vec2(96.0, 64.0), row: .{ pad: 5.0, radius: 11.0 }, style: .{ w: .Fill, gap: 4.0, label: "Shades" }) { ui, i =>
             let _ = ui.pick_one(mut s.tile, i)
@@ -96,6 +98,25 @@ priv fn views(mut s: Shelf, mut ui: sp.Ui) {
     }
     ui.pages("view", s.view, VIEWS.len) { ui, i =>
         ui.block(w: .Fill, h: .Px(90.0), radius: 10.0, gradient: sky(i), label: "The sky at ${VIEWS[i]}", role: .Image)
+    }
+}
+
+priv fn kinds(mut s: Shelf, mut ui: sp.Ui) {
+    let t = ui.theme
+    let names = ["Red cells", "Platelets", "Plasma"]
+    ui.row(gap: 20.0, w: .Fill) { ui =>
+        // The marker is as big as the tab and behind it
+        let _ = ui.tabs(
+            "kinds", mut s.kind, names, tab: .{ pad_x: 14.0, radius: 8.0 }, marker: .{ w: .Fill, z: -1, pad_y: 0.0, radius: 8.0, bg: t.picked() },
+            style: .{ flow: .Column, gap: 2.0, pad_r: 12.0, w: .Px(150.0), label: "Parts of blood" },
+        )
+        ui.pages("kind", s.kind, names.len, style: .{ w: .Fill }) { ui, i =>
+            ui.text(match i {
+                0 => "Carry oxygen. They keep for 42 days between 2 and 6 °C."
+                1 => "Stop bleeding. They keep for 5 days at room temperature, and only while they're moved."
+                _ => "Carries all the rest. Frozen it keeps for a year."
+            }, w: .Fill)
+        }
     }
 }
 

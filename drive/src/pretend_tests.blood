@@ -51,6 +51,8 @@ struct Pretend {
     dirty: bool = false
     /// It doesn't care for the system's theme
     always_dark: bool = false
+    /// Has a picture without a name in windows between these widths
+    breaks: sp.Vec2 = .{}
     clicked: u64 = 0
     down: u64 = 0
     typed: str = ""
@@ -70,6 +72,10 @@ fn Pretend.view(mut app: Pretend, mut ui: sp.Ui) {
     if app.dirty { app.count += 1 }
     ui.text("${app.count}", key: "count", size: 48.0)
     put(mut ui, 20.0, 10.0, 60.0, 50.0)
+    if ui.size.x > app.breaks.x && ui.size.x < app.breaks.y {
+        ui.block(key: "pic", role: .Image)
+        put(mut ui, 100.0, 10.0, 20.0, 20.0)
+    }
     ui.row(key: "bar", gap: 8.0) { ui =>
         put_open(mut ui, 20.0, 70.0, 300.0, 32.0)
         if app.button(mut ui, "less", "Less", 20.0, 70.0, app.count == 0) { app.count -= 1 }

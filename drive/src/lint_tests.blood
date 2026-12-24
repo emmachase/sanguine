@@ -110,7 +110,23 @@ test "a box under a text counts for contrast, also when the text isn't inside of
     // One that isn't behind all of it, can't be seen or has a picture on it says nothing
     assert linted({ ui => on_backdrop(mut ui, .{ bg: dark }, 40.0) }) == "nothing found\n"
     assert linted({ ui => on_backdrop(mut ui, .{ bg: dark, opacity: 0.0 }, 200.0) }) == "nothing found\n"
-    assert linted({ ui => on_backdrop(mut ui, .{ bg: dark, image: sp.ImageId { n: 1 }, label: " " }, 200.0) }) == "nothing found\n"
+}
+
+test "a text over a picture is told as one that wasn't checked" {
+    let picture = sp.ImageId { n: 1 }
+    let said = "nothing found\nnot checked: contrast of text \"Hint\" #hint. A picture or something the app painted is behind, look at it with shot\n"
+    assert linted({ ui => on_backdrop(mut ui, .{ image: picture, label: " " }, 200.0) }) == said
+    // The picture is around it, with a solid box between them or not
+    for solid in [false, true] {
+        assert linted({ ui => ui.col(key: "page", image: picture, label: " ") { ui =>
+            put_open(mut ui, 0.0, 0.0, 200.0, 100.0)
+            ui.col(key: "card", bg: if solid { sp.WHITE } else { sp.CLEAR }) { ui =>
+                put_open(mut ui, 0.0, 0.0, 200.0, 40.0)
+                ui.text("Hint", key: "hint", fg: sp.BLACK)
+                put(mut ui, 0.0, 0.0, 50.0, 18.0)
+            }
+        } }) == (if solid { "nothing found\n" } else { said.clone() })
+    }
 }
 
 test "what fades out behind a text counts for contrast as far as it's there" {
@@ -347,13 +363,14 @@ test "a matrix says where something is wrong and puts the window back" {
     // The bar goes from 20 to 320, the name and the list from 20 to 220
     assert text == """
         overflow: e7rm box #bar
-          sticks out 120 to the side of es2m window #window, 300 wide from 20 in 200 (only 200 wide)
+          sticks out 120 to the side of es2m window #window, 300 wide from 20 in 200 (only 200 to 300 wide)
           fix: w: .Fill or max_w on it, or scroll_x: true on what's around
         overflow: e0q8 textfield "Name" #name and 1 more
           sticks out 20 to the side of es2m window #window, 200 wide from 20 in 200 (only 200 wide)
           fix: w: .Fill or max_w on it, or scroll_x: true on what's around
         3 findings
         in 8 windows: 2 widths (200, 320), 2 scales, dark and light
+        and every 20 between them, at scale 1 and dark
 
         """
 }
@@ -363,9 +380,9 @@ test "a matrix says when the app only has one theme to look at" {
     let ui = small_window()
     let d = Drive.new()
     let text = app.says(mut d, mut ui, "lint --matrix --rule contrast")
-    assert text.contains("all of them dark\nnot checked: light. The app chooses its theme itself")
+    assert text.contains("all of them dark\nand every 20 between them, at scale 1 and dark\nnot checked: light. The app chooses its theme itself")
     app.always_dark = false
-    assert app.says(mut d, mut ui, "lint --matrix --rule contrast").ends_with("2 scales, dark and light\n")
+    assert app.says(mut d, mut ui, "lint --matrix --rule contrast").contains("2 scales, dark and light\n")
 }
 
 test "a matrix keeps to the sizes the user can make" {
@@ -385,6 +402,19 @@ test "a matrix keeps to the sizes the user can make" {
     ui.most_size = sp.vec2(0.0, 0.0)
     ui.size = sp.vec2(300.0, 300.0)
     assert matrix_widths(ui) == [420.0f32, 672.0]
+    // Every 20 between those, and never more than 60 steps
+    assert widths_between([420.0f32, 480.0, 505.0]) == [440.0f32, 460.0, 500.0]
+    assert widths_between([400.0f32, 2800.0]).len() == 59 && widths_between([400.0f32]).is_empty()
+}
+
+test "a matrix finds what's wrong only between its widths" {
+    let app = Pretend { breaks: sp.vec2(230.0, 290.0) }
+    let ui = small_window()
+    let d = Drive.new()
+    let _ = app.says(mut d, mut ui, "resize 200 300")
+    let text = app.says(mut d, mut ui, "lint --matrix --rule no-alt")
+    assert text.contains("(only 240 to 280 wide)")
+    assert text.ends_with("in 8 windows: 2 widths (200, 320), 2 scales, dark and light\nand every 20 between them, at scale 1 and dark\n")
 }
 
 /// Has every font but "Intre"

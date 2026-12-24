@@ -2,6 +2,7 @@
 namespace sp.drive
 
 pub struct Finding {
+    /// One of [[RULES]], or [[UNJUDGED]]
     pub rule: str
     /// The node, 0 when it's about none
     pub id: u64
@@ -26,6 +27,9 @@ priv fn without_numbers(text: str) -> str {
     }
     out
 }
+
+/// Not a fault: a text whose contrast can't be known, as a picture or something painted by hand is behind it.
+pub const UNJUDGED: str = "unjudged"
 
 /// More than this isn't read anyway, and the first ones often cause the others.
 priv const MOST_FINDINGS: u64 = 20
@@ -344,11 +348,16 @@ priv fn lint_contrast(ui: sp.Ui, n: u64, mut l: Lint, mut refs: Refs) {
     let fg = sp.NO_COLOR
     let size = sp.UNSET
     let weight = sp.Weight.Theme
+    let unknown = false
+    let solid = false
     let at = n.to_u32()
     while at != sp.NIL {
-        // Something painted by hand behind it: unknown colors. Disabled things may be faint.
-        if ui.nodes[at].marks_to > ui.nodes[at].marks_from || ui.nodes[at].style.disabled { return }
-        if ui.nodes[at].style.role == .Image || ui.nodes[at].style.image.n != 0 { return }
+        // Disabled things may be faint, and a text in a picture belongs to it
+        if ui.nodes[at].style.disabled || ui.nodes[at].style.role == .Image { return }
+        // Something painted by hand behind it: unknown colors, unless there's a background in front of that
+        let by_hand = ui.nodes[at].marks_to > ui.nodes[at].marks_from || ui.nodes[at].style.image.n != 0
+        unknown = unknown || (by_hand && !solid)
+        solid = solid || hides(ui.nodes[at].style)
         fg = fg.or_else(ui.nodes[at].style.fg)
         size = sp.or_else(size, ui.nodes[at].style.size)
         if weight == .Theme { weight = ui.nodes[at].style.weight }
@@ -358,8 +367,11 @@ priv fn lint_contrast(ui: sp.Ui, n: u64, mut l: Lint, mut refs: Refs) {
     size = sp.or_else(size, ui.theme.size)
     if ui.text_of(n).trim().is_empty() { return }
     let (colors, opacity) = behind(ui, l, n)
-    if colors.is_empty() { return }
     if opacity * fg.a <= 0.01 { return }
+    if unknown || colors.is_empty() {
+        add(mut l, ui, mut refs, UNJUDGED, n, "", "")
+        return
+    }
     // Rich text: the first part that's too faint speaks for all
     for i in ui.nodes[n].spans_from.to_u64()..ui.nodes[n].spans_to.to_u64() {
         let own = ui.spans[i].fg.or_else(fg)
@@ -371,6 +383,11 @@ priv fn lint_contrast(ui: sp.Ui, n: u64, mut l: Lint, mut refs: Refs) {
     }
     if ui.nodes[n].spans_to > ui.nodes[n].spans_from { return }
     let _ = told_faint(ui, n, fg, opacity, colors, size, weight, mut l, mut refs)
+}
+
+/// Nothing can be seen through it.
+priv fn hides(s: sp.Style) -> bool {
+    s.bg.is_set() && s.bg.a >= 1.0 && s.opacity >= 1.0 && s.fade == (sp.Edges {}) && s.mask.kind == .None && s.outline.n == 0
 }
 
 priv fn told_faint(
@@ -606,11 +623,27 @@ priv fn in_run(rule: str, wanted: str) -> bool { wanted.is_empty() || rule == wa
 
 /// The findings as text. The same thing said about many nodes is said once.
 pub fn findings_text(found: Vec<Finding>, wanted: str) -> str {
+    let out = faults_text(found, wanted)
+    if !in_run("contrast", wanted) { return out }
+    let names: Vec<str> = []
+    let count: u64 = 0
+    for f in found {
+        if f.rule != UNJUDGED { continue }
+        count += 1
+        if names.len() < 3 { names.push(f.who.clone()) }
+    }
+    if count == 0 { return out }
+    if count > 3 { names.push("${count - 3} more") }
+    out.push("not checked: contrast of ${std.text.join(names, ", ")}. A picture or something the app painted is behind, look at it with shot\n")
+    out
+}
+
+priv fn faults_text(found: Vec<Finding>, wanted: str) -> str {
     let out: str = ""
     let count: u64 = 0
     let more: Map<(str, str), u64> = Map.new()
     for f in found {
-        if !in_run(f.rule, wanted) { continue }
+        if f.rule == UNJUDGED || !in_run(f.rule, wanted) { continue }
         count += 1
         let k = (f.rule.clone(), f.what.clone())
         let n = more.lookup(k) ?? 0
