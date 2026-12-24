@@ -43,7 +43,10 @@ struct Pretend {
     name: str = ""
     /// Slides in from this far left
     slide: f32 = 0.0
+    /// Awake for ever without going anywhere, like a spinner
     spin: bool = false
+    /// On its way for ever
+    stuck: bool = false
     /// The view changes something each time
     dirty: bool = false
     clicked: u64 = 0
@@ -104,7 +107,8 @@ fn Pretend.view(mut app: Pretend, mut ui: sg.Ui) {
         ui.wake_in(app.toast_until - ui.now)
     }
     app.slide = (app.slide - 10.0).max(0.0)
-    ui.awake = app.slide > 0.0 || app.spin
+    ui.unsettled = app.slide > 0.0 || app.stuck
+    ui.awake = ui.unsettled || app.spin
 }
 
 priv fn pretend_scroll(ui: sg.Ui) -> f32 {

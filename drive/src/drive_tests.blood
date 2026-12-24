@@ -146,11 +146,11 @@ test "time passes only when asked, and exactly that much" {
 test "what never stands still is named" {
     let b = bench()
     let _ = say(mut b, "snap")
-    // Awake without anything moving, like a caret that blinks
     b.app.spin = true
     assert say(mut b, "idle") == "no change\n"
     let list = b.ui.index.lookup(b.ui.nodes[4].id) ?? 0
     b.ui.kept[list].moving = true
+    b.app.stuck = true
     assert say(mut b, "idle --max 200") == "still moving after 200 ms: the text in ef3k button \"Less\" #less\nno change\n"
 }
 
