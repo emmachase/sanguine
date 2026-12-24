@@ -170,6 +170,7 @@ test "right to left text has odd levels and glyphs from the left, with Windows f
     provide { std.Unsafe } { provide { Native } {
         let text = "${ARABIC} abc"
         let s = shaped(text, .{})
+        assert WindowsFonts.failure() == ""
         assert is_sound(s, text)
         assert s.runs[0].level == 1
         assert s.runs[s.runs.len() - 1].level == 2
@@ -222,6 +223,13 @@ test "empty text still has a line's height with Windows fonts" {
     } }
 }
 
+test "control characters are spaces with Windows fonts" {
+    provide { std.Unsafe } { provide { Native } {
+        let s = shaped("a\tb", .{})
+        assert s.glyphs.len() == 3 && s.glyphs[1].id == shaped(" ", .{}).glyphs[0].id
+    } }
+}
+
 test "long text is cut into runs with Windows fonts" {
     provide { std.Unsafe } { provide { Native } {
         let text = "abc\u{1f600}".repeat(9000)
@@ -252,6 +260,8 @@ test "a letter is as tall as Windows fonts say" {
         assert h.pixels[(h.h / 2 * h.w + h.w / 2).to_u64()] == 255
         let space = image(" ", 200.0, 0, .{})
         assert space.w == 0 && space.h == 0 && space.pixels.len() == 0
+        let huge = image("H", 1000.0, 0, .{ font: "Segoe UI" })
+        assert huge.h >= 700 && huge.h <= 702
     } }
 }
 
@@ -268,6 +278,7 @@ test "quarters of a pixel move the coverage with Windows fonts" {
                     moment += c * (i.left.to_f32() + x.to_f32())
                 }
             }
+            assert sum > 0.0
             let center = moment / sum
             // DirectWrite has a grid of its own of about a seventh of a pixel, so steps aren't quite the same.
             if sub == 0 { first = center } else { assert near(center - before, 0.25, 0.12) }
@@ -304,8 +315,8 @@ test "an icon font from a file or bytes works next to Windows fonts" {
         // Letters an icon font doesn't have come from another.
         let mixed = shaped("\u{e713} a", .{ font: "Segoe Fluent Icons" })
         assert mixed.glyphs[mixed.glyphs.len() - 1].id != 0
-        let failed = try { WindowsFonts.add_file("C:/no/such.ttf")?; false } catch { _ => true }
-        assert failed
+        let failed = try { WindowsFonts.add_file("C:/no/such.ttf")? } catch { sg.com.Failed { code, what } => "$what: $code" }
+        assert failed.starts_with("CreateFontFileReference: ")
     } }
 }
 

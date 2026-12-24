@@ -18,6 +18,8 @@ pub struct TextContrast {
 
 /// What only this layer can do.
 pub service WindowsFonts {
+    /// The call that failed last in [[sg.Fonts]], which has no way to say so, with its HRESULT. Empty if none did.
+    fn failure() -> str;
     fn contrast() -> TextContrast fails { sg.com.Failed };
     /// Makes the fonts in a file known and returns the name of the first family, for `TextSpec.font`.
     fn add_file(path: str) -> str fails { sg.com.Failed };
@@ -32,18 +34,32 @@ pub layer DWrite: sg.Fonts, WindowsFonts needs { Dw, Kernel, sg.com.Unknown, std
     let state: std.sync.Shared<std.sync.Mutex<Engine>> = share_engine()
     defer unshare_engine(move state)
 
-    /// Text that can't be shaped comes out empty.
+    /// Text that can't be shaped comes out empty, see [[WindowsFonts.failure]].
     fn shape(text: str, spec: sg.TextSpec, mut out: sg.Shaped) {
         std.sync.Shared.with_mutex(state) { mut e =>
-            try { shape_text(mut e, text, spec, mut out)? } catch { _ => { out = .{} } }
+            try { shape_text(mut e, text, spec, mut out)? } catch {
+                sg.com.Failed { code, what } => {
+                    out = .{}
+                    e.failure = "$what: $code"
+                }
+            }
         }
     }
 
+    /// DirectWrite draws at most 524288 pixels (Segoe UI's "W" at 900 px). A glyph, or a layer of an emoji, that is
+    /// larger comes out empty. Colored layers that should have the text's color are black.
     fn raster(font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage) {
         std.sync.Shared.with_mutex(state) { mut e =>
-            try { raster_glyph(mut e, font, glyph, px, sub, mut out)? } catch { _ => { out = .{} } }
+            try { raster_glyph(mut e, font, glyph, px, sub, mut out)? } catch {
+                sg.com.Failed { code, what } => {
+                    out = .{}
+                    e.failure = "$what: $code"
+                }
+            }
         }
     }
+
+    fn failure() -> str { std.sync.Shared.with_mutex(state) { mut e => e.failure.clone() } }
 
     fn contrast() -> TextContrast fails { sg.com.Failed } {
         std.sync.Shared.with_mutex(state) { mut e => read_contrast(e)? }

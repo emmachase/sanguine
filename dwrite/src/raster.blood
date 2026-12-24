@@ -14,6 +14,11 @@ struct ColorLayer { analysis: u64, bounds: Rect, bgra: [u32; 4] }
 
 fn raster_glyph(mut e: Engine, font: u32, glyph: u32, px: f32, sub: u32, mut out: sg.GlyphImage)
     needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
+    // `out` may be used again from another glyph.
+    out.w = 0
+    out.h = 0
+    out.color = false
+    out.pixels.clear()
     let face = e.faces[font.to_u64()]
     // One glyph at the origin
     reserve_glyphs(mut e, 1)
@@ -81,7 +86,7 @@ fn raster_color(mut e: Engine, run: GlyphRun, x: f32, mut out: sg.GlyphImage) ->
         blend_layers(mut e, layers, whole, mut out)?
         Option<sg.com.Failed>.None
     } catch { failed => .Some(failed) }
-    for i in 0..layers.len() { sg.com.release(mut layers[i].analysis) }
+    for l in mut layers { sg.com.release(mut l.analysis) }
     match move done { .Some(failed) => fail failed, .None => true }
 }
 

@@ -6,7 +6,7 @@ const LONGEST_RUN: u64 = 16000
 const MORE_ROOM: i32 = -2147024774
 
 /// Turns the text into UTF-16 for DirectWrite and says whether it is all ASCII.
-/// Control characters become spaces, the core lays out tabs and lines.
+/// Control characters become spaces, a tab one that is as wide as any other.
 fn load_text(mut e: Engine, text: str) -> bool needs { Kernel, std.Unsafe } {
     let bytes: [u8] = text
     reserve_text(mut e, bytes.len + 1)

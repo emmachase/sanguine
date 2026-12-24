@@ -60,6 +60,7 @@ pub struct Engine {
     added: Vec<u64> = []
     /// Coverage of one color layer
     layer: Vec<u8> = []
+    failure: str = ""
 }
 
 fn open_engine() -> Engine needs { Dw, Kernel, sg.com.Unknown, std.Unsafe } fails { sg.com.Failed } {
@@ -78,8 +79,8 @@ fn close_engine(move e: Engine) needs { Dw, Kernel, sg.com.Unknown, std.Unsafe }
         let face = key.face
         sg.com.release(mut face)
     }
-    for i in 0..e.faces.len() { sg.com.release(mut e.faces[i].face) }
-    for i in 0..e.added.len() { sg.com.release(mut e.added[i]) }
+    for f in mut e.faces { sg.com.release(mut f.face) }
+    for collection in mut e.added { sg.com.release(mut collection) }
     if e.loader != 0 { let _ = Dw.use_object(sg.com.slot(e.factory, 14), e.factory, e.loader) }
     sg.com.release(mut e.loader)
     sg.com.release(mut e.system)
