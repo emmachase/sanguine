@@ -9,17 +9,17 @@ namespace sg
 /// What an app provides around its loop: `provide { std.Unsafe } { provide { sg.Native } { .. } }`.
 /// Apps that open the system's dialogs or menus put `provide { sg.Dialogs } { .. }` inside of that.
 pub bundle Native = {
-    sg.win.Sys, sg.wayland.Native, FontParts, sg.d3d12.Parts, sg.vulkan.Native, NoDialogs, NotDriven,
+    sg.win.Sys, sg.wayland.Native, sg.bus.Libc, FontParts, sg.d3d12.Parts, sg.vulkan.Native, NoDialogs, NotDriven,
 }
 
 /// The same for a build that agents and scripts can drive with `sg`, 700 KB bigger. Apps have a second entry point for it:
 /// `blood build app.dev`.
 pub bundle Dev = {
-    sg.win.Sys, sg.wayland.Native, FontParts, sg.d3d12.Parts, sg.vulkan.Native, NoDialogs, Driven,
+    sg.win.Sys, sg.wayland.Native, sg.bus.Libc, FontParts, sg.d3d12.Parts, sg.vulkan.Native, NoDialogs, Driven,
 }
 
 /// The platforms themselves
-pub bundle Basics = { sg.win.Sys, sg.wayland.Native, FontParts, sg.d3d12.Parts, sg.vulkan.Native }
+pub bundle Basics = { sg.win.Sys, sg.wayland.Native, sg.bus.Libc, FontParts, sg.d3d12.Parts, sg.vulkan.Native }
 
 /// Windows, and what a program has without one
 pub bundle Systems = { sg.win.Sys, sg.wayland.Native }
@@ -107,7 +107,7 @@ fn host_surface(h: Host) -> (u64, u64) {
 
 fn host_close(mut h: Host) needs { Native, std.Unsafe } {
     if std.os.target() is .Windows { h.win.close() }
-    if std.os.target() is .Linux { for w in mut h.way { w.win.close() } }
+    if std.os.target() is .Linux { for w in mut h.way { w.close() } }
     h = .{}
 }
 

@@ -1,0 +1,139 @@
+namespace sg.bus
+
+/// The same bytes again, to read.
+priv fn reader_of(mut w: Writer) -> Reader { Reader { bytes: std.mem.take(mut w.bytes) } }
+
+test "the bus is told who we are" {
+    // 1000 is 31 30 30 30 in hexadecimal
+    assert greeting(1000).view_of() == b"\x00AUTH EXTERNAL 31303030\r\nBEGIN\r\n"
+}
+
+test "a dialog is asked for with all it needs" {
+    let q: sg.Question = .OpenFile {
+        title: "Open", kinds: [.{ name: "Pictures", endings: ["png", "7z"] }, .{ name: "All", endings: [] }], many: true, folder: "/a",
+    }
+    let w = file_call(q, "wayland:x", "t1")
+    let r = reader_of(mut w)
+    assert r.text() == "wayland:x" && r.text() == "Open"
+    let end = r.open(8)
+    let names: Vec<str> = []
+    let patterns: Vec<str> = []
+    let folder: Vec<u8> = []
+    while r.more(end) {
+        r.align(8)
+        let name = r.text()
+        names.push(name.clone())
+        match name {
+            "filters" => {
+                assert r.holds("a(sa(us))")
+                let kinds = r.open(8)
+                while r.more(kinds) {
+                    r.align(8)
+                    patterns.push(r.text())
+                    let list = r.open(8)
+                    while r.more(list) {
+                        r.align(8)
+                        assert r.uint() == 0
+                        patterns.push(r.text())
+                    }
+                }
+            },
+            "current_folder" => {
+                assert r.holds("ay")
+                let bytes = r.open(1)
+                while r.more(bytes) { folder.push(r.byte()) }
+            },
+            _ => { let _ = r.holds("") },
+        }
+    }
+    assert !r.broken && r.at == r.bytes.len()
+    assert names == ["handle_token", "modal", "current_folder", "filters", "multiple"]
+    assert patterns == ["Pictures", "*.[pP][nN][gG]", "*.7[zZ]", "All", "*"] && folder.view_of() == b"/a\0"
+}
+
+/// What the portal says at the end of a dialog.
+priv fn answer_with(code: u32) -> Reader {
+    let w = Writer {}
+    w.uint(code)
+    let all = w.open(8)
+    w.entry("choices", "a(ss)")
+    let none = w.open(8)
+    w.close(none)
+    w.entry("uris", "as")
+    w.texts(["file:///home/me/a%20b.txt", "https://x.y/z", "file:///c"])
+    w.close(all)
+    reader_of(mut w)
+}
+
+test "what was chosen comes out of the answer" {
+    assert chosen_files(answer_with(0)) == ["/home/me/a b.txt", "/c"]
+    assert chosen_files(answer_with(1)).is_empty() && chosen_files(.{}).is_empty()
+}
+
+test "a menu has its keys, lines and numbers" {
+    assert menu_label("&Open my_file") == "_Open my__file" && menu_label("This && that") == "This & that"
+    let t = Tray { key: "tray", tip: "", items: ["&Show", "", "Quit"], w: 0, h: 0, rgba: [] }
+    let w = Writer {}
+    w.menu_node(t, 0, true)
+    let r = reader_of(mut w)
+    assert r.int() == 0
+    r.skip("a{sv}")
+    let end = r.open(1)
+    let seen: Vec<str> = []
+    while r.more(end) {
+        assert r.holds("(ia{sv}av)")
+        r.align(8)
+        seen.push("${r.int()}")
+        let looks = r.open(8)
+        while r.more(looks) {
+            r.align(8)
+            seen.push(r.text())
+            assert r.holds("s")
+            seen.push(r.text())
+        }
+        assert !r.more(r.open(1))
+    }
+    assert !r.broken && seen == ["1", "label", "_Show", "2", "type", "separator", "3", "label", "Quit"]
+}
+
+test "an icon has its alpha first" {
+    let t = Tray { key: "", tip: "", items: [], w: 1, h: 2, rgba: [1, 2, 3, 4, 5, 6, 7, 8] }
+    let w = Writer {}
+    assert w.item_property(t, "IconPixmap") && !w.item_property(t, "Nothing")
+    let bytes = w.bytes.view_of()
+    assert bytes[bytes.len - 8..] == [4, 1, 2, 3, 8, 5, 6, 7]
+    // Pixels that aren't there make no icon
+    let wrong = Tray { w: 9, ..t.clone() }
+    let empty = Writer {}
+    assert empty.item_property(wrong, "IconPixmap") && empty.bytes.view_of() == b"\x07a(iiay)\0\0\0\0\0\0\0\0"
+}
+
+test "a notification is no HTML" {
+    let w = note_call("app", "A < B", "<b> & co", ["Undo"])
+    let r = reader_of(mut w)
+    assert r.text() == "app" && r.uint() == 0 && r.text() == "" && r.text() == "A < B"
+    assert r.text() == "&lt;b&gt; &amp; co" && r.texts() == ["default", "", "0", "Undo"]
+    r.skip("a{sv}")
+    assert r.int() == -1 && r.at == r.bytes.len()
+}
+
+test "any name of an app is a name on the bus" {
+    assert single_name("my-app") == "sanguine.Single._my-app"
+    assert single_name("7 \u{fc}") == "sanguine.Single._7_32_195_188"
+    let long = ""
+    for i in 0..400 { long.push("a") }
+    assert single_name(long).len() == 255
+}
+
+test "a path is an address" { assert file_address("/a b/100%#\u{fc}.txt") == "file:///a%20b/100%25%23%C3%BC.txt" }
+
+test "starting at login is a file with a command" {
+    assert login_entry("My app", "/opt/my app/100%", "--hidden \"a b\"")
+        == "[Desktop Entry]\nType=Application\nName=My app\nExec=\"/opt/my app/100%%\" --hidden \"a b\"\n"
+    // Escaped for the command, and then again for the file
+    assert quoted("a\"b$$c\\d") == "\"a\\\"b\\$$c\\\\d\"" && in_entry("a\\b\nc") == "a\\\\b\\nc"
+    assert login_entry("a", "/a", "").ends_with("Exec=\"/a\"\n")
+    assert file_name("a/b") == "a-b.desktop"
+    assert entry_counts("[Desktop Entry]\nExec=/a\n") && !entry_counts("")
+    assert !entry_counts("Exec=/a\nHidden = true\n") && !entry_counts("X-GNOME-Autostart-enabled=false\n")
+}

@@ -1,0 +1,94 @@
+/// Starting with the session, by a file in `~/.config/autostart`. That's no matter of the bus, but of the desktop.
+namespace sg.bus
+
+/// Starts this program with `arguments` when the user signs in, or no longer. `name` is what the user sees in the list of
+/// such programs. `arguments` are written as in a shell. False when the file couldn't be written.
+pub fn start_at_login(name: str, on: bool, arguments: str = "") -> bool needs { Native, std.Unsafe } {
+    let folder = config_folder()
+    if folder.is_empty() { return false }
+    let file = "$folder/autostart/${file_name(name)}"
+    if !on { return remove_file(file) || !has_file(file) }
+    // An AppImage's program is only there while it runs, but it says where it lies itself
+    let program = variable("APPIMAGE")
+    if program.is_empty() { program = link_at("/proc/self/exe") }
+    if program.is_empty() { return false }
+    make_folder(folder)
+    make_folder("$folder/autostart")
+    write_file(file, login_entry(name, program, arguments))
+}
+
+pub fn starts_at_login(name: str) -> bool needs { Native, std.Unsafe } {
+    let folder = config_folder()
+    !folder.is_empty() && entry_counts(read_file("$folder/autostart/${file_name(name)}"))
+}
+
+priv fn config_folder() -> str needs { sg.wayland.Sys, std.Unsafe } {
+    let set = variable("XDG_CONFIG_HOME")
+    if set.starts_with("/") { return set }
+    let home = variable("HOME")
+    if home.is_empty() { "" } else { "$home/.config" }
+}
+
+fn file_name(name: str) -> str { "${name.replace("/", "-").replace("\0", "")}.desktop" }
+
+/// Desktops leave an entry there and switch it off, when the user does that in their settings.
+fn entry_counts(entry: str) -> bool {
+    if entry.is_empty() { return false }
+    for line in std.text.lines(entry) {
+        let plain = line.replace(" ", "")
+        if plain == "Hidden=true" || plain == "X-GNOME-Autostart-enabled=false" { return false }
+    }
+    true
+}
+
+fn login_entry(name: str, program: str, arguments: str) -> str {
+    // Every line of an entry has its own backslashes, on top of those of the command
+    let command = "${quoted(program)} ${arguments.replace("%", "%%")}"
+    "[Desktop Entry]\nType=Application\nName=${in_entry(name)}\nExec=${in_entry(command.trim().clone())}\n"
+}
+
+/// A word of a command, where `%` starts a placeholder.
+fn quoted(word: str) -> str {
+    let out = word.replace("%", "%%")
+    for c in ["\\", "\"", "`", "$$"] { out = out.replace(c, "\\$c") }
+    "\"$out\""
+}
+
+fn in_entry(value: str) -> str { value.replace("\\", "\\\\").replace("\n", "\\n") }
+
+priv fn make_folder(path: str) needs { Libc } {
+    if std.os.target() is .Linux { let _ = Libc.mkdir(sg.wayland.c_text(path).view_of(), 0x1c0) }
+}
+
+priv fn remove_file(path: str) -> bool needs { Libc } {
+    if std.os.target() is .Linux { Libc.unlink(sg.wayland.c_text(path).view_of()) == 0 } else { false }
+}
+
+priv fn has_file(path: str) -> bool needs { sg.wayland.Sys } {
+    if !(std.os.target() is .Linux) { return false }
+    let fd = sg.wayland.Sys.open(sg.wayland.c_text(path).view_of(), 0x80000, 0)
+    if fd < 0 { return false }
+    let _ = sg.wayland.Sys.close(fd)
+    true
+}
+
+/// The start of a small file, empty when it's not there.
+priv fn read_file(path: str) -> str needs { sg.wayland.Sys } {
+    if !(std.os.target() is .Linux) { return "" }
+    let fd = sg.wayland.Sys.open(sg.wayland.c_text(path).view_of(), 0x80000, 0)
+    if fd < 0 { return "" }
+    let room: [u8; 8192] = [0; 8192]
+    let n = sg.wayland.Sys.read(fd, mut room)
+    let _ = sg.wayland.Sys.close(fd)
+    if n <= 0 { "" } else { std.text.from_utf8_lossy(room[0..n.to_u64()]) }
+}
+
+priv fn write_file(path: str, text: str) -> bool needs { sg.wayland.Sys } {
+    if !(std.os.target() is .Linux) { return false }
+    // To write only, make it or empty it
+    let fd = sg.wayland.Sys.open(sg.wayland.c_text(path).view_of(), 0x80241, 0x1a4)
+    if fd < 0 { return false }
+    let n = sg.wayland.Sys.write(fd, text)
+    let _ = sg.wayland.Sys.close(fd)
+    n == text.len().to_i64()
+}

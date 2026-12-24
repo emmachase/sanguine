@@ -1,0 +1,314 @@
+/// The icon next to the clock and its menu. The app only offers them, by the rules that KDE made (StatusNotifierItem and
+/// dbusmenu): the desktop asks for the picture and the items, draws both and says what was pressed. Only in the program
+/// when the app calls [[tray]]. GNOME needs an extension for it.
+namespace sg.bus
+
+const WATCHER: str = "org.kde.StatusNotifierWatcher"
+const ITEM_PATH: str = "/StatusNotifierItem"
+const ITEM_INTERFACE: str = "org.kde.StatusNotifierItem"
+const MENU_PATH: str = "/MenuBar"
+const MENU_INTERFACE: str = "com.canonical.dbusmenu"
+
+/// Straight RGBA, 4 bytes for each pixel.
+pub struct Icon { pub w: u32 = 0, pub h: u32 = 0, pub rgba: Vec<u8> = [] }
+
+@derive(bind.Pack)
+struct Tray {
+    key: str
+    tip: str
+    /// Those of the menu, where an empty one is a line
+    items: Vec<str>
+    w: u32
+    h: u32
+    rgba: Vec<u8>
+    /// Counts the changes of the menu
+    revision: u32 = 1
+}
+
+/// Puts an icon next to the clock, or changes it. `items` are its menu, an empty one is a line and a `&` before a letter
+/// makes it the key for the item. A click counts as the first of them, so that should be what people want most, like
+/// opening the window. The answers are [[sg.Answer.Item]] to `key`.
+pub fn tray(desk: u64, key: str, tip: str, items: [str], icon: Icon) needs { Native, std.Unsafe } {
+    if !is_open(desk) { return }
+    let t = Tray { key: key.clone(), tip: tip.clone(), items: items.to_vec(), w: icon.w, h: icon.h, rgba: icon.rgba.clone() }
+    if own(desk).parts[TRAY].call == 0 {
+        keep_tray(desk, t)
+        let w = Writer {}
+        w.text(tray_name(desk))
+        w.uint(4)
+        let _ = bus_call(desk, "RequestName", "su", w)
+        listen(desk, owner_rule(WATCHER))
+        show_tray(desk)
+        return
+    }
+    t.revision = kept_tray(desk).revision + 1
+    keep_tray(desk, t)
+    for change in ["NewIcon", "NewToolTip", "NewTitle"] {
+        let _ = send(desk, .{ kind: SIGNAL, path: ITEM_PATH, interface: ITEM_INTERFACE, member: change.clone() }, .{})
+    }
+    let w = Writer {}
+    w.uint(t.revision)
+    // All of it
+    w.int(0)
+    let _ = send(desk, .{
+        kind: SIGNAL, path: MENU_PATH, interface: MENU_INTERFACE, member: "LayoutUpdated", signature: "ui",
+    }, w)
+}
+
+/// Takes the icon away. That also happens when the window closes.
+pub fn no_tray(desk: u64) needs { Native, std.Unsafe } {
+    if !is_open(desk) || own(desk).parts[TRAY].call == 0 { return }
+    forget(desk, TRAY)
+    listen(desk, owner_rule(WATCHER), false)
+    let w = Writer {}
+    w.text(tray_name(desk))
+    let _ = bus_call(desk, "ReleaseName", "s", w)
+}
+
+/// Different for every window of every program.
+priv fn tray_name(desk: u64) -> str needs { Libc } {
+    let id: i32 = 0
+    if std.os.target() is .Linux { id = Libc.getpid() }
+    "$ITEM_INTERFACE-$id-${desk / 16}"
+}
+
+/// Tells the desktop's list of icons about this one.
+priv fn show_tray(desk: u64) needs { Native, std.Unsafe } {
+    let w = Writer {}
+    w.text(tray_name(desk))
+    let _ = send(desk, .{
+        to: WATCHER, path: "/StatusNotifierWatcher", interface: WATCHER, member: "RegisterStatusNotifierItem", signature: "s",
+    }, w)
+}
+
+priv fn kept_tray(desk: u64) -> Tray needs { std.Unsafe } {
+    unpacked<Tray>(memory(desk, TRAY).view_of()) ?? Tray { key: "", tip: "", items: [], w: 0, h: 0, rgba: [] }
+}
+
+priv fn keep_tray(desk: u64, t: Tray) needs { Native, std.Unsafe } {
+    remember(desk, TRAY, Libc.tray_address().raw(), packed(t).view_of())
+}
+
+@c_fn("sg_bus_tray")
+pub fn sg_bus_tray(desk: u64, what: u32, at: u64, len: u64) -> u32 {
+    provide { std.Unsafe } { provide { Native } {
+        if what == M_MESSAGE && hear_tray(desk, read_message(sg.wayland.bytes_at(at, len).view_of())) { 1 } else { 0 }
+    } }
+}
+
+priv fn hear_tray(desk: u64, m: Message) -> bool needs { Native, std.Unsafe } {
+    // The list starts, or starts again
+    if owner_changed(m, WATCHER) == .Some(true) { show_tray(desk) }
+    if m.head.kind != CALL || (m.head.path != ITEM_PATH && m.head.path != MENU_PATH) { return false }
+    let t = kept_tray(desk)
+    let r = m.body.clone()
+    let menu = m.head.path == MENU_PATH
+    let w = Writer {}
+    let signature = match m.head.member {
+        // Both have properties
+        "GetAll" => {
+            let all = w.open(8)
+            for name in std.text.split(if menu { MENU_NAMES } else { ITEM_NAMES }, ",") {
+                w.align(8)
+                w.text(name)
+                let _ = if menu { w.menu_property(name) } else { w.item_property(t, name) }
+            }
+            w.close(all)
+            "a{sv}"
+        },
+        "Get" => {
+            let _ = r.text()
+            let name = r.text()
+            if !(if menu { w.menu_property(name) } else { w.item_property(t, name) }) { return false }
+            "v"
+        },
+        // Where the pointer is doesn't matter to us
+        "Activate" => {
+            press_tray(desk, t, 0)
+            ""
+        },
+        "SecondaryActivate" | "ContextMenu" | "Scroll" => "",
+        // Comes right before the press it's for
+        "ProvideXdgActivationToken" => {
+            tell(desk, .{ kind: T_TOKEN, key: r.text() })
+            ""
+        },
+        "GetLayout" => {
+            let (parent, depth) = (r.int(), r.int())
+            w.uint(t.revision)
+            w.menu_node(t, parent, depth != 0)
+            "u(ia{sv}av)"
+        },
+        "GetGroupProperties" => {
+            let ids: Vec<i32> = []
+            let end = r.open(4)
+            while r.more(end) { ids.push(r.int()) }
+            // None means all
+            if ids.is_empty() { for i in 0..t.items.len() + 1 { ids.push(i.to_i32()) } }
+            let all = w.open(8)
+            for id in ids {
+                w.align(8)
+                w.int(id)
+                w.menu_looks(t, id)
+            }
+            w.close(all)
+            "a(ia{sv})"
+        },
+        "Event" => {
+            let id = r.int()
+            if r.text() == "clicked" { press_tray(desk, t, id - 1) }
+            ""
+        },
+        "EventGroup" => {
+            let end = r.open(8)
+            while r.more(end) {
+                r.align(8)
+                let id = r.int()
+                let clicked = r.text() == "clicked"
+                r.skip("vu")
+                if clicked { press_tray(desk, t, id - 1) }
+            }
+            w.texts([])
+            "ai"
+        },
+        // It's never late
+        "AboutToShow" => {
+            w.flag(false)
+            "b"
+        },
+        "AboutToShowGroup" => {
+            w.texts([])
+            w.texts([])
+            "aiai"
+        },
+        _ => return false,
+    }
+    answer(desk, m, signature, w)
+    true
+}
+
+priv fn press_tray(desk: u64, t: Tray, item: i32) needs { Native, std.Unsafe } {
+    if item >= 0 && item.to_u64() < t.items.len() && !t.items[item.to_u64()].is_empty() {
+        tell(desk, .{ kind: T_ITEM, key: t.key.clone(), n: item.to_u32() })
+    }
+}
+
+const ITEM_NAMES: str = "Category,Id,Title,Status,WindowId,IconName,IconPixmap,ToolTip,ItemIsMenu,Menu"
+const MENU_NAMES: str = "Version,TextDirection,Status,IconThemePath"
+
+/// Writes a property as a `v`. False when there's none with this name.
+priv fn Writer.menu_property(mut w: Writer, name: str) -> bool {
+    match name {
+        "Version" => {
+            w.kind("u")
+            w.uint(3)
+        },
+        "TextDirection" => w.text_value("ltr"),
+        "Status" => w.text_value("normal"),
+        "IconThemePath" => {
+            w.kind("as")
+            w.texts([])
+        },
+        _ => return false,
+    }
+    true
+}
+
+/// The same for the icon.
+fn Writer.item_property(mut w: Writer, t: Tray, name: str) -> bool {
+    match name {
+        "Category" => w.text_value("ApplicationStatus"),
+        "Id" => w.text_value(if t.key.is_empty() { "sanguine" } else { t.key.clone() }),
+        "Title" => w.text_value(t.tip),
+        "Status" => w.text_value("Active"),
+        "WindowId" => {
+            w.kind("i")
+            w.int(0)
+        },
+        "ItemIsMenu" => {
+            w.kind("b")
+            w.flag(false)
+        },
+        "Menu" => {
+            w.kind("o")
+            w.text(MENU_PATH)
+        },
+        // One that every theme has, when the app has no picture
+        "IconName" => w.text_value(if t.rgba.is_empty() { "application-x-executable" } else { "" }),
+        "IconPixmap" => {
+            w.kind("a(iiay)")
+            let all = w.open(8)
+            w.icon(t)
+            w.close(all)
+        },
+        "ToolTip" => {
+            w.kind("(sa(iiay)ss)")
+            w.align(8)
+            w.text("")
+            let none = w.open(8)
+            w.close(none)
+            w.text(t.tip)
+            w.text("")
+        },
+        _ => return false,
+    }
+    true
+}
+
+priv fn Writer.text_value(mut w: Writer, text: str) {
+    w.kind("s")
+    w.text(text)
+}
+
+/// `(iiay)`, with the alpha first.
+priv fn Writer.icon(mut w: Writer, t: Tray) {
+    if t.w == 0 || t.rgba.len() != t.w.to_u64() * t.h.to_u64() * 4 { return }
+    w.align(8)
+    w.uint(t.w)
+    w.uint(t.h)
+    let pixels = w.open(1)
+    for i in 0..t.rgba.len() / 4 {
+        w.byte(t.rgba[i * 4 + 3])
+        for c in 0u64..3 { w.byte(t.rgba[i * 4 + c]) }
+    }
+    w.close(pixels)
+}
+
+/// `(ia{sv}av)`: a number, how it looks and what's in it. 0 is the menu itself, and its items count from 1.
+fn Writer.menu_node(mut w: Writer, t: Tray, id: i32, with_items: bool) {
+    w.align(8)
+    w.int(id)
+    w.menu_looks(t, id)
+    let inside = w.open(1)
+    if id == 0 && with_items {
+        for i in 0..t.items.len() {
+            w.kind("(ia{sv}av)")
+            w.menu_node(t, i.to_i32() + 1, false)
+        }
+    }
+    w.close(inside)
+}
+
+/// `a{sv}`. What's left out is as usual.
+priv fn Writer.menu_looks(mut w: Writer, t: Tray, id: i32) {
+    let all = w.open(8)
+    if id == 0 {
+        w.entry("children-display", "s")
+        w.text("submenu")
+    } else if id > 0 && id.to_u64() <= t.items.len() {
+        let item = t.items[id.to_u64() - 1].clone()
+        if item.is_empty() {
+            w.entry("type", "s")
+            w.text("separator")
+        } else {
+            w.entry("label", "s")
+            w.text(menu_label(item))
+        }
+    }
+    w.close(all)
+}
+
+/// Windows marks the key of an item with `&`, and this with `_`. Twice it's the character itself.
+fn menu_label(item: str) -> str {
+    item.replace("_", "__").replace("&&", "\0").replace("&", "_").replace("\0", "&")
+}

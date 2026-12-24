@@ -1,0 +1,45 @@
+/// Showing a file where it lies. Only in the program when the app calls [[reveal]].
+namespace sg.bus
+
+/// Opens the file manager with this file selected, or the folder it's in when no file manager can do that.
+pub fn reveal(desk: u64, path: str) needs { Native, std.Unsafe } {
+    let folder = path[0..(path.rfind("/") ?? return)].clone()
+    if folder.is_empty() { folder = "/" }
+    if !is_open(desk) {
+        sg.wayland.open_url(folder)
+        return
+    }
+    let w = Writer {}
+    w.texts([file_address(path)])
+    w.text("")
+    let serial = send(desk, .{
+        to: "org.freedesktop.FileManager1", path: "/org/freedesktop/FileManager1", interface: "org.freedesktop.FileManager1",
+        member: "ShowItems", signature: "ass",
+    }, w)
+    // Of several at once only the last one gets another chance
+    let kept = Writer {}
+    kept.uint(serial)
+    kept.text(folder)
+    remember(desk, REVEAL, Libc.reveal_address().raw(), kept.bytes.view_of())
+}
+
+/// `file:///home/me/a%20b.txt`
+fn file_address(path: str) -> str {
+    let out = "file://"
+    std.enc.push_percent(mut out, path, .Path)
+    out
+}
+
+@c_fn("sg_bus_reveal")
+pub fn sg_bus_reveal(desk: u64, what: u32, at: u64, len: u64) -> u32 {
+    provide { std.Unsafe } { provide { Native } {
+        let r = Reader { bytes: memory(desk, REVEAL) }
+        let serial = r.uint()
+        if what != M_MESSAGE { return 0 }
+        let m = read_message(sg.wayland.bytes_at(at, len).view_of())
+        if m.head.reply_to != serial { return 0 }
+        if m.head.kind == ERROR { sg.wayland.open_url(r.text()) }
+        forget(desk, REVEAL)
+    } }
+    1
+}

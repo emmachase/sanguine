@@ -47,36 +47,53 @@ pub fn message_size(first: [u8]) -> u64 {
     if size > LARGEST { 0 } else { size }
 }
 
+// The numbers of the fields in a header
+const F_PATH: u64 = 1
+const F_INTERFACE: u64 = 2
+const F_MEMBER: u64 = 3
+const F_ERROR: u64 = 4
+const F_REPLY_TO: u64 = 5
+const F_TO: u64 = 6
+const F_FROM: u64 = 7
+const F_SIGNATURE: u64 = 8
+
 pub fn read_message(bytes: [u8]) -> Message {
     let r = Reader { bytes: bytes.to_vec(), at: 1 }
-    let m = Message { head: Head { kind: r.byte() } }
-    m.silent = r.byte() & 1 != 0
+    let kind = r.byte()
+    let silent = r.byte() & 1 != 0
     r.at = 8
-    m.serial = r.uint()
+    let serial = r.uint()
+    let reply_to: u32 = 0
+    let texts: Vec<str> = ["" for _ in 0..F_SIGNATURE + 1]
     let end = r.open(8)
     while r.more(end) {
         r.align(8)
-        let field = r.byte()
-        let kind = r.kind()
-        match field {
-            1 => m.head.path = r.text(),
-            2 => m.head.interface = r.text(),
-            3 => m.head.member = r.text(),
-            4 => m.head.error = r.text(),
-            5 => m.head.reply_to = r.uint(),
-            6 => m.head.to = r.text(),
-            7 => m.from = r.text(),
-            8 => m.head.signature = r.kind(),
-            _ => r.skip(kind),
+        let field = r.byte().to_u64()
+        let holds = r.kind()
+        if holds == "u" {
+            let v = r.uint()
+            if field == F_REPLY_TO { reply_to = v }
+        } else if holds != "s" && holds != "o" && holds != "g" {
+            r.skip(holds)
+        } else {
+            let text = if holds == "g" { r.kind() } else { r.text() }
+            if field < texts.len() { texts[field] = move text }
         }
     }
     r.align(8)
     let at = if r.broken { bytes.len } else { r.at }
-    m.body = Reader { bytes: bytes[at..].to_vec(), broken: r.broken }
-    m
+    Message {
+        head: Head {
+            kind, reply_to, to: std.mem.take(mut texts[F_TO]), path: std.mem.take(mut texts[F_PATH]),
+            interface: std.mem.take(mut texts[F_INTERFACE]), member: std.mem.take(mut texts[F_MEMBER]),
+            error: std.mem.take(mut texts[F_ERROR]), signature: std.mem.take(mut texts[F_SIGNATURE]),
+        },
+        from: std.mem.take(mut texts[F_FROM]), serial, silent,
+        body: Reader { bytes: bytes[at..].to_vec(), broken: r.broken },
+    }
 }
 
-pub fn write_message(head: Head, serial: u32, body: Writer) -> Vec<u8> {
+pub fn write_message(move head: Head, serial: u32, body: Writer) -> Vec<u8> {
     let w = Writer {}
     w.byte('l')
     w.byte(head.kind)
@@ -86,35 +103,31 @@ pub fn write_message(head: Head, serial: u32, body: Writer) -> Vec<u8> {
     w.uint(body.bytes.len().to_u32())
     w.uint(serial)
     let fields = w.open(8)
-    w.field(1, "o", head.path)
-    w.field(2, "s", head.interface)
-    w.field(3, "s", head.member)
-    w.field(4, "s", head.error)
     if head.reply_to != 0 {
         w.align(8)
-        w.byte(5)
+        w.byte(F_REPLY_TO.to_u8())
         w.kind("u")
         w.uint(head.reply_to)
     }
-    w.field(6, "s", head.to)
-    if !head.signature.is_empty() {
+    let Head { to, path, interface, member, error, signature, .. } = move head
+    let texts: Vec<(u64, str)> = [(F_PATH, move path), (F_INTERFACE, move interface), (F_MEMBER, move member),
+        (F_ERROR, move error), (F_TO, move to), (F_SIGNATURE, move signature)]
+    for (field, value) in move texts {
+        if value.is_empty() { continue }
         w.align(8)
-        w.byte(8)
-        w.kind("g")
-        w.kind(head.signature)
+        w.byte(field.to_u8())
+        if field == F_SIGNATURE {
+            w.kind("g")
+            w.kind(value)
+        } else {
+            w.kind(if field == F_PATH { "o" } else { "s" })
+            w.text(value)
+        }
     }
     w.close(fields)
     w.align(8)
     w.bytes.append_copy(body.bytes)
     std.mem.take(mut w.bytes)
-}
-
-priv fn Writer.field(mut w: Writer, code: u8, kind: str, value: str) {
-    if value.is_empty() { return }
-    w.align(8)
-    w.byte(code)
-    w.kind(kind)
-    w.text(value)
 }
 
 /// Where the bus is, from `DBUS_SESSION_BUS_ADDRESS`: the name of a socket, which starts with a zero when it isn't a file.

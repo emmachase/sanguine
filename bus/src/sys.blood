@@ -12,6 +12,11 @@ pub shareable extern service Libc {
     @target(os: "linux") fn mkdir(@ptr path: [u8], mode: u32) -> i32 = "mkdir"
     @target(os: "linux") fn unlink(@ptr path: [u8]) -> i32 = "unlink"
     @c_symbol("sg_bus_settings") fn settings_address() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u32>
+    @c_symbol("sg_bus_files") fn files_address() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u32>
+    @c_symbol("sg_bus_notes") fn notes_address() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u32>
+    @c_symbol("sg_bus_tray") fn tray_address() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u32>
+    @c_symbol("sg_bus_single") fn single_address() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u32>
+    @c_symbol("sg_bus_reveal") fn reveal_address() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u32>
     @indirect fn hear(f: u64, desk: u64, what: u32, at: u64, len: u64) -> u32
 }
 

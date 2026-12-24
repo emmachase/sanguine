@@ -186,12 +186,225 @@ def try_settings(program, d):
     check("and ends there too", app.end())
 
 
+def start(program, d, *words, **env):
+    """Starts the sample and passes over what it says first."""
+    app = App(program, d, *words, **env)
+    app.says()
+    return app
+
+
+def try_files(program, d):
+    app = start(program, d)
+    app.do("open none")
+    check("without a portal it says so", "No dialog for \"none\": " in app.says())
+    check("and that's cancelled", app.says(), "none cancelled")
+    app.end()
+    d.portal()
+    app = App(program, d)
+    app.says(), app.says(), d.next()
+    app.do("open a")
+    call = d.next()
+    options = {k: v for k, v in call[3].items() if k != "handle_token"}
+    check("asks for files", call[:3] + (options,), ("OpenFile", "wayland:abc", "Open some", {
+        "modal": True, "multiple": True, "current_folder": list(b"/tmp\0"),
+        "filters": [("Pictures", [(0, "*.[pP][nN][gG]"), (0, "*.[jJ][pP][gG]")])]}))
+    app.do("open b")
+    check("one dialog at a time", app.says(), "b cancelled")
+    d.respond(call, 0, uris=GLib.Variant("as", ["file:///tmp/a%20b.png", "file:///tmp/c.png"]))
+    check("tells what was chosen", app.says(), "a paths /tmp/a b.png|/tmp/c.png")
+    app.do("save c")
+    call = d.next()
+    check("asks where to save", (call[0], call[3]["current_name"], "multiple" in call[3]), ("SaveFile", "data.json", False))
+    d.respond(call, 1)
+    check("tells that it was cancelled", app.says(), "c cancelled")
+    app.do("folder d")
+    call = d.next()
+    check("asks for a folder", (call[0], call[3]["directory"]), ("OpenFile", True))
+    d.unlink("org.freedesktop.portal.Desktop")
+    check("a portal that ends is told", "No dialog for \"d\": " in app.says())
+    check("and cancels", app.says(), "d cancelled")
+    d.portal()
+    app.do("folder e")
+    call = d.next()
+    d.respond(call, 0, uris=GLib.Variant("as", ["file:///srv"]))
+    check("the next one works again", app.says(), "e paths /srv")
+    check("ends", app.end())
+    d.unlink("org.freedesktop.portal.Desktop")
+
+
+def try_notes(program, d):
+    d.link("org.freedesktop.Notifications", "/org/freedesktop/Notifications", NOTES)
+    app = start(program, d)
+    app.do("notify n Undo Later")
+    call = d.next()
+    check("notifies", call, ("Notify", "bus", 0, "", "Done & dusted", "It took &lt;1 s",
+                             ["default", "", "0", "Undo", "1", "Later"], {"desktop-entry": "bus"}, -1))
+    app.do("notify m")
+    d.next()
+    where = ("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications")
+    d.signal(*where, "ActionInvoked", "(us)", 99, "0")
+    d.signal(*where, "ActivationToken", "(us)", 41, "abc")
+    d.signal(*where, "ActionInvoked", "(us)", 41, "1")
+    check("a button comes with its token", app.says(), "token abc false")
+    check("and says which it was", app.says(), "n item 1")
+    d.signal(*where, "NotificationClosed", "(uu)", 41, 2)
+    app.end()
+    d.unlink("org.freedesktop.Notifications")
+    d.portal()
+    app = App(program, d)
+    app.says(), app.says(), d.next()
+    app.do("notify n Undo")
+    call = d.next()
+    check("uses the portal when there's no service", (call[0], call[2]), ("AddNotification", {
+        "title": "Done & dusted", "body": "It took <1 s", "default-action": "default",
+        "buttons": [{"label": "Undo", "action": "0"}]}))
+    d.signal("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Notification",
+             "ActionInvoked", "(ssav)", call[1], "default", [GLib.Variant("a{sv}", {"activation-token": GLib.Variant("s", "xyz")})])
+    check("a click wants the window", app.says(), "token xyz true")
+    check("and is the first button", app.says(), "n item 0")
+    app.end()
+    d.unlink("org.freedesktop.portal.Desktop")
+
+
+def try_tray(program, d):
+    host = d.link("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", WATCHER)
+    app = start(program, d)
+    app.do("tray Hello")
+    call = d.next()
+    check("registers an icon", call[0] == "RegisterStatusNotifierItem" and call[1].startswith("org.kde.StatusNotifierItem-"))
+    item = call[1]
+
+    def ask(path, interface, member, signature, *values):
+        try:
+            return host.call_sync(item, path, interface, member, GLib.Variant(signature, values), None, 0, 1000, None).unpack()
+        except GLib.Error as e:
+            return e.message
+    icon, menu, props = "/StatusNotifierItem", "/MenuBar", "org.freedesktop.DBus.Properties"
+    got, = ask(icon, props, "GetAll", "(s)", "org.kde.StatusNotifierItem")
+    check("says what it is", got, {
+        "Category": "ApplicationStatus", "Id": "tray", "Title": "Hello", "Status": "Active", "WindowId": 0, "IconName": "",
+        "IconPixmap": [(1, 1, [128, 1, 2, 3])], "ToolTip": ("", [], "Hello", ""), "ItemIsMenu": False, "Menu": "/MenuBar"})
+    check("and each by itself", ask(icon, props, "Get", "(ss)", "org.kde.StatusNotifierItem", "Title"), ("Hello",))
+    got, = ask(menu, props, "GetAll", "(s)", "com.canonical.dbusmenu")
+    check("so does its menu", got, {"Version": 3, "TextDirection": "ltr", "Status": "normal", "IconThemePath": []})
+    m = "com.canonical.dbusmenu"
+    root = (0, {"children-display": "submenu"}, [(1, {"label": "_Show"}, []), (2, {"type": "separator"}, []), (3, {"label": "Quit"}, [])])
+    check("tells its layout", ask(menu, m, "GetLayout", "(iias)", 0, -1, []), (1, root))
+    check("or a part of it", ask(menu, m, "GetLayout", "(iias)", 3, 0, []), (1, (3, {"label": "Quit"}, [])))
+    check("tells about items", ask(menu, m, "GetGroupProperties", "(aias)", [1, 3], []), ([(1, {"label": "_Show"}), (3, {"label": "Quit"})],))
+    check("has nothing to prepare", (ask(menu, m, "AboutToShow", "(i)", 0), ask(menu, m, "AboutToShowGroup", "(ai)", [0])), ((False,), ([], [])))
+    check("refuses what it doesn't know", "There's no Dance here" in ask(menu, m, "Dance", "()"))
+    check("on any path", "There's no Introspect here" in ask("/", "org.freedesktop.DBus.Introspectable", "Introspect", "()"))
+    ask(menu, m, "Event", "(isvu)", 3, "hovered", GLib.Variant("i", 0), 0)
+    ask(menu, m, "Event", "(isvu)", 3, "clicked", GLib.Variant("i", 0), 0)
+    check("an item was pressed", app.says(), "tray item 2")
+    ask(menu, m, "EventGroup", "(a(isvu))", [(1, "opened", GLib.Variant("s", "x"), 5), (1, "clicked", GLib.Variant("i", 0), 6)])
+    check("or one of several events", app.says(), "tray item 0")
+    ask(icon, "org.kde.StatusNotifierItem", "ProvideXdgActivationToken", "(s)", "tok")
+    ask(icon, "org.kde.StatusNotifierItem", "Activate", "(ii)", 5, 5)
+    check("a click brings its token", app.says(), "token tok false")
+    check("and is the first item", app.says(), "tray item 0")
+
+    changes = queue.Queue()
+    host.signal_subscribe(item, None, None, None, None, 0, lambda c, s, p, i, name, v: changes.put((name, *v.unpack())))
+    app.do("tray Bye")
+    check("says that it changed", sorted(changes.get(timeout=2) for _ in range(4)),
+          [("LayoutUpdated", 2, 0), ("NewIcon",), ("NewTitle",), ("NewToolTip",)])
+    check("to this", ask(icon, props, "Get", "(ss)", "org.kde.StatusNotifierItem", "Title"), ("Bye",))
+    d.unlink("org.kde.StatusNotifierWatcher")
+    host = d.link("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", WATCHER)
+    check("registers again with a new list", d.next(), ("RegisterStatusNotifierItem", item))
+    app.do("no-tray")
+    time.sleep(0.2)
+    check("goes away", "no-tray" if isinstance(ask(icon, props, "Get", "(ss)", "", "Title"), str) else "is there", "no-tray")
+    used = ticks(app.process.pid)
+    time.sleep(1)
+    check("rests", ticks(app.process.pid) - used, 0)
+    check("ends", app.end())
+    d.unlink("org.kde.StatusNotifierWatcher")
+
+
+def try_single(program, d):
+    first = start(program, d)
+    first.do("single my-app")
+    check("the first is alone", first.says(), "single true")
+    second = start(program, d, "a file.txt", "--now", XDG_ACTIVATION_TOKEN="tok")
+    began = time.monotonic()
+    second.do("single my-app")
+    check("the second isn't", second.says(), "single false")
+    check("and knows it soon", time.monotonic() - began < 0.5)
+    check("the first gets the token", first.says(), "token tok false")
+    check("and what the second was started with", first.says(), f"my-app paths {os.getcwd()}|a file.txt|--now")
+    second.do("single other")
+    check("another name is another program", second.says(), "single true")
+    check("both end", (first.end(), second.end()), (True, True))
+    # One that hangs
+    link = d.link("sanguine.Single._stuck")
+    link.add_filter(lambda c, m, incoming: None if incoming and m.get_member() == "Open" else m)
+    third = start(program, d)
+    third.do("single stuck")
+    check("two are better than none", third.says(5), "single true")
+    third.end()
+    d.unlink("sanguine.Single._stuck")
+    alone = App(program, None)
+    alone.says()
+    alone.do("single my-app")
+    check("without a bus everyone is the first", alone.says(), "single true")
+    alone.end()
+
+
+def try_rest(program, d):
+    """Showing files, and starting at login."""
+    d.link("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", FILES)
+    bin_, log = pathlib.Path(d.folder, "bin"), pathlib.Path(d.folder, "opened")
+    bin_.mkdir()
+    (bin_ / "xdg-open").write_text(f"#!/bin/sh\necho \"$1\" >> {log}\n")
+    (bin_ / "xdg-open").chmod(0o755)
+    app = start(program, d, PATH=f"{bin_}:{os.environ['PATH']}", XDG_CONFIG_HOME=d.folder + "/config")
+    app.do("reveal /tmp/a%b.txt")
+    check("has the file manager show a file", d.next(), ("ShowItems", ["file:///tmp/a%25b.txt"], ""))
+    d.unlink("org.freedesktop.FileManager1")
+    app.do("reveal /tmp/x/a.txt")
+    for _ in range(100):
+        time.sleep(0.02)
+        if log.exists():
+            break
+    check("or opens its folder", log.exists() and log.read_text(), "/tmp/x\n")
+    entry = pathlib.Path(d.folder, "config/autostart/my-app.desktop")
+    app.do("login my-app on")
+    check("starts at login", app.says(), "login true true")
+    check("by this", entry.read_text(), f'[Desktop Entry]\nType=Application\nName=my-app\nExec="{program}" --hidden\n')
+    app.do("login my-app off")
+    check("and no longer", (app.says(), entry.exists()), ("login true false", False))
+    app.do("login my-app off")
+    check("which is fine twice", app.says(), "login true false")
+    app.end()
+
+
+def try_loss(program, d):
+    """The bus goes away. The last one, since nothing works after it."""
+    d.portal()
+    app = App(program, d)
+    app.says(), app.says(), d.next()
+    app.do("open a")
+    d.next()
+    d.daemon.kill()
+    check("a bus that ends is told", "No dialog for \"a\": " in app.says())
+    check("and cancels", app.says(), "a cancelled")
+    app.do("open b")
+    check("then there's nobody", app.says(), "b: nobody to ask")
+    used = ticks(app.process.pid)
+    time.sleep(1)
+    check("rests without it", ticks(app.process.pid) - used, 0)
+    check("ends", app.end())
+
+
 def main():
     program = os.path.abspath(sys.argv[1])
     with tempfile.TemporaryDirectory() as folder:
         d = Desktop(folder)
         try:
-            for one in [try_settings]:
+            for one in [try_settings, try_files, try_notes, try_tray, try_single, try_rest, try_loss]:
                 one(program, d)
         finally:
             d.daemon.kill()

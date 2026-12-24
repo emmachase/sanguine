@@ -1,0 +1,175 @@
+/// Notifications, from the desktop's own service, or its portal for an app in a sandbox. Only in the program when the app
+/// calls [[notify]].
+namespace sg.bus
+
+const NOTES_NAME: str = "org.freedesktop.Notifications"
+const NOTES_PATH: str = "/org/freedesktop/Notifications"
+const NOTES_PORTAL: str = "org.freedesktop.portal.Notification"
+
+/// One that was sent. Those that nobody can press aren't kept.
+@derive(bind.Pack)
+struct Note {
+    key: str
+    title: str
+    text: str
+    actions: Vec<str>
+    /// The number of the call, 0 once it's answered
+    serial: u32
+    /// Its number, or our name for it with the portal
+    id: str = ""
+    /// What brings the window to the front, which comes before what was pressed
+    token: str = ""
+}
+
+@derive(bind.Pack)
+struct Notes { list: Vec<Note> = [] }
+
+/// As many are remembered. Older ones can't be pressed anymore.
+const MOST_NOTES: u64 = 20
+
+/// A message in the corner of the screen. A click on it brings the window to the front. With `actions` it has buttons,
+/// and the one that's pressed is an [[sg.Answer.Item]] to `key`. The click is the first of them then.
+pub fn notify(desk: u64, key: str, title: str, text: str, actions: [str]) needs { Native, std.Unsafe } {
+    if !is_open(desk) { return }
+    let notes = Notes {}
+    if own(desk).parts[NOTES].call != 0 { notes = kept_notes(desk) } else {
+        for from in [NOTES_NAME, PORTAL] {
+            let interface = if from == PORTAL { NOTES_PORTAL } else { NOTES_NAME }
+            listen(desk, "type='signal',sender='$from',interface='$interface'")
+        }
+    }
+    let serial = send(desk, .{
+        to: NOTES_NAME, path: NOTES_PATH, interface: NOTES_NAME, member: "Notify", signature: "susssasa{sv}i",
+    }, note_call(sg.wayland.program_name(), title, text, actions))
+    notes.list.push(Note { key: key.clone(), title: title.clone(), text: text.clone(), actions: actions.to_vec(), serial })
+    if notes.list.len() > MOST_NOTES { notes.list.drop_front(1) }
+    keep_notes(desk, notes)
+}
+
+fn note_call(app: str, title: str, text: str, actions: [str]) -> Writer {
+    let w = Writer {}
+    w.text(app)
+    // It replaces none, and has no icon but the app's
+    w.uint(0)
+    w.text("")
+    w.text(title)
+    // It's a bit of HTML
+    w.text(text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+    let names: Vec<str> = ["default", ""]
+    for i in 0..actions.len {
+        names.push("$i")
+        names.push(actions[i].clone())
+    }
+    w.texts(names.view_of())
+    let hints = w.open(8)
+    w.entry("desktop-entry", "s")
+    w.text(app)
+    w.close(hints)
+    // It stays as long as the user likes notifications to
+    w.int(-1)
+    w
+}
+
+/// `sa{sv}`, the same for the portal.
+fn portal_note(id: str, title: str, text: str, actions: [str]) -> Writer {
+    let w = Writer {}
+    w.text(id)
+    let all = w.open(8)
+    w.entry("title", "s")
+    w.text(title)
+    w.entry("body", "s")
+    w.text(text)
+    w.entry("default-action", "s")
+    w.text("default")
+    if actions.len > 0 {
+        w.entry("buttons", "aa{sv}")
+        let buttons = w.open(4)
+        for i in 0..actions.len {
+            let button = w.open(8)
+            w.entry("label", "s")
+            w.text(actions[i])
+            w.entry("action", "s")
+            w.text("$i")
+            w.close(button)
+        }
+        w.close(buttons)
+    }
+    w.close(all)
+    w
+}
+
+priv fn kept_notes(desk: u64) -> Notes needs { std.Unsafe } {
+    unpacked<Notes>(memory(desk, NOTES).view_of()) ?? Notes {}
+}
+
+priv fn keep_notes(desk: u64, notes: Notes) needs { Native, std.Unsafe } {
+    remember(desk, NOTES, Libc.notes_address().raw(), packed(notes).view_of())
+}
+
+@c_fn("sg_bus_notes")
+pub fn sg_bus_notes(desk: u64, what: u32, at: u64, len: u64) -> u32 {
+    provide { std.Unsafe } { provide { Native } {
+        if what == M_MESSAGE && hear_notes(desk, read_message(sg.wayland.bytes_at(at, len).view_of())) { 1 } else { 0 }
+    } }
+}
+
+priv fn hear_notes(desk: u64, m: Message) -> bool needs { Native, std.Unsafe } {
+    let r = m.body.clone()
+    let notes = kept_notes(desk)
+    if m.head.kind != SIGNAL {
+        if m.head.reply_to == 0 { return false }
+        let i = notes.list.find_index { n => n.serial == m.head.reply_to } ?? return false
+        if m.head.kind == RETURN {
+            notes.list[i].serial = 0
+            // The portal has no number, and it's known by the name we gave it
+            if m.head.signature == "u" { notes.list[i].id = "${r.uint()}" }
+        } else if notes.list[i].id.is_empty() {
+            let id = "sanguine${next_count(desk)}"
+            let n = notes.list[i].clone()
+            notes.list[i].serial = send(desk, .{
+                to: PORTAL, path: PORTAL_PATH, interface: NOTES_PORTAL, member: "AddNotification", signature: "sa{sv}",
+            }, portal_note(id, n.title, n.text, n.actions.view_of()))
+            notes.list[i].id = move id
+        } else {
+            let _ = notes.list.try_remove(i)
+        }
+        keep_notes(desk, notes)
+        return true
+    }
+    let portal = m.head.interface == NOTES_PORTAL
+    if !portal && m.head.interface != NOTES_NAME { return false }
+    let id = if portal { r.text() } else { "${r.uint()}" }
+    let i = notes.list.find_index { n => n.id == id } ?? return false
+    match m.head.member {
+        "ActivationToken" => notes.list[i].token = r.text(),
+        "ActionInvoked" => {
+            let action = r.text()
+            if portal { notes.list[i].token = portal_token(mut r) }
+            let n = notes.list[i].clone()
+            // The app hears what was pressed when its window is on its way already
+            let item: u32 = 0
+            for k in 0..n.actions.len() { if action == "$k" { item = k.to_u32() } }
+            if action == "default" { tell(desk, .{ kind: T_TOKEN, key: n.token.clone(), n: 1 }) }
+            else if !n.token.is_empty() { tell(desk, .{ kind: T_TOKEN, key: n.token.clone() }) }
+            if !n.actions.is_empty() { tell(desk, .{ kind: T_ITEM, key: n.key.clone(), n: item }) }
+        },
+        // Some close it before they say what was pressed
+        _ => return true,
+    }
+    keep_notes(desk, notes)
+    true
+}
+
+/// Behind the action comes an `av` with its value, and from newer portals an `a{sv}` with the token.
+priv fn portal_token(mut r: Reader) -> str {
+    let end = r.open(1)
+    while r.more(end) {
+        if !r.holds("a{sv}") { continue }
+        let entries = r.open(8)
+        while r.more(entries) {
+            r.align(8)
+            if r.text() == "activation-token" && r.holds("s") { return r.text() }
+        }
+    }
+    ""
+}

@@ -33,6 +33,13 @@ pub fn started_with(word: str) -> bool needs { Sys } {
     false
 }
 
+/// What the program was started with, without its own name.
+pub fn arguments() -> Vec<str> needs { Sys } {
+    let words = command_line()
+    words.drop_front(std.num.min(words.len(), 1))
+    words
+}
+
 /// The name of the program's file, which its `.desktop` file should have too.
 pub fn program_name() -> str needs { Sys } {
     let words = command_line()

@@ -35,9 +35,30 @@ fn listen_once(desk: u64) -> bool needs { sg.bus.Native, std.Unsafe } {
     if fds[0].revents == 0 { return true }
     let line: Vec<u8> = []
     if !sg.wayland.read_input(mut line) { return false }
-    let words = std.text.split(std.text.from_utf8_lossy(line.view_of()).trim().clone(), " ")
+    for one in std.text.lines(std.text.from_utf8_lossy(line.view_of())) { obey(desk, std.text.split(one, " ")) }
+    true
+}
+
+fn obey(desk: u64, words: Vec<str>) needs { sg.bus.Native, std.Unsafe } {
+    let kinds: Vec<sg.FileKind> = [.{ name: "Pictures", endings: ["png", "jpg"] }]
     match words[0] {
+        "open" => ask(desk, words[1], .OpenFile { title: "Open some", kinds: move kinds, many: true, folder: "/tmp" }),
+        "save" => ask(desk, words[1], .SaveFile { title: "Save", kinds: move kinds, name: "data.json" }),
+        "folder" => ask(desk, words[1], .PickFolder { title: "Where" }),
+        "notify" => sg.bus.notify(desk, words[1], "Done & dusted", "It took <1 s", words.view_of()[2..]),
+        "reveal" => sg.bus.reveal(desk, words[1]),
+        "tray" => {
+            // 1 by 1 pixel, half see-through
+            let icon = sg.bus.Icon { w: 1, h: 1, rgba: [1, 2, 3, 128] }
+            sg.bus.tray(desk, "tray", words[1], ["&Show", "", "Quit"], icon)
+        },
+        "no-tray" => sg.bus.no_tray(desk),
+        "single" => say("single ${sg.bus.single(desk, words[1])}"),
+        "login" => say("login ${sg.bus.start_at_login(words[1], words[2] == "on", "--hidden")} ${sg.bus.starts_at_login(words[1])}"),
         _ => say("what is ${words[0]}?"),
     }
-    true
+}
+
+fn ask(desk: u64, key: str, question: sg.Question) needs { sg.bus.Native, std.Unsafe } {
+    if !sg.bus.ask_file(desk, key, question, "wayland:abc") { say("$key: nobody to ask") }
 }
