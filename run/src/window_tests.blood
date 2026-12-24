@@ -12,6 +12,15 @@ test "headless has its size from the first frame" {
     } }
 }
 
+test "the tree knows how small and large the user can make the window" {
+    provide { std.Unsafe } { provide { Native } {
+        let win = headless(w: 900.0, h: 600.0, min_w: 420.0, max_h: 800.0)
+        assert win.ui.least_size == vec2(420.0, 0.0) && win.ui.most_size == vec2(0.0, 800.0)
+        let still = headless(w: 300.0, h: 200.0, fixed: true)
+        assert still.ui.least_size == vec2(300.0, 200.0) && still.ui.most_size == vec2(300.0, 200.0)
+    } }
+}
+
 test "time only moves when told" {
     provide { std.Unsafe } { provide { Native } {
         let win = headless()

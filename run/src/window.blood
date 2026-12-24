@@ -111,7 +111,7 @@ pub fn try_open(move options: WindowOptions = .{}) -> Window needs { Native, std
     } }
     if options.dark is .Some(dark) { host_dark(host, .Some(dark)) }
     let seen = !options.hidden
-    let win = Window { ui: Ui.new(), last: host_now(), host: move host, screen: move screen, showing: seen, there: seen,
+    let win = Window { ui: ui_within(options), last: host_now(), host: move host, screen: move screen, showing: seen, there: seen,
         options: move options }
     win.tell_visible()
     win
@@ -121,10 +121,18 @@ pub fn try_open(move options: WindowOptions = .{}) -> Window needs { Native, std
 /// [[Window.send]].
 pub fn headless(move options: WindowOptions = .{}) -> Window {
     let size: Event = .Resize { w: options.w, h: options.h, scale: 1.0 }
-    let win = Window { ui: Ui.new(), queue: [size], there: !options.hidden, options: move options }
+    let win = Window { ui: ui_within(options), queue: [size], there: !options.hidden, options: move options }
     if win.options.dark is .Some(dark) { win.queue.push(.Dark(dark)) }
     win.tell_visible()
     win
+}
+
+/// A tree that knows how small and large its window can get.
+priv fn ui_within(o: WindowOptions) -> Ui {
+    let ui = Ui.new()
+    ui.least_size = if o.fixed { vec2(o.w, o.h) } else { vec2(o.min_w, o.min_h) }
+    ui.most_size = if o.fixed { vec2(o.w, o.h) } else { vec2(o.max_w, o.max_h) }
+    ui
 }
 
 /// Paints what the app declared, sleeps until something happens, the next step of a motion is due or it's

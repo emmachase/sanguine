@@ -138,6 +138,24 @@ test "a toast is above everything, also a question in a dialog" {
     }
 }
 
+test "toasts stay as far from the edges as the app says" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let now: f64 = 0.0
+        ui.toast_pad = edges(24.0)
+        ui.toast_pad.b = 56.0
+        float_go(mut ui, [], mut now) { ui => ui.block(h: .Px(9.0)) }
+        ui.toast("Saved")
+        float_go(mut ui, [], mut now) { ui => ui.block(h: .Px(9.0)) }
+        let r = float_box(ui, "Saved")
+        assert r.right() == 776.0 && r.bottom() == 544.0
+        ui.toast_place = .TopLeft
+        float_go(mut ui, [], mut now) { ui => ui.block(h: .Px(9.0)) }
+        let r = float_box(ui, "Saved")
+        assert r.x == 24.0 && r.y == 24.0
+    }
+}
+
 test "toasts at the top have the newest first, with an icon and a detail" {
     provide { Fonts.Mono } {
         let ui = Ui.new()

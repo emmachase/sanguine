@@ -7,8 +7,8 @@
 /// }
 /// if ui.toast_pressed("archived") { bring_back(mut app) }
 /// ```
-/// They stack at the bottom right, or where `ui.toast_place` says: `ui.toast_place = .Top`. For one with more in it than
-/// texts, a node with `place: .Window` does the same with whatever is in it.
+/// They stack at the bottom right, or where `ui.toast_place` says: `ui.toast_place = .Top`, and as far from the edges as
+/// `ui.toast_pad` says. For one with more in it than texts, a node with `place: .Window` does the same with whatever is in it.
 namespace sp
 
 pub struct ToastOptions {
@@ -82,8 +82,10 @@ fn Ui.show_toasts(mut ui: Ui) {
     ui.age_toasts()
     if ui.floats.toasts.items.is_empty() && ui.now >= ui.floats.toasts.until { return }
     let (side, down) = toast_corner(ui.toast_place)
+    let pad = ui.toast_pad
     let s = Style {
-        key: "toasts", place: .Window, left: 0.0, right: 0.0, max_h: ui.size.y, pad: 16.0, gap: 8.0, align: side,
+        key: "toasts", place: .Window, left: 0.0, right: 0.0, max_h: ui.size.y,
+        pad_l: pad.l, pad_t: pad.t, pad_r: pad.r, pad_b: pad.b, gap: 8.0, align: side,
         justify: if down == .Center { .Center } else { .Start }, ghost: true, z: 1000,
     }
     if down == .Start { s.top = 0.0 } else if down == .End { s.bottom = 0.0 } else {

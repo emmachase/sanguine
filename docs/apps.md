@@ -91,6 +91,7 @@ The loop sleeps while nothing happens. `ui.wake_in(60.0)` asks for a frame in a 
   GNOME shows such icons only with an extension, and the app isn't told: hide the window there only if the app can be
   opened again, with `win.single` for example.
 - `win.notify(title, text)` shows a message of the system's, `ui.toast(text)` one inside of the window.
+  `ui.toast_place = .Top` says where those are and `ui.toast_pad = sp.edges(24.0)` how far from the edges.
 - `sp.start_at_login("Notes", true, "--hidden")`, and `sp.open(hidden: true)` for a window that waits in the tray.
 - An own title bar: `sp.open(own_bar: true)`, and in the view a row with `key: sp.BAR` that has buttons with the keys
   `sp.BAR_MINIMIZE`, `sp.BAR_MAXIMIZE` and `sp.BAR_CLOSE`. They only need a look, the system does the rest.

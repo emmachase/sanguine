@@ -20,22 +20,14 @@ pub fn Ui.checkbox_mixed(mut ui: Ui, label: str, mut state: Checked, move style:
     let hit = ui.clicked()
     if hit { state = if state == .On { .Off } else { .On } }
     ui.describe(checked: if state == .None { .Off } else { state })
-    let on = state == .On || state == .Mixed
-    ui.start_choice_box(size, row, on, false)
-    let side = choice_side(size)
-    ui.check_mark(side, row.colors.fg, state == .On)
-    ui.block(
-        place: .Absolute, left: side * 0.25, top: (side * 0.5).round() - 1.0, w: .Px(side * 0.5), h: .Px(2.0), radius: 1.0,
-        bg: row.colors.fg, scale: if state == .Mixed { 1.0 } else { 0.3 }, opacity: if state == .Mixed { 1.0 } else { 0.0 },
-    )
-    ui.end_choice_box()
+    ui.check_box(size, row, state)
     ui.choice_label(label)
     ui.shut()
     hit
 }
 
 /// One of several, all of them seen: `ui.radio_group("Size", mut app.size, ["Small", "Large"])`. `flow: .Row` puts them
-/// beside each other. An index that's none of the items chooses none.
+/// beside each other. An index that's none of the items chooses none. For more than texts see [[Ui.choices]].
 pub fn Ui.radio_group(mut ui: Ui, label: str, mut chosen: u64, items: [str], move style: Style = .{}) -> bool {
     let size = ui.text_size(style.size)
     let row = style.flow == .Row
@@ -51,13 +43,7 @@ pub fn Ui.radio_group(mut ui: Ui, label: str, mut chosen: u64, items: [str], mov
             let state = ui.start_choice(items[i], .Radio, Style { key: "item", tone })
             if ui.choose_one(mut chosen, i, group) { changed = true }
             ui.describe(checked: if chosen == i { .On } else { .Off }, pos: i.to_u32() + 1, count: items.len().to_u32())
-            ui.start_choice_box(size, state, chosen == i, true)
-            let dot = (choice_side(size) * 0.4).round()
-            ui.block(
-                w: .Px(dot), h: .Px(dot), radius: dot * 0.5, bg: state.colors.fg,
-                scale: if chosen == i { 1.0 } else { 0.0 },
-            )
-            ui.end_choice_box()
+            ui.radio_box(size, state, chosen == i)
             ui.choice_label(items[i])
             ui.shut()
         }
@@ -69,14 +55,20 @@ pub fn Ui.radio_group(mut ui: Ui, label: str, mut chosen: u64, items: [str], mov
 /// On or off, with its label in front. Takes effect at once, otherwise a checkbox is the right one.
 /// `w: .Fill` puts the label and the switch at the two ends.
 pub fn Ui.switch(mut ui: Ui, label: str, mut on: bool, move style: Style = .{}) -> bool {
-    let t = ui.theme
     let size = ui.text_size(style.size)
     let row = ui.start_choice(label, .Switch, Style { justify: .Between }.under(move style))
     let hit = ui.clicked()
     if hit { on = !on }
     ui.describe(checked: if on { .On } else { .Off })
     ui.choice_label(label)
+    ui.switch_track(size, row, on)
+    ui.shut()
+    hit
+}
 
+/// The part of a switch that moves.
+fn Ui.switch_track(mut ui: Ui, size: f32, row: ChoiceRow, on: bool) {
+    let t = ui.theme
     let h = (size * 1.45).round()
     let gap = (h * 0.15).round()
     let thumb = h - gap * 2.0
@@ -95,8 +87,6 @@ pub fn Ui.switch(mut ui: Ui, label: str, mut on: bool, move style: Style = .{}) 
             )
         }
     }
-    ui.shut()
-    hit
 }
 
 /// One of a few, beside each other and as wide as the widest: `ui.segmented("View", mut app.view, ["List", "Grid"])`.
@@ -207,6 +197,26 @@ priv fn Ui.start_choice_box(mut ui: Ui, size: f32, row: ChoiceRow, on: bool, rou
 priv fn Ui.end_choice_box(mut ui: Ui) {
     ui.shut()
     ui.shut()
+}
+
+/// The box of a checkbox with what's in it.
+fn Ui.check_box(mut ui: Ui, size: f32, row: ChoiceRow, state: Checked) {
+    ui.start_choice_box(size, row, state == .On || state == .Mixed, false)
+    let side = choice_side(size)
+    ui.check_mark(side, row.colors.fg, state == .On)
+    ui.block(
+        place: .Absolute, left: side * 0.25, top: (side * 0.5).round() - 1.0, w: .Px(side * 0.5), h: .Px(2.0), radius: 1.0,
+        bg: row.colors.fg, scale: if state == .Mixed { 1.0 } else { 0.3 }, opacity: if state == .Mixed { 1.0 } else { 0.0 },
+    )
+    ui.end_choice_box()
+}
+
+/// The circle of a radio button.
+fn Ui.radio_box(mut ui: Ui, size: f32, row: ChoiceRow, on: bool) {
+    ui.start_choice_box(size, row, on, true)
+    let dot = (choice_side(size) * 0.4).round()
+    ui.block(w: .Px(dot), h: .Px(dot), radius: dot * 0.5, bg: row.colors.fg, scale: if on { 1.0 } else { 0.0 })
+    ui.end_choice_box()
 }
 
 /// Two sides of a box, turned. It grows into view.

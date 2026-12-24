@@ -322,7 +322,7 @@ test "a matrix says where something is wrong and puts the window back" {
           sticks out 20 to the side of es2m window #window, 200 wide from 20 in 200 (only 200 wide)
           fix: w: .Fill or max_w on it, or scroll_x: true on what's around
         3 findings
-        in 12 windows: 3 widths, 2 scales, dark and light
+        in 8 windows: 2 widths (200, 320), 2 scales, dark and light
 
         """
 }
@@ -335,6 +335,25 @@ test "a matrix says when the app only has one theme to look at" {
     assert text.contains("all of them dark\nnot checked: light. The app chooses its theme itself")
     app.always_dark = false
     assert app.says(mut d, mut ui, "lint --matrix --rule contrast").ends_with("2 scales, dark and light\n")
+}
+
+test "a matrix keeps to the sizes the user can make" {
+    let ui = small_window()
+    ui.size = sp.vec2(1000.0, 700.0)
+    assert matrix_widths(ui) == [600.0f32, 1000.0, 1600.0]
+    ui.least_size = sp.vec2(420.0, 300.0)
+    assert matrix_widths(ui) == [420.0f32, 1000.0, 1600.0]
+    ui.most_size = sp.vec2(1200.0, 0.0)
+    assert matrix_widths(ui) == [420.0f32, 1000.0, 1200.0]
+    // One that can't be resized
+    ui.least_size = ui.size
+    ui.most_size = ui.size
+    assert matrix_widths(ui) == [1000.0f32]
+    // Made narrower than the user could
+    ui.least_size = sp.vec2(420.0, 300.0)
+    ui.most_size = sp.vec2(0.0, 0.0)
+    ui.size = sp.vec2(300.0, 300.0)
+    assert matrix_widths(ui) == [420.0f32, 672.0]
 }
 
 /// Has every font but "Intre"

@@ -83,6 +83,13 @@ pub struct Ui {
     pub floats: Floats = .{}
     /// Where [[Ui.toast]] shows its messages
     pub toast_place: From = .BottomRight
+    /// How far they stay from the edges of the window: `ui.toast_pad = sp.edges(24.0)`, or `ui.toast_pad.b = 56.0` above a
+    /// bar at the bottom
+    pub toast_pad: Edges = Edges { l: 16.0, t: 16.0, r: 16.0, b: 16.0 }
+    /// The smallest and the largest window the user can make, in points, 0 for no limit. [[WindowOptions]] says so, and
+    /// the lint keeps to it.
+    pub least_size: Vec2 = .{}
+    pub most_size: Vec2 = .{}
 }
 
 pub fn Ui.new() -> Ui {

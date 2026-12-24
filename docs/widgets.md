@@ -25,8 +25,12 @@ ui.list("log", app.lines.len(), 20.0) { ui, i => .. }         // only declares r
 - Returns `bool`: pressed, or changed by the user. Containers return nothing.
 - With content of its own instead of a label it's `ui.button_with(style) { ui => .. }`. Blood wants parentheses around a
   call with a block in a condition: `if (ui.button_with() { ui => .. }) { app.save() }`.
+- One of several, a switch or a checkbox with more than a text in it is a `ui.choice(style) { ui => .. }`. What's called
+  first in it says what it is: `ui.choose(mut app.plan, p.id)`, `ui.flip(mut app.wifi)` or `ui.check(mut app.news)`.
+  `ui.choice_mark()` draws the circle, switch or box where it's wanted. `ui.choices("Plan") { ui => .. }` around those with
+  `choose` makes them a group with arrow keys, however they are laid out in it.
 - What opens takes whether it's open and returns whether it stays open, so that its block can change the app too.
-- Choices are indices (`mut u64`) into a list of `str`. The app turns enums into them.
+- Choices from a list of `str` are indices (`mut u64`). `ui.choose` takes any value, also an enum.
 - Nothing is stored that the app has to clean up, and no closure is kept.
 
 ## Looks

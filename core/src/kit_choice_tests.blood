@@ -1,0 +1,86 @@
+/// Radio buttons, switches and checkboxes that hold more than a text.
+namespace sp
+
+@derive(Copy, Eq)
+priv enum Plan { Month, Year, Life, Never }
+
+priv fn plans(mut ui: Ui, mut plan: Plan, mut changes: u64, off: Plan) {
+    ui.choices("Plan", flow: .Row) { ui =>
+        for (i, p) in [(0u64, Plan.Month), (1u64, Plan.Year), (2u64, Plan.Life)] {
+            // Not right in the group, as in a grid with sections
+            ui.col { ui => ui.choice(key: "plan $i", pad: 10.0, disabled: p == off) { ui =>
+                if ui.choose(mut plan, p) { changes += 1 }
+                ui.choice_mark()
+                ui.block(w: .Px(20.0), h: .Px(20.0))
+                ui.col { ui =>
+                    ui.text("Plan $i")
+                    ui.text("About $i")
+                }
+            } }
+        }
+    }
+    let _ = ui.button("after")
+}
+
+test "choices with anything in them: arrows go around past disabled ones, Tab stops once" {
+    let ui = Ui.new()
+    let plan = Plan.Month
+    let changes: u64 = 0
+    let seen: str = ""
+    for key in [Key.Tab, .Right, .Down, .Left, .Home, .End, .Tab] {
+        kit_key(mut ui, key) { mut ui => plans(mut ui, mut plan, mut changes, .Never) }
+        seen.push(match plan { .Month => "0", .Year => "1", .Life => "2", .Never => "-" })
+        if key != .Tab { assert ui.focus == kit_sem(ui, .Radio, "Plan ${seen[seen.len() - 1..]} About ${seen[seen.len() - 1..]}").id }
+    }
+    assert seen == "0121022" && changes == 5
+    assert kit_sem(ui, .Button, "after").focused
+    let last = kit_said(ui, .Radio, "Plan 2 About 2")
+    assert last.checked == .On && last.pos == 3 && last.count == 3
+    assert kit_said(ui, .Radio, "Plan 0 About 0").checked == .Off && kit_sem(ui, .RadioGroup, "Plan").named == .Label
+
+    // Back to the chosen one, and past the one in the middle
+    let back = Event.KeyDown { key: .Tab, mods: Mods { shift: true }, repeat: false }
+    kit_run(mut ui, [back]) { mut ui => plans(mut ui, mut plan, mut changes, .Year) }
+    assert kit_sem(ui, .Radio, "Plan 2 About 2").focused
+    kit_key(mut ui, .Up) { mut ui => plans(mut ui, mut plan, mut changes, .Year) }
+    assert plan == .Month && kit_sem(ui, .Radio, "Plan 0 About 0").focused
+}
+
+test "a choice is pressed anywhere in it, and none can be the chosen one" {
+    let ui = Ui.new()
+    let plan = Plan.Never
+    let changes: u64 = 0
+    kit_key(mut ui, .Tab) { mut ui => plans(mut ui, mut plan, mut changes, .Month) }
+    assert plan == .Never && kit_sem(ui, .Radio, "Plan 1 About 1").focused
+    let b = kit_sem(ui, .Radio, "Plan 2 About 2").bounds
+    for _ in 0u64..2 {
+        kit_click(mut ui, vec2(b.right() - 3.0, b.bottom() - 3.0)) { mut ui => plans(mut ui, mut plan, mut changes, .Month) }
+    }
+    assert plan == .Life && changes == 1 && kit_sem(ui, .Radio, "Plan 2 About 2").focused && !ui.focus_shown
+    let off = kit_sem(ui, .Radio, "Plan 0 About 0").bounds.center()
+    kit_click(mut ui, off) { mut ui => plans(mut ui, mut plan, mut changes, .Month) }
+    assert plan == .Life && changes == 1
+}
+
+test "a switch and a checkbox with a picture and a description" {
+    let ui = Ui.new()
+    let wifi = false
+    let news = true
+    let changes: u64 = 0
+    for key in [Key.Tab, .Space, .Tab, .Space] {
+        kit_key(mut ui, key) { mut ui => ui.col { ui =>
+            ui.choice(label: "Wi-Fi", w: .Fill, justify: .Between) { ui =>
+                if ui.flip(mut wifi) { changes += 1 }
+                ui.text("Home network")
+                ui.choice_mark()
+            }
+            ui.choice { ui =>
+                if ui.check(mut news) { changes += 1 }
+                ui.choice_mark()
+                ui.text("News")
+            }
+        } }
+    }
+    assert wifi && !news && changes == 2
+    assert kit_said(ui, .Switch, "Wi-Fi").checked == .On && kit_said(ui, .Checkbox, "News").checked == .Off
+}

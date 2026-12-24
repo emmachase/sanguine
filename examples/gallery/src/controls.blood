@@ -8,6 +8,8 @@ struct Controls {
     all: sp.Checked = .Mixed
     plan: u64 = 1
     wifi: bool = true
+    gift: Gift = .Whole
+    remind: bool = true
     align: u64 = 0
     volume: f32 = 0.6
     low: f32 = 20.0
@@ -19,6 +21,12 @@ struct Controls {
     urgent: bool = true
 }
 
+@derive(Copy, Eq)
+enum Gift { Whole, Plasma, Platelets }
+
+const DROP: str = "M12 2.5C9 7 5.5 10.8 5.5 15a6.5 6.5 0 0 0 13 0C18.5 10.8 15 7 12 2.5z"
+const FLASK: str = "M9 3h6v2h-1v4.5l5 8.5a2 2 0 0 1-1.7 3H6.7A2 2 0 0 1 5 18l5-8.5V5H9z"
+const DOTS: str = "M8 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM17 8a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM11 14a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"
 const PLUS: str = "M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"
 
 fn controls_page(mut c: Controls, mut ui: sp.Ui) {
@@ -65,6 +73,36 @@ fn controls_page(mut c: Controls, mut ui: sp.Ui) {
                 ui.progress_ring("Storage", c.volume)
                 ui.spinner("Loading")
                 ui.skeleton(w: .Fill, h: .Px(18.0))
+            }
+        }
+        panel(mut ui, "Choices with more in them") { ui =>
+            ui.choices("Donation", gap: 8.0) { ui =>
+                for (gift, icon, name, detail) in [
+                    (Gift.Whole, DROP, "Whole blood", "10 minutes"), (Gift.Plasma, FLASK, "Plasma", "45 minutes"),
+                    (Gift.Platelets, DOTS, "Platelets", "2 hours"),
+                ] {
+                    let on = c.gift == gift
+                    ui.choice(
+                        key: name.clone(), pad: 10.0, border: 1.0, border_color: if on { t.accent } else { t.line },
+                        bg: if on { t.picked() } else { t.panel }, hover: .{ border_color: t.muted },
+                    ) { ui =>
+                        let _ = ui.choose(mut c.gift, gift)
+                        ui.icon(icon, w: .Px(22.0), h: .Px(22.0), fg: if on { t.ink(.Accent) } else { t.muted })
+                        ui.col(w: .Fill) { ui =>
+                            ui.text(name, weight: .Medium)
+                            ui.text(detail, fg: t.muted, size: 12.0)
+                        }
+                        ui.choice_mark()
+                    }
+                }
+            }
+            ui.choice(w: .Fill, justify: .Between) { ui =>
+                let _ = ui.flip(mut c.remind)
+                ui.col { ui =>
+                    ui.text("Remind me")
+                    ui.text("A day before", fg: t.muted, size: 12.0)
+                }
+                ui.choice_mark()
             }
         }
         panel(mut ui, "Small things") { ui =>

@@ -1,0 +1,167 @@
+/// Radio buttons, switches and checkboxes with anything in them: a picture, a description, a whole card. The row is
+/// pressed as a whole, and what's called first in it says what it is.
+/// ```
+/// ui.choices("Plan", gap: 8.0) { ui =>
+///     for p in app.plans { ui.choice(key: p.name.clone(), pad: 12.0, radius: 8.0, border: 1.0) { ui =>
+///         if ui.choose(mut app.plan, p.id) { save(app) }
+///         ui.choice_mark()
+///         ui.icon(p.icon)
+///         ui.col { ui =>
+///             ui.text(p.name)
+///             ui.text(p.detail, fg: ui.theme.muted)
+///         }
+///     } }
+/// }
+/// ```
+namespace sp
+
+/// A row of [[Ui.choice]] while it's declared.
+@derive(Copy)
+struct OpenChoice { node: u32, row: ChoiceRow, checked: Checked = .None }
+
+/// A group of [[Ui.choices]] while it's declared, with its items in [[Rolls.choice_items]] from `first` on.
+@derive(Copy)
+struct OpenChoices {
+    first: u64
+    /// One of them is the chosen one
+    any: bool = false
+    /// The arrow key that was pressed on an item
+    key: Option<Key> = .None
+    from: u64 = 0
+}
+
+/// An arrow key goes to this one, which chooses itself when it's declared.
+@derive(Copy)
+struct ChoiceNote { id: u64 = 0, frame: u64 = 0 }
+
+/// One of several: what's inside with [[Ui.choose]] belongs together, wherever it is in there. Tab stops once, at the
+/// chosen one, and arrow keys, Home and End choose another. `flow` and the rest of the style lay them out.
+pub fn Ui.choices(mut ui: Ui, label: str, move style: Style = .{}, body: (mut Ui) -> ()) {
+    let _ = ui.start(ui.dress(Style { key: label.clone(), label: label.clone(), role: .RadioGroup }, move style))
+    let first = ui.rolls.choice_items.len()
+    ui.rolls.choice_groups.push(OpenChoices { first })
+    body(mut ui)
+    if ui.rolls.choice_groups.try_pop() is .Some(g) { ui.end_choices(g) }
+    ui.rolls.choice_items.truncate(first)
+    ui.shut()
+}
+
+/// A row that's pressed as a whole, with anything in it. Call one of these first in it: [[Ui.choose]] for one of several,
+/// [[Ui.flip]] for a switch, [[Ui.check]] for a checkbox. Its name is the text inside, or `label` when there is none.
+/// It has no look of its own but the ring around it when it has the focus.
+pub fn Ui.choice(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) {
+    let t = ui.theme
+    let size = ui.text_size(style.size)
+    let colors = t.colors(if style.tone == .Plain { .Accent } else { style.tone })
+    let s = ui.dress(Style {
+        flow: .Row, align: .Center, gap: (size * 0.6).round(), radius: t.radius, focus: t.ring_look(), cursor: .Pointer,
+        pressable: true, focusable: true,
+    }, move style)
+    let node = ui.start(move s)
+    // The ring is around the row, so the mark needs none
+    let row = ChoiceRow { hovered: ui.hovered(), pressed: ui.pressed(), colors, gap: 0.0, ring: Shadow {} }
+    ui.rolls.choices.push(OpenChoice { node, row })
+    body(mut ui)
+    let _ = ui.rolls.choices.try_pop()
+    ui.shut()
+}
+
+/// First in a [[Ui.choice]]: it stands for `value`, and pressing it makes `chosen` that. `true` when it changed.
+pub fn Ui.choose<T: Eq>(mut ui: Ui, mut chosen: T, move value: T) -> bool {
+    let hit = ui.clicked()
+    let id = ui.id()
+    if ui.rolls.choice_note.id == id {
+        // One that wasn't declared again doesn't come back later
+        hit = hit || ui.frame - ui.rolls.choice_note.frame <= 2
+        ui.rolls.choice_note = ChoiceNote {}
+    }
+    let on = chosen == value
+    let changed = hit && !on
+    if changed {
+        chosen = move value
+        on = true
+        ui.set_focus(id)
+        ui.declare_again()
+    }
+    ui.is_choice(.Radio, on)
+    let g = ui.rolls.choice_groups.len()
+    if g > 0 {
+        let n = ui.here()
+        ui.rolls.choice_items.push(n)
+        ui.nodes[n].style.focusable = on
+        if on { ui.rolls.choice_groups[g - 1].any = true }
+        for key in [Key.Down, .Right, .Up, .Left, .Home, .End] {
+            if ui.key(key) {
+                ui.rolls.choice_groups[g - 1].key = .Some(key)
+                ui.rolls.choice_groups[g - 1].from = id
+            }
+        }
+    }
+    changed
+}
+
+/// First in a [[Ui.choice]]: it's a switch, which takes effect at once. `true` when it changed.
+pub fn Ui.flip(mut ui: Ui, mut on: bool) -> bool { ui.turn(.Switch, mut on) }
+
+/// First in a [[Ui.choice]]: it's a checkbox. `true` when it changed.
+pub fn Ui.check(mut ui: Ui, mut on: bool) -> bool { ui.turn(.Checkbox, mut on) }
+
+priv fn Ui.turn(mut ui: Ui, role: Role, mut on: bool) -> bool {
+    let hit = ui.clicked()
+    if hit { on = !on }
+    ui.is_choice(role, on)
+    hit
+}
+
+priv fn Ui.is_choice(mut ui: Ui, role: Role, on: bool) {
+    let n = ui.here()
+    let checked: Checked = if on { .On } else { .Off }
+    ui.nodes[n].style.role = role
+    ui.describe(checked: checked)
+    let c = ui.rolls.choices.len()
+    if c > 0 && ui.rolls.choices[c - 1].node == n { ui.rolls.choices[c - 1].checked = checked }
+}
+
+/// The circle, box or switch of the [[Ui.choice]] around it, anywhere in there. Leave it out if the row shows by itself
+/// what's chosen.
+pub fn Ui.choice_mark(mut ui: Ui) {
+    let c = ui.rolls.choices.len()
+    if c == 0 { return }
+    let open = ui.rolls.choices[c - 1]
+    let on = open.checked == .On
+    let size = ui.text_size(UNSET)
+    match ui.nodes[open.node].style.role {
+        .Switch => ui.switch_track(size, open.row, on)
+        .Checkbox => ui.check_box(size, open.row, open.checked)
+        _ => ui.radio_box(size, open.row, on)
+    }
+}
+
+/// All items are there, so it's known which one an arrow key goes to and which one Tab stops at.
+priv fn Ui.end_choices(mut ui: Ui, g: OpenChoices) {
+    let count = ui.rolls.choice_items.len() - g.first
+    let can: Vec<u32> = []
+    for i in 0..count {
+        let n = ui.rolls.choice_items[g.first + i]
+        for k in 0..ui.said.len() {
+            if ui.said[k].node == n {
+                ui.said[k].meaning.pos = i.to_u32() + 1
+                ui.said[k].meaning.count = count.to_u32()
+            }
+        }
+        if !is_disabled(ui, n) { can.push(n) }
+    }
+    if can.is_empty() { return }
+    if !g.any { ui.nodes[can[0]].style.focusable = true }
+    let key = g.key ?? return
+    let at = can.find_index({ n => ui.nodes[n].id == g.from }) ?? return
+    let to = match key {
+        .Down | .Right => (at + 1) % can.len()
+        .Up | .Left => (at + can.len() - 1) % can.len()
+        .Home => 0
+        _ => can.len() - 1
+    }
+    if to == at { return }
+    ui.rolls.choice_note = ChoiceNote { id: ui.nodes[can[to]].id, frame: ui.frame }
+    ui.declare_again()
+}

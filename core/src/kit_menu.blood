@@ -177,7 +177,7 @@ pub fn Ui.menu_item(mut ui: Ui, label: str, move how: MenuItem = .{}) -> bool {
     let clicked = ui.clicked()
     ui.shut()
     if !(fired || clicked) { return false }
-    ui.choose()
+    ui.menu_done()
     true
 }
 
@@ -235,7 +235,7 @@ pub fn Ui.submenu(mut ui: Ui, label: str, move how: MenuItem = .{}, body: (mut U
                 ui.set_focus(id)
                 ui.declare_again()
             }
-            _ => ui.choose()
+            _ => ui.menu_done()
         }
     }
     ui.shut()
@@ -248,7 +248,7 @@ priv fn Ui.keys_owner(ui: Ui) -> u64 {
 }
 
 /// Closes the menu that's being declared after this pass.
-priv fn Ui.choose(mut ui: Ui) {
+priv fn Ui.menu_done(mut ui: Ui) {
     let n = ui.floats.in_menus.len()
     if n > 0 { ui.floats.in_menus[n - 1].done = true }
 }

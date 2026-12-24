@@ -235,6 +235,11 @@ pub struct Rolls {
     tables: Vec<OpenTable> = []
     sorts: Vec<TableSort> = []
     trees: Vec<OpenTree> = []
+    // See `kit_choice`
+    choices: Vec<OpenChoice> = []
+    choice_groups: Vec<OpenChoices> = []
+    choice_items: Vec<u32> = []
+    choice_note: ChoiceNote = .{}
     // See `input_text_select`: lists whose text can be selected, their rows, and what the app gives the text of
     text_lists: Vec<TextList> = []
     text_rows: Vec<TextRow> = []

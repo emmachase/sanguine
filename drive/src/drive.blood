@@ -75,7 +75,7 @@ priv enum Step {
     Size { w: Option<f32>, h: Option<f32>, scale: Option<f32> }
     Still
     LintHere
-    /// Lints in 3 widths, 2 scales and both themes, then goes back
+    /// Lints in up to 3 widths, 2 scales and both themes, then goes back
     Matrix
     /// Answers with what changed
     Answer
@@ -321,11 +321,28 @@ priv fn Drive.insert_steps(mut d: Drive, move steps: Vec<Step>) {
     d.todo.append_move(move steps)
 }
 
+/// How wide the window is in the runs of a matrix: as narrow as the app lets it get, as it is, and wide.
+fn matrix_widths(ui: sp.Ui) -> Vec<f32> {
+    let least = ui.least_size.x
+    // `resize` can make it narrower than the user could
+    let at = ui.size.x.max(least)
+    let most = ui.most_size.x
+    let narrow = if least > 0.0 { least } else { (at * 0.6).round().max(320.0) }
+    let wide = (at * 1.6).round()
+    if most > 0.0 {
+        narrow = narrow.min(most)
+        wide = wide.min(most).max(least)
+    }
+    let out: Vec<f32> = []
+    for w in [narrow, at, wide] { if !out.contains(w) { out.push(w) } }
+    std.slice.sort_f32(mut out.view_of_mut())
+    out
+}
+
 priv fn matrix_steps(ui: sp.Ui) -> Vec<Step> {
     let steps: Vec<Step> = []
     let at = ui.size.x
-    let wide = [(at * 0.6).round().max(320.0), at, (at * 1.6).round()]
-    for w in wide {
+    for w in matrix_widths(ui) {
         for scale in [1.0f32, 1.5] {
             for dark in [true, false] {
                 steps.push(.Size { w: .Some(w), h: .None, scale: .Some(scale) })
@@ -881,13 +898,17 @@ priv fn Drive.tell_lint(mut d: Drive, ui: sp.Ui) {
     let n = d.settings.len()
     let text = findings_text(found, wanted)
     if n > 1 {
+        let widths: Vec<str> = []
+        for s in d.settings { if !widths.contains(num(s.w)) { widths.push(num(s.w)) } }
+        let wide = if widths.len() == 1 { "1 width" } else { "${widths.len()} widths" }
+        wide.push(" (${std.text.join(widths, ", ")})")
         let darks: u64 = 0
         for s in d.settings { if s.looks_dark { darks += 1 } }
         if darks > 0 && darks < n {
-            text.push("in $n windows: 3 widths, 2 scales, dark and light\n")
+            text.push("in $n windows: $wide, 2 scales, dark and light\n")
         } else {
             let (one, other) = if darks == n { ("dark", "light") } else { ("light", "dark") }
-            text.push("in $n windows: 3 widths, 2 scales, all of them $one\n")
+            text.push("in $n windows: $wide, 2 scales, all of them $one\n")
             text.push("not checked: $other. The app chooses its theme itself, so switch it there and lint again\n")
         }
     }

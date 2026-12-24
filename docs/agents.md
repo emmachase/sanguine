@@ -32,7 +32,7 @@ eqsc button "Clear done" #clear is disabled
 
 $ sp lint --matrix
 nothing found
-in 12 windows: 3 widths, 2 scales, dark and light
+in 12 windows: 3 widths (420, 700, 1120), 2 scales, dark and light
 
 $ sp stop
 bye
@@ -55,7 +55,7 @@ A line is: ref, role, "name", #key, = value, [states]. An action is answered wit
 | see it | `shot out.png --of '#card' --zoom 2`, then open the file |
 | judge a motion | `strip out.png --every 30 --count 10 click '#menu'`: pictures of it in one file |
 | know why it's that big or there | `why '#card'` for the layout, `get '#card'` for place, states and style |
-| check your work | `lint`, and `lint --matrix` before you're done. Every finding comes with a fix |
+| check your work | `lint`, and `lint --matrix` before you're done. It goes down to the `min_w` the app gives `sp.open`. Every finding comes with a fix |
 | compare | `sp diff before.png after.png out.png` |
 | do it again after a change | `record steps.jsonl`, later `replay steps.jsonl` on a fresh start |
 
