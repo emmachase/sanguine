@@ -206,6 +206,8 @@ pub struct Style {
     pub motion: Motion = .Default
     /// Overrides `motion` for position and size only
     pub layout_motion: Motion = .Default
+    /// Seconds before `enter` starts, see [[stagger]]
+    pub delay: f32 = 0.0
     /// Reacts to the pointer, and to Enter and Space when focusable
     pub pressable: bool = false
     pub focusable: bool = false

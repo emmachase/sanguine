@@ -11,6 +11,7 @@ pub struct Ui {
     // Last frame, for nodes that play their `exit`
     pub old_nodes: Vec<Node> = []
     pub old_pool: str = ""
+    pub old_marks: Vec<Mark> = []
 
     // What outlives a frame
     pub kept: Vec<Kept> = []
@@ -36,6 +37,8 @@ pub struct Ui {
     pub scope: u64 = 0
     /// Another frame is wanted even if nothing happens
     pub awake: bool = false
+    /// Something is still on its way to where it should be. Unlike `awake` not for endless animations.
+    pub unsettled: bool = false
     /// Input changed something, so declare once more before painting
     pub again: bool = false
     /// The node that has the keyboard, 0 for none
@@ -46,18 +49,19 @@ pub struct Ui {
     // The parts, each with a file of its own
     pub input: Input
     pub texts: Texts
+    pub motions: Motions
     pub marks: Vec<Mark> = []
     pub theme: Theme = .{}
 }
 
-pub fn Ui.new() -> Ui { Ui { index: Map.new(), input: Input.new(), texts: Texts.new() } }
+pub fn Ui.new() -> Ui { Ui { index: Map.new(), input: Input.new(), texts: Texts.new(), motions: Motions.new() } }
 
 /// The kept half of `id`, made when it's new.
 fn Ui.keep(mut ui: Ui, id: u64) -> u32 {
     let found = ui.index.lookup(id)
     let k = if found is .Some(k) { k } else {
-        let k = ui.kept.len().to_u32()
-        ui.kept.push(Kept { id, born: ui.frame, seen: 0 })
+        let k = ui.free_slot()
+        ui.kept[k] = Kept { id, born: ui.frame, seen: 0, since: ui.now }
         ui.index.insert(id, k)
         k
     }

@@ -1,0 +1,418 @@
+/// Motion by hand, for apps and widgets. All of it is about the open node, by key, and lives as long as it's asked
+/// for in every frame.
+///
+/// - [[Ui.animate]] and [[Ui.animate_color]]: a value that goes where you say
+/// - [[Ui.drive]] and [[Ui.drive_node]]: a gesture has the value, a spring takes it when it lets go
+/// - [[Ui.play]] and [[Ui.play_on]]: a sequence of steps, once
+/// - [[Ui.cycle]], [[Ui.pulse]] and [[Ui.elapsed]]: endless
+/// - [[Ui.snap]]: no motion for this frame
+namespace sg
+
+/// What a gesture can move about a node.
+@derive(Copy, Eq)
+pub enum Grip { X, Y, W, H, MoveX, MoveY, Scale, Rotate, Opacity, Blur, Border, Radius }
+
+priv fn channel_of(g: Grip) -> u32 {
+    match g {
+        .X => 0, .Y => 1, .W => 2, .H => 3, .MoveX => 4, .MoveY => 5, .Scale => 6, .Rotate => 7, .Opacity => 8,
+        .Blur => 9, .Border => 22, .Radius => 23,
+    }
+}
+
+/// How a value gets to the next step of a sequence.
+@derive(Copy, Eq)
+pub enum Curved {
+    /// Slow at both ends
+    InOut
+    /// Starts slowly
+    In
+    /// Ends slowly
+    Out
+    Linear
+    /// Stays where it is, then jumps
+    Hold
+}
+
+/// One step of a sequence: `to` is reached after `secs`.
+@derive(Copy)
+pub struct Keyframe {
+    pub to: f32
+    pub secs: f32
+    pub curve: Curved = .InOut
+}
+
+/// A value apps animate by key: a number, a color in the space of [[to_moving]], or a sequence.
+struct Number {
+    id: u64
+    /// The node it belongs to
+    owner: u32
+    owner_id: u64
+    /// The pass it was last asked for in, and the step in time it was moved to
+    seen: u64
+    tick: u64
+    at: [f32; 4]
+    speed: [f32; 4] = [0.0f32; 4]
+    goal: [f32; 4]
+    from: [f32; 4] = [0.0f32; 4]
+    push: [f32; 4] = [0.0f32; 4]
+    clock: f32 = 0.0
+    curve: Curve = .{}
+    easing: bool = false
+    cut: bool = false
+    busy: bool = false
+    /// The color it goes to, as it was given
+    color: Color = CLEAR
+    /// [[Ui.play_on]]'s `run`
+    run: u64 = 0
+    /// The pass a gesture had it in
+    driven: u64 = 0
+    pull: Pull = .{}
+}
+
+/// Works out the speed of something a gesture moves, from where it was at the last step in time.
+@derive(Copy)
+struct Pull { base: f32 = 0.0, base_speed: f32 = 0.0, dt: f32 = 0.0, tick: u64 = 0 }
+
+/// A channel of a node a gesture has.
+@derive(Copy)
+struct Drive { id: u64, kept: u32, channel: u32, seen: u64, value: f32, speed: f32, pull: Pull }
+
+/// The speed at `value`, smoothed over about 30 ms: fingers and mice don't move evenly.
+priv fn Pull.speed_at(mut p: Pull, value: f32, was: f32, was_speed: f32, tick: u64, dt: f32) -> f32 {
+    if p.tick != tick { p = Pull { base: was, base_speed: was_speed, dt, tick } }
+    if p.dt <= 0.0 { return p.base_speed }
+    let keep = (-p.dt / 0.03).exp()
+    p.base_speed * keep + (value - p.base) / p.dt * (1.0 - keep)
+}
+
+/// A number that goes to `to` by itself: `let open = ui.animate("open", if app.open { 1.0 } else { 0.0 })`.
+/// Starts at `to` when it's first asked for, see [[Ui.animate_from]]. Jumps with reduced motion.
+///
+/// Ask for it in every frame. The same key twice with another target gives two separate numbers.
+pub fn Ui.animate(mut ui: Ui, key: str, to: f32, motion: Motion = .Default) -> f32 {
+    ui.animate_from(key, to, to, motion)
+}
+
+/// Like [[Ui.animate]], but starts at `from` when it's first asked for.
+pub fn Ui.animate_from(mut ui: Ui, key: str, from: f32, to: f32, motion: Motion = .Default) -> f32 {
+    let i = ui.number(ui.number_id(0x21, key), [from, 0.0, 0.0, 0.0], [to, 0.0, 0.0, 0.0], true)
+    let how = if ui.reduced_motion { Motion.None } else { ui.motion_here(motion) }
+    if ui.motions.numbers[i].driven != ui.frame { ui.move_number(i, [to, 0.0, 0.0, 0.0], how, 0.001) }
+    ui.motions.numbers[i].at[0]
+}
+
+/// A color that goes to `to` by itself, the way [[Ui.animate]] does for numbers.
+pub fn Ui.animate_color(mut ui: Ui, key: str, to: Color, motion: Motion = .Default) -> Color {
+    let goal = to_moving(to)
+    let i = ui.number(ui.number_id(0x22, key), goal, goal, true)
+    let how = ui.motion_here(motion)
+    ui.move_number(i, goal, how, 0.001)
+    ui.motions.numbers[i].color = to
+    if ui.motions.numbers[i].busy { from_moving(ui.motions.numbers[i].at, to) } else { to }
+}
+
+/// While a gesture has a number, say where it is in every frame: `if s.pressed { ui.drive("sheet", y) }`. Then ask for
+/// it as always, `ui.animate("sheet", rest)`. That gives `value` now, and goes on from there with the gesture's speed
+/// once `drive` isn't called any more. Call it before `animate`.
+pub fn Ui.drive(mut ui: Ui, key: str, value: f32) { ui.drive_with(key, value, UNSET) }
+
+/// [[Ui.drive]] when you know the speed, in units per second.
+pub fn Ui.drive_with(mut ui: Ui, key: str, value: f32, speed: f32) {
+    let i = ui.number(ui.number_id(0x21, key), [value, 0.0, 0.0, 0.0], [value, 0.0, 0.0, 0.0], false)
+    let tick = ui.motions.tick
+    let dt = ui.dt
+    let was = ui.motions.numbers[i].at[0]
+    let was_speed = ui.motions.numbers[i].speed[0]
+    let measured = ui.motions.numbers[i].pull.speed_at(value, was, was_speed, tick, dt)
+    let v = or_else(speed, measured)
+    ui.motions.numbers[i].at[0] = value
+    ui.motions.numbers[i].speed[0] = v
+    ui.motions.numbers[i].driven = ui.frame
+    ui.motions.numbers[i].tick = tick
+    ui.motions.numbers[i].easing = false
+    ui.motions.numbers[i].busy = true
+    ui.keep_going(!is_set(speed) && v.abs() > 0.05)
+}
+
+/// While a gesture has the open node, say where it is in every frame: `if s.pressed { ui.drive_node(.MoveX, s.drag_total.x) }`.
+/// Once you don't, it springs from there to where style and layout want it, with the gesture's speed.
+pub fn Ui.drive_node(mut ui: Ui, what: Grip, value: f32) { ui.drive_node_with(what, value, UNSET) }
+
+/// [[Ui.drive_node]] when you know the speed, in units per second.
+pub fn Ui.drive_node_with(mut ui: Ui, what: Grip, value: f32, speed: f32) {
+    let k = ui.nodes[ui.here()].kept
+    let id = ui.kept[k].id
+    let channel = channel_of(what)
+    let i = ui.motions.drives.len()
+    for d in 0..ui.motions.drives.len() {
+        if ui.motions.drives[d].id == id && ui.motions.drives[d].channel == channel { i = d }
+    }
+    if i == ui.motions.drives.len() {
+        let was = if ui.kept[k].motion.placed { ui.kept[k].channels.now[channel] } else { value }
+        ui.motions.drives.push(Drive {
+            id, kept: k, channel, seen: 0, value: was, speed: ui.kept[k].channels.speed[channel], pull: .{},
+        })
+    }
+    let d = ui.motions.drives[i]
+    let measured = d.pull.speed_at(value, d.value, d.speed, ui.motions.tick, ui.dt)
+    d.speed = or_else(speed, measured)
+    d.value = value
+    d.seen = ui.frame
+    ui.motions.drives[i] = d
+    ui.keep_going(!is_set(speed) && d.speed.abs() > 0.05)
+}
+
+/// Position and size of the open node and everything inside jump in this frame. For what follows the pointer or
+/// typing. A target that changes in every frame is followed without this.
+pub fn Ui.snap(mut ui: Ui) {
+    let k = ui.nodes[ui.here()].kept
+    ui.kept[k].snap = true
+}
+
+/// Seconds since the open node appeared. Asking for it keeps frames coming, so don't when nothing endless is seen.
+pub fn Ui.elapsed(mut ui: Ui) -> f64 {
+    ui.awake = true
+    ui.now - ui.kept[ui.nodes[ui.here()].kept].since
+}
+
+/// 0 to 1, over and over, every `secs`: `rotate: ui.cycle(1.0)` for a spinner.
+pub fn Ui.cycle(mut ui: Ui, secs: f32) -> f32 {
+    if !(secs > 0.0) { return 0.0 }
+    let t = ui.elapsed() / secs.to_f64()
+    (t - t.floor()).to_f32()
+}
+
+/// 0 to 1 and back, softly, every `secs`.
+pub fn Ui.pulse(mut ui: Ui, secs: f32) -> f32 { 0.5 - 0.5 * (ui.cycle(secs) * std.f32.TAU).cos() }
+
+/// Lets things enter one after the other: `delay: stagger(i)`. Not longer than 0.3 seconds, nobody waits for a list.
+pub fn stagger(i: u64) -> f32 { stagger_by(i, 0.03) }
+
+/// [[stagger]] with another time between two of them.
+pub fn stagger_by(i: u64, secs: f32) -> f32 { (i.to_f32() * secs).min(0.3) }
+
+/// Plays `steps` once from when it's first asked for, then stays at the last one.
+pub fn Ui.play(mut ui: Ui, key: str, from: f32, steps: [Keyframe]) -> f32 {
+    ui.play_from(ui.number_id(0x23, key), 1, true, from, steps)
+}
+
+/// Plays `steps` each time `run` changes, and stays at the last one in between: `ui.play_on("shake", app.errors, 0.0, SHAKE)`.
+/// Doesn't play when it's first asked for.
+pub fn Ui.play_on(mut ui: Ui, key: str, run: u64, from: f32, steps: [Keyframe]) -> f32 {
+    ui.play_from(ui.number_id(0x24, key), run, false, from, steps)
+}
+
+priv fn Ui.play_from(mut ui: Ui, id: u64, run: u64, at_once: bool, from: f32, steps: [Keyframe]) -> f32 {
+    let total = steps_secs(steps)
+    let known = ui.motions.by_key.contains(id)
+    let i = ui.number(id, [0.0f32; 4], [0.0f32; 4], false)
+    let clock = ui.motions.numbers[i].clock
+    if !known {
+        clock = if at_once { 0.0 } else { total }
+    } else if ui.motions.numbers[i].run != run {
+        clock = 0.0
+    } else if ui.motions.numbers[i].tick != ui.motions.tick {
+        clock = (clock + ui.dt).min(total)
+    }
+    if ui.reduced_motion { clock = total }
+    ui.motions.numbers[i].clock = clock
+    ui.motions.numbers[i].run = run
+    ui.motions.numbers[i].tick = ui.motions.tick
+    ui.keep_going(clock < total)
+    steps_at(from, steps, clock)
+}
+
+priv fn steps_secs(steps: [Keyframe]) -> f32 {
+    let total: f32 = 0.0
+    for s in steps { total += s.secs.max(0.0) }
+    total
+}
+
+/// The value of a sequence `t` seconds after it started at `from`. Repeat one with `steps_at(0.0, STEPS, ui.cycle(2.0) * 2.0)`.
+pub fn steps_at(from: f32, steps: [Keyframe], t: f32) -> f32 {
+    let at = from
+    let left = t
+    for s in steps {
+        if left < s.secs {
+            let part = left.max(0.0) / s.secs
+            return at + (s.to - at) * curved(s.curve, part)
+        }
+        left -= s.secs.max(0.0)
+        at = s.to
+    }
+    at
+}
+
+priv fn curved(c: Curved, t: f32) -> f32 {
+    match c {
+        .Linear => t
+        .In => t * t * t
+        .Out => 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+        .InOut => if t < 0.5 { 4.0 * t * t * t } else { 1.0 - 4.0 * (1.0 - t) * (1.0 - t) * (1.0 - t) }
+        .Hold => 0.0
+    }
+}
+
+/// Another frame is needed because something isn't there yet.
+priv fn Ui.keep_going(mut ui: Ui, moves: bool) {
+    if moves {
+        ui.awake = true
+        ui.unsettled = true
+    }
+}
+
+priv fn Ui.number_id(ui: Ui, kind: u64, key: str) -> u64 { id_of(id_nth(ui.id() ^ ui.scope, kind, 0), key) }
+
+/// The motion that `.Default` means inside the open node.
+priv fn Ui.motion_here(ui: Ui, motion: Motion) -> Motion {
+    let theme = or_motion(ui.theme.motion, SNAPPY)
+    if !is_default(motion) { return or_motion(motion, theme) }
+    let i = ui.open.len()
+    while i > 0 {
+        i -= 1
+        let m = ui.nodes[ui.open[i]].style.motion
+        if !is_default(m) { return or_motion(m, theme) }
+    }
+    theme
+}
+
+/// The place of number `id`, made with `from` when it's new. `apart` keeps two with the same key and different targets apart.
+priv fn Ui.number(mut ui: Ui, id: u64, from: [f32; 4], goal: [f32; 4], apart: bool) -> u64 {
+    if ui.motions.by_key.lookup(id) is .Some(i) {
+        // Asked for with another target in the same pass: two things have the same key
+        if apart && clashes(ui.motions.numbers[i], ui.frame, goal) {
+            return ui.number(id_nth(id, 0x5a, 0), from, goal, true)
+        }
+        ui.motions.numbers[i].seen = ui.frame
+        return i.to_u64()
+    }
+    let owner = ui.nodes[ui.here()].kept
+    let i = ui.motions.numbers.len()
+    ui.motions.numbers.push(Number {
+        id, owner, owner_id: ui.kept[owner].id, seen: ui.frame, tick: ui.motions.tick, at: from, goal: from,
+    })
+    ui.motions.by_key.insert(id, i.to_u32())
+    i
+}
+
+priv fn clashes(n: Number, frame: u64, goal: [f32; 4]) -> bool {
+    n.seen == frame && n.driven != frame && !same4(n.goal, goal)
+}
+
+priv fn same4(a: [f32; 4], b: [f32; 4]) -> bool { a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3] }
+
+/// Points a number at `goal` and moves it once per step in time.
+priv fn Ui.move_number(mut ui: Ui, i: u64, goal: [f32; 4], how: Motion, rest: f32) {
+    let dt = if ui.motions.numbers[i].tick == ui.motions.tick { 0.0 } else { ui.dt }
+    ui.motions.numbers[i].tick = ui.motions.tick
+    let spring = if how is .Spring { response, bounce } {
+        ui.motions.runs.spring(0, response, bounce, dt)
+    } else {
+        SpringStep {}
+    }
+    step_number(mut ui.motions.numbers[i], goal, how, spring, dt, rest)
+    ui.keep_going(ui.motions.numbers[i].busy)
+}
+
+priv fn step_number(mut n: Number, goal: [f32; 4], how: Motion, spring: SpringStep, dt: f32, rest: f32) {
+    if !same4(goal, n.goal) {
+        n.cut = n.busy
+        n.easing = false
+        n.busy = true
+        n.goal = goal
+    }
+    if !n.busy { return }
+    match how {
+        .Spring { .. } => {
+            n.easing = false
+            // In proportion, so 0 to 1 and 0 to 1000 both end when nobody can tell
+            let there = true
+            for c in 0u64..4 {
+                let y = n.at[c] - goal[c]
+                let y2 = spring.yy * y + spring.yv * n.speed[c]
+                let v2 = spring.vy * y + spring.vv * n.speed[c]
+                n.at[c] = goal[c] + y2
+                n.speed[c] = v2
+                let close = rest * goal[c].abs().clamp(1.0, 50.0)
+                if y2.abs() >= close || v2.abs() >= close * spring.omega { there = false }
+            }
+            if there { arrive(mut n) }
+        }
+        .Ease { secs, x1, y1, x2, y2 } => {
+            let curve = Curve { secs, x1, y1, x2, y2 }
+            if !n.easing || n.curve != curve {
+                n.cut = n.cut || n.easing || n.speed[0] != 0.0
+                n.easing = true
+                n.curve = curve
+                n.from = n.at
+                n.push = n.speed
+                n.clock = 0.0
+            }
+            n.clock += dt
+            let s = n.clock / secs
+            if s >= 0.99999 {
+                arrive(mut n)
+                return
+            }
+            let e = ease_step(bezier_at(x1, y1, x2, y2, s), s, n.cut)
+            for c in 0u64..4 {
+                let way = goal[c] - n.from[c]
+                n.at[c] = n.from[c] + way * e.at + n.push[c] * secs * e.rush
+                n.speed[c] = way * e.slope / secs + n.push[c] * e.rush_slope
+            }
+        }
+        _ => arrive(mut n)
+    }
+}
+
+priv fn arrive(mut n: Number) {
+    n.at = n.goal
+    n.speed = [0.0f32; 4]
+    n.busy = false
+    n.easing = false
+}
+
+/// Drops numbers nobody asked for, except those of a node that plays its exit: it may come back.
+fn forget_numbers(mut ui: Ui) {
+    let i = ui.motions.numbers.len()
+    while i > 0 {
+        i -= 1
+        let owner = ui.motions.numbers[i].owner
+        let stays = ui.kept[owner].id == ui.motions.numbers[i].owner_id && ui.kept[owner].motion.ghost_in == ui.frame
+        if ui.motions.numbers[i].seen == ui.frame || stays { continue }
+        let id = ui.motions.numbers[i].id
+        let _ = ui.motions.by_key.remove(id)
+        let _ = ui.motions.numbers.swap_remove(i) catch { _ => return }
+        if i < ui.motions.numbers.len() {
+            let moved = ui.motions.numbers[i].id
+            ui.motions.by_key.insert(moved, i.to_u32())
+        }
+    }
+}
+
+/// Puts driven channels where the gesture has them, and lets go of those it doesn't have any more.
+fn take_drives(mut ui: Ui) {
+    let i = ui.motions.drives.len()
+    while i > 0 {
+        i -= 1
+        let d = ui.motions.drives[i]
+        let bit = 1u32 << d.channel
+        let here = ui.kept[d.kept].id == d.id
+        if here && d.seen == ui.frame {
+            if ui.kept[d.kept].motion.run == NIL { ui.kept[d.kept].motion.run = ui.motions.runs.borrow() }
+            let r = ui.kept[d.kept].motion.run
+            ui.motions.runs.list[r].at[d.channel] = d.value
+            ui.motions.runs.list[r].goal[d.channel] = ui.kept[d.kept].channels.to[d.channel]
+            ui.kept[d.kept].channels.now[d.channel] = d.value
+            ui.kept[d.kept].channels.speed[d.channel] = d.speed
+            ui.kept[d.kept].motion.held |= bit
+            ui.kept[d.kept].motion.busy &= ~bit
+            continue
+        }
+        if here {
+            ui.kept[d.kept].motion.held &= ~bit
+            ui.kept[d.kept].motion.busy |= bit
+        }
+        let _ = ui.motions.drives.swap_remove(i) catch { _ => return }
+    }
+}
