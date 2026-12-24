@@ -11,14 +11,18 @@ pub fn kind_at(exe: [u8]) -> u64 fails { Trouble } {
     pe + 92
 }
 
+const HOW_TO_PACK: str = "say which program: sg pack my-app.exe, or sg pack my-app.exe --icon my-app.ico"
+
 /// Blood only builds console programs, for which Windows opens a console window next to the app's own.
 pub fn pack(words: Vec<str>) -> str needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
-    if words.len() != 1 { fail Trouble { why: "say which program: sg pack my-app.exe" } }
+    let icon = ""
+    if words.len() == 3 && words[1] == "--icon" { icon = words[2].clone() } else if words.len() != 1 { fail Trouble { why: HOW_TO_PACK } }
     let exe = std.sys.Fs.read(words[0])?
     let at = kind_at(exe)?
-    if exe[at] == 2 { return "${words[0]} is ready already\n" }
-    if exe[at] != 3 { fail Trouble { why: "this is neither a console program nor one with windows" } }
+    if exe[at] == 2 && icon.is_empty() { return "${words[0]} is ready already\n" }
+    if exe[at] != 2 && exe[at] != 3 { fail Trouble { why: "this is neither a console program nor one with windows" } }
     exe[at] = 2
+    if !icon.is_empty() { exe = with_icon(exe, std.sys.Fs.read(icon)?)? }
     std.sys.Fs.write(words[0], exe)?
-    "${words[0]} opens without a console now, ${exe.len() / 1024} KB\n"
+    "${words[0]} opens without a console now${if icon.is_empty() { "" } else { " and has its icon" }}, ${exe.len() / 1024} KB\n"
 }

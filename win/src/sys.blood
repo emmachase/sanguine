@@ -1,7 +1,7 @@
 /// The Win32 functions, structs and numbers this package uses. Handles and addresses are `u64`.
 namespace sg.win
 
-pub bundle Sys = { Kernel, User, Shell, Calls, Desk, Launch, Dialogs, sg.com.Unknown }
+pub bundle Sys = { Kernel, User, Shell, Calls, Desk, Icons, Launch, Dialogs, sg.com.Unknown }
 
 pub shareable extern service Kernel {
     fn VirtualAlloc(at: u64, size: u64, kind: u32, protect: u32) -> u64 = "VirtualAlloc"

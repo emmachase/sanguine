@@ -28,8 +28,15 @@ pub fn Window.show(mut win: Window) {
     if win.host.is_open() { win.showing = true } else { win.queue.push(.Visible(true)) }
 }
 
-/// Straight RGBA with 4 bytes for each pixel, 16 by 16 at 100%.
+/// Straight RGBA with 4 bytes for each pixel. Next to the clock it's 16 by 16 at 100%.
 pub struct TrayIcon { pub w: u32 = 0, pub h: u32 = 0, pub rgba: Vec<u8> = [] }
+
+/// Gives the window an icon of its own, the same picture in one or more sizes, best 16, 32 and 48 pixels. Before the first
+/// frame nobody sees another. Without this it's the program's, which `sg pack --icon` puts in, and that's enough for most.
+/// On Linux it's always the one in the app's `.desktop` file.
+pub fn Window.set_icon(win: Window, icons: [TrayIcon]) needs { Native, std.Unsafe } {
+    if win.host.is_open() { host_icon(win.host, icons) }
+}
 
 /// Puts an icon next to the clock, or changes it. The items of its menu are answered like those of [[Question.Menu]]:
 /// `if ui.answer("tray") is .Some(.Item(n))`. A click counts as the first one, so that should be opening the window.

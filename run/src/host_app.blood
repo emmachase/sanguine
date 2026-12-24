@@ -13,3 +13,10 @@ fn host_relaunch(arguments: [str], elevated: bool) -> Relaunch needs { Native, s
 fn host_is_elevated() -> bool needs { Native } {
     match std.os.target() { .Windows => sg.win.is_elevated(), .Linux => sg.wayland.is_root(), _ => false }
 }
+
+fn host_icon(h: Host, icons: [TrayIcon]) needs { Native, std.Unsafe } {
+    if std.os.target() is .Windows {
+        let all = [sg.win.Icon { w: i.w, h: i.h, rgba: i.rgba.clone() } for i in icons]
+        h.win.icon(all)
+    }
+}

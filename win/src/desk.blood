@@ -88,7 +88,7 @@ fn show_menu(mem: u64, window: u64, text: u64, items: u64) needs { Sys, std.Unsa
     give_answer(mem, text, wide_len(text), if chosen > 0 { 2 } else { 0 }, if chosen > 0 { chosen.to_u32() - 1 } else { 0 })
 }
 
-/// Pixels of an icon, straight RGBA, 4 bytes each. Windows wants 16 by 16 at 100%.
+/// Pixels of an icon, straight RGBA, 4 bytes each. Next to the clock Windows wants 16 by 16 at 100%.
 pub struct Icon { pub w: u32 = 0, pub h: u32 = 0, pub rgba: Vec<u8> = [] }
 
 /// What the window's thread keeps about the tray icon, in the process heap. The text is a [[joined]] of key, tip and items.

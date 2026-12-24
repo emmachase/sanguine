@@ -1,0 +1,261 @@
+/// The resources of a Windows program: icons, its version, its manifest. They're a tree of kinds, names and languages at the
+/// end of the file, which is taken apart into a list and written anew.
+namespace sg.tool
+
+/// A number, or a name in UTF-16 when there's `text`.
+@derive(Eq)
+pub struct ResourceName { pub id: u32 = 0, pub text: Vec<u8> = [] }
+
+pub struct Resource { pub kind: ResourceName, pub name: ResourceName, pub language: u32 = 0, pub page: u32 = 0, pub data: Vec<u8> = [] }
+
+pub const RT_ICON: u32 = 3
+pub const RT_GROUP_ICON: u32 = 14
+
+fn u16_at(b: [u8], at: u64) -> u64 fails { Trouble } {
+    if at + 2 > b.len { fail Trouble { why: "the file ends too early" } }
+    b[at].to_u64() | b[at + 1].to_u64() << 8
+}
+
+fn u32_at(b: [u8], at: u64) -> u64 fails { Trouble } { u16_at(b, at)? | u16_at(b, at + 2)? << 16 }
+
+fn put_u32(mut b: Vec<u8>, at: u64, value: u64) { for i in 0u64..4 { b[at + i] = (value >> i * 8).to_u8() } }
+
+fn push_u16(mut b: Vec<u8>, value: u64) { for i in 0u64..2 { b.push((value >> i * 8).to_u8()) } }
+
+fn push_u32(mut b: Vec<u8>, value: u64) { for i in 0u64..4 { b.push((value >> i * 8).to_u8()) } }
+
+fn cut(b: [u8], from: u64, len: u64) -> [u8] fails { Trouble } {
+    if from > b.len || len > b.len - from { fail Trouble { why: "the file ends too early" } }
+    b[from..from + len]
+}
+
+fn rounded(n: u64, to: u64) -> u64 { (n + to - 1) / to * to }
+
+/// Where things are in a program: the header, its table of sections and how many those are.
+@derive(Copy)
+struct Sections { pe: u64, table: u64, count: u64 }
+
+fn sections_of(exe: [u8]) -> Sections fails { Trouble } {
+    let pe = kind_at(exe)? - 92
+    Sections { pe, table: pe + 24 + u16_at(exe, pe + 20)?, count: u16_at(exe, pe + 6)? }
+}
+
+/// Where in the file the place `rva` of the running program is.
+fn in_file(exe: [u8], s: Sections, rva: u64) -> u64 fails { Trouble } {
+    for i in 0..s.count {
+        let at = s.table + i * 40
+        let from = u32_at(exe, at + 12)?
+        if rva >= from && rva - from < u32_at(exe, at + 16)? { return u32_at(exe, at + 20)? + rva - from }
+    }
+    fail Trouble { why: "its resources are nowhere in the file" }
+}
+
+/// All of a program, in their order.
+pub fn resources_of(exe: [u8]) -> Vec<Resource> fails { Trouble } {
+    let s = sections_of(exe)?
+    let rva = u32_at(exe, s.pe + 152)?
+    let out: Vec<Resource> = []
+    if rva == 0 { return out }
+    let root = in_file(exe, s, rva)?
+    for (kind, names) in entries_of(exe, root, 0)? {
+        for (name, languages) in entries_of(exe, root, names)? {
+            for (language, leaf) in entries_of(exe, root, languages)? {
+                let at = root + leaf
+                let data = cut(exe, in_file(exe, s, u32_at(exe, at)?)?, u32_at(exe, at + 4)?)?
+                out.push(Resource {
+                    kind: kind.clone(), name: name.clone(), language: language.id, page: u32_at(exe, at + 8)?.to_u32(), data: data.to_vec(),
+                })
+            }
+        }
+    }
+    out
+}
+
+/// What's in one directory, and where that goes on.
+fn entries_of(exe: [u8], root: u64, dir: u64) -> Vec<(ResourceName, u64)> fails { Trouble } {
+    let out: Vec<(ResourceName, u64)> = []
+    let at = root + dir
+    for i in 0..u16_at(exe, at + 12)? + u16_at(exe, at + 14)? {
+        let name = u32_at(exe, at + 16 + i * 8)?
+        // The highest bit says that it's a text, and below that there's another directory
+        let who = if name >> 31 == 0 { ResourceName { id: name.to_u32() } } else {
+            let text = root + (name & 0x7fff_ffff)
+            ResourceName { text: cut(exe, text + 2, u16_at(exe, text)? * 2)?.to_vec() }
+        }
+        out.push((move who, u32_at(exe, at + 20 + i * 8)? & 0x7fff_ffff))
+    }
+    out
+}
+
+/// Texts come before numbers, both from small to large.
+fn comes_before(a: ResourceName, b: ResourceName) -> bool {
+    if a.text.is_empty() || b.text.is_empty() { return if a.text.is_empty() == b.text.is_empty() { a.id < b.id } else { b.text.is_empty() } }
+    for i in 0..std.num.min(a.text.len(), b.text.len()) / 2 {
+        let (x, y) = (a.text[i * 2].to_u32() | a.text[i * 2 + 1].to_u32() << 8, b.text[i * 2].to_u32() | b.text[i * 2 + 1].to_u32() << 8)
+        if x != y { return x < y }
+    }
+    a.text.len() < b.text.len()
+}
+
+fn is_before(a: Resource, b: Resource) -> bool {
+    if a.kind != b.kind { return comes_before(a.kind, b.kind) }
+    if a.name != b.name { return comes_before(a.name, b.name) }
+    a.language < b.language
+}
+
+/// One directory: its entries are those of `from..to` that differ in what `level` compares.
+struct Folder { level: u32, from: u64, to: u64, at: u64 = 0, starts: Vec<u64> = [] }
+
+fn same_at(level: u32, a: Resource, b: Resource) -> bool {
+    match level { 0 => a.kind == b.kind, 1 => a.name == b.name, _ => a.language == b.language }
+}
+
+/// The section with these resources, for the place `rva` of the running program.
+pub fn resource_section(all: Vec<Resource>, rva: u64) -> Vec<u8> {
+    let list: Vec<Resource> = []
+    for r in all {
+        list.push(r.clone())
+        let at = list.len() - 1
+        while at > 0 && is_before(list[at], list[at - 1]) {
+            list.swap(at, at - 1)
+            at -= 1
+        }
+    }
+    // Directories level by level, then where the data is, the names, and the data
+    let folders: Vec<Folder> = [Folder { level: 0, from: 0, to: list.len() }]
+    let end: u64 = 0
+    let next: u64 = 0
+    while next < folders.len() {
+        let (level, from, to) = (folders[next].level, folders[next].from, folders[next].to)
+        let starts: Vec<u64> = []
+        for i in from..to { if i == from || !same_at(level, list[i - 1], list[i]) { starts.push(i) } }
+        folders[next].at = end
+        end += 16 + starts.len() * 8
+        if level < 2 {
+            for i in 0..starts.len() {
+                folders.push(Folder { level: level + 1, from: starts[i], to: if i + 1 < starts.len() { starts[i + 1] } else { to } })
+            }
+        }
+        folders[next].starts = move starts
+        next += 1
+    }
+    let leaves = end
+    let texts: Vec<u8> = []
+    let texts_at = leaves + list.len() * 16
+    let out: Vec<u8> = []
+    let child: u64 = 1
+    for f in folders {
+        let named: u64 = 0
+        if f.level < 2 { for i in f.starts { if !name_at(f.level, list[i]).text.is_empty() { named += 1 } } }
+        for _ in 0u64..12 { out.push(0) }
+        push_u16(mut out, named)
+        push_u16(mut out, f.starts.len() - named)
+        for i in f.starts {
+            if f.level == 2 {
+                push_u32(mut out, list[i].language.to_u64())
+                push_u32(mut out, leaves + i * 16)
+                continue
+            }
+            let name = name_at(f.level, list[i])
+            if name.text.is_empty() { push_u32(mut out, name.id.to_u64()) } else {
+                push_u32(mut out, texts_at + texts.len() | 0x8000_0000)
+                push_u16(mut texts, name.text.len() / 2)
+                texts.push_bytes(name.text.view_of())
+            }
+            push_u32(mut out, folders[child].at | 0x8000_0000)
+            child += 1
+        }
+    }
+    let at = rounded(texts_at + texts.len(), 8)
+    for r in list {
+        push_u32(mut out, rva + at)
+        push_u32(mut out, r.data.len())
+        push_u32(mut out, r.page.to_u64())
+        push_u32(mut out, 0)
+        at = rounded(at + r.data.len(), 8)
+    }
+    out.push_bytes(texts.view_of())
+    for r in list {
+        while out.len() % 8 != 0 { out.push(0) }
+        out.push_bytes(r.data.view_of())
+    }
+    out
+}
+
+fn name_at(level: u32, r: Resource) -> ResourceName { if level == 0 { r.kind.clone() } else { r.name.clone() } }
+
+/// The program with these resources instead of its own. They go into a section at its end: the one it has for them when
+/// that's the last, otherwise a new one.
+pub fn with_resources(exe: Vec<u8>, all: Vec<Resource>) -> Vec<u8> fails { Trouble } {
+    let s = sections_of(exe)?
+    if u32_at(exe, s.pe + 168)? != 0 { fail Trouble { why: "it's signed, and that has to come after this" } }
+    let (memory_step, file_step) = (u32_at(exe, s.pe + 56)?, u32_at(exe, s.pe + 60)?)
+    if memory_step == 0 || file_step == 0 || s.count == 0 { fail Trouble { why: "its header makes no sense" } }
+    let out = exe.clone()
+    let entry = s.table + (s.count - 1) * 40
+    let old = u32_at(exe, s.pe + 152)?
+    let raw = u32_at(exe, entry + 20)?
+    let rva = u32_at(exe, entry + 12)?
+    let again = old != 0 && old == rva && raw + u32_at(exe, entry + 16)? == exe.len()
+    if again { out.truncate(raw) } else {
+        entry += 40
+        rva = u32_at(exe, s.pe + 80)?
+        for b in cut(exe, entry, 40)? { if b != 0 { fail Trouble { why: "its header has no room for another section" } } }
+        if entry + 40 > u32_at(exe, s.pe + 84)? { fail Trouble { why: "its header has no room for another section" } }
+        while out.len() % file_step != 0 { out.push(0) }
+        raw = out.len()
+        let count = s.count + 1
+        out[s.pe + 6] = count.to_u8()
+        out[s.pe + 7] = (count >> 8).to_u8()
+        // ".rsrc", which only has data to read
+        for i in 0u64..5 { out[entry + i] = ".rsrc".byte(i) }
+        put_u32(mut out, entry + 36, 0x4000_0040)
+    }
+    let section = resource_section(all, rva)
+    let before = if again { u32_at(exe, entry + 16)? } else { 0 }
+    out.push_bytes(section.view_of())
+    while out.len() % file_step != 0 { out.push(0) }
+    put_u32(mut out, entry + 8, section.len())
+    put_u32(mut out, entry + 12, rva)
+    put_u32(mut out, entry + 16, out.len() - raw)
+    put_u32(mut out, entry + 20, raw)
+    // All initialized data, the whole program in memory, the checksum that only drivers need, and where the resources are
+    put_u32(mut out, s.pe + 32, u32_at(exe, s.pe + 32)? + out.len() - raw - before)
+    put_u32(mut out, s.pe + 80, rounded(rva + section.len(), memory_step))
+    put_u32(mut out, s.pe + 88, 0)
+    put_u32(mut out, s.pe + 152, rva)
+    put_u32(mut out, s.pe + 156, section.len())
+    out
+}
+
+/// The program with the pictures of an `.ico` file as its icon, instead of any it had. It's number 1, where the windows of
+/// `sanguine.win` look for theirs.
+pub fn with_icon(exe: Vec<u8>, ico: [u8]) -> Vec<u8> fails { Trouble } {
+    let all = resources_of(exe)?
+    all.retain({ r => !r.kind.text.is_empty() || (r.kind.id != RT_ICON && r.kind.id != RT_GROUP_ICON) })
+    for r in icon_resources(ico)? { all.push(r.clone()) }
+    with_resources(exe, all)?
+}
+
+/// Each picture on its own, and a list of them.
+fn icon_resources(ico: [u8]) -> Vec<Resource> fails { Trouble } {
+    let bad = "the icon has to be an .ico file"
+    if ico.len < 22 || u32_at(ico, 0)? != 0x1_0000 { fail Trouble { why: bad } }
+    let count = u16_at(ico, 4)?
+    if count == 0 { fail Trouble { why: "the icon has no pictures" } }
+    let out: Vec<Resource> = []
+    let list = cut(ico, 0, 6)?.to_vec()
+    for i in 0..count {
+        let at = 6 + i * 16
+        let data = cut(ico, u32_at(ico, at + 12)?, u32_at(ico, at + 8)?)?
+        list.push_bytes(cut(ico, at, 4)?)
+        // One plane of 32 bits, where the file leaves it open
+        push_u16(mut list, std.num.max(u16_at(ico, at + 4)?, 1))
+        push_u16(mut list, if u16_at(ico, at + 6)? == 0 { 32 } else { u16_at(ico, at + 6)? })
+        push_u32(mut list, data.len)
+        push_u16(mut list, i + 1)
+        out.push(Resource { kind: ResourceName { id: RT_ICON }, name: ResourceName { id: (i + 1).to_u32() }, data: data.to_vec() })
+    }
+    out.push(Resource { kind: ResourceName { id: RT_GROUP_ICON }, name: ResourceName { id: 1 }, data: move list })
+    out
+}
