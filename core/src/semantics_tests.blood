@@ -63,6 +63,14 @@ test "a field can be named by a text elsewhere" {
     assert told(ui) == "0 window\n1 text 'Your name'\n1 textfield 'Your name' = Ann\n"
 }
 
+test "a disabled container without a name still disables what is in it" {
+    let ui = Ui.new()
+    declare(mut ui) { ui =>
+        ui.col(disabled: true) { ui => ui.row(role: .Button, pressable: true, label: "Go") { _ => } }
+    }
+    assert told(ui).ends_with("button 'Go' off\n")
+}
+
 test "everything in something disabled is disabled" {
     let ui = Ui.new()
     declare(mut ui) { ui =>

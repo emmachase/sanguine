@@ -7,22 +7,10 @@ fn view(mut app: App, mut ui: sg.Ui) {
     ui.col(w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 16.0, bg: t.bg) { ui =>
         ui.text("${app.count}", size: 48.0, weight: .Bold)
         ui.row(gap: 8.0) { ui =>
-            if button(mut ui, "Less") { app.count -= 1 }
-            if button(mut ui, "More") { app.count += 1 }
+            if ui.button("Less") { app.count -= 1 }
+            if ui.button("More", tone: .Accent) { app.count += 1 }
         }
     }
-}
-
-/// Until there are widgets.
-fn button(mut ui: sg.Ui, label: str) -> bool {
-    let t = ui.theme
-    let clicked = false
-    ui.row(label: label.clone(), role: .Button, pad_x: 16.0, pad_y: 8.0, radius: t.radius, bg: t.raised,
-        hover: .{ bg: t.hover }) { ui =>
-        ui.text(label)
-        clicked = ui.clicked()
-    }
-    clicked
 }
 
 pub fn main() {

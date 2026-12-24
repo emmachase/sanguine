@@ -527,7 +527,8 @@ test "a click read from the signals is declared again too" {
     let ui = Ui.new()
     let count: u32 = 0
     let said: str = ""
-    for events in ([[], [press_at(10.0, 10.0)], [release_at(10.0, 10.0)]]: Vec<Vec<Event>>) {
+    let frames: Vec<Vec<Event>> = [[], [press_at(10.0, 10.0)], [release_at(10.0, 10.0)]]
+    for events in frames {
         let _ = frame_of(mut ui, events.clone(), 0.0) { ui =>
             // What it says comes before what changes it
             said = "$count"
