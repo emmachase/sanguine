@@ -76,6 +76,10 @@ struct Runs {
     /// How many nodes moved in this frame
     moving: u64 = 0
     known: [KnownSpring; 2] = [KnownSpring {}, KnownSpring {}]
+    /// And the last point worked out on a curve
+    curve: Curve = .{}
+    curve_s: f32 = -1.0
+    curve_at: CurveAt = .{}
 }
 
 @derive(Copy)
@@ -113,8 +117,9 @@ struct Above {
     origin: Vec2 = .{}
     clip: Rect = .{}
     fg: Color = BLACK
-    look: Motion = .None
-    place: Motion = .None
+    /// The nodes whose motion holds, [[NIL]] for the theme's
+    look_from: u32 = NIL
+    place_from: u32 = NIL
     /// It's new itself, so what's inside doesn't play `enter`
     fresh: bool = true
     snap: bool = false
@@ -122,7 +127,29 @@ struct Above {
 
 /// What's the same for all nodes in a frame.
 @derive(Copy)
-struct Tempo { dt: f32, hidden: bool, reduced: bool, resized: bool, window: Rect, line: Color }
+struct Tempo {
+    dt: f32
+    hidden: bool
+    reduced: bool
+    resized: bool
+    window: Rect
+    line: Color
+    /// The theme's motions
+    look: Motion
+    place: Motion
+}
+
+/// How a node that isn't at rest moves.
+@derive(Copy)
+struct Manner {
+    look: Motion
+    place: Motion
+    fg: Color
+    fresh: bool
+    snap: bool
+    /// Its targets are those of the last frame
+    same: bool
+}
 
 /// A place in [[Ui.kept]] for a new node.
 fn Ui.free_slot(mut ui: Ui) -> u32 {
@@ -165,6 +192,8 @@ fn move_on(mut ui: Ui) {
         resized: ui.size != ui.motions.size || ui.scale != ui.motions.scale,
         window: rect(0.0, 0.0, ui.size.x, ui.size.y),
         line: ui.theme.line,
+        look: or_motion(ui.theme.motion, SNAPPY),
+        place: or_motion(ui.theme.layout_motion, SNAPPY),
     }
     ui.motions.moved = ui.motions.tick
     ui.motions.size = ui.size
@@ -172,23 +201,24 @@ fn move_on(mut ui: Ui) {
     ui.motions.runs.moving = 0
     take_signals(mut ui)
     take_drives(mut ui)
-    let top = Above {
-        clip: tempo.window, fg: ui.theme.text, look: or_motion(ui.theme.motion, SNAPPY),
-        place: or_motion(ui.theme.layout_motion, SNAPPY),
-    }
     let above = std.mem.take(mut ui.motions.above)
     above.clear()
-    above.reserve(ui.nodes.len())
-    for n in 0..ui.nodes.len() {
-        let k = ui.nodes[n].kept
-        let parent = ui.nodes[n].parent
-        if ui.kept[k].leaving { settle_ghost(mut ui, n.to_u32()) }
+    above.reserve(ui.nodes.len() + 1)
+    // What node `n` hands down is at `n + 1`
+    above.push(Above { clip: tempo.window, fg: ui.theme.text })
+    // Borrowed out of `ui.nodes` a node would be copied for each call, with all of its style
+    let nodes = std.mem.take(mut ui.nodes)
+    for n in 0..nodes.len() {
+        let k = nodes[n].kept
+        let parent = nodes[n].parent
+        if ui.kept[k].leaving { settle_ghost(mut nodes[n], mut ui.kept[k]) }
         // What belongs to the window moves in it, not with the node it's declared in
-        let target = if in_window(ui.nodes[n].style.place) && !ui.kept[k].leaving { ui.kept[k].laid } else { ui.nodes[n].rect }
-        above.push(move_node(
-            ui.nodes[n], mut ui.kept[k], mut ui.motions.runs, target, if parent == NIL { top } else { above[parent] }, tempo,
-        ))
+        let target = if in_window(nodes[n].style.place) && !ui.kept[k].leaving { ui.kept[k].laid } else { nodes[n].rect }
+        let from = if parent == NIL { 0 } else { parent.to_u64() + 1 }
+        let down = move_node(nodes, n, mut ui.kept[k], mut ui.motions.runs, target, above[from], tempo)
+        above.push(down)
     }
+    ui.nodes = move nodes
     ui.motions.above = move above
     if ui.motions.runs.moving > 0 || ui.motions.ghosts > 0 {
         ui.awake = true
@@ -239,6 +269,11 @@ fn or_motion(m: Motion, fallback: Motion) -> Motion {
     }
 }
 
+priv fn place_motion(s: Style, theme: Motion) -> Motion {
+    or_motion(if is_default(s.layout_motion) { s.motion } else { s.layout_motion }, theme)
+}
+
+@inline(always)
 fn is_default(m: Motion) -> bool { m is .Default }
 
 /// Is anything set?
@@ -249,17 +284,24 @@ fn Look.says(l: Look) -> bool {
 }
 
 /// One node: its targets, a step toward them, and its place in the window.
-priv fn move_node(node: Node, mut kept: Kept, mut runs: Runs, target: Rect, above: Above, tempo: Tempo) -> Above {
-    let look = if is_default(node.style.motion) { above.look } else { or_motion(node.style.motion, above.look) }
-    let place = if !is_default(node.style.layout_motion) {
-        or_motion(node.style.layout_motion, above.place)
-    } else if is_default(node.style.motion) { above.place } else { look }
+priv fn move_node(
+    nodes: [Node], n: u64, mut kept: Kept, mut runs: Runs, target: Rect, above: Above, tempo: Tempo,
+) -> Above {
+    let look_from = if is_default(nodes[n].style.motion) { above.look_from } else { n.to_u32() }
+    let place_from = if is_default(nodes[n].style.layout_motion) && is_default(nodes[n].style.motion) {
+        above.place_from
+    } else {
+        n.to_u32()
+    }
     let snap = above.snap || kept.snap
     let fresh = !kept.motion.placed
-    let quiet = (kept.motion.busy | kept.motion.held | kept.motion.changed | kept.motion.lit) == 0 && !fresh && !kept.leaving
-        && !kept.motion.entering
-    if !quiet || !on_target(node.style, target, above.fg, tempo.line, kept.channels.to) {
-        steer(node.style, mut kept, mut runs, target, Above { look, place, snap, ..above }, tempo)
+    let same = kept.motion.lit == 0 && !fresh && !kept.leaving
+        && on_target(nodes[n].style, target, above.fg, tempo.line, kept.channels.to)
+    if !same || (kept.motion.busy | kept.motion.held | kept.motion.changed) != 0 || kept.motion.entering {
+        let look = if look_from == NIL { tempo.look } else { or_motion(nodes[look_from].style.motion, tempo.look) }
+        let place = if place_from == NIL { tempo.place } else { place_motion(nodes[place_from].style, tempo.place) }
+        let how = Manner { look, place, fg: above.fg, fresh: above.fresh, snap, same }
+        steer(nodes[n].style, mut kept, mut runs, target, how, tempo)
     }
     if kept.snap { kept.snap = false }
     // An exit that's over isn't seen again, the next frame forgets it
@@ -267,20 +309,20 @@ priv fn move_node(node: Node, mut kept: Kept, mut runs: Runs, target: Rect, abov
         kept.channels.now[8] = 0.0
         kept.motion.gone = true
     }
-    let floats = node.style.place.floats()
-    let origin = if in_window(node.style.place) { Vec2 {} } else { above.origin }
-    let now = kept.channels.now
+    let floats = nodes[n].style.place.floats()
+    let origin = if in_window(nodes[n].style.place) { Vec2 {} } else { above.origin }
     let shown = Rect {
-        x: origin.x + now[0] + now[4], y: origin.y + now[1] + now[5], w: now[2].max(0.0), h: now[3].max(0.0),
+        x: origin.x + kept.channels.now[0] + kept.channels.now[4], y: origin.y + kept.channels.now[1] + kept.channels.now[5],
+        w: kept.channels.now[2].max(0.0), h: kept.channels.now[3].max(0.0),
     }
     let clip = if floats { tempo.window } else { above.clip }
     kept.shown = shown
     kept.visible = shown.intersect(clip)
     Above {
         origin: vec2(shown.x - kept.scroll.x, shown.y - kept.scroll.y),
-        clip: if node.style.clip || node.style.scroll_x || node.style.scroll_y { kept.visible } else { clip },
+        clip: if nodes[n].style.clip || nodes[n].style.scroll_x || nodes[n].style.scroll_y { kept.visible } else { clip },
         fg: color_at(kept.channels.to, 14),
-        look, place, fresh, snap,
+        look_from, place_from, fresh, snap,
     }
 }
 
@@ -360,41 +402,32 @@ priv fn whole_colors(bits: u32) -> u32 {
 
 /// Starts, turns, stops and advances what moves in a node.
 @inline(never)
-priv fn steer(style: Style, mut kept: Kept, mut runs: Runs, target: Rect, how: Above, tempo: Tempo) {
-    let want = channels_of(state_look(style, kept), target, how.fg, tempo.line, kept.channels.to)
-    let changed = whole_colors(differing(want, kept.channels.to))
+priv fn steer(style: Style, mut kept: Kept, mut runs: Runs, target: Rect, how: Manner, tempo: Tempo) {
     let enters = !kept.motion.placed && !how.fresh && style.enter.says()
     if enters { kept.motion.entering = true }
     let look = if kept.leaving { or_motion(style.exit_motion, how.look) }
         else if kept.motion.entering { or_motion(style.enter_motion, how.look) }
         else { how.look }
     let jump = still_bits(style, how, look, tempo)
-    let wait: f32 = 0.0
-    if !kept.motion.placed {
-        kept.motion.placed = true
-        kept.channels.to = want
-        kept.channels.now = want
-        changed = 0
-        if enters {
-            let from = channels_of(style.look().under(style.enter), .{}, how.fg, tempo.line, want)
-            for i in 4u64..32 { kept.channels.now[i] = from[i] }
-            changed = whole_colors(differing(kept.channels.now, want) & LOOK_BITS)
-            wait = style.delay.max(0.0)
-        }
-        hold_on(mut kept, mut runs)
-    } else {
+    let changed = if !kept.motion.placed {
+        arrive_new(style, mut kept, mut runs, target, enters, how.fg, tempo.line)
+    } else if how.same { 0 } else {
+        let want = channels_of(state_look(style, kept), target, how.fg, tempo.line, kept.channels.to)
+        let changed = whole_colors(differing(want, kept.channels.to))
         // A target that's new in two frames in a row is animated by the app, or follows the pointer: go along with it,
         // a spring would only lag behind
         jump |= changed & kept.motion.changed
-        kept.motion.changed = if tempo.dt > 0.0 { changed } else { kept.motion.changed | changed }
         appear_in_shape(mut jump, kept, want)
         kept.channels.to = want
+        changed
     }
+    if tempo.dt > 0.0 { kept.motion.changed = 0 }
+    if !enters { kept.motion.changed |= changed }
     let held = kept.motion.held
     let active = (kept.motion.busy | changed) & ~held
     let go = active & ~jump
     for_bits(active & jump) { i =>
-        kept.channels.now[i] = want[i]
+        kept.channels.now[i] = kept.channels.to[i]
         kept.channels.speed[i] = 0.0
     }
     if (go | held) == 0 {
@@ -406,14 +439,14 @@ priv fn steer(style: Style, mut kept: Kept, mut runs: Runs, target: Rect, how: A
     }
     if kept.motion.run == NIL { kept.motion.run = runs.borrow() }
     let r = kept.motion.run
-    if wait > 0.0 { runs.list[r].wait = wait }
+    if enters { runs.list[r].wait = style.delay.max(0.0) }
     aim(mut runs.list[r], kept.channels, changed & ~jump, active & jump, kept.motion.busy)
     kept.motion.busy = go
     let dt = (tempo.dt - runs.list[r].wait).max(0.0)
     runs.list[r].wait = (runs.list[r].wait - tempo.dt).max(0.0)
     let left = advance(mut kept, mut runs, go & PLACE_BITS, how.place, 1, dt)
         | advance(mut kept, mut runs, go & LOOK_BITS, look, 0, dt)
-    show(mut kept, runs.list[r], go, left)
+    show(mut kept, runs, go, left)
     kept.motion.busy = left
     if (left & LOOK_BITS) == 0 { kept.motion.entering = false }
     kept.moving = left != 0
@@ -421,8 +454,26 @@ priv fn steer(style: Style, mut kept: Kept, mut runs: Runs, target: Rect, how: A
     if (left | held) == 0 { runs.give_back(mut kept.motion) }
 }
 
+/// A node's first frame: it's in its place, or at its `enter` look on the way there. Gives the channels that move.
+priv fn arrive_new(
+    style: Style, mut kept: Kept, mut runs: Runs, target: Rect, enters: bool, fg: Color, line: Color,
+) -> u32 {
+    let want = channels_of(state_look(style, kept), target, fg, line, kept.channels.to)
+    kept.motion.placed = true
+    kept.channels.to = want
+    kept.channels.now = want
+    let changed: u32 = 0
+    if enters {
+        let from = channels_of(style.look().under(style.enter), .{}, fg, line, want)
+        for i in 4u64..32 { kept.channels.now[i] = from[i] }
+        changed = whole_colors(differing(from, want) & LOOK_BITS)
+    }
+    hold_on(mut kept, mut runs)
+    changed
+}
+
 /// Channels that jump to their targets.
-priv fn still_bits(style: Style, how: Above, look: Motion, tempo: Tempo) -> u32 {
+priv fn still_bits(style: Style, how: Manner, look: Motion, tempo: Tempo) -> u32 {
     if tempo.hidden { return 0xffff_ffff }
     let jump: u32 = 0
     if look is .None { jump |= LOOK_BITS }
@@ -500,7 +551,7 @@ priv fn advance(mut kept: Kept, mut runs: Runs, bits: u32, motion: Motion, slot:
             advance_spring(mut runs.list[r], mut kept.channels.speed, bits, s)
         }
         .Ease { secs, x1, y1, x2, y2 } => {
-            advance_curve(mut runs.list[r], mut kept.channels.speed, bits, Curve { secs, x1, y1, x2, y2 }, slot, dt)
+            advance_curve(mut runs, r, mut kept.channels.speed, bits, Curve { secs, x1, y1, x2, y2 }, slot, dt)
         }
         _ => 0
     }
@@ -521,57 +572,70 @@ priv fn advance_spring(mut run: Run, mut speed: [f32; 32], bits: u32, s: SpringS
     whole_colors(left)
 }
 
-priv fn advance_curve(mut run: Run, mut speed: [f32; 32], bits: u32, curve: Curve, slot: u64, dt: f32) -> u32 {
-    let before = if slot == 0 { run.look_curve } else { run.place_curve }
-    if before != curve {
-        // Another curve, or none until now
-        run.cut |= bits & run.easing
-        run.easing &= ~bits
-        if slot == 0 { run.look_curve = curve } else { run.place_curve = curve }
-    }
+priv fn advance_curve(
+    mut runs: Runs, r: u32, mut speed: [f32; 32], bits: u32, curve: Curve, slot: u64, dt: f32,
+) -> u32 {
+    start_curve(mut runs.list[r], speed, bits, curve, slot)
     let left = bits
-    // Channels that started together share the work
-    let last: f32 = -1.0
-    let at = CurveAt {}
     for_bits(bits) { i =>
         let bit = 1u32 << i.to_u32()
-        if (run.easing & bit) == 0 {
-            run.easing |= bit
-            run.from[i] = run.at[i]
-            run.push[i] = speed[i]
-            run.clock[i] = 0.0
-            if speed[i] != 0.0 { run.cut |= bit }
-        }
-        run.clock[i] += dt
-        let s = run.clock[i] / curve.secs
+        runs.list[r].clock[i] += dt
+        let s = runs.list[r].clock[i] / curve.secs
         if s >= 0.99999 {
-            run.at[i] = run.goal[i]
+            runs.list[r].at[i] = runs.list[r].goal[i]
             speed[i] = 0.0
             left &= ~bit
         } else {
-            if s != last {
-                last = s
-                at = bezier_at(curve.x1, curve.y1, curve.x2, curve.y2, s)
-            }
-            let e = ease_step(at, s, (run.cut & bit) != 0)
-            let way = run.goal[i] - run.from[i]
-            run.at[i] = run.from[i] + way * e.at + run.push[i] * curve.secs * e.rush
-            speed[i] = way * e.slope / curve.secs + run.push[i] * e.rush_slope
+            let e = ease_step(runs.point_at(curve, s), s, (runs.list[r].cut & bit) != 0)
+            let from = runs.list[r].from[i]
+            let push = runs.list[r].push[i]
+            let way = runs.list[r].goal[i] - from
+            runs.list[r].at[i] = from + way * e.at + push * curve.secs * e.rush
+            speed[i] = way * e.slope / curve.secs + push * e.rush_slope
         }
     }
     left
 }
 
+/// Channels that aren't on this curve yet begin it where they are.
+priv fn start_curve(mut run: Run, speed: [f32; 32], bits: u32, curve: Curve, slot: u64) {
+    let before = if slot == 0 { run.look_curve } else { run.place_curve }
+    if before != curve {
+        run.cut |= bits & run.easing
+        run.easing &= ~bits
+        if slot == 0 { run.look_curve = curve } else { run.place_curve = curve }
+    }
+    for_bits(bits & ~run.easing) { i =>
+        run.from[i] = run.at[i]
+        run.push[i] = speed[i]
+        run.clock[i] = 0.0
+        if speed[i] != 0.0 { run.cut |= 1u32 << i.to_u32() }
+    }
+    run.easing |= bits
+}
+
+/// [[bezier_at]], but what started together shares the work.
+priv fn Runs.point_at(mut runs: Runs, c: Curve, s: f32) -> CurveAt {
+    if s != runs.curve_s || c != runs.curve {
+        runs.curve = c
+        runs.curve_s = s
+        runs.curve_at = bezier_at(c.x1, c.y1, c.x2, c.y2, s)
+    }
+    runs.curve_at
+}
+
 /// Copies what moved to where the painter reads it. What's arrived is exactly on its target.
-priv fn show(mut kept: Kept, run: Run, moved: u32, left: u32) {
+priv fn show(mut kept: Kept, runs: Runs, moved: u32, left: u32) {
+    let r = kept.motion.run
     for_bits(moved & ~left) { i =>
         kept.channels.now[i] = kept.channels.to[i]
         kept.channels.speed[i] = 0.0
     }
-    for_bits(left & ~INK_BITS) { i => kept.channels.now[i] = run.at[i] }
+    for_bits(left & ~INK_BITS) { i => kept.channels.now[i] = runs.list[r].at[i] }
     for at in [10u64, 14u64, 18u64, 24u64] {
         if !any_of(left, at, 15) { continue }
-        let c = from_moving([run.at[at], run.at[at + 1], run.at[at + 2], run.at[at + 3]], color_at(kept.channels.to, at))
+        let moving = [runs.list[r].at[at], runs.list[r].at[at + 1], runs.list[r].at[at + 2], runs.list[r].at[at + 3]]
+        let c = from_moving(moving, color_at(kept.channels.to, at))
         kept.channels.now[at] = c.r
         kept.channels.now[at + 1] = c.g
         kept.channels.now[at + 2] = c.b

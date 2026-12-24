@@ -132,15 +132,14 @@ priv fn link_last(mut ui: Ui, parent: u32, n: u32) {
 }
 
 /// Before a node that plays its exit is moved: it's back after all, or stays where it was whatever layout says.
-fn settle_ghost(mut ui: Ui, n: u32) {
-    let k = ui.nodes[n].kept
-    if ui.kept[k].node != NIL {
-        ui.kept[k].leaving = false
-        ui.kept[k].motion.entering = true
+fn settle_ghost(mut node: Node, mut kept: Kept) {
+    if kept.node != NIL {
+        kept.leaving = false
+        kept.motion.entering = true
         return
     }
-    let to = ui.kept[k].channels.to
-    ui.nodes[n].rect = rect(to[0], to[1], to[2], to[3])
+    let to = kept.channels.to
+    node.rect = rect(to[0], to[1], to[2], to[3])
 }
 
 priv fn forget(mut ui: Ui, k: u32) {
