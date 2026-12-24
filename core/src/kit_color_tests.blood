@@ -1,0 +1,111 @@
+namespace sg
+
+@derive(Copy)
+struct InkApp { color: Color = rgb(0xff0000), changes: u64 = 0, alpha: bool = false, field: bool = false }
+
+/// 200 wide: an area of 160, then strips of 24 with 4 between them.
+priv fn ink_view(mut ui: Ui, mut app: InkApp) {
+    let swatches: Vec<Color> = [rgb(0x00ff00), rgb(0x0000ff)]
+    let hit = if app.field { ui.color_field("Ink", mut app.color, alpha: app.alpha) }
+        else { ui.color_picker("Ink", mut app.color, alpha: app.alpha, swatches: move swatches, style: .{ w: .Px(200.0) }) }
+    if hit { app.changes += 1 }
+}
+
+priv fn ink_run(mut ui: Ui, mut app: InkApp, move e: Vec<Event>) needs { Fonts } {
+    let _ = kit_frame(mut ui, move e, ui.now + 0.5) { mut ui => ink_view(mut ui, mut app) }
+}
+
+priv fn ink_press(mut ui: Ui, mut app: InkApp, x: f32, y: f32) needs { Fonts } {
+    ink_run(mut ui, mut app, [kit_press(x, y)])
+    ink_run(mut ui, mut app, [kit_let_go(x, y)])
+    ink_run(mut ui, mut app, [])
+}
+
+test "colors to hue, saturation and brightness and back" {
+    let k = rgb(0x336699).to_hsv()
+    // 153 is the most, 102 less is 2/3, and blue to cyan by half
+    assert near_to(k.h * 360.0, 210.0) && near_to(k.s, 0.6667) && near_to(k.v, 0.6)
+    for hex in [0x336699u32, 0xd11f3a, 0xffffff, 0x000000, 0x808080, 0x00ff00, 0xff00ff, 0x123456] {
+        assert color_hex(rgb(hex).to_hsv().color(), false) == color_hex(rgb(hex), false)
+    }
+}
+
+test "colors are written and read as hex" {
+    assert color_hex(rgb(0xd11f3a), true) == "#d11f3a" && color_hex(rgba(0xd11f3a80), true) == "#d11f3a80"
+    assert color_hex(rgba(0xd11f3a80), false) == "#d11f3a"
+    for s in [("#D11F3A", "#d11f3a"), ("  d11f3a80 ", "#d11f3a80"), ("#fa0", "#ffaa00"), ("fa08", "#ffaa0088")] {
+        assert color_hex(parse_color(s.0) ?? BLACK, true) == s.1
+    }
+    for s in ["", "#", "12", "12345", "#12345g", "1#23456", "1234567", "é12345"] { assert parse_color(s) is .None }
+}
+
+test "pressing the area and the strips chooses a color" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = InkApp {}
+        ink_run(mut ui, mut app, [])
+        assert app.changes == 0
+        ink_press(mut ui, mut app, 100.0, 80.0)
+        // Half of both: 127.5, and half of that less
+        assert color_hex(app.color, true) == "#804040" && app.changes == 1
+        assert near_to(tab_seen(ui, "thumb").center().x, 100.0) && near_to(tab_seen(ui, "thumb").center().y, 80.0)
+        // Green is at a third
+        ink_press(mut ui, mut app, 66.7, 176.0)
+        assert color_hex(app.color, true) == "#408040"
+        // Dragged beyond the corner it's grey, which keeps the hue
+        ink_run(mut ui, mut app, [kit_press(100.0, 80.0)])
+        ink_run(mut ui, mut app, [.Move(vec2(-50.0, 40.0)), kit_let_go(-50.0, 40.0)])
+        assert color_hex(app.color, true) == "#bfbfbf"
+        ink_press(mut ui, mut app, 199.99, 0.0)
+        assert color_hex(app.color, true) == "#00ff00"
+    }
+}
+
+test "the keyboard changes a color, by hex too" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = InkApp { alpha: true }
+        ink_run(mut ui, mut app, [])
+        ink_run(mut ui, mut app, [type_key(.Tab)])
+        ink_run(mut ui, mut app, [type_key(.PageDown)])
+        ink_run(mut ui, mut app, [])
+        assert color_hex(app.color, true) == "#e60000" && ui.focus == named(ui, "Saturation and brightness").id
+        ink_run(mut ui, mut app, [type_key(.Tab)])
+        for _ in 0u64..60 { ink_run(mut ui, mut app, [type_key(.Right)]) }
+        assert color_hex(app.color, true) == "#e6e600" && ui.said[named(ui, "Hue").said].meaning.now == 60.0
+        ink_run(mut ui, mut app, [type_key(.Tab)])
+        ink_run(mut ui, mut app, [type_key(.Home)])
+        ink_run(mut ui, mut app, [])
+        assert app.color.a == 0.0
+        // Typing over the text, which is all selected
+        ink_run(mut ui, mut app, [type_key(.Tab)])
+        assert ui.focus == named(ui, "Hex").id
+        ink_run(mut ui, mut app, [.KeyDown { key: .A, mods: .{ ctrl: true }, repeat: false }])
+        for c in ["#", "1", "2", "3"] { ink_run(mut ui, mut app, [.Text(c.clone())]) }
+        ink_run(mut ui, mut app, [])
+        assert color_hex(app.color, true) == "#112233"
+        // And the first swatch
+        ink_run(mut ui, mut app, [type_key(.Tab)])
+        ink_run(mut ui, mut app, [type_key(.Enter)])
+        ink_run(mut ui, mut app, [])
+        assert color_hex(app.color, true) == "#00ff00" && ui.said[named(ui, "#00ff00").said].meaning.checked == .On
+    }
+}
+
+test "a color field opens a picker that Escape closes" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui(400.0, 500.0)
+        let app = InkApp { field: true }
+        ink_run(mut ui, mut app, [])
+        let b = named(ui, "Ink")
+        assert b.role == .Button && ui.said[b.said].meaning.value == "#ff0000" && named(ui, "Hue").id == 0
+        ink_press(mut ui, mut app, b.bounds.center().x, b.bounds.center().y)
+        assert named(ui, "Hue").id != 0
+        let hue = named(ui, "Hue").bounds
+        ink_press(mut ui, mut app, hue.x + hue.w / 3.0, hue.center().y)
+        assert color_hex(app.color, true) == "#00ff00" && app.changes == 1
+        ink_run(mut ui, mut app, [type_key(.Escape)])
+        for _ in 0u64..3 { ink_run(mut ui, mut app, []) }
+        assert named(ui, "Hue").id == 0
+    }
+}

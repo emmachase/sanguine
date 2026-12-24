@@ -1,0 +1,81 @@
+/// `blood bench -k kit_`: what a frame of a long list or table costs while it scrolls, in a window of 1200 by
+/// 800. `declare` is what the app and the widget do, `frame` everything but the graphics card.
+namespace sg
+
+priv fn bench_list(mut ui: Ui, count: u64, vary: bool) {
+    ui.list("rows", count, 20.0, vary: vary, style: .{ w: .Fill, h: .Fill }) { ui, i => ui.text("Row number $i") }
+}
+
+/// 10 columns of 110.
+priv fn bench_table(mut ui: Ui, count: u64) {
+    let cols = [
+        column("Name", 110.0), column("Size", 110.0), column("Kind", 110.0), column("Owner", 110.0), column("Group", 110.0),
+        column("Made", 110.0), column("Changed", 110.0), column("Opened", 110.0), column("Tags", 110.0), column("Notes", 110.0),
+    ]
+    ui.table("table", cols, count, 24.0, style: .{ w: .Fill, h: .Fill }) { ui, i =>
+        for _ in 0u64..10 { ui.cell_text("Cell $i") }
+    }
+}
+
+priv fn bench_whole(mut ui: Ui, move e: Vec<Event>, now: f64, view: (mut Ui) -> ()) needs { Fonts } {
+    ui.begin(move e, now)
+    view(mut ui)
+    while ui.finish() == .Again {
+        ui.begin([], now)
+        view(mut ui)
+    }
+}
+
+/// Scrolls on by 57 points in every frame, 1000 times down, then up again.
+priv fn bench_frames(mut b: std.perf.Bencher, view: (mut Ui) -> ()) -> u64 {
+    let nodes: u64 = 0
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        ui.size = vec2(1200.0, 800.0)
+        let now: f64 = 0.0
+        let i: u64 = 0
+        for _ in 0u64..5 { bench_whole(mut ui, [], now) { mut ui => view(mut ui) } }
+        while b.step() {
+            now += 0.008
+            i += 1
+            let dy: f32 = if (i / 1000) % 2 == 0 { 57.0 } else { -57.0 }
+            bench_whole(mut ui, [.Wheel { at: vec2(300.0, 400.0), dx: 0.0, dy, precise: true, mods: .{} }], now) { mut ui => view(mut ui) }
+            nodes += ui.nodes.len()
+        }
+    }
+    nodes
+}
+
+/// The same without layout and what comes after it, so the area is moved by hand.
+priv fn bench_declares(mut b: std.perf.Bencher, list: u64, view: (mut Ui) -> ()) -> u64 {
+    let nodes: u64 = 0
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        ui.size = vec2(1200.0, 800.0)
+        for _ in 0u64..5 { bench_whole(mut ui, [], 0.0) { mut ui => view(mut ui) } }
+        let k = ui.index.lookup(id_of(list, AREA_KEY)) ?? 0
+        let i: u64 = 0
+        while b.step() {
+            i += 1
+            ui.kept[k].scroll.y = (i % 1000).to_f32() * 57.0
+            ui.kept[k].scroll_to.y = ui.kept[k].scroll.y
+            ui.begin([], 0.0)
+            view(mut ui)
+            ui.rolls.forget_reads()
+            nodes += ui.nodes.len()
+        }
+    }
+    nodes
+}
+
+pub fn bench_kit_list_1000_declare(mut b: std.perf.Bencher) -> u64 { bench_declares(mut b, top_id("rows")) { mut ui => bench_list(mut ui, 1000, false) } }
+pub fn bench_kit_list_1000000_declare(mut b: std.perf.Bencher) -> u64 { bench_declares(mut b, top_id("rows")) { mut ui => bench_list(mut ui, 1000000, false) } }
+pub fn bench_kit_list_1000000_vary_declare(mut b: std.perf.Bencher) -> u64 { bench_declares(mut b, top_id("rows")) { mut ui => bench_list(mut ui, 1000000, true) } }
+pub fn bench_kit_table_100000_declare(mut b: std.perf.Bencher) -> u64 {
+    bench_declares(mut b, id_of(top_id("table"), TABLE_ROWS)) { mut ui => bench_table(mut ui, 100000) }
+}
+pub fn bench_kit_list_1000_frame(mut b: std.perf.Bencher) -> u64 { bench_frames(mut b) { mut ui => bench_list(mut ui, 1000, false) } }
+pub fn bench_kit_list_1000000_frame(mut b: std.perf.Bencher) -> u64 { bench_frames(mut b) { mut ui => bench_list(mut ui, 1000000, false) } }
+pub fn bench_kit_list_1000000_vary_frame(mut b: std.perf.Bencher) -> u64 { bench_frames(mut b) { mut ui => bench_list(mut ui, 1000000, true) } }
+pub fn bench_kit_table_1000_frame(mut b: std.perf.Bencher) -> u64 { bench_frames(mut b) { mut ui => bench_table(mut ui, 1000) } }
+pub fn bench_kit_table_100000_frame(mut b: std.perf.Bencher) -> u64 { bench_frames(mut b) { mut ui => bench_table(mut ui, 100000) } }

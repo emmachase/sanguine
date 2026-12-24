@@ -1,0 +1,236 @@
+/// Things that open to show more: sections and trees. The app says whether one is open and gets back whether it is now,
+/// like for a popover:
+///
+/// ```
+/// app.more = ui.section("Advanced", app.more) { ui => .. }
+///
+/// fn show(mut ui: sg.Ui, mut d: Folder) {
+///     d.open = ui.branch(d.name, d.open) { ui => for i in 0..d.folders.len() { show(mut ui, mut d.folders[i]) } }
+/// }
+/// ui.tree("files", lines: true) { ui => show(mut ui, mut app.root) }
+/// ```
+namespace sg
+
+/// Shows what's inside while `open`, and grows and shrinks between. What's below moves along, and while it's closed the
+/// body isn't called. The style is for a box around what's inside.
+pub fn Ui.reveal(mut ui: Ui, open: bool, move style: Style = .{}, body: (mut Ui) -> ()) {
+    let n = ui.start(.{ h: if open { .Fit } else { .Px(0.0) } })
+    let k = ui.nodes[n].kept
+    let shown = ui.kept[k].shown.h
+    let rests = open && !ui.kept[k].moving && ui.kept[k].laid.h > 0.0 && (shown - ui.kept[k].laid.h).abs() < 0.5
+    // Only while it moves, or focus rings would be cut off
+    ui.nodes[n].style.clip = !rests
+    if !open && shown < 0.5 {
+        ui.shut()
+        return
+    }
+    if !open {
+        // On its way out: nobody can use it, and it stays as high as it was
+        ui.nodes[n].style.disabled = true
+        // Or what's inside would look disabled, see [[Ui.dress]]
+        ui.nodes[n].style.opacity = 0.999
+        let inside = id_nth(ui.id() ^ ui.scope, style.role.hash(), 0)
+        if style.key.is_empty() && ui.index.lookup(inside) is .Some(i) { style.h = .Px(ui.kept[i].laid.h) }
+        // One more when it's there, to forget what's inside
+        ui.wake_in(0.0)
+    }
+    let _ = ui.start(move style)
+    body(mut ui)
+    ui.shut()
+    ui.shut()
+}
+
+/// A heading that's pressed to show or hide what's under it. Returns whether it's open now.
+pub fn Ui.section(mut ui: Ui, label: str, open: bool, move style: Style = .{}, body: (mut Ui) -> ()) -> bool {
+    if style.key.is_empty() { style.key = label.clone() }
+    let gap = if style.gap == 0.0 { ui.theme.gap } else { style.gap }
+    style.gap = 0.0
+    let _ = ui.start(ui.dress(Style { role: .Group }, move style))
+    let hit = section_head(mut ui, label, open)
+    let now = open != hit
+    ui.reveal(now, gap: gap, pad: ui.theme.gap) { ui => body(mut ui) }
+    ui.shut()
+    now
+}
+
+/// No part of an accordion is open, see [[Ui.section_of]].
+pub const NO_PART: u64 = 0xffff_ffff_ffff_ffff
+
+/// One of several sections of which one is open at a time: `app.part = ui.section_of("Colors", app.part, 0) { ui => .. }`.
+/// Returns which one is open now.
+pub fn Ui.section_of(mut ui: Ui, label: str, part: u64, i: u64, move style: Style = .{}, body: (mut Ui) -> ()) -> u64 {
+    let was = part == i
+    let now = ui.section(label, was, move style) { ui => body(mut ui) }
+    if now == was { part } else if now { i } else { NO_PART }
+}
+
+@derive(Copy, bind.Pack)
+struct Folded { known: bool = false, open: bool = false }
+
+/// A section that remembers itself whether it's open, for when the app doesn't care. It's closed at first.
+pub fn Ui.fold(mut ui: Ui, label: str, move style: Style = .{}, body: (mut Ui) -> ()) {
+    if style.key.is_empty() { style.key = label.clone() }
+    let _ = ui.start(.{ key: "fold ${style.key}" })
+    let open = false
+    ui.state(Folded {}) { mut f => open = f.open }
+    let now = ui.section(label, open, move style) { ui => body(mut ui) }
+    if now != open { ui.state(Folded {}) { mut f => f.open = now } }
+    ui.shut()
+}
+
+/// True when it was pressed.
+priv fn section_head(mut ui: Ui, label: str, open: bool) -> bool {
+    let t = ui.theme
+    let c = t.colors(.Quiet)
+    let _ = ui.start(.{
+        label: label.clone(), role: .Button, flow: .Row, align: .Center, gap: t.gap, min_h: t.height(ui.text_size(UNSET)),
+        pad_x: t.gap, radius: t.radius, weight: .Medium, bg: c.bg, hover: .{ bg: c.hover }, press: .{ bg: c.press },
+        focus: t.ring_look(), cursor: .Pointer, pressable: true, focusable: true,
+    })
+    ui.describe(expanded: if open { .Open } else { .Closed })
+    twist_mark(mut ui, open)
+    ui.text(label, w: .Fill, lines: 1)
+    let hit = ui.clicked()
+    ui.press_at_once()
+    ui.shut()
+    hit
+}
+
+/// The arrow of something that opens, in a square of the same size whichever way it points.
+priv fn twist_mark(mut ui: Ui, open: bool) {
+    let t = ui.theme
+    ui.row(w: .Px(TWIST), h: .Px(TWIST), align: .Center, justify: .Center) { ui => ui.chevron(if open { 0.0 } else { -0.25 }, t.muted) }
+}
+
+const TWIST: f32 = 12.0
+
+// Trees
+
+/// How a tree looks, after its key.
+pub struct TreeLook {
+    /// Lines down from every open branch
+    pub lines: bool = false
+    /// How far each level is moved to the right, a bit more than the theme's gap when it isn't set
+    pub indent: f32 = UNSET
+    pub style: Style = .{}
+}
+
+/// One item of a tree, after its label.
+pub struct Twig {
+    /// It's selected
+    pub picked: bool = false
+    /// Small text at the right
+    pub detail: str = ""
+    pub style: Style = .{}
+}
+
+/// A tree while it's declared.
+struct OpenTree {
+    lines: bool
+    indent: f32
+    /// The branches around what's declared
+    above: Vec<u64> = []
+    /// The branch whose first item gets the focus
+    enter: u64 = 0
+}
+
+/// Holds [[Ui.branch]] and [[Ui.leaf]]. Up and Down go through what can be seen, Right opens and goes in, Left closes and
+/// goes out.
+///
+/// All of it is declared. For many thousands of items use a list of those that are open, with [[Ui.twist]] in its rows.
+pub fn Ui.tree(mut ui: Ui, key: str, move how: TreeLook = .{}, body: (mut Ui) -> ()) {
+    let indent = or_else(how.indent, ui.theme.gap * 1.75)
+    let style = std.mem.replace(mut how.style, Style {})
+    if style.key.is_empty() { style.key = key.clone() }
+    let _ = ui.start(ui.dress(Style { role: .Tree, arrows: .Y }, move style))
+    ui.rolls.trees.push(OpenTree { lines: how.lines, indent })
+    body(mut ui)
+    let _ = ui.rolls.trees.try_pop()
+    ui.shut()
+}
+
+/// An item with others inside. Returns whether it's open now. Items with the same label in one branch need a `key` in
+/// their style.
+pub fn Ui.branch(mut ui: Ui, label: str, open: bool, move how: Twig = .{}, body: (mut Ui) -> ()) -> bool {
+    let row = start_twig(mut ui, label, .Some(open), move how)
+    let now = open != row.hit
+    let depth = twig_depth(ui)
+    let last = ui.rolls.trees.len() - 1
+    ui.rolls.trees[last].above.push(row.id)
+    let lines = ui.rolls.trees[last].lines
+    let x = ui.theme.gap + ui.rolls.trees[last].indent * depth.to_f32() + TWIST * 0.5
+    ui.reveal(now, role: .Group) { ui =>
+        if lines { ui.block(place: .Absolute, left: x.floor(), top: 0.0, bottom: 0.0, w: .Px(1.0), bg: ui.theme.line) }
+        body(mut ui)
+    }
+    let _ = ui.rolls.trees[last].above.try_pop()
+    if ui.rolls.trees[last].enter == row.id { ui.rolls.trees[last].enter = 0 }
+    now
+}
+
+/// An item with nothing inside. True when it was pressed.
+pub fn Ui.leaf(mut ui: Ui, label: str, move how: Twig = .{}) -> bool { start_twig(mut ui, label, .None, move how).hit }
+
+@derive(Copy)
+struct TwigDone { id: u64, hit: bool }
+
+priv fn twig_depth(ui: Ui) -> u64 {
+    assert ui.rolls.trees.len() > 0
+    ui.rolls.trees[ui.rolls.trees.len() - 1].above.len()
+}
+
+/// The row of an item, with an arrow when it can be opened.
+priv fn start_twig(mut ui: Ui, label: str, open: Option<bool>, move how: Twig) -> TwigDone {
+    let t = ui.theme
+    let depth = twig_depth(ui)
+    let last = ui.rolls.trees.len() - 1
+    let picked = how.picked
+    let bg = if picked { t.picked() } else { t.text.alpha(0.0) }
+    let base = Style {
+        label: label.clone(), role: .TreeItem, flow: .Row, align: .Center, gap: t.gap * 0.75, pad_r: t.gap,
+        pad_l: t.gap + ui.rolls.trees[last].indent * depth.to_f32(), min_h: (t.height(ui.text_size(UNSET)) * 0.85).round(),
+        radius: t.radius * 0.5, bg, hover: .{ bg: if picked { bg } else { t.text.alpha(0.06) } },
+        // Inside, what's around it may cut it off
+        focus: .{ border: 2.0, border_color: t.ring }, pressable: true, focusable: true,
+    }
+    let _ = ui.start(ui.dress(move base, std.mem.replace(mut how.style, Style {})))
+    let id = ui.id()
+    let expanded = Expanded.None
+    if open is .Some(o) { expanded = if o { Expanded.Open } else { Expanded.Closed } }
+    ui.describe(expanded: expanded, selected: picked, level: depth.to_u32() + 1)
+    if open is .Some(o) { twist_mark(mut ui, o) } else { ui.block(w: .Px(TWIST)) }
+    ui.text(label, w: .Fill, lines: 1)
+    if !how.detail.is_empty() { ui.text(how.detail, fg: t.muted, lines: 1) }
+    let above = if depth == 0 { 0 } else { ui.rolls.trees[last].above[depth - 1] }
+    if above != 0 && ui.rolls.trees[last].enter == above {
+        ui.rolls.trees[last].enter = 0
+        ui.set_focus(id)
+    }
+    let hit = ui.clicked()
+    if ui.key(.Right) {
+        if expanded == .Closed { hit = true } else if expanded == .Open { ui.rolls.trees[last].enter = id }
+    }
+    if ui.key(.Left) {
+        if expanded == .Open { hit = true } else if above != 0 { ui.set_focus(above) }
+    }
+    ui.shut()
+    TwigDone { id, hit }
+}
+
+/// The start of a row in a list that shows a tree: moves what follows to the right by its depth, with an arrow when it
+/// can be opened. True when the arrow was pressed. The row should flow as a row: `row: .{ flow: .Row }`.
+pub fn Ui.twist(mut ui: Ui, depth: u64, open: Option<bool>) -> bool {
+    let t = ui.theme
+    let _ = ui.start(.{
+        key: "twist", flow: .Row, align: .Center, justify: .End, h: .Fill, w: .Px(t.gap * 1.75 * (depth + 1).to_f32() + TWIST),
+        pad_r: t.gap * 0.5, keep_focus: true,
+    })
+    let hit = false
+    if open is .Some(o) {
+        twist_mark(mut ui, o)
+        ui.describe(expanded: if o { .Open } else { .Closed }, level: depth.to_u32() + 1)
+        hit = ui.clicked()
+    }
+    ui.shut()
+    hit
+}

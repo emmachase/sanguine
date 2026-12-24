@@ -1,0 +1,325 @@
+namespace sg
+
+/// Its top left in the window, and its height, by index. Not set when it isn't declared.
+priv fn row_seen(ui: Ui, list: u64, n: i64) -> Rect {
+    let inner = id_nth(id_of(list, AREA_KEY), Role.None.hash(), 0)
+    let at = ui.find_node(row_id_of(inner, 0, n))
+    if at == NIL { return rect(0.0, UNSET, 0.0, 0.0) }
+    ui.kept[ui.nodes[at].kept].shown
+}
+
+priv fn near_to(a: f32, b: f32) -> bool { (a - b).abs() < 0.06 }
+
+/// How many rows are declared.
+priv fn rows_declared(ui: Ui) -> u64 {
+    let n: u64 = 0
+    for x in ui.nodes { if x.style.role == .ListItem { n += 1 } }
+    n
+}
+
+priv fn million(mut ui: Ui, count: u64 = 1000000, first: i64 = 0) {
+    ui.list("m", count, 20.0, first: first, style: .{ w: .Px(200.0), h: .Px(100.0) }) { ui, i => ui.text("Row $i") }
+}
+
+test "a list declares what can be seen, wherever it is" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let m = top_id("m")
+        let _ = kit_frame(mut ui, [], 0.0) { mut ui => million(mut ui) }
+        // 5 that are seen, one that touches the edge, and 2 beyond
+        assert rows_declared(ui) <= 8
+        assert row_seen(ui, m, 0) == rect(0.0, 0.0, 200.0, 20.0)
+        let _ = kit_frame(mut ui, [wheel_at(50.0, 50.0, 1010.0, true)], 0.1) { mut ui => million(mut ui) }
+        assert near_to(row_seen(ui, m, 50).y, -10.0) && near_to(row_seen(ui, m, 51).y, 10.0)
+        assert rows_declared(ui) <= 10
+        // By key to the end, where a point as f32 would be 2 off
+        let _ = kit_frame(mut ui, [type_key(.End)], 0.2) { mut ui => million(mut ui) }
+        assert near_to(row_seen(ui, m, 999999).y, 80.0) && near_to(row_seen(ui, m, 999995).y, 0.0)
+        let _ = kit_frame(mut ui, [wheel_at(50.0, 50.0, -30.0, true)], 0.3) { mut ui => million(mut ui) }
+        assert near_to(row_seen(ui, m, 999999).y, 110.0) && near_to(row_seen(ui, m, 999994).y, 10.0)
+        let _ = kit_frame(mut ui, [type_key(.Home)], 0.4) { mut ui => million(mut ui) }
+        assert row_seen(ui, m, 0).y == 0.0
+    }
+}
+
+test "scrolling far by hand passes every row once" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let m = top_id("m")
+        let _ = kit_frame(mut ui, [], 0.0) { mut ui => million(mut ui) }
+        for i in 1u64..=200 {
+            let _ = kit_frame(mut ui, [wheel_at(50.0, 50.0, 4000.0, true)], i.to_f64() * 0.01) { mut ui => million(mut ui) }
+            assert near_to(row_seen(ui, m, i.to_i64() * 200).y, 0.0)
+        }
+        for i in 1u64..=199 {
+            let _ = kit_frame(mut ui, [wheel_at(50.0, 50.0, -4000.0, true)], 3.0 + i.to_f64() * 0.01) { mut ui => million(mut ui) }
+            assert near_to(row_seen(ui, m, 40000 - i.to_i64() * 200).y, 0.0)
+        }
+    }
+}
+
+test "the bar of a list goes to the rows it stands for" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let m = top_id("m")
+        let _ = kit_frame(mut ui, [], 0.0) { mut ui => million(mut ui) }
+        let _ = kit_frame(mut ui, [kit_press(195.0, 10.0)], 0.1) { mut ui => million(mut ui) }
+        let _ = kit_frame(mut ui, [.Move(vec2(195.0, 48.0))], 0.2) { mut ui => million(mut ui) }
+        // Half of 999995
+        assert near_to(row_seen(ui, m, 499997).y, -10.0)
+        let _ = kit_frame(mut ui, [.Move(vec2(195.0, 300.0)), kit_let_go(195.0, 300.0)], 0.3) { mut ui => million(mut ui) }
+        assert near_to(row_seen(ui, m, 999999).y, 80.0)
+    }
+}
+
+test "rows added before don't move what's in view" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let m = top_id("m")
+        let _ = kit_frame(mut ui, [], 0.0) { mut ui => million(mut ui, 100) }
+        let _ = kit_frame(mut ui, [wheel_at(50.0, 50.0, 205.0, true)], 0.1) { mut ui => million(mut ui, 100) }
+        assert near_to(row_seen(ui, m, 10).y, -5.0)
+        let _ = kit_frame(mut ui, [], 0.2) { mut ui => million(mut ui, 150, -50) }
+        assert near_to(row_seen(ui, m, 10).y, -5.0) && kit_at(ui, m).at.y == 1205.0
+        // And dropped from the start again
+        let _ = kit_frame(mut ui, [], 0.3) { mut ui => million(mut ui, 95, 5) }
+        assert near_to(row_seen(ui, m, 10).y, -5.0) && kit_at(ui, m).at.y == 105.0
+        // More than were above
+        let _ = kit_frame(mut ui, [], 0.4) { mut ui => million(mut ui, 60, 40) }
+        assert near_to(row_seen(ui, m, 40).y, 0.0)
+    }
+}
+
+priv fn kit_at(ui: Ui, list: u64) -> Scrolled { ui.scroll_now(id_of(list, AREA_KEY)) }
+
+/// Rows of 15, 30, 45, 15, .. points, which the list thinks are about 20.
+priv fn chat(mut ui: Ui, count: u64, first: i64 = 0, stick: bool = false) {
+    ui.list("c", count, 20.0, first: first, vary: true, stick_end: stick, style: .{ w: .Px(200.0), h: .Px(100.0) }) { ui, i =>
+        let n = (first + i.to_i64() + 3000) % 3
+        ui.block(h: .Px(15.0 * (n + 1).to_f32()))
+    }
+}
+
+test "rows of different heights stay in place while their heights are learned" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let c = top_id("c")
+        let _ = kit_frame(mut ui, [], 0.0) { mut ui => chat(mut ui, 3000) }
+        assert row_seen(ui, c, 0) == rect(0.0, 0.0, 200.0, 15.0) && row_seen(ui, c, 1) == rect(0.0, 15.0, 200.0, 30.0)
+        assert row_seen(ui, c, 2) == rect(0.0, 45.0, 200.0, 45.0) && row_seen(ui, c, 3).y == 90.0
+        // 3 rows are 90 points
+        let _ = kit_frame(mut ui, [wheel_at(50.0, 50.0, 900.0, true)], 0.1) { mut ui => chat(mut ui, 3000) }
+        let _ = kit_frame(mut ui, [.Down { at: vec2(195.0, 50.0), button: .Left, clicks: 1, mods: .{ shift: true } }], 0.2) { mut ui => chat(mut ui, 3000) }
+        let _ = kit_frame(mut ui, [kit_let_go(195.0, 50.0)], 0.3) { mut ui => chat(mut ui, 3000) }
+        // Somewhere in the middle nothing above has been seen. Up by 7 at a time, every row moves by 7
+        let near = seen_row(ui, c, 1200, 1800)
+        let y = row_seen(ui, c, near).y
+        for i in 1u64..=40 {
+            let _ = kit_frame(mut ui, [wheel_at(50.0, 50.0, -7.0, true)], 0.3 + i.to_f64() * 0.01) { mut ui => chat(mut ui, 3000) }
+            let r = row_seen(ui, c, near)
+            if is_set(r.y) {
+                y += 7.0
+                assert near_to(r.y, y)
+            } else {
+                near = seen_row(ui, c, 1200, 1800)
+                y = row_seen(ui, c, near).y
+            }
+        }
+        // The start and the end are exact
+        let _ = kit_frame(mut ui, [type_key(.Home)], 2.0) { mut ui => chat(mut ui, 3000) }
+        assert row_seen(ui, c, 0).y == 0.0 && kit_at(ui, c).at.y == 0.0
+        let _ = kit_frame(mut ui, [type_key(.End)], 2.1) { mut ui => chat(mut ui, 3000) }
+        assert near_to(row_seen(ui, c, 2999).bottom(), 100.0)
+        assert near_to(kit_at(ui, c).at.y, kit_at(ui, c).max.y)
+    }
+}
+
+/// The first row that's all in view.
+priv fn seen_row(ui: Ui, list: u64, from: i64, to: i64) -> i64 {
+    for n in from..to {
+        let y = row_seen(ui, list, n).y
+        if is_set(y) && y >= 0.0 { return n }
+    }
+    assert false
+    0
+}
+
+test "a list follows its end until it's scrolled away from it" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let c = top_id("c")
+        let _ = kit_frame(mut ui, [], 0.0) { mut ui => chat(mut ui, 1000, 0, true) }
+        let _ = kit_frame(mut ui, [], 0.1) { mut ui => chat(mut ui, 1000, 0, true) }
+        assert near_to(row_seen(ui, c, 999).bottom(), 100.0)
+        let _ = kit_frame(mut ui, [], 0.2) { mut ui => chat(mut ui, 1002, 0, true) }
+        assert near_to(row_seen(ui, c, 1001).bottom(), 100.0)
+        // A log that drops as many as it gets
+        let _ = kit_frame(mut ui, [], 0.3) { mut ui => chat(mut ui, 1002, 5, true) }
+        assert near_to(row_seen(ui, c, 1006).bottom(), 100.0)
+        let _ = kit_frame(mut ui, [wheel_at(50.0, 50.0, -200.0, true)], 0.4) { mut ui => chat(mut ui, 1002, 5, true) }
+        let near = seen_row(ui, c, 5, 1006)
+        let y = row_seen(ui, c, near).y
+        let _ = kit_frame(mut ui, [], 0.5) { mut ui => chat(mut ui, 1010, 5, true) }
+        assert near_to(row_seen(ui, c, near).y, y)
+    }
+}
+
+/// 10 rows of 20 with the letters of `names`, which can be selected, dragged and opened.
+struct PickApp { names: Vec<str>, picked: Picked = .{}, one: u64 = 0, opened: u64 = 99, moves: u64 = 0 }
+
+priv fn pick_app() -> PickApp { PickApp { names: ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"] } }
+
+priv fn pick_view(mut ui: Ui, mut app: PickApp) {
+    ui.list("p", app.names.len(), 20.0, reorder: true, style: .{ w: .Px(200.0), h: .Px(100.0) }) { ui, i =>
+        let _ = ui.pick(mut app.picked, i, many: true)
+        ui.text(app.names[i])
+    }
+    if ui.reordered("p") is .Some(m) {
+        m.apply(mut app.names)
+        app.picked.moved(m)
+        app.moves += 1
+    }
+    if ui.activated("p") is .Some(i) { app.opened = i }
+}
+
+priv fn picks_of(app: PickApp) -> str {
+    let out: str = ""
+    for i in 0..app.names.len() { if app.picked.has(i) { out.push(app.names[i]) } }
+    out
+}
+
+test "rows are selected with the pointer, Ctrl and Shift" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = pick_app()
+        let click = [(1u64, Mods {}, "b"), (3, Mods { ctrl: true }, "bd"), (1, Mods { ctrl: true }, "d"),
+            (4, Mods { shift: true }, "bcde"), (0, Mods { shift: true }, "ab"), (2, Mods {}, "c"), (2, Mods {}, "c")]
+        let _ = kit_frame(mut ui, [], 0.0) { mut ui => pick_view(mut ui, mut app) }
+        for c in click {
+            let y = c.0.to_f32() * 20.0 + 10.0
+            let _ = kit_frame(mut ui, [kit_press(50.0, y, c.1), kit_let_go(50.0, y, c.1)], ui.now + 1.0) { mut ui => pick_view(mut ui, mut app) }
+            // The release comes in the next one
+            let _ = kit_frame(mut ui, [], ui.now + 1.0) { mut ui => pick_view(mut ui, mut app) }
+            assert picks_of(app) == c.2
+        }
+        // Pressing one of several keeps them, letting go doesn't
+        let _ = kit_frame(mut ui, [kit_press(50.0, 90.0, .{ shift: true }), kit_let_go(50.0, 90.0)], ui.now + 1.0) { mut ui => pick_view(mut ui, mut app) }
+        let _ = kit_frame(mut ui, [], ui.now + 1.0) { mut ui => pick_view(mut ui, mut app) }
+        assert picks_of(app) == "cde"
+        let _ = kit_frame(mut ui, [kit_press(50.0, 70.0)], ui.now + 1.0) { mut ui => pick_view(mut ui, mut app) }
+        assert picks_of(app) == "cde"
+        let _ = kit_frame(mut ui, [kit_let_go(50.0, 70.0)], ui.now + 1.0) { mut ui => pick_view(mut ui, mut app) }
+        assert picks_of(app) == "d"
+        let twice: Vec<Event> = [.Down { at: vec2(50.0, 70.0), button: .Left, clicks: 2, mods: .{} }, kit_let_go(50.0, 70.0)]
+        let _ = kit_frame(mut ui, move twice, ui.now + 0.1) { mut ui => pick_view(mut ui, mut app) }
+        let _ = kit_frame(mut ui, [], ui.now + 1.0) { mut ui => pick_view(mut ui, mut app) }
+        assert app.opened == 3
+    }
+}
+
+test "the keyboard does the same" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = pick_app()
+        for _ in 0u64..2 { let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => pick_view(mut ui, mut app) } }
+        let _ = kit_frame(mut ui, [type_key(.Tab)], ui.now + 0.1) { mut ui => pick_view(mut ui, mut app) }
+        assert ui.focus == top_id("p")
+        let steps = [(Key.Down, Mods {}, "a"), (Key.Down, Mods {}, "b"), (Key.Down, Mods { shift: true }, "bc"),
+            (Key.Down, Mods { shift: true }, "bcd"), (Key.Up, Mods { shift: true }, "bc"), (Key.Down, Mods { ctrl: true }, "bc"),
+            (Key.Down, Mods { ctrl: true }, "bc"), (Key.Space, Mods { ctrl: true }, "bce"), (Key.A, Mods { ctrl: true }, "abcdefghij"),
+            (Key.End, Mods {}, "j"), (Key.PageUp, Mods {}, "f"), (Key.Home, Mods { shift: true }, "abcdef"), (Key.Space, Mods {}, "a")]
+        for s in steps {
+            let _ = kit_frame(mut ui, [type_key(s.0, s.1)], ui.now + 1.0) { mut ui => pick_view(mut ui, mut app) }
+            assert picks_of(app) == s.2
+        }
+        let _ = kit_frame(mut ui, [type_key(.End), type_key(.Enter)], ui.now + 1.0) { mut ui => pick_view(mut ui, mut app) }
+        let _ = kit_frame(mut ui, [], ui.now + 1.0) { mut ui => pick_view(mut ui, mut app) }
+        assert app.opened == 9 && near_to(row_seen(ui, top_id("p"), 9).bottom(), 100.0)
+        // Screen readers hear which one it is
+        let list = ui.semantics()
+        let row = list.find_index({ s => s.role == .ListItem && s.name == "j" }) ?? 0
+        assert row > 0 && ui.said[list[row].said].meaning.selected && ui.said[list[row].said].meaning.pos == 10
+    }
+}
+
+test "a dragged row takes the others' place, and they make room" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        ui.reduced_motion = false
+        let app = pick_app()
+        let p = top_id("p")
+        for _ in 0u64..2 { let _ = kit_frame(mut ui, [], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) } }
+        let _ = kit_frame(mut ui, [kit_press(50.0, 10.0)], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) }
+        // 35 down: past the middle of b at 30 and not of c at 50 with its lower edge at 55, so past both
+        let _ = kit_frame(mut ui, [.Move(vec2(50.0, 45.0))], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) }
+        assert near_to(row_seen(ui, p, 0).y, 35.0)
+        let _ = kit_frame(mut ui, [], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) }
+        let b = row_seen(ui, p, 1).y
+        assert b < 20.0 && b > 0.0
+        for _ in 0u64..100 { let _ = kit_frame(mut ui, [], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) } }
+        assert near_to(row_seen(ui, p, 1).y, 0.0) && near_to(row_seen(ui, p, 2).y, 20.0) && near_to(row_seen(ui, p, 3).y, 60.0)
+        let _ = kit_frame(mut ui, [kit_let_go(50.0, 45.0)], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) }
+        assert app.moves == 1 && app.names[0] == "b" && app.names[1] == "c" && app.names[2] == "a"
+        assert picks_of(app) == "a"
+        // Nobody sees a jump: a is where it was let go, the others where they had gone
+        assert near_to(row_seen(ui, p, 2).y, 35.0) && near_to(row_seen(ui, p, 0).y, 0.0) && near_to(row_seen(ui, p, 1).y, 20.0)
+        for _ in 0u64..100 { let _ = kit_frame(mut ui, [], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) } }
+        assert near_to(row_seen(ui, p, 2).y, 40.0) && !ui.awake
+    }
+}
+
+test "Escape and Alt with arrows work for moving rows" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = pick_app()
+        for _ in 0u64..2 { let _ = kit_frame(mut ui, [], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) } }
+        let _ = kit_frame(mut ui, [kit_press(50.0, 10.0)], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) }
+        let _ = kit_frame(mut ui, [.Move(vec2(50.0, 45.0))], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) }
+        let _ = kit_frame(mut ui, [type_key(.Escape)], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) }
+        let _ = kit_frame(mut ui, [kit_let_go(50.0, 45.0)], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) }
+        assert app.moves == 0 && near_to(row_seen(ui, top_id("p"), 0).y, 0.0)
+        let _ = kit_frame(mut ui, [type_key(.Down, .{ alt: true })], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) }
+        assert app.moves == 1 && app.names[0] == "b" && app.names[1] == "a" && picks_of(app) == "a"
+        let _ = kit_frame(mut ui, [type_key(.Up, .{ alt: true })], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) }
+        assert app.moves == 2 && app.names[0] == "a"
+    }
+}
+
+test "a row can be shown from outside" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let m = top_id("m")
+        let _ = kit_frame(mut ui, [], 0.0) { mut ui => million(mut ui) }
+        for i in [777777u64, 777779, 777000, 0, 999999] {
+            let asked = false
+            let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui =>
+                if !asked { ui.show_row("m", i) }
+                asked = true
+                million(mut ui)
+            }
+            let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => million(mut ui) }
+            let r = row_seen(ui, m, i.to_i64())
+            assert r.y > -0.06 && r.bottom() < 100.06
+        }
+    }
+}
+
+test "ranges of selected rows" {
+    let p = Picked {}
+    p.add(5, 10)
+    p.add(20, 30)
+    p.add(10, 12)
+    assert p.ranges.len() == 2 && p.count() == 17 && p.has(11) && !p.has(12) && !p.has(4)
+    p.cut(7, 25)
+    assert p.ranges[0] == (RowRange { from: 5, to: 7 }) && p.ranges[1] == (RowRange { from: 25, to: 30 })
+    p.inserted(6, 10)
+    // 5, then 16, then 35 to 39
+    assert p.count() == 7 && p.has(5) && !p.has(6) && p.has(16) && p.has(35) && p.has(39)
+    p.removed(5, 1)
+    assert p.count() == 6 && p.has(15) && p.has(34) && !p.has(39)
+    p.moved(.{ from: 15, to: 0 })
+    assert p.has(0) && !p.has(15) && p.has(34) && p.count() == 6
+    p.all(1000000)
+    p.toggle(500)
+    assert p.count() == 999999 && p.ranges.len() == 2
+}

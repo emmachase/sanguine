@@ -1,0 +1,150 @@
+/// What's selected in a list or table, as ranges, so that a million rows are no more than one.
+namespace sg
+
+/// `from` up to but not including `to`
+@derive(Copy, Eq)
+pub struct RowRange { pub from: u64, pub to: u64 }
+
+/// The app owns it: `picked: sg.Picked = .{}`. Rows are counted from 0. When rows are added, removed or moved, tell it
+/// with [[Picked.inserted]], [[Picked.removed]] and [[Picked.moved]].
+pub struct Picked {
+    /// In order, without touching each other
+    pub ranges: Vec<RowRange> = []
+    /// Where Shift selects from
+    pub anchor: u64 = 0
+}
+
+pub fn Picked.has(p: Picked, i: u64) -> bool {
+    let at = p.range_after(i)
+    at < p.ranges.len() && p.ranges[at].from <= i
+}
+
+/// The first range that ends after `i`.
+priv fn Picked.range_after(p: Picked, i: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = p.ranges.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if p.ranges[mid].to > i { hi = mid } else { lo = mid + 1 }
+    }
+    lo
+}
+
+pub fn Picked.count(p: Picked) -> u64 {
+    let n: u64 = 0
+    for r in p.ranges { n += r.to - r.from }
+    n
+}
+
+pub fn Picked.is_empty(p: Picked) -> bool { p.ranges.is_empty() }
+
+/// The first one.
+pub fn Picked.first(p: Picked) -> Option<u64> { if p.ranges.is_empty() { .None } else { .Some(p.ranges[0].from) } }
+
+pub fn Picked.clear(mut p: Picked) { p.ranges.clear() }
+
+pub fn Picked.only(mut p: Picked, i: u64) {
+    p.ranges.clear()
+    p.ranges.push(RowRange { from: i, to: i + 1 })
+    p.anchor = i
+}
+
+pub fn Picked.all(mut p: Picked, count: u64) {
+    p.ranges.clear()
+    if count > 0 { p.ranges.push(RowRange { from: 0, to: count }) }
+}
+
+pub fn Picked.toggle(mut p: Picked, i: u64) {
+    if p.has(i) { p.cut(i, i + 1) } else { p.add(i, i + 1) }
+    p.anchor = i
+}
+
+/// From the anchor to `i`, and nothing else unless `keep`.
+pub fn Picked.extend(mut p: Picked, i: u64, keep: bool = false) {
+    if !keep { p.ranges.clear() }
+    p.add(std.num.min(p.anchor, i), std.num.max(p.anchor, i) + 1)
+}
+
+pub fn Picked.add(mut p: Picked, from: u64, to: u64) {
+    if from >= to { return }
+    let out: Vec<RowRange> = []
+    let new = RowRange { from, to }
+    let placed = false
+    for r in p.ranges {
+        if r.to < new.from {
+            out.push(r)
+        } else if r.from > new.to {
+            if !placed { out.push(new) }
+            placed = true
+            out.push(r)
+        } else {
+            new = RowRange { from: std.num.min(r.from, new.from), to: std.num.max(r.to, new.to) }
+        }
+    }
+    if !placed { out.push(new) }
+    p.ranges = move out
+}
+
+pub fn Picked.cut(mut p: Picked, from: u64, to: u64) {
+    let out: Vec<RowRange> = []
+    for r in p.ranges {
+        if r.from < from { out.push(RowRange { from: r.from, to: std.num.min(r.to, from) }) }
+        if r.to > to { out.push(RowRange { from: std.num.max(r.from, to), to: r.to }) }
+    }
+    p.ranges = move out
+}
+
+/// `n` rows came in at `at`, they aren't selected.
+pub fn Picked.inserted(mut p: Picked, at: u64, n: u64) {
+    if n == 0 { return }
+    let out: Vec<RowRange> = []
+    for r in p.ranges {
+        if r.to <= at {
+            out.push(r)
+        } else if r.from >= at {
+            out.push(RowRange { from: r.from + n, to: r.to + n })
+        } else {
+            out.push(RowRange { from: r.from, to: at })
+            out.push(RowRange { from: at + n, to: r.to + n })
+        }
+    }
+    p.ranges = move out
+    if p.anchor >= at { p.anchor += n }
+}
+
+/// `n` rows from `at` on are gone.
+pub fn Picked.removed(mut p: Picked, at: u64, n: u64) {
+    p.cut(at, at + n)
+    let old = std.mem.take(mut p.ranges)
+    for r in old {
+        if r.to <= at { p.add(r.from, r.to) } else { p.add(r.from - n, r.to - n) }
+    }
+    if p.anchor >= at + n { p.anchor -= n } else if p.anchor > at { p.anchor = at }
+}
+
+/// Row `from` went to `to`, as [[Moved]] says it.
+pub fn Picked.moved(mut p: Picked, m: Moved) {
+    let had = p.has(m.from)
+    let was_anchor = p.anchor == m.from
+    p.removed(m.from, 1)
+    p.inserted(m.to, 1)
+    if had { p.add(m.to, m.to + 1) }
+    if was_anchor { p.anchor = m.to }
+}
+
+/// Something was dragged from one place to another. Take it out at `from`, then put it in at `to`.
+@derive(Copy, Eq)
+pub struct Moved { pub from: u64, pub to: u64 }
+
+/// Does it: `if ui.reordered("files") is .Some(m) { m.apply(mut app.files) }`
+pub fn Moved.apply<T>(m: Moved, mut items: Vec<T>) {
+    let at = m.from
+    while at < m.to && at + 1 < items.len() {
+        items.swap(at, at + 1)
+        at += 1
+    }
+    while at > m.to {
+        items.swap(at, at - 1)
+        at -= 1
+    }
+}

@@ -1,0 +1,334 @@
+/// Tabs, and the pages they switch between:
+///
+/// ```
+/// let _ = ui.tabs("docs", mut app.tab, app.names, closable: true, reorder: true)
+/// if ui.closed("docs", mut app.tab) is .Some(i) { let _ = app.names.try_remove(i) }
+/// if ui.reordered("docs") is .Some(m) { m.apply(mut app.names); app.tab = m.follow(app.tab) }
+/// ui.pages("pages", app.tab, app.names.len(), keep: true) { ui, i => .. }
+/// ```
+///
+/// Tabs only tell that one should close or move, the app does it.
+namespace sg
+
+/// How tabs work, after their labels.
+pub struct TabsLook {
+    /// Something for each that never changes, for tabs whose labels do or that have the same one
+    pub ids: Vec<u64> = []
+    /// With a cross, also closed by Delete, see [[Ui.closed]]
+    pub closable: bool = false
+    /// Can be dragged to another place, or moved with Ctrl, Shift and arrow keys, see [[Ui.reordered]]
+    pub reorder: bool = false
+    /// Share all the width equally instead of being as wide as their labels
+    pub fill: bool = false
+    pub style: Style = .{}
+}
+
+/// What tabs remember.
+@derive(Copy, bind.Pack)
+struct TabsPlace {
+    known: bool = false
+    /// The one that was in view for being chosen
+    shown: u64 = 0
+    /// Id of what's dragged, where on it the pointer is, and how wide it is
+    drag: u64 = 0
+    grab: f32 = 0.0
+    wide: f32 = 0.0
+}
+
+/// How far the ends of tabs that don't fit fade out
+const TABS_FADE: f32 = 24.0
+
+/// Chooses one of `labels`. True when the user did. When there's no room for all they scroll, also with the wheel.
+pub fn Ui.tabs(mut ui: Ui, key: str, mut current: u64, labels: [str], move how: TabsLook = .{}) -> bool {
+    let t = ui.theme
+    let style = std.mem.replace(mut how.style, Style {})
+    if style.key.is_empty() { style.key = key.clone() }
+    let _ = ui.start(ui.dress(Style { borders: .Some(Edges { b: 1.0 }), border_color: t.line }, move style))
+    let strip = ui.id()
+    let area = ui.area_id()
+    let row = id_of(area ^ ui.scope, "tabs")
+    let marks = tab_marks(labels, how.ids)
+    let ids: Vec<u64> = []
+    for m in marks { ids.push(id_of(row ^ id_nth(ui.scope, 0x14, m), "tab")) }
+    let st = TabsPlace {}
+    ui.state(TabsPlace {}) { mut s => st = s }
+    let was = current
+    tab_keys(mut ui, strip, ids, mut current, how)
+
+    let s = ui.scroll_of(area)
+    let h = t.height(ui.text_size(UNSET))
+    let _ = ui.start(.{
+        key: AREA_KEY, flow: .Row, scroll_x: true, w: .Fill,
+        fade: Edges { l: s.at.x.min(TABS_FADE), r: (s.max.x - s.at.x).clamp(0.0, TABS_FADE) },
+    })
+    if s.max.x > 0.0 { wheel_sideways(mut ui, area, s) }
+    let _ = ui.start(.{
+        key: "tabs", label: key.clone(), role: .TabList, flow: .Row, min_w: if how.fill { s.size.x } else { UNSET }, layout_motion: .None,
+    })
+    let from = ids.find_index { x => x == st.drag } ?? ids.len()
+    if from == ids.len() { st.drag = 0 }
+    let held = tab_held(mut ui, st, area)
+    let to = if st.drag == 0 { from } else { tab_under(ui, ids, from, held, st.wide) }
+    for i in 0..labels.len() {
+        if st.drag != 0 && i == to && to < from { ui.block(key: "room", w: .Px(st.wide)) }
+        let lifted = st.drag == ids[i]
+        let one = OneTab { mark: marks[i], i, count: labels.len(), on: current == i, lifted, held, h, strip }
+        let did = one_tab(mut ui, labels[i], one, how)
+        if did.chosen {
+            current = i
+            ui.set_focus(ids[i])
+        }
+        if did.lifted {
+            let r = ui.kept[ui.index.lookup(ids[i]) ?? 0].shown
+            st.drag = ids[i]
+            st.grab = ui.input.press_at.x - r.x
+            st.wide = r.w
+        }
+        if lifted && did.dropped {
+            if to != i { ui.note(strip, .Moved, i, to) }
+            st.drag = 0
+        }
+        if lifted && i == to || st.drag != 0 && i == to && to > from { ui.block(key: "room", w: .Px(st.wide)) }
+    }
+    if current < ids.len() {
+        let r = ui.rect_in(ids[current], row)
+        let held_now = st.drag == ids[current]
+        if r.w > 0.0 {
+            ui.block(
+                key: "marker", place: .Absolute, left: (if held_now { held } else { r.x }) + t.gap, bottom: 0.0, h: .Px(2.0), z: 2,
+                w: .Px((r.w - t.gap * 2.0).max(4.0)), radius: 1.0, bg: t.accent, ghost: true,
+                layout_motion: if held_now { Motion.None } else { t.layout_motion },
+            )
+        }
+    }
+    ui.shut()
+    ui.shut()
+    if current < ids.len() && st.shown != ids[current] {
+        let r = ui.rect_in(ids[current], row)
+        if s.size.x > 0.0 && r.w > 0.0 {
+            // Not by [[Ui.scroll_to]], that would scroll what's around the tabs too
+            let x = scroll_showing(s.to.x, s.size.x, r.x - TABS_FADE, r.w + TABS_FADE * 2.0)
+            if st.known { ui.set_scroll(area, vec2(x.clamp(0.0, s.max.x), 0.0)) } else { ui.jump_scroll(area, vec2(x, 0.0)) }
+            st.shown = ids[current]
+            st.known = true
+        }
+    }
+    ui.state(TabsPlace {}) { mut s => s = st }
+    ui.shut()
+    if current != was { ui.declare_again() }
+    current != was
+}
+
+/// The tab that should close. `current` becomes the one to show after the app has removed it.
+pub fn Ui.closed(mut ui: Ui, key: str, mut current: u64) -> Option<u64> {
+    let note = ui.take_note(ui.id_inside(key), .Closed) ?? return .None
+    if note.a < current || (note.a == current && current + 1 >= note.b && current > 0) { current -= 1 }
+    .Some(note.a)
+}
+
+/// Where the item at `i` is after the move.
+pub fn Moved.follow(m: Moved, i: u64) -> u64 {
+    if i == m.from { m.to } else if i > m.from && i <= m.to { i - 1 } else if i < m.from && i >= m.to { i + 1 } else { i }
+}
+
+/// One tab while it's declared.
+@derive(Copy)
+struct OneTab { mark: u64, i: u64, count: u64, on: bool, lifted: bool, held: f32, h: f32, strip: u64 }
+
+@derive(Copy)
+struct TabDid { chosen: bool, lifted: bool, dropped: bool }
+
+/// What each tab is known by: the app's id or its label, and its place too when another one has that already.
+priv fn tab_marks(labels: [str], own: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..labels.len() {
+        let mark = if i < own.len() { own[i] } else { id_of(0x16, labels[i]) }
+        if out.find_index({ x => x == mark }) is .Some(_) { mark = id_nth(mark, 0x15, i) }
+        out.push(mark)
+    }
+    out
+}
+
+priv fn one_tab(mut ui: Ui, label: str, o: OneTab, how: TabsLook) -> TabDid {
+    let t = ui.theme
+    let scope = ui.scope
+    ui.scope = id_nth(scope, 0x14, o.mark)
+    let s = Style {
+        key: "tab", label: label.clone(), role: .Tab, flow: .Row, align: .Center, justify: .Center, gap: t.gap * 0.75, h: .Px(o.h),
+        w: if how.fill { .Fill } else { .Fit }, pad_x: t.gap * 1.5, weight: .Medium, fg: if o.on { t.text } else { t.muted },
+        hover: .{ fg: t.text, bg: t.text.alpha(0.06) }, press: .{ bg: t.text.alpha(0.12) }, bg: t.text.alpha(0.0),
+        // Inside, what's around it cuts it off
+        focus: .{ border: 2.0, border_color: t.ring }, cursor: .Pointer, pressable: true, focusable: o.on, radius: t.radius * 0.5,
+        layout_motion: t.layout_motion, enter: .{ opacity: 0.0 },
+    }
+    if how.closable { s.pad_r = t.gap * 0.75 }
+    if o.lifted {
+        lift_up(ui, mut s)
+        s.left = o.held
+        s.top = 0.0
+        s.w = .Px(ui.kept[ui.index.lookup(id_of(ui.id() ^ ui.scope, "tab")) ?? 0].laid.w)
+    }
+    let _ = ui.start(move s)
+    ui.describe(selected: o.on, pos: short_count(o.i + 1), count: short_count(o.count))
+    let chosen = !o.on && (ui.press_started() || ui.clicked())
+    ui.press_at_once()
+    ui.text(label, nowrap: true)
+    if how.closable && close_mark(mut ui) {
+        ui.note(o.strip, .Closed, o.i, o.count)
+        ui.declare_again()
+        chosen = false
+    }
+    let did = TabDid { chosen, lifted: false, dropped: false }
+    if how.reorder {
+        did.lifted = ui.drag_started()
+        let _ = ui.drag()
+        did.dropped = ui.drag_ended()
+    }
+    ui.shut()
+    ui.scope = scope
+    did
+}
+
+/// The cross in a tab. True when it was pressed.
+priv fn close_mark(mut ui: Ui) -> bool {
+    let t = ui.theme
+    let side = (ui.text_size(UNSET) * 1.4).round()
+    let _ = ui.start(.{
+        key: "x", label: "×", role: .Button, flow: .Stack, align: .Center, justify: .Center, w: .Px(side), h: .Px(side),
+        radius: side * 0.5, pressable: true, keep_focus: true, cursor: .Pointer, bg: t.text.alpha(0.0),
+        hover: .{ bg: t.text.alpha(0.14) }, press: .{ bg: t.text.alpha(0.26) },
+    })
+    let hit = ui.clicked()
+    ui.press_at_once()
+    ui.cross((side * 0.5).round(), t.muted)
+    ui.shut()
+    hit
+}
+
+/// Left and Right choose the one beside, Home and End the first and last. Only the chosen tab has the focus.
+priv fn tab_keys(mut ui: Ui, strip: u64, ids: Vec<u64>, mut current: u64, how: TabsLook) {
+    // Without a chosen one the keyboard couldn't get in
+    if ids.is_empty() || current >= ids.len() { return }
+    let count = ids.len()
+    let closable = how.closable
+    let reorder = how.reorder
+    let got = ui.take_key_of(ids[current], { key, mods =>
+        if mods.super_key || mods.alt { false }
+        else if key is .Left | .Right { if mods.ctrl { mods.shift && reorder } else { true } }
+        else { !mods.ctrl && (key is .Home | .End || (closable && key == .Delete)) }
+    })
+    let .Some(k) = got else { return }
+    if k.0 == .Delete {
+        ui.note(strip, .Closed, current, count)
+        // The one that's shown after it
+        if count > 1 { ui.set_focus(if current + 1 < count { ids[current + 1] } else { ids[current - 1] }) }
+        return
+    }
+    let to = match k.0 {
+        .Left => if current > 0 { current - 1 } else { 0 }
+        .Right => std.num.min(current + 1, count - 1)
+        .Home => 0
+        _ => count - 1
+    }
+    if to == current { return }
+    if k.1.ctrl {
+        ui.note(strip, .Moved, current, to)
+        return
+    }
+    current = to
+    ui.set_focus(ids[to])
+}
+
+/// The wheel goes through tabs that don't fit, also when it's turned up and down.
+priv fn wheel_sideways(mut ui: Ui, area: u64, s: Scrolled) {
+    let w = ui.wheel()
+    if w.delta.y == 0.0 { return }
+    let to = vec2((s.to.x + w.delta.y).clamp(0.0, s.max.x), 0.0)
+    if w.phase == .Notch { ui.set_scroll(area, to) } else { ui.jump_scroll(area, to) }
+}
+
+/// The left of the tab that's dragged in the row. At an end of what's seen the others scroll.
+priv fn tab_held(mut ui: Ui, st: TabsPlace, area: u64) -> f32 {
+    if st.drag == 0 { return 0.0 }
+    let k = ui.index.lookup(area) ?? return 0.0
+    let r = ui.kept[k].shown
+    let x = ui.input.pointer.x
+    let edge = DRAG_EDGE.min(r.w * 0.25)
+    let by = if x < r.x + edge { x - r.x - edge } else if x > r.right() - edge { x - r.right() + edge } else { 0.0 }
+    let to = (ui.kept[k].scroll.x + by.clamp(-DRAG_EDGE, DRAG_EDGE) * DRAG_EDGE_SPEED * ui.dt).clamp(0.0, ui.kept[k].scroll_max.x)
+    if to != ui.kept[k].scroll.x {
+        ui.awake = true
+        ui.kept[k].scroll.x = to
+        ui.kept[k].scroll_to.x = to
+    }
+    x - r.x + ui.kept[k].scroll.x - st.grab
+}
+
+/// The place for the tab `from` that's dragged with its left at `x`: past the middle of those it goes by.
+priv fn tab_under(ui: Ui, ids: Vec<u64>, from: u64, x: f32, wide: f32) -> u64 {
+    let to = from
+    let at: f32 = 0.0
+    for i in 0..ids.len() {
+        let w = if i == from { wide } else if ui.index.lookup(ids[i]) is .Some(k) { ui.kept[k].laid.w } else { 0.0 }
+        let half = at + w * 0.5
+        if i < from && x < half && i < to { to = i }
+        if i > from && x + wide > half { to = i }
+        at += w
+    }
+    to
+}
+
+// Pages
+
+/// How [[Ui.pages]] work.
+pub struct PagesLook {
+    /// The same as the tabs have, for pages that belong to something that moves
+    pub ids: Vec<u64> = []
+    /// Pages that were shown once stay as they were, with their scrolling, text and focus. They go on being declared
+    /// out of sight, so this is for a few pages that aren't long.
+    pub keep: bool = false
+    pub style: Style = .{}
+}
+
+@derive(Copy, bind.Pack)
+struct PagePlace { since: u64 = 0 }
+
+/// Shows page `current` of `count`. The body is called with the number of the page to declare.
+pub fn Ui.pages(mut ui: Ui, key: str, current: u64, count: u64, move how: PagesLook = .{}, body: (mut Ui, u64) -> ()) {
+    let style = std.mem.replace(mut how.style, Style {})
+    if style.key.is_empty() { style.key = key.clone() }
+    let h = if style.h is .Fit { Len.Fit } else { Len.Fill }
+    let first = ui.index.lookup(ui.id_inside(style.key)) is .None
+    let _ = ui.start(ui.dress(.{}, move style))
+    let around = ui.scope
+    for i in 0..count {
+        ui.scope = id_nth(around, 0x17, if i < how.ids.len() { how.ids[i] } else { i })
+        let known = ui.index.lookup(ui.id_inside("page")) is .Some(_)
+        if i != current && !(how.keep && known) { continue }
+        let on = i == current
+        let s = Style { key: "page", role: .TabPanel, h }
+        if on && !first { s.enter = .{ opacity: 0.0 } }
+        if !on {
+            // As big as it was, so nothing inside changes
+            s = Style {
+                key: "page", role: .TabPanel, place: .Absolute, left: AWAY, right: -AWAY, top: 0.0, bottom: 0.0, disabled: true,
+                opacity: 0.0,
+            }
+        }
+        let _ = ui.start(move s)
+        let tick = ui.motions.tick
+        let back = false
+        ui.state(PagePlace {}) { mut p =>
+            if !on { p.since = 0 } else if p.since == 0 { p.since = tick }
+            back = on && p.since == tick
+        }
+        if back || !on { ui.snap() }
+        body(mut ui, i)
+        ui.shut()
+    }
+    ui.scope = around
+    ui.shut()
+}
+
+/// Out of every window
+const AWAY: f32 = 100000.0

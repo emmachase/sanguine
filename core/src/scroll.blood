@@ -154,3 +154,201 @@ fn scroll_showing(now: f32, room: f32, at: f32, size: f32) -> f32 {
     let last = at + size + REVEAL_SPACE - room
     if now > first || last > first { first } else if now < last { last } else { now }
 }
+
+// For widgets that scroll
+
+/// Farther than anything, as a place to scroll to: the end, and with a minus the start
+pub const SCROLL_END: f32 = 1.0e18
+
+/// Where a scroll area is, see [[Ui.scroll_of]].
+@derive(Copy, Eq)
+pub struct Scrolled {
+    pub at: Vec2 = .{}
+    /// Where it's going
+    pub to: Vec2 = .{}
+    /// The farthest it goes, 0 when everything fits
+    pub max: Vec2 = .{}
+    /// Of the area itself
+    pub size: Vec2 = .{}
+}
+
+/// What lists, tables, tabs and scroll bars remember between frames beside their nodes, and what they read from the
+/// last layout.
+pub struct Rolls {
+    scrolls: Vec<ScrollRead> = []
+    rects: Vec<RectRead> = []
+    rows: Vec<RowsRead> = []
+    /// What happened in lists until the app asks, and what it wants from them
+    notes: Vec<RowNote> = []
+    /// The lists whose rows are being declared
+    lists: Vec<OpenList> = []
+    tables: Vec<OpenTable> = []
+    sorts: Vec<TableSort> = []
+    trees: Vec<OpenTree> = []
+}
+
+@derive(Copy)
+struct ScrollRead { id: u64, was: Scrolled }
+
+@derive(Copy)
+struct RectRead { id: u64, outer: u64, was: Rect }
+
+/// Where a list expects two of its rows, by node. `at` is the top of the first one, `need` how far down the last one has
+/// to reach at least and `end` where it has to end, if that matters.
+@derive(Copy)
+struct RowsRead { first: u32, at: f32, last: u32, need: f32 = UNSET, end: f32 = UNSET }
+
+/// Where the scroll area `id` is. When layout finds something else the app declares again, so what's made from it is
+/// right when it's seen. All zero when it isn't there yet.
+pub fn Ui.scroll_of(mut ui: Ui, id: u64) -> Scrolled {
+    let was = ui.scroll_now(id)
+    ui.rolls.scrolls.push(ScrollRead { id, was })
+    was
+}
+
+/// The same without declaring again.
+fn Ui.scroll_now(ui: Ui, id: u64) -> Scrolled {
+    let k = ui.index.lookup(id) ?? return Scrolled {}
+    Scrolled {
+        at: ui.kept[k].scroll, to: ui.kept[k].scroll_to, max: ui.kept[k].scroll_max,
+        size: vec2(ui.kept[k].laid.w, ui.kept[k].laid.h),
+    }
+}
+
+/// Scrolls the area `id` smoothly to `to`. Layout keeps it inside.
+pub fn Ui.set_scroll(mut ui: Ui, id: u64, to: Vec2) {
+    let k = ui.index.lookup(id) ?? return ()
+    ui.kept[k].scroll_to = to
+    if ui.kept[k].scroll != to { ui.awake = true }
+}
+
+/// The same at once.
+pub fn Ui.jump_scroll(mut ui: Ui, id: u64, to: Vec2) {
+    let k = ui.index.lookup(id) ?? return ()
+    let to = within_scroll(to, ui.kept[k].scroll_max)
+    ui.kept[k].scroll = to
+    ui.kept[k].scroll_to = to
+}
+
+/// Where a node is in another one around it, from the last layout. Unlike [[Ui.rect_of]] scrolling both doesn't change
+/// it. When this layout comes out different the app declares again. Empty when one of them isn't there.
+pub fn Ui.rect_in(mut ui: Ui, id: u64, outer: u64) -> Rect {
+    let was = ui.rect_now(id, outer)
+    ui.rolls.rects.push(RectRead { id, outer, was })
+    was
+}
+
+priv fn Ui.rect_now(ui: Ui, id: u64, outer: u64) -> Rect {
+    let a = ui.index.lookup(id) ?? return Rect {}
+    let b = ui.index.lookup(outer) ?? return Rect {}
+    let to = ui.kept[b].laid
+    ui.kept[a].laid.offset(vec2(-to.x, -to.y))
+}
+
+/// After layout: declares again when it isn't as widgets thought.
+fn check_reads(mut ui: Ui) {
+    let off = false
+    for r in ui.rolls.scrolls {
+        let is = ui.scroll_now(r.id)
+        if !close_to(is.at, r.was.at) || !close_to(is.max, r.was.max) || !close_to(is.size, r.was.size) { off = true }
+    }
+    for r in ui.rolls.rects {
+        let is = ui.rect_now(r.id, r.outer)
+        if !close_to(vec2(is.x, is.y), vec2(r.was.x, r.was.y)) || !close_to(vec2(is.w, is.h), vec2(r.was.w, r.was.h)) { off = true }
+    }
+    for r in ui.rolls.rows {
+        let end = ui.nodes[r.last].rect.bottom()
+        if (ui.nodes[r.first].rect.y - r.at).abs() > 0.05 || end < r.need - 0.05 || (end - r.end).abs() > 0.05 { off = true }
+    }
+    ui.rolls.forget_reads()
+    if !off { return }
+    if ui.passes < MOST_PASSES { ui.again = true } else { ui.awake = true }
+}
+
+fn Rolls.forget_reads(mut r: Rolls) {
+    r.scrolls.clear()
+    r.rects.clear()
+    r.rows.clear()
+}
+
+priv fn close_to(a: Vec2, b: Vec2) -> bool { (a.x - b.x).abs() < 0.05 && (a.y - b.y).abs() < 0.05 }
+
+/// Space around a node that has the keyboard before its area scrolls on, and what an arrow key scrolls
+const KEY_SCROLL: f32 = 40.0
+
+/// Once the app has declared: a key nobody took scrolls the area around the focus, or the one under the pointer, or
+/// the first there is.
+fn scroll_by_keys(mut ui: Ui) {
+    for i in 0..ui.input.keys.len() {
+        let found = if ui.input.keys[i] is .KeyDown { key, mods, .. } { Option<(Key, Mods)>.Some((key, mods)) } else { Option<(Key, Mods)>.None }
+        if found is .Some(k) && scrolls_by(ui, k.0, k.1) is .Some(s) {
+            let _ = ui.input.keys.try_remove(i)
+            ui.set_scroll(ui.nodes[s.0].id, s.1)
+            // Lists make sense of [[SCROLL_END]] while they're declared
+            ui.declare_again()
+            break
+        }
+    }
+    if ui.again { ui.rolls.forget_reads() }
+}
+
+/// The area a key scrolls and where to.
+priv fn scrolls_by(ui: Ui, key: Key, mods: Mods) -> Option<(u32, Vec2)> {
+    if mods.alt || mods.super_key || (mods.ctrl && !(key is .Home | .End)) { return .None }
+    // In parts of the area, then in points
+    let (page, by): (Vec2, Vec2) = match key {
+        .PageDown => (vec2(0.0, 0.9), vec2(0.0, 0.0))
+        .PageUp => (vec2(0.0, -0.9), vec2(0.0, 0.0))
+        .Space => (vec2(0.0, if mods.shift { -0.9 } else { 0.9 }), vec2(0.0, 0.0))
+        .Home => (vec2(0.0, 0.0), vec2(0.0, -SCROLL_END))
+        .End => (vec2(0.0, 0.0), vec2(0.0, SCROLL_END))
+        .Up => (vec2(0.0, 0.0), vec2(0.0, -KEY_SCROLL))
+        .Down => (vec2(0.0, 0.0), vec2(0.0, KEY_SCROLL))
+        .Left => (vec2(0.0, 0.0), vec2(-KEY_SCROLL, 0.0))
+        .Right => (vec2(0.0, 0.0), vec2(KEY_SCROLL, 0.0))
+        _ => return .None
+    }
+    let way = page.add(by)
+    let n = key_area(ui, way)
+    if n == NIL { return .None }
+    let k = ui.nodes[n].kept
+    let to = ui.kept[k].scroll_to.add(by).add(vec2(page.x * ui.kept[k].laid.w, page.y * ui.kept[k].laid.h))
+    if by.y.abs() < SCROLL_END { to = within_scroll(to, ui.kept[k].scroll_max) }
+    .Some((n, to))
+}
+
+/// Around the focus, in it, under the pointer, or the first one.
+priv fn key_area(ui: Ui, way: Vec2) -> u32 {
+    let focus = ui.find_node(ui.focus)
+    if focus != NIL {
+        let found = movable_around(ui, focus, way)
+        return if found != NIL { found } else { movable_in(ui, focus, way) }
+    }
+    let modal = modal_from(ui)
+    let hot = movable_around(ui, ui.find_node(ui.input.hot), way)
+    if hot != NIL { hot } else if modal == 0 { movable_in(ui, 0, way) } else { NIL }
+}
+
+priv fn movable_around(ui: Ui, n: u32, way: Vec2) -> u32 {
+    let at = n
+    while at != NIL {
+        if key_moves(ui, at, way) { return at }
+        if ui.nodes[at].style.starts_layer() { return NIL }
+        at = ui.nodes[at].parent
+    }
+    NIL
+}
+
+priv fn movable_in(ui: Ui, n: u32, way: Vec2) -> u32 {
+    if ui.nodes.len() == 0 { return NIL }
+    for i in n..ui.end_of(n) { if key_moves(ui, i, way) { return i } }
+    NIL
+}
+
+priv fn key_moves(ui: Ui, n: u32, way: Vec2) -> bool {
+    let k = ui.nodes[n].kept
+    let to = ui.kept[k].scroll_to
+    let max = ui.kept[k].scroll_max
+    if way.x != 0.0 { ui.nodes[n].style.scroll_x && can_scroll(to.x, max.x, way.x) }
+    else { ui.nodes[n].style.scroll_y && can_scroll(to.y, max.y, way.y) }
+}

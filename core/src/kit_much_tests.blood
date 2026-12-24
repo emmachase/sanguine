@@ -1,0 +1,87 @@
+/// What all widgets for much content have to stand: being disabled, no room, and names without end.
+namespace sg
+
+struct MuchApp {
+    tab: u64 = 0, side: f32 = 60.0, open: bool = false, branch: bool = false, leaf: bool = false, picked: Picked = .{}
+    sort: Sort = .{}, color: Color = rgb(0xff0000), due: Day = Day { year: 2026, month: 12, day: 9 }, tiles: Picked = .{}
+}
+
+/// One of everything, below each other and each as wide as `w`.
+priv fn much_view(mut ui: Ui, mut app: MuchApp, name: str, w: f32, off: bool) {
+    let _ = ui.start(.{ key: "all", w: .Px(w), disabled: off })
+    let _ = ui.tabs("tabs", mut app.tab, [name.clone(), "Two"], closable: true, reorder: true)
+    app.open = ui.section(name, app.open) { ui => ui.text(name) }
+    ui.tree("tree") { ui =>
+        app.branch = ui.branch(name, app.branch) { ui => ui.text(name) }
+        if ui.leaf("leaf", detail: name.clone()) { app.leaf = true }
+    }
+    ui.list("list", 100, 20.0, reorder: true, style: .{ h: .Px(50.0) }) { ui, i =>
+        let _ = ui.pick(mut app.picked, i)
+        ui.text(name)
+    }
+    ui.table("table", [column(name, 40.0), column("Two", 40.0)], 100, 20.0, style: .{ h: .Px(80.0) }) { ui, _i =>
+        ui.cell_text(name)
+        ui.cell { ui => ui.text(name) }
+    }
+    let _ = ui.sorted("table", mut app.sort)
+    ui.tiles("tiles", 100, vec2(40.0, 20.0), style: .{ h: .Px(50.0) }) { ui, i =>
+        let _ = ui.pick(mut app.tiles, i)
+        ui.text(name)
+    }
+    ui.row(h: .Px(20.0)) { ui =>
+        ui.block(w: .Px(app.side))
+        let _ = ui.splitter("side", mut app.side, range(10.0, 100.0))
+    }
+    let _ = ui.color_picker("color", mut app.color, alpha: true, style: .{ w: .Fill })
+    let _ = ui.calendar("due", mut app.due)
+    ui.shut()
+}
+
+/// Presses every point of a grid, and keys between.
+priv fn much_presses(mut ui: Ui, mut app: MuchApp, off: bool) needs { Fonts } {
+    for y in 0u64..100 {
+        for x in 0u64..4 {
+            let (a, b) = (x.to_f32() * 60.0 + 14.0, y.to_f32() * 12.0 + 6.0)
+            let _ = kit_frame(mut ui, [kit_press(a, b)], ui.now + 1.0) { mut ui => much_view(mut ui, mut app, "One", 260.0, off) }
+            let _ = kit_frame(mut ui, [kit_let_go(a, b), type_key(.Right), type_key(.Enter)], ui.now + 1.0) { mut ui => much_view(mut ui, mut app, "One", 260.0, off) }
+        }
+    }
+}
+
+test "nothing happens to what's disabled" {
+    provide { Fonts.Mono } {
+        for off in [true, false] {
+            let ui = kit_ui(300.0, 1200.0)
+            let app = MuchApp {}
+            much_presses(mut ui, mut app, off)
+            let same = app.tab == 0 && app.side == 60.0 && !app.leaf && app.picked.is_empty() && app.tiles.is_empty()
+                && app.sort.col == NIL && color_hex(app.color, true) == "#ff0000" && app.due == day(2026, 12, 9)
+            // And all of it does when it isn't
+            if off { assert same && !app.open && !app.branch && ui.focus == 0 } else {
+                assert app.leaf && !app.picked.is_empty() && !app.tiles.is_empty() && app.sort.col != NIL
+                assert color_hex(app.color, true) != "#ff0000" && app.due != day(2026, 12, 9)
+            }
+        }
+    }
+}
+
+test "no room and endless names don't break anything" {
+    provide { Fonts.Mono } {
+        let long: str = "A name "
+        for _ in 0u64..6 { long = "$long$long" }
+        for w in [0.0f32, 1.0, 30.0, 260.0] {
+            for name in ["", long.clone()] {
+                let ui = kit_ui(300.0, 1000.0)
+                let app = MuchApp { open: true, branch: true }
+                for _ in 0u64..3 { let _ = kit_frame(mut ui, [], ui.now + 0.1) { mut ui => much_view(mut ui, mut app, name, w, false) } }
+                for x in ui.nodes {
+                    let r = ui.kept[x.kept].shown
+                    assert !r.x.is_nan() && !r.y.is_nan() && r.w >= 0.0 && r.h >= 0.0
+                }
+                assert tab_seen(ui, "all").w == w
+                // Rows cut their text off instead of growing
+                assert ui.scroll_now(id_of(id_of(top_id("all"), "list"), AREA_KEY)).max.x == 0.0
+            }
+        }
+    }
+}

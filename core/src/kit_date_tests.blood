@@ -1,0 +1,78 @@
+namespace sg
+
+@derive(Copy)
+struct DueApp { due: Day, changes: u64 = 0, field: bool = false }
+
+priv fn due_view(mut ui: Ui, mut app: DueApp) {
+    let hit = if app.field { ui.date_field("Due", mut app.due) }
+        else { ui.calendar("Due", mut app.due, today: .Some(day(2026, 12, 23)), to: .Some(day(2027, 1, 20))) }
+    if hit { app.changes += 1 }
+}
+
+priv fn due_run(mut ui: Ui, mut app: DueApp, move e: Vec<Event>) needs { Fonts } {
+    let _ = kit_frame(mut ui, move e, ui.now + 0.5) { mut ui => due_view(mut ui, mut app) }
+    let _ = kit_frame(mut ui, [], ui.now + 0.5) { mut ui => due_view(mut ui, mut app) }
+}
+
+priv fn due_press(mut ui: Ui, mut app: DueApp, name: str) needs { Fonts } {
+    let p = named(ui, name).bounds.center()
+    due_run(mut ui, mut app, [kit_press(p.x, p.y), kit_let_go(p.x, p.y)])
+}
+
+test "days are counted" {
+    assert day(1970, 1, 1).number() == 0 && day(2000, 3, 1).number() == 11017 && day(1969, 12, 31).number() == -1
+    // A Wednesday, and the first day after a leap day in a year that has none by the rule of 100
+    assert day(2026, 12, 23).weekday() == 2 && day(1900, 2, 28).number() + 1 == day(1900, 3, 1).number()
+    assert month_days(2024, 2) == 29 && month_days(2100, 2) == 28 && month_days(2000, 2) == 29 && month_days(2026, 12) == 31
+    assert day(2026, 1, 31).plus_months(1) == day(2026, 2, 28) && day(2026, 1, 5).plus_months(-13) == day(2024, 12, 5)
+    for n in [-800000i64, -719468, -1, 0, 59, 60, 20810, 1000000] { assert day_of(n).number() == n }
+    assert day(2026, 3, 7).text() == "2026-03-07"
+}
+
+test "a day is chosen by pressing it, in other months too" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = DueApp { due: day(2026, 12, 9) }
+        due_run(mut ui, mut app, [])
+        // The first is a Tuesday, so it begins on the last of November
+        assert named(ui, "2026-11-30").id != 0 && named(ui, "2026-11-29").id == 0 && named(ui, "2027-01-10").id != 0
+        due_press(mut ui, mut app, "2026-12-24")
+        assert app.due == day(2026, 12, 24) && app.changes == 1 && ui.said[named(ui, "2026-12-24").said].meaning.selected
+        due_press(mut ui, mut app, "Next month")
+        assert app.changes == 1 && named(ui, "2027-01-20").id != 0 && named(ui, "2027-01-21").disabled
+        due_press(mut ui, mut app, "2027-01-21")
+        assert app.changes == 1
+        due_press(mut ui, mut app, "2027-01-20")
+        assert app.due == day(2027, 1, 20) && app.changes == 2
+    }
+}
+
+test "keys go through days and months" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = DueApp { due: day(2026, 12, 30) }
+        due_run(mut ui, mut app, [])
+        for _ in 0u64..3 { due_run(mut ui, mut app, [type_key(.Tab)]) }
+        for s in [(Key.Right, "2026-12-31"), (Key.Right, "2027-01-01"), (Key.Up, "2026-12-25"), (Key.Home, "2026-12-21"), (Key.End, "2026-12-27"),
+            (Key.PageUp, "2026-11-27"), (Key.PageDown, "2026-12-27"), (Key.PageDown, "2027-01-20")] {
+            due_run(mut ui, mut app, [type_key(s.0)])
+            assert ui.focus == named(ui, s.1).id
+        }
+        assert app.changes == 0
+        due_run(mut ui, mut app, [type_key(.Enter)])
+        assert app.due == day(2027, 1, 20) && app.changes == 1
+    }
+}
+
+test "a date field closes once a day is chosen" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui(400.0, 500.0)
+        let app = DueApp { due: day(2026, 12, 9), field: true }
+        due_run(mut ui, mut app, [])
+        assert ui.said[named(ui, "Due").said].meaning.value == "2026-12-09" && named(ui, "2026-12-10").id == 0
+        due_press(mut ui, mut app, "Due")
+        due_press(mut ui, mut app, "2026-12-10")
+        for _ in 0u64..3 { due_run(mut ui, mut app, []) }
+        assert app.due == day(2026, 12, 10) && app.changes == 1 && named(ui, "2026-12-11").id == 0
+    }
+}

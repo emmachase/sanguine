@@ -1,0 +1,370 @@
+/// Where the rows of a long list are. Works out what [[Ui.list]] declares, never looking at more rows than can be seen.
+///
+/// Rows have a number that stays with them: [[Rows.first]] plus their index. One row, the reference, has a known place in
+/// the scrolled content, and all others are counted from there with the heights they had in the last layout, or the
+/// average for those that aren't declared. So whatever is added, dropped or turns out higher than thought, what's in
+/// view stays where it is.
+///
+/// Points are `f32`, which are too coarse for the last of a million rows. So the content is never longer than
+/// [[CONTENT_MOST]]: far from the start it's a part of the list, moved along when an end comes near.
+namespace sg
+
+/// Exact to 1/64 point up to here
+const CONTENT_MOST: f32 = 262144.0
+/// Rows declared beyond what's seen, on both sides, for Tab and to know how high the next one is
+const ROWS_BEYOND: i64 = 2
+/// How many rows are walked one by one before their place is estimated
+const ROWS_WALKED: i64 = 300
+const NO_ROW: i64 = std.i64.MIN
+
+/// What a list remembers.
+@derive(Copy, bind.Pack)
+struct ListPlace {
+    known: bool = false
+    /// The reference row and where its top is in the content
+    row: i64 = 0
+    y: f32 = 0.0
+    /// Heights that have been seen, for the average, and the rows they're from
+    sum: f64 = 0.0
+    seen: f64 = 0.0
+    low: i64 = 0
+    high: i64 = NO_ROW
+    /// The row to bring into view
+    show: i64 = NO_ROW
+    /// On the way to the end, until it's known how high the last rows are
+    ending: bool = false
+    /// The row the keyboard is on
+    cursor: i64 = NO_ROW
+    /// Its rows can be selected
+    picks: bool = false
+    /// One of several selected ones is held, and will be the only one unless it's dragged
+    single: bool = false
+    /// The row that's dragged, where on it the pointer is, how high it is and where it would go
+    drag: i64 = NO_ROW
+    grab: Vec2 = .{}
+    lift: Vec2 = .{}
+    to: i64 = 0
+    /// Rows that seem to come from somewhere else after moving, how far from, and the step in time it happens in
+    landing: i64 = NO_ROW
+    landing_from: Vec2 = .{}
+    passing: i64 = NO_ROW
+    passing_from: Vec2 = .{}
+    landed: u64 = 0
+}
+
+/// The list as it's declared now.
+@derive(Copy)
+struct ListShape {
+    area: u64
+    inner: u64
+    first: i64
+    count: i64
+    h: f32
+    gap: f32
+    above: f32
+    below: f32
+    vary: bool
+    stick: bool
+    scope: u64
+}
+
+/// What to declare, all in the coordinates of the content.
+@derive(Copy)
+struct ListView {
+    /// Rows from here up to but not including there
+    from: i64 = 0
+    to: i64 = 0
+    /// The top of the first one
+    y: f32 = 0.0
+    /// The first one that's seen
+    top: i64 = 0
+    top_y: f32 = 0.0
+    /// The content's height
+    all: f32 = 0.0
+    at: f32 = 0.0
+    room: f32 = 0.0
+    /// How many rows are above what's seen, and are seen, with fractions
+    passed: f64 = 0.0
+    shown: f64 = 0.0
+}
+
+/// A row and its top.
+@derive(Copy)
+struct RowAt { n: i64, y: f32 }
+
+fn row_id_of(inner: u64, scope: u64, n: i64) -> u64 { id_of(inner ^ id_nth(scope, 0x11, row_bits(n)), "row") }
+
+fn clamp_row(n: i64, low: i64, high: i64) -> i64 { std.num.max(std.num.min(n, high), low) }
+
+/// For ids, also when it's less than 0
+fn row_bits(n: i64) -> u64 { if n < 0 { ~((-(n + 1)).to_u64()) } else { n.to_u64() } }
+
+fn ListShape.last(l: ListShape) -> i64 { l.first + l.count - 1 }
+
+/// From one row's top to the next on average.
+fn ListShape.step(l: ListShape, st: ListPlace) -> f32 {
+    if !l.vary { return l.h + l.gap }
+    ((l.h.to_f64() * 4.0 + st.sum) / (4.0 + st.seen)).to_f32() + l.gap
+}
+
+/// How high a row was in the last layout, or [[UNSET]].
+fn known_height(ui: Ui, l: ListShape, n: i64) -> f32 {
+    if !l.vary { return l.h }
+    let k = ui.index.lookup(row_id_of(l.inner, l.scope, n)) ?? return UNSET
+    // It's as wide as the list, so without a width it hasn't been laid out
+    if ui.kept[k].laid.w > 0.0 { ui.kept[k].laid.h } else { UNSET }
+}
+
+/// From row `n` to the next, as far as it's known.
+fn row_step(ui: Ui, l: ListShape, st: ListPlace, n: i64) -> f32 {
+    if !l.vary { return l.h + l.gap }
+    let h = known_height(ui, l, n)
+    if is_set(h) { h + l.gap } else { l.step(st) }
+}
+
+/// Goes from `p` to row `n`.
+fn walk_to_row(ui: Ui, l: ListShape, st: ListPlace, p: RowAt, n: i64) -> RowAt {
+    let by = n - p.n
+    if !l.vary || by.abs() > ROWS_WALKED { return RowAt { n, y: p.y + (by.to_f64() * l.step(st).to_f64()).to_f32() } }
+    let at = p
+    while at.n < n {
+        at.y += row_step(ui, l, st, at.n)
+        at.n += 1
+    }
+    while at.n > n {
+        at.n -= 1
+        at.y -= row_step(ui, l, st, at.n)
+    }
+    at
+}
+
+/// Goes from `p` to the row that has `y` in it, or the nearest one.
+priv fn walk_to_point(ui: Ui, l: ListShape, st: ListPlace, p: RowAt, y: f32) -> RowAt {
+    let step = l.step(st)
+    let way = if step > 0.0 { ((y - p.y) / step).floor().to_i64() } else { 0 }
+    let n = clamp_row(p.n + way, l.first, l.last())
+    if !l.vary || way.abs() > ROWS_WALKED { return walk_to_row(ui, l, st, p, n) }
+    let at = p
+    while at.y > y && at.n > l.first {
+        at.n -= 1
+        at.y -= row_step(ui, l, st, at.n)
+    }
+    while at.n < l.last() {
+        let next = at.y + row_step(ui, l, st, at.n)
+        if next > y { break }
+        at.n += 1
+        at.y = next
+    }
+    at
+}
+
+/// Works out what's in view, and scrolls the area as far as rows, sizes and `st.show` ask for it.
+fn list_window(mut ui: Ui, mut st: ListPlace, l: ListShape) -> ListView {
+    let s = ui.scroll_now(l.area)
+    if l.count <= 0 {
+        st.known = false
+        return ListView { room: s.size.y }
+    }
+    let m = Mover { at: s.at.y, to: s.to.y, max: s.max.y, room: s.size.y }
+    // Before there's a size, as many rows as could be in the window, to learn how high they are
+    let sight = if m.room > 0.0 { m.room } else if l.vary { ui.size.y } else { 0.0 }
+    let first_time = !st.known
+    if first_time {
+        st.known = true
+        st.row = l.first
+        st.y = l.above
+    }
+    // What was in view was dropped from the start
+    let gone = st.row < l.first
+    st.row = clamp_row(st.row, l.first, l.last())
+    let p = RowAt { n: st.row, y: st.y }
+    if m.to >= SCROLL_END * 0.5 { st.ending = true }
+    let at_end = st.ending || (l.stick && (first_time || m.to >= m.max - 0.5))
+    if m.to <= -SCROLL_END * 0.5 || (gone && !at_end) {
+        p = RowAt { n: l.first, y: l.above }
+        m.go(0.0)
+    } else if at_end {
+        // From the end up
+        p = walk_to_row(ui, l, st, p, l.last())
+        if p.y > CONTENT_MOST { p.y = CONTENT_MOST * 0.5 }
+        m.go(p.y + row_step(ui, l, st, p.n) - l.gap + l.below - sight)
+    } else if st.show != NO_ROW && m.room > 0.0 {
+        p = show_row_at(ui, mut st, l, p, mut m)
+    }
+    let v = ListView {}
+    // Once more when an end was passed
+    for _ in 0u64..2 {
+        p = walk_to_point(ui, l, st, p, m.at)
+        let shift = content_start(ui, l, st, p) - p.y
+        p.y += shift
+        m.shift(shift)
+        v = rows_from(ui, l, st, p, m.at, sight)
+        m.max = (v.all - m.room).max(0.0)
+        m.to = m.to.clamp(0.0, m.max)
+        let inside = m.at.clamp(0.0, m.max)
+        if inside == m.at || m.room <= 0.0 { break }
+        m.at = inside
+        m.jumped = true
+    }
+    if st.ending && m.room > 0.0 && is_set(known_height(ui, l, v.from)) && is_set(known_height(ui, l, l.last())) { st.ending = false }
+    v.at = m.at
+    v.room = m.room
+    remember_heights(ui, mut st, l, v)
+    refer_to(ui, mut st, l, v)
+    if ui.index.lookup(l.area) is .Some(k) {
+        ui.kept[k].scroll.y = m.at
+        ui.kept[k].scroll_to.y = m.to
+        ui.kept[k].scroll_max.y = m.max
+        // Everything moved, but nothing is seen to
+        if m.jumped { ui.kept[k].snap = true }
+    }
+    v
+}
+
+/// Scrolling while it's worked out.
+@derive(Copy)
+struct Mover { at: f32, to: f32, max: f32, room: f32, jumped: bool = false }
+
+priv fn Mover.go(mut m: Mover, to: f32) {
+    m.at = to
+    m.to = to
+    m.jumped = true
+}
+
+priv fn Mover.shift(mut m: Mover, by: f32) {
+    if by == 0.0 { return }
+    m.at += by
+    m.to += by
+    m.jumped = true
+}
+
+/// Scrolls so that row `st.show` can be seen: smoothly when it's near, otherwise it's in the middle at once.
+priv fn show_row_at(ui: Ui, mut st: ListPlace, l: ListShape, p: RowAt, mut m: Mover) -> RowAt {
+    let n = clamp_row(st.show, l.first, l.last())
+    let r = walk_to_row(ui, l, st, p, n)
+    let h = known_height(ui, l, n)
+    let sure = is_set(h)
+    let room = m.room
+    let high = or_else(h, l.h)
+    if (r.y - m.at).abs() > room * 3.0 {
+        // Its place may be far too large to be exact, so it gets another one
+        let y = if r.y.abs() > CONTENT_MOST { CONTENT_MOST * 0.5 } else { r.y }
+        m.go(y - (room - high) * 0.5)
+        st.show = NO_ROW
+        return RowAt { n, y }
+    }
+    let above = if n == l.first { l.above } else { l.gap }
+    let below = if n == l.last() { l.below } else { l.gap }
+    if m.to > r.y - above || high + above + below > room { m.to = r.y - above } else { m.to = m.to.max(r.y + high + below - room) }
+    if sure { st.show = NO_ROW }
+    p
+}
+
+/// Where the top of row `p` should be in the content.
+priv fn content_start(ui: Ui, l: ListShape, st: ListPlace, p: RowAt) -> f32 {
+    let before = p.n - l.first
+    let start = l.above.to_f64() + before.to_f64() * l.step(st).to_f64()
+    if !l.vary || before <= ROWS_BEYOND {
+        if l.vary {
+            start = l.above.to_f64()
+            for n in l.first..p.n { start += row_step(ui, l, st, n).to_f64() }
+        }
+        if start <= CONTENT_MOST.to_f64() { return start.to_f32() }
+    }
+    let guess = start.min(CONTENT_MOST.to_f64() * 0.5).to_f32()
+    // Only when an end is near: what's above is a guess that changes all the time
+    if p.y < (guess * 0.5).min(CONTENT_MOST * 0.25) || p.y > CONTENT_MOST * 0.75 { guess } else { p.y }
+}
+
+/// The rows from `top` on that can be seen when the content is scrolled to `at`.
+priv fn rows_from(ui: Ui, l: ListShape, st: ListPlace, top: RowAt, at: f32, room: f32) -> ListView {
+    let from = walk_to_row(ui, l, st, top, std.num.max(top.n - ROWS_BEYOND, l.first))
+    let step = row_step(ui, l, st, top.n).max(0.001)
+    let passed = (top.n - l.first).to_f64() + ((at - top.y) / step).clamp(0.0, 1.0).to_f64()
+    let bottom = at + room
+    let e = top
+    let seen_to = (l.count).to_f64()
+    let found = false
+    while e.n <= l.last() {
+        let s = row_step(ui, l, st, e.n)
+        if e.y + s > bottom {
+            seen_to = (e.n - l.first).to_f64() + ((bottom - e.y) / s.max(0.001)).clamp(0.0, 1.0).to_f64()
+            found = true
+            break
+        }
+        e.y += s
+        e.n += 1
+    }
+    if found {
+        for _ in 0..(ROWS_BEYOND + 1) {
+            if e.n > l.last() { break }
+            e.y += row_step(ui, l, st, e.n)
+            e.n += 1
+        }
+    }
+    let rest = (l.last() + 1 - e.n).to_f64() * l.step(st).to_f64()
+    let all = e.y + rest.min(CONTENT_MOST.to_f64()).to_f32() - l.gap + l.below
+    ListView { from: from.n, to: e.n, y: from.y, top: top.n, top_y: top.y, all, passed, shown: (seen_to - passed).max(0.0) }
+}
+
+/// Adds heights to the average that weren't in it. A list that was looked at for long keeps its average, so the bar
+/// stands still.
+priv fn remember_heights(ui: Ui, mut st: ListPlace, l: ListShape, v: ListView) {
+    if !l.vary || st.seen >= 1000.0 { return }
+    let low = st.low
+    let high = st.high
+    let apart = high == NO_ROW || v.to < low || v.from > high + 1
+    if apart {
+        st.low = v.from
+        st.high = v.from - 1
+    }
+    for n in v.from..v.to {
+        if !apart && n >= low && n <= high { continue }
+        let h = known_height(ui, l, n)
+        // The next ones would leave a hole
+        if !is_set(h) { return }
+        st.sum += h.to_f64()
+        st.seen += 1.0
+        st.low = std.num.min(st.low, n)
+        st.high = std.num.max(st.high, n)
+    }
+}
+
+/// Makes the first row that's seen and known the reference.
+priv fn refer_to(ui: Ui, mut st: ListPlace, l: ListShape, v: ListView) {
+    let at = RowAt { n: v.top, y: v.top_y }
+    while at.n < v.to {
+        if is_set(known_height(ui, l, at.n)) {
+            st.row = at.n
+            st.y = at.y
+            return
+        }
+        at.y += row_step(ui, l, st, at.n)
+        at.n += 1
+    }
+    st.row = v.top
+    st.y = v.top_y
+}
+
+/// Goes to a part of the way, 0 for the start and 1 for the end, for the bar.
+fn list_jump(mut ui: Ui, mut st: ListPlace, l: ListShape, v: ListView, part: f64) {
+    let to = SCROLL_END
+    if part <= 0.0 {
+        to = -SCROLL_END
+    } else if part < 1.0 {
+        let whole = l.above.to_f64() + l.count.to_f64() * l.step(st).to_f64() - l.gap.to_f64() + l.below.to_f64()
+        if !l.vary && whole <= CONTENT_MOST.to_f64() {
+            to = (whole - v.room.to_f64()).to_f32() * part.to_f32()
+        } else {
+            let rows = part * (l.count.to_f64() - v.shown).max(0.0)
+            st.row = l.first + rows.floor().to_i64()
+            let y = content_start(ui, l, st, RowAt { n: st.row, y: CONTENT_MOST * 0.5 })
+            st.y = y
+            to = y + (rows - rows.floor()).to_f32() * row_step(ui, l, st, st.row)
+        }
+    }
+    if ui.index.lookup(l.area) is .Some(k) {
+        ui.kept[k].scroll_to.y = to
+        if to.abs() < SCROLL_END { ui.kept[k].scroll.y = to }
+    }
+}

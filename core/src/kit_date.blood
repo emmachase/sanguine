@@ -1,0 +1,241 @@
+/// Choosing a day: `ui.calendar("Due", mut app.due)` with the month in view, or the same behind a button with
+/// `ui.date_field`.
+namespace sg
+
+/// A day of the calendar everybody uses, also for the time before it was.
+@derive(Copy, Eq, Ord, Hash, bind.Pack)
+pub struct Day { pub year: i64, pub month: i64, pub day: i64 }
+
+/// `day(2026, 12, 23)`
+pub fn day(year: i64, month: i64, day: i64) -> Day { Day { year, month, day } }
+
+/// Days since 1970-01-01. Months and days that are too many go on into the next year or month.
+pub fn Day.number(d: Day) -> i64 {
+    // Years from March, so the day that's only sometimes there comes last, in eras of 400 years, which all have 146097 days
+    let months = d.year * 12 + d.month - 3
+    let year = floor_by(months, 12)
+    let era = floor_by(year, 400)
+    let of_era = year - era * 400
+    let of_year = ((months - year * 12) * 153 + 2) / 5 + d.day - 1
+    era * 146097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719468
+}
+
+pub fn day_of(number: i64) -> Day {
+    let z = number + 719468
+    let era = floor_by(z, 146097)
+    let of_era = z - era * 146097
+    let years = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365
+    let of_year = of_era - (365 * years + years / 4 - years / 100)
+    let m = (5 * of_year + 2) / 153
+    let month = if m < 10 { m + 3 } else { m - 9 }
+    Day { year: years + era * 400 + (if month <= 2 { 1 } else { 0 }), month, day: of_year - (153 * m + 2) / 5 + 1 }
+}
+
+/// 0 for Monday to 6 for Sunday.
+pub fn Day.weekday(d: Day) -> i64 {
+    let n = d.number() + 3
+    n - floor_by(n, 7) * 7
+}
+
+/// The same day some months later, or the last one when that month is shorter.
+pub fn Day.plus_months(d: Day, months: i64) -> Day {
+    let all = d.year * 12 + d.month - 1 + months
+    let year = floor_by(all, 12)
+    let month = all - year * 12 + 1
+    Day { year, month, day: std.num.min(d.day, month_days(year, month)) }
+}
+
+pub fn month_days(year: i64, month: i64) -> i64 { day(year, month + 1, 1).number() - day(year, month, 1).number() }
+
+/// `2026-12-23`
+pub fn Day.text(d: Day) -> str { "${d.year}-${two_digits(d.month)}-${two_digits(d.day)}" }
+
+priv fn two_digits(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// Division that rounds down, also below 0.
+priv fn floor_by(a: i64, b: i64) -> i64 { if a >= 0 { a / b } else { -((b - 1 - a) / b) } }
+
+/// How a calendar works, after its label and day.
+pub struct Calendar {
+    /// Gets a ring
+    pub today: Option<Day> = .None
+    /// Days before and after these can't be chosen
+    pub from: Option<Day> = .None
+    pub to: Option<Day> = .None
+    /// Weeks start with it, 0 for Monday to 6 for Sunday
+    pub week_from: i64 = 0
+    pub words: DateWords = .{}
+    pub style: Style = .{}
+}
+
+/// For other languages.
+pub struct DateWords {
+    pub months: Vec<str> = [
+        "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+    ]
+    /// From Monday
+    pub days: Vec<str> = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+    pub before: str = "Previous month"
+    pub after: str = "Next month"
+}
+
+@derive(Copy, bind.Pack)
+struct CalendarPlace {
+    known: bool = false
+    /// The day the month was last brought into view for
+    shown: i64 = 0
+    /// The day the keyboard is on, whose month is seen
+    cursor: i64 = 0
+}
+
+@derive(Copy, bind.Pack)
+struct DateOpen { open: bool = false }
+
+/// A month with its days. True when the user chose another one. Arrow keys go through the days, Page Up and Down
+/// through the months, Home and End to the ends of the week, and Enter chooses.
+pub fn Ui.calendar(mut ui: Ui, label: str, mut chosen: Day, move how: Calendar = .{}) -> bool {
+    let t = ui.theme
+    let style = std.mem.replace(mut how.style, Style {})
+    if style.key.is_empty() { style.key = label.clone() }
+    let cell = (t.height(ui.text_size(style.size)) * 1.05).round()
+    let _ = ui.start(ui.dress(Style { label: label.clone(), role: .Group, w: .Px(cell * 7.0), gap: t.gap * 0.5 }, move style))
+    let c = CalendarPlace {}
+    ui.state(CalendarPlace {}) { mut s => c = s }
+    if !c.known || c.shown != chosen.number() { c = CalendarPlace { known: true, shown: chosen.number(), cursor: chosen.number() } }
+
+    let seen = day_of(c.cursor)
+    ui.row(align: .Center) { ui =>
+        ui.text("${how.words.months[(seen.month - 1).to_u64()]} ${seen.year}", w: .Fill, weight: .Semibold, pad_l: t.gap, lines: 1)
+        if month_button(mut ui, how.words.before, 0.25, cell) { c.cursor = seen.plus_months(-1).number() }
+        if month_button(mut ui, how.words.after, -0.25, cell) { c.cursor = seen.plus_months(1).number() }
+    }
+    ui.row { ui =>
+        for i in 0i64..7 { ui.text(how.words.days[((how.week_from + i) % 7).to_u64()], w: .Px(cell), text_align: .Center, fg: t.muted, size: t.size * 0.85) }
+    }
+
+    let _ = ui.start(.{ key: "days", role: .Table, flow: .Grid, cols: 7 })
+    let scope = ui.scope
+    day_keys(mut ui, scope, mut c, how)
+    c.cursor = within_days(c.cursor, how)
+    let month = day_of(c.cursor)
+    let first = day(month.year, month.month, 1)
+    let start = first.number() - (first.weekday() - how.week_from + 7) % 7
+    let hit: Option<i64> = .None
+    // Always six weeks, so it doesn't change its height
+    for n in start..start + 42 {
+        ui.scope = id_nth(scope, 0x18, row_bits(n))
+        let d = day_of(n)
+        let one = OneDay {
+            d, cell, on: n == c.shown, inside: d.month == month.month, off: within_days(n, how) != n, cursor: n == c.cursor,
+            today: if how.today is .Some(x) { x == d } else { false },
+        }
+        if one_day(mut ui, one) { hit = .Some(n) }
+    }
+    ui.scope = scope
+    ui.shut()
+    let changed = false
+    if hit is .Some(n) {
+        changed = n != c.shown
+        c.shown = n
+        c.cursor = n
+        chosen = day_of(n)
+        ui.declare_again()
+    }
+    ui.state(CalendarPlace {}) { mut s => s = c }
+    ui.shut()
+    changed
+}
+
+/// A button with the day on it that opens a [[Ui.calendar]], which closes once a day is chosen.
+pub fn Ui.date_field(mut ui: Ui, label: str, mut chosen: Day, move how: Calendar = .{}) -> bool {
+    let style = std.mem.replace(mut how.style, Style {})
+    let _ = ui.start(.{ key: "date ${if style.key.is_empty() { label } else { style.key }}", flow: .Row, align: .Start })
+    let open = false
+    ui.state(DateOpen {}) { mut s => open = s.open }
+    let was = open
+    if style.label.is_empty() { style.label = label.clone() }
+    let text = "${chosen.day} ${how.words.months[(chosen.month - 1).to_u64()]} ${chosen.year}"
+    let value = chosen.text()
+    if (ui.button_with(move style) { ui =>
+        ui.describe(value: value.clone(), expanded: if open { .Open } else { .Closed })
+        ui.text(text, lines: 1)
+        ui.chevron(0.0, ui.theme.muted)
+    }) { open = !open }
+    let anchor = ui.last_id()
+    let changed = false
+    let inside = std.mem.replace(mut how, Calendar {})
+    open = ui.popover(open, anchor: anchor) { ui =>
+        if ui.calendar(label, mut chosen, std.mem.replace(mut inside, Calendar {})) {
+            changed = true
+            ui.close()
+        }
+    }
+    if open != was { ui.state(DateOpen {}) { mut s => s.open = open } }
+    ui.shut()
+    changed
+}
+
+priv fn within_days(n: i64, how: Calendar) -> i64 {
+    let to = n
+    if how.to is .Some(d) { to = std.num.min(to, d.number()) }
+    if how.from is .Some(d) { to = std.num.max(to, d.number()) }
+    to
+}
+
+priv fn month_button(mut ui: Ui, label: str, turn: f32, side: f32) -> bool {
+    let muted = ui.theme.muted
+    ui.button_with(label: label.clone(), tone: .Quiet, w: .Px(side), pad: 0.01, justify: .Center) { ui => ui.chevron(turn, muted) }
+}
+
+/// The id of a day in the open grid.
+priv fn day_id(ui: Ui, scope: u64, n: i64) -> u64 { id_of(ui.id() ^ id_nth(scope, 0x18, row_bits(n)), "day") }
+
+priv fn day_keys(mut ui: Ui, scope: u64, mut c: CalendarPlace, how: Calendar) {
+    let got = ui.take_key_of(day_id(ui, scope, c.cursor), { key, mods =>
+        !mods.ctrl && !mods.alt && !mods.super_key
+            && key is .Left | .Right | .Up | .Down | .PageUp | .PageDown | .Home | .End
+    })
+    let .Some(k) = got else { return }
+    let d = day_of(c.cursor)
+    let in_week = (d.weekday() - how.week_from + 7) % 7
+    let to = match k.0 {
+        .Left => c.cursor - 1
+        .Right => c.cursor + 1
+        .Up => c.cursor - 7
+        .Down => c.cursor + 7
+        .PageUp => d.plus_months(if k.1.shift { -12 } else { -1 }).number()
+        .PageDown => d.plus_months(if k.1.shift { 12 } else { 1 }).number()
+        .Home => c.cursor - in_week
+        _ => c.cursor + 6 - in_week
+    }
+    c.cursor = within_days(to, how)
+    ui.set_focus(day_id(ui, scope, c.cursor))
+}
+
+@derive(Copy)
+struct OneDay { d: Day, cell: f32, on: bool, inside: bool, off: bool, cursor: bool, today: bool }
+
+priv fn one_day(mut ui: Ui, o: OneDay) -> bool {
+    let t = ui.theme
+    let fg = if o.on { t.accent_text } else if o.inside { t.text } else { t.muted }
+    let s = Style {
+        key: "day", label: o.d.text(), role: .Cell, flow: .Stack, align: .Center, justify: .Center, h: .Px(o.cell), radius: o.cell * 0.5,
+        fg, bg: if o.on { t.accent } else { t.text.alpha(0.0) }, pressable: true, focusable: o.cursor, disabled: o.off,
+        cursor: .Pointer, focus: t.ring_gap(),
+    }
+    if !o.on {
+        s.hover = .{ bg: t.text.alpha(0.08) }
+        s.press = .{ bg: t.text.alpha(0.16) }
+    }
+    if o.today && !o.on {
+        s.border = 1.0
+        s.border_color = t.accent
+    }
+    let _ = ui.start(ui.dress(move s, .{}))
+    ui.describe(selected: o.on)
+    ui.text("${o.d.day}", features: "tnum")
+    let hit = ui.clicked()
+    ui.press_at_once()
+    ui.shut()
+    hit
+}
