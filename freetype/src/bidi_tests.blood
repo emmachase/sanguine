@@ -1,0 +1,48 @@
+namespace sg.freetype
+
+/// `text` with a letter for each class: capitals are Hebrew, `~` an Arabic letter, `^` an Arabic digit, `_` a mark.
+priv fn told(text: str) -> str {
+    let chars: Vec<u32> = []
+    let classes: Vec<Bidi> = []
+    for b in std.bytes.of_str(text) {
+        chars.push(b.to_u32())
+        classes.push(if b >= 'a' && b <= 'z' { .L }
+            else if b >= 'A' && b <= 'Z' { .R }
+            else if b == '~' { .AL }
+            else if b == '^' { .AN }
+            else if b == '_' { .NSM }
+            else { fixed_class(b.to_u32()) ?? .ON })
+    }
+    let out: str = ""
+    for l in levels(chars.view_of(), classes.view_of()) { std.text.push_u64(mut out, l.to_u64()) }
+    out
+}
+
+test "the first letter gives a line its direction" {
+    assert told("abc") == "000" && told("ABC") == "111" && told("123") == "000"
+    assert told("a BC d") == "001100" && told("A bc D") == "112211"
+    assert told("!A") == "11" && told("!a") == "00"
+}
+
+test "numbers run left to right inside right to left text" {
+    assert told("A 12") == "1122" && told("a B 12 c") == "00112200"
+    // Signs and separators inside a number belong to it, others don't
+    assert told("A 1.5") == "11222" && told("A 1,") == "1121" && told("A 5%") == "1122" && told("A $5") == "1122"
+    // After Arabic letters a plus or percent isn't part of the number
+    assert told("~ 5%") == "1121" && told("~ ^,^") == "11222"
+    assert told("a 1-2") == "00000"
+}
+
+test "spaces and marks follow what's around them" {
+    assert told("A B") == "111" && told("a A_ b") == "001100"
+    assert told("ab CD ") == "000110" && told("AB cd ") == "111221"
+}
+
+test "brackets go the same way" {
+    // Hebrew with Latin in brackets: they are the paragraph's, not the Latin's
+    assert told("A (bc) 1") == "11122112"
+    assert told("a (BC) d") == "00011000"
+    // Hebrew in brackets after Hebrew in Latin text keeps them with it
+    assert told("a B (C) d") == "001111100"
+    assert told("a B[(C)] d") == "0011111100"
+}

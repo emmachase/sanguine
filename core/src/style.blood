@@ -283,6 +283,8 @@ pub struct Style {
     pub cursor: Cursor = .Default
     /// The pointer goes through
     pub ghost: bool = false
+    /// For [[Ui.canvas]]: when it's the same as in the last frame, and not 0, the canvas isn't drawn again
+    pub keep: u64 = 0
     /// Tab stays inside, and what's painted below it can't be pressed. What's above it still can.
     pub modal: bool = false
     /// Tab sees what can have the focus in it as one, and these keys move between them

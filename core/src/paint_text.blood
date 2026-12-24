@@ -1,0 +1,215 @@
+/// Text of a [[Para]] as glyphs from the atlas, with what lies under it and the lines through it.
+namespace sg
+
+/// Glyphs larger than this many pixels don't get a copy for each quarter pixel, which nobody would see
+const BIG_GLYPH: f32 = 96.0
+/// and larger than this they are rasterized at this size and drawn larger, so that a few can't fill the atlas.
+const HUGE_GLYPH: f32 = 320.0
+
+/// How a run of glyphs is drawn.
+@derive(Copy)
+struct GlyphInk {
+    /// The size to rasterize, in sixteenths of a pixel
+    px16: u32
+    /// How much larger it's drawn than rasterized
+    grow: f32 = 1.0
+    quarters: bool = true
+    color: u32
+    /// All of it can be seen, with this clip
+    inside: bool = false
+    clip: u32 = 0
+}
+
+/// Baselines are on whole pixels at rest and glyphs on quarters. While the scale animates, glyphs come in sizes a
+/// quarter octave apart and are drawn a little larger or smaller, so not every frame makes new ones.
+fn glyph_ink(s: Spot, size: f32, color: Color) -> GlyphInk {
+    let px = size * s.k
+    let made = if s.scaling { ((px.max(1.0).log2() * 4.0).round() * 0.25).exp2() } else { px }
+    made = made.min(HUGE_GLYPH)
+    let px16 = (made * GLYPH_STEPS + 0.5).to_u32()
+    GlyphInk {
+        px16, grow: if s.scaling || px > HUGE_GLYPH { px / (px16.to_f32() / GLYPH_STEPS).max(0.01) } else { 1.0 },
+        quarters: !s.scaling && px <= BIG_GLYPH, color: color.alpha(s.opacity).pack(),
+    }
+}
+
+/// Which lines of a text can be seen, and where it is in pixels.
+@derive(Copy)
+struct TextView { origin: Vec2, inside: bool, clip: u32, from: u64, to: u64 }
+
+/// `at` is the text's box, in points.
+priv fn text_view(b: Brush, s: Spot, para: Para, at: Rect) -> TextView {
+    let origin = s.px(vec2(at.x, at.y))
+    let size = para.spec.size
+    for own in para.sizes { size = size.max(own) }
+    // Accents and slanted letters can stick out this far
+    let room = size * s.k
+    let area = rect(origin.x, origin.y, at.w.max(para.w) * s.k, at.h.max(para.h) * s.k).inset(0.0 - room)
+    if !touches(area, s.cut) { return TextView { origin, inside: false, clip: 0, from: 0, to: 0 } }
+    // Lines go down, so the first and the last that can be seen are found by halving
+    let y = (s.cut.y - origin.y - room) / s.k
+    let end = (s.cut.bottom() - origin.y + room) / s.k
+    let from: u64 = 0
+    let hi = para.lines.len()
+    while from < hi {
+        let mid = (from + hi) / 2
+        if para.lines[mid].y + para.lines[mid].h < y { from = mid + 1 } else { hi = mid }
+    }
+    let to = from
+    while to < para.lines.len() && para.lines[to].y <= end { to += 1 }
+    TextView { origin, inside: area.intersect(s.cut) == area, clip: b.clip_of(s, area), from, to }
+}
+
+@inline
+priv fn baseline(s: Spot, y: f32) -> f32 { if s.moving { y } else { y.round() } }
+
+/// The text of node `n`, with its spans and what's selected. `at` is the text's box, in points.
+fn paint_text(ui: Ui, mut b: Brush, s: Spot, n: u32, para: Para, at: Rect) needs { Fonts } {
+    let from = ui.nodes[n].spans_from
+    let to = ui.nodes[n].spans_to
+    for i in from..to {
+        let bg = ui.spans[i].bg
+        if bg.is_set() { b.text_boxes(s, para, at, ui.spans[i].from - ui.nodes[n].text_from, ui.spans[i].to - ui.nodes[n].text_from, bg) }
+    }
+    let chosen = ui.selected_in(n)
+    if !chosen.is_empty() {
+        b.text_boxes(s, para, at, chosen.from.to_u32(), chosen.to.to_u32(), ui.theme.accent.alpha(SELECTION_ALPHA))
+    }
+    if from < to { paint_spans(ui, mut b, s, n, para, at) } else { paint_lines(mut b, s, para, at, 0, para.lines.len()) }
+}
+
+/// How much of the accent color lies under selected text
+const SELECTION_ALPHA: f32 = 0.35
+
+/// Fills the boxes of a range of bytes, as high as their lines.
+priv fn Brush.text_boxes(mut b: Brush, s: Spot, para: Para, at: Rect, from: u32, to: u32, color: Color) {
+    let rects = std.mem.replace(mut b.boxes, [])
+    rects.clear()
+    para.rects(from, to, mut rects)
+    for r in rects { b.box(s, snap_unless(s, s.px_rect(r.offset(vec2(at.x, at.y)))), BoxLook { fill: color }) }
+    b.boxes = move rects
+}
+
+/// Those of lines `first` to `end` that can be seen, in one color.
+fn paint_lines(mut b: Brush, s: Spot, para: Para, at: Rect, first: u64, end: u64) needs { Fonts } {
+    if s.fg.a * s.opacity < SEEN { return }
+    let t = text_view(b, s, para, at)
+    let glyphs = std.mem.replace(mut b.glyphs, [])
+    for i in std.num.max(t.from, first)..std.num.min(t.to, end) {
+        glyphs.clear()
+        para.glyphs(i, mut glyphs)
+        paint_glyphs(mut b, s, t, s.fg, glyphs, para.lines[i].base)
+    }
+    b.glyphs = move glyphs
+}
+
+/// Glyphs of one span next to each other on a line, in points from the left of the text.
+@derive(Copy)
+struct TextPiece { span: u32, from: u64, to: u64, x: f32, end: f32 }
+
+priv fn paint_spans(ui: Ui, mut b: Brush, s: Spot, n: u32, para: Para, at: Rect) needs { Fonts } {
+    let t = text_view(b, s, para, at)
+    let glyphs = std.mem.replace(mut b.glyphs, [])
+    let pieces = std.mem.replace(mut b.pieces, [])
+    for i in t.from..t.to {
+        glyphs.clear()
+        pieces.clear()
+        para.glyphs(i, mut glyphs)
+        // Where the glyphs come from left to right, each advance goes on where the last one ended
+        let x = para.lines[i].x
+        for g in 0..glyphs.len() {
+            let span = ui.span_at(n, glyphs[g].cluster)
+            let last = pieces.len()
+            if last == 0 || pieces[last - 1].span != span {
+                pieces.push(TextPiece { span, from: g, to: g, x, end: x })
+                last += 1
+            }
+            x += glyphs[g].advance
+            pieces[last - 1].to = g + 1
+            pieces[last - 1].end = x
+        }
+        for p in pieces {
+            let all = glyphs.view_of()[p.from..p.to]
+            let color = if p.span == NIL { s.fg } else { ui.spans[p.span].fg.or_else(s.fg) }
+            if color.a * s.opacity < SEEN { continue }
+            paint_glyphs(mut b, s, t, color, all, para.lines[i].base)
+            if p.span == NIL { continue }
+            let span: view Span = ui.spans[p.span]
+            if !span.underline && !span.strike { continue }
+            // The font's own places for these don't come through [[Fonts]]
+            let size = all[0].size * s.k
+            let thick = (size / 14.0).round().max(1.0)
+            let y = baseline(s, t.origin.y + para.lines[i].base * s.k)
+            let line = rect(t.origin.x + p.x * s.k, 0.0, (p.end - p.x) * s.k, thick)
+            if span.underline { b.box(s, snap_unless(s, line.offset(vec2(0.0, y + (size * 0.1).max(1.0)))), BoxLook { fill: color }) }
+            if span.strike { b.box(s, snap_unless(s, line.offset(vec2(0.0, y - size * 0.28 - thick * 0.5))), BoxLook { fill: color }) }
+        }
+    }
+    b.pieces = move pieces
+    b.glyphs = move glyphs
+}
+
+priv fn snap_unless(s: Spot, r: Rect) -> Rect { if s.moving { r } else { snap_rect(r) } }
+
+/// Glyphs of the line whose baseline is at `base`, in points.
+priv fn paint_glyphs(mut b: Brush, s: Spot, t: TextView, color: Color, glyphs: [PlacedGlyph], base: f32) needs { Fonts } {
+    let y = baseline(s, t.origin.y + base * s.k)
+    let size: f32 = -1.0
+    let look = GlyphInk { px16: 0, color: 0 }
+    for g in glyphs {
+        if g.size != size {
+            size = g.size
+            look = GlyphInk { inside: t.inside, clip: t.clip, ..glyph_ink(s, size, color) }
+        }
+        if look.px16 != 0 { b.glyph(s, look, g.font, g.id, t.origin.x + g.x * s.k, y + (g.y - base) * s.k) }
+    }
+}
+
+@inline
+priv fn Brush.glyph(mut b: Brush, s: Spot, look: GlyphInk, font: u32, id: u32, x: f32, y: f32) needs { Fonts } {
+    let sub: u32 = 0
+    let left = x
+    if look.quarters {
+        let quarter = (x * 4.0 + 0.5).floor()
+        left = (quarter * 0.25).floor()
+        sub = (quarter - left * 4.0).to_u32()
+    } else if look.grow == 1.0 && !s.moving { left = x.round() }
+    let slot = b.atlas.glyph(font, id, look.px16, sub)
+    if slot == NIL { return }
+    let g = b.atlas.slots[slot]
+    if g.shelf == NIL { return }
+    let grow = look.grow * g.grow
+    let r = rect(left + g.left * grow, y + g.top * grow, g.w * grow, g.h * grow)
+    let q = Quad {
+        rect: r, color: if g.color { 0x00ff_ffff | (look.color & 0xff00_0000) } else { look.color },
+        shape: if g.color { .ColorGlyph } else { .Glyph }, clip: look.clip, xform: s.xform, a: g.at, b: g.page, c: g.size,
+    }
+    if look.inside {
+        let _ = b.put_quad(q)
+    } else { b.cut_glyph(s, q) }
+}
+
+/// Trims by whole texels where glyph and edge are on whole pixels, and clips on the GPU otherwise.
+@inline(never)
+priv fn Brush.cut_glyph(mut b: Brush, s: Spot, q: Quad) {
+    let shown = q.rect.intersect(s.cut)
+    if shown.is_empty() { return }
+    if shown == q.rect || s.soft {
+        let _ = b.put_quad(Quad { clip: b.clip_of(s, q.rect), ..q })
+        return
+    }
+    let x = shown.x - q.rect.x
+    let y = shown.y - q.rect.y
+    let w = q.c & 0xffff
+    let h = q.c >> 16
+    let exact = q.rect.w == w.to_f32() && q.rect.h == h.to_f32() && x.fract() == 0.0 && y.fract() == 0.0
+        && shown.w.fract() == 0.0 && shown.h.fract() == 0.0
+    if exact {
+        let _ = b.put_quad(Quad {
+            rect: shown, clip: b.clip_of(s, shown), a: q.a + (x.to_u32() | (y.to_u32() << 16)),
+            c: shown.w.to_u32() | (shown.h.to_u32() << 16), ..q
+        })
+    } else {
+        let _ = b.put_quad(Quad { clip: b.cut_clip(s), ..q })
+    }
+}

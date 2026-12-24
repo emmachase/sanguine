@@ -1,0 +1,428 @@
+"""A Wayland compositor without a screen that plays input to wayland/sample and checks what it answers. It has the newer
+protocols that WSLg lacks, or with --old less than WSLg, and nothing shows up on the desktop. Run in Linux:
+    python3 tools/linux/fake_compositor.py [--old] out/sample [picture.png]"""
+import ctypes, mmap, os, pathlib, select, socket, struct, subprocess, sys, tempfile, time, zlib
+
+# Requests of the core protocol: name signature [interface it makes]
+CORE = {
+    "wl_display": ["sync n wl_callback", "get_registry n wl_registry"],
+    "wl_registry": ["bind usun ?"],
+    "wl_compositor": ["create_surface n wl_surface", "create_region n wl_region"],
+    "wl_region": ["destroy", "add iiii", "subtract iiii"],
+    "wl_surface": ["destroy", "attach oii", "damage iiii", "frame n wl_callback", "set_opaque_region o",
+                   "set_input_region o", "commit", "set_buffer_transform i", "set_buffer_scale i", "damage_buffer iiii"],
+    "wl_shm": ["create_pool nhi wl_shm_pool"],
+    "wl_shm_pool": ["create_buffer niiiiu wl_buffer", "destroy", "resize i"],
+    "wl_buffer": ["destroy"],
+    "wl_output": [],
+    "wl_touch": [],
+    "wl_seat": ["get_pointer n wl_pointer", "get_keyboard n wl_keyboard", "get_touch n wl_touch", "release"],
+    "wl_pointer": ["set_cursor uoii", "release"],
+    "wl_keyboard": ["release"],
+    "wl_data_device_manager": ["create_data_source n wl_data_source", "get_data_device no wl_data_device"],
+    "wl_data_device": ["start_drag ooou", "set_selection ou", "release"],
+    "wl_data_source": ["offer s", "destroy", "set_actions u"],
+    "wl_data_offer": ["accept us", "receive sh", "destroy", "finish", "set_actions uu"],
+}
+MAKES = {"get_xdg_surface": "xdg_surface", "get_toplevel": "xdg_toplevel", "get_viewport": "wp_viewport",
+         "get_toplevel_decoration": "zxdg_toplevel_decoration_v1", "get_fractional_scale": "wp_fractional_scale_v1",
+         "get_text_input": "zwp_text_input_v3", "get_pinch_gesture": "zwp_pointer_gesture_pinch_v1",
+         "get_pointer": "wp_cursor_shape_device_v1"}
+GLOBALS = [("wl_compositor", 6), ("wl_shm", 1), ("wl_output", 4), ("wl_seat", 9), ("wl_data_device_manager", 3),
+           ("xdg_wm_base", 7), ("wp_viewporter", 1), ("wp_fractional_scale_manager_v1", 1),
+           ("zxdg_decoration_manager_v1", 1), ("wp_cursor_shape_manager_v1", 2), ("zwp_text_input_manager_v3", 1),
+           ("zwp_pointer_gestures_v1", 3)]
+OLD = [("wl_compositor", 4), ("wl_shm", 1), ("wl_output", 2), ("wl_seat", 5), ("wl_data_device_manager", 2),
+       ("xdg_wm_base", 1)]
+
+
+def requests():
+    out = {}
+    for name, list_ in CORE.items():
+        out[name] = [(m + "  ").split(" ")[:3] for m in list_]
+    source = (pathlib.Path(__file__).parent / "../../wayland/src/protocols.blood").read_text()
+    lines = source.split('r#"')[1].split('"#')[0].splitlines()
+    for head, line in zip(lines[::3], lines[1::3]):
+        list_ = [(m + " ").split(" ")[:2] for m in line[1:].split(",") if m]
+        out[head.split()[0]] = [(n, s.replace("?", ""), MAKES.get(n, "")) for n, s in list_]
+    return out
+
+
+def keymap(layout):
+    x = ctypes.CDLL("libxkbcommon.so.0")
+    for f in ("xkb_context_new", "xkb_keymap_new_from_names"):
+        getattr(x, f).restype = ctypes.c_void_p
+    x.xkb_keymap_get_as_string.restype = ctypes.c_char_p
+    names = (ctypes.c_char_p * 5)(b"evdev", b"pc105", layout.encode(), b"", b"")
+    context = ctypes.c_void_p(x.xkb_context_new(0))
+    made = ctypes.c_void_p(x.xkb_keymap_new_from_names(context, names, 0))
+    return x.xkb_keymap_get_as_string(made, 1) + b"\0"
+
+
+class Compositor:
+    def __init__(self, sock, offers):
+        self.offers, self.held = offers, None
+        self.sock, self.data, self.fds = sock, b"", []
+        self.objects, self.tables, self.log = {1: "wl_display"}, requests(), []
+        self.pools, self.buffers, self.mimes, self.next, self.serial = {}, {}, {}, 0xfeffffff, 100
+        self.attached, self.shown = None, (0, 0, b"")
+
+    def id(self, interface, first=False):
+        """The newest object with this interface, or the oldest."""
+        list_ = [i for i, n in self.objects.items() if n == interface]
+        return list_[0 if first else -1] if list_ else 0
+
+    def send(self, to, op, signature="", *args, fd=None):
+        if isinstance(to, str):
+            to = self.id(to)
+        body = b""
+        for c, a in zip(signature, args):
+            if c in "suona" and isinstance(a, (str, bytes)):
+                raw = a.encode() + b"\0" if isinstance(a, str) else a
+                body += struct.pack("<I", len(raw)) + raw + b"\0" * (-len(raw) % 4)
+            elif c == "f":
+                body += struct.pack("<i", round(a * 256))
+            else:
+                body += struct.pack("<I", a & 0xffffffff)
+        message = struct.pack("<II", to, (len(body) + 8) << 16 | op) + body
+        if self.held is not None:
+            self.held += message
+            return
+        socket.send_fds(self.sock, [message], [fd] if fd is not None else [])
+
+    def together(self, *events):
+        self.held = b""
+        for e in events:
+            self.send(*e)
+        self.sock.sendall(self.held)
+        self.held = None
+
+    def tick(self):
+        self.serial += 1
+        return self.serial
+
+    def pump(self, secs):
+        """Answers requests for so long."""
+        end = time.monotonic() + secs
+        while (left := end - time.monotonic()) > 0:
+            if not select.select([self.sock], [], [], left)[0]:
+                return
+            data, fds, _, _ = socket.recv_fds(self.sock, 65536, 16)
+            if not data:
+                raise EOFError
+            self.data += data
+            self.fds += fds
+            while len(self.data) >= 8:
+                to, word = struct.unpack("<II", self.data[:8])
+                if len(self.data) < word >> 16:
+                    break
+                body, self.data = self.data[8:word >> 16], self.data[word >> 16:]
+                self.request(to, word & 0xffff, body)
+
+    def request(self, to, op, body):
+        interface = self.objects[to]
+        name, signature, makes = self.tables[interface][op]
+        args, at = [], 0
+        for c in signature:
+            if c == "h":
+                args.append(self.fds.pop(0))
+                continue
+            v, = struct.unpack_from("<i" if c in "if" else "<I", body, at)
+            at += 4
+            if c == "s":
+                args.append(body[at:at + v - 1].decode() if v else None)
+                at += (v + 3) & ~3
+            else:
+                args.append(v / 256 if c == "f" else v)
+        self.log.append((interface, name, args))
+        if "n" in signature:
+            self.objects[args[signature.index("n")]] = args[1] if makes == "?" else makes
+        if name in ("destroy", "release"):
+            del self.objects[to]
+            if to < 0xff000000:
+                self.send(1, 1, "u", to)
+        elif name == "sync":
+            self.send(args[0], 0, "u", 0)
+            del self.objects[args[0]]
+            self.send(1, 1, "u", args[0])
+        elif name == "get_registry":
+            for i, (n, v) in enumerate(self.offers):
+                self.send(args[0], 0, "usu", i + 1, n, v)
+        elif name == "bind" and args[1] == "wl_seat":
+            self.send(args[3], 0, "u", 3)
+        elif name == "bind" and args[1] == "wl_output":
+            self.send(args[3], 3, "i", 2)
+        elif name == "create_pool":
+            self.pools[args[0]] = mmap.mmap(args[1], args[2])
+            os.close(args[1])
+        elif name == "create_buffer":
+            self.buffers[args[0]] = (self.pools[to], *args[1:])
+        elif name == "attach" and interface == "wl_surface" and to == self.id("wl_surface", first=True):
+            self.attached = args[0]
+        elif name == "commit" and self.attached:
+            self.show()
+        elif name == "offer":
+            self.mimes.setdefault(to, []).append(args[0])
+
+    def calls(self, name):
+        return [a for _, n, a in self.log if n == name]
+
+    def configure(self, w, h, states):
+        self.send("xdg_toplevel", 0, "iia", w, h, struct.pack(f"<{len(states)}I", *states))
+        serial = self.tick()
+        self.send("xdg_surface", 0, "u", serial)
+        return serial
+
+    def show(self):
+        """Takes the frame that was committed and asks for the next one."""
+        pool, offset, w, h, stride, _ = self.buffers[self.attached]
+        self.shown = w, h, pool[offset:offset + stride * h]
+        self.send(self.attached, 0)
+        self.attached = None
+        for i in [i for i, n in self.objects.items() if n == "wl_callback"]:
+            self.send(i, 0, "u", 0)
+            del self.objects[i]
+            self.send(1, 1, "u", i)
+
+    def offer(self, *mimes):
+        self.next += 1
+        self.objects[self.next] = "wl_data_offer"
+        self.send("wl_data_device", 0, "n", self.next)
+        for m in mimes:
+            self.send(self.next, 0, "s", m)
+        return self.next
+
+    def key(self, code, down):
+        self.send("wl_keyboard", 3, "uuuu", self.tick(), 0, code, down)
+
+    def press(self, code):
+        self.key(code, 1)
+        self.key(code, 0)
+
+
+def png(path, w, h, bgra):
+    rows = b"".join(b"\0" + bytes(v for x in range(w) for v in bgra[(y * w + x) * 4:][:3][::-1]) for y in range(h))
+    part = lambda n, d: struct.pack(">I", len(d)) + n + d + struct.pack(">I", zlib.crc32(n + d))
+    pathlib.Path(path).write_bytes(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                                   + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b""))
+
+
+def play(c, check, picture):
+    c.pump(0.5)
+    check("asked the system for its title bar", c.calls("set_mode") == [[2]])
+    check("named itself", c.calls("set_title")[:1] == [["Sanguine"]] and c.calls("set_app_id") == [["sanguine-sample"]])
+    c.send("zxdg_toplevel_decoration_v1", 0, "u", 2)
+    c.send("wp_fractional_scale_v1", 0, "u", 150)
+    c.send("xdg_wm_base", 0, "u", 77)
+    first = c.configure(0, 0, [4])
+    c.pump(0.4)
+    check("answered the ping", c.calls("pong") == [[77]])
+    check("answered configure before the frame", c.calls("ack_configure") == [[first]])
+    check("said how big it is", c.calls("set_destination") == [[320, 200]] and c.calls("set_window_geometry") == [[0, 0, 320, 200]])
+    w, h, pixels = c.shown
+    check("drew 400 x 250 pixels at 125%", (w, h) == (400, 250))
+    at = lambda x, y: tuple(pixels[(y * w + x) * 4:][:4])
+    check("the picture arrived", at(0, 0) == (255,) * 4 and at(200, 125) == (64, 127, 127, 255))
+    if picture:
+        png(picture, w, h, pixels)
+
+    surface, pointer = c.id("wl_surface"), "wl_pointer"
+    enter = c.tick()
+    c.send(pointer, 0, "uoff", enter, surface, 100.5, 50.25)
+    c.send(pointer, 5)
+    c.together(*(e for x in (110, 120, 130) for e in ((pointer, 2, "uff", 0, x, 60), (pointer, 5))))
+    c.pump(0.1)
+    check("set the cursor by name", c.calls("set_shape") == [[enter, 9]])
+    for down in (1, 0, 1, 0):
+        press = c.tick()
+        c.send(pointer, 3, "uuuu", press, 0, 0x110, down)
+        c.send(pointer, 5)
+        c.pump(0.03)
+    source = c.id("wl_data_source")
+    check("offered text", "text/plain;charset=utf-8" in c.mimes.get(source, []))
+    r, wr = os.pipe()
+    c.send(source, 1, "s", "text/plain;charset=utf-8", fd=wr)
+    os.close(wr)
+    c.pump(0.1)
+    check("handed over what it copied", os.read(r, 100) == b"copied by the sample")
+
+    # A wheel: source, 120ths, the amount
+    c.send(pointer, 6, "u", 0)
+    c.send(pointer, 9, "ui", 0, 120)
+    c.send(pointer, 4, "uuf", 0, 0, 15)
+    c.send(pointer, 5)
+    # Fingers, which stop while they move
+    for _ in range(6):
+        c.send(pointer, 6, "u", 1)
+        c.send(pointer, 4, "uuf", 0, 0, 10)
+        c.send(pointer, 5)
+        c.pump(0.01)
+    c.send(pointer, 6, "u", 1)
+    c.send(pointer, 7, "uu", 0, 0)
+    c.send(pointer, 5)
+    c.pump(2.5)
+    c.send("zwp_pointer_gesture_pinch_v1", 0, "uuou", c.tick(), 0, surface, 2)
+    c.send("zwp_pointer_gesture_pinch_v1", 1, "uffff", 0, 0, 0, 1.5, 0)
+    c.send("zwp_pointer_gesture_pinch_v1", 1, "uffff", 0, 0, 0, 3, 0)
+    c.send("zwp_pointer_gesture_pinch_v1", 2, "uui", c.tick(), 0, 0)
+
+    # A German keyboard: Z is where Y is on a US one, and the accent key waits for a letter
+    text = keymap("de")
+    fd = os.memfd_create("keymap")
+    os.write(fd, text)
+    c.send("wl_keyboard", 0, "uu", 1, len(text), fd=fd)
+    c.send("wl_keyboard", 5, "ii", 25, 200)
+    c.send("wl_keyboard", 1, "uoa", c.tick(), surface, b"")
+    c.send("wl_keyboard", 4, "uuuuu", c.tick(), 0, 0, 0, 0)
+    c.press(21)
+    c.key(30, 1)
+    c.pump(0.38)
+    c.key(30, 0)
+    c.press(13)
+    c.press(18)
+    offer = c.offer("text/plain;charset=utf-8", "text/html")
+    c.send("wl_data_device", 5, "o", offer)
+    c.send("wl_keyboard", 4, "uuuuu", c.tick(), 4, 0, 0, 0)
+    c.press(47)
+    c.send("wl_keyboard", 4, "uuuuu", c.tick(), 0, 0, 0, 0)
+    c.pump(0.1)
+    (mime, fd), = c.calls("receive")
+    check("asked for text to paste", mime == "text/plain;charset=utf-8")
+    os.write(fd, "zwei\r\nZeilen, gr\u00fc".encode()[:-1])
+    c.pump(0.05)
+    os.write(fd, "\u00fc".encode()[1:] + b"n")
+    os.close(fd)
+
+    c.send("zwp_text_input_v3", 0, "o", surface)
+    c.pump(0.1)
+    check("turned the input method on at the caret", c.calls("enable") == [[]] and c.calls("set_cursor_rectangle") == [[20, 30, 1, 16]])
+    c.send("zwp_text_input_v3", 2, "sii", "\u306b\u307b", 6, 6)
+    c.send("zwp_text_input_v3", 5, "u", 1)
+    c.send("zwp_text_input_v3", 3, "s", "\u65e5\u672c")
+    c.send("zwp_text_input_v3", 5, "u", 1)
+
+    offer = c.offer("text/uri-list")
+    c.send("wl_data_device", 1, "uoffo", c.tick(), surface, 10, 20, offer)
+    c.send("wl_data_device", 3, "uff", 0, 30, 40)
+    c.send("wl_data_device", 4)
+    c.pump(0.1)
+    check("takes files", c.calls("accept")[-1][1] == "text/uri-list" and [1, 1] in c.calls("set_actions"))
+    fd = c.calls("receive")[-1][1]
+    os.write(fd, b"file:///home/me/a%20b.txt\r\nfile://host/c.txt\r\nhttps://example.com/\r\n")
+    os.close(fd)
+    c.pump(0.1)
+    check("finished the drop", c.calls("finish") == [[]])
+
+    c.configure(500, 300, [1, 4])
+    c.pump(0.4)
+    check("drew the new size", c.shown[:2] == (625, 375))
+    c.configure(500, 300, [1, 9])
+    c.pump(0.05)
+    c.configure(500, 300, [1, 4])
+    c.send("wl_keyboard", 2, "uo", c.tick(), surface)
+    c.pump(0.05)
+    c.send("xdg_toplevel", 1)
+    try:
+        c.pump(1.0)
+    except (EOFError, ConnectionError):
+        pass
+
+
+def play_old(c, check, picture):
+    c.pump(0.5)
+    c.configure(0, 0, [])
+    c.pump(0.4)
+    check("one pixel per point at first", c.shown[:2] == (320, 200))
+    surface, output, pointer = c.id("wl_surface"), c.id("wl_output"), "wl_pointer"
+    c.send(surface, 0, "o", output)
+    c.pump(0.3)
+    check("two on a screen with scale 2", c.shown[:2] == (640, 400) and c.calls("set_buffer_scale")[-1] == [2])
+    enter = c.tick()
+    c.together((pointer, 0, "uoff", enter, surface, 100, 100), (pointer, 5))
+    c.pump(0.4)
+    (serial, picture_of, x, y), = c.calls("set_cursor")
+    check("a cursor from the theme", serial == enter and picture_of not in (0, surface) and max(x, y) < 24
+          and len(c.calls("create_buffer")) > 2)
+    # The left edge without the system's border
+    press = c.tick()
+    c.together((pointer, 2, "uff", 0, 2, 100), (pointer, 5), (pointer, 3, "uuuu", press, 0, 0x110, 1), (pointer, 5))
+    c.pump(0.2)
+    check("resizes at its own edge", c.calls("resize")[-1] == [c.id("wl_seat"), press, 4])
+    c.together((pointer, 1, "uo", c.tick(), surface), (pointer, 5), (pointer, 0, "uoff", c.tick(), surface, 50, 50),
+               (pointer, 5), (pointer, 6, "u", 0), (pointer, 8, "ui", 0, -2), (pointer, 4, "uuf", 0, 0, -30), (pointer, 5))
+    c.pump(0.1)
+    c.send(surface, 1, "o", output)
+    c.pump(0.1)
+    c.send(surface, 0, "o", output)
+    c.send("xdg_toplevel", 1)
+    try:
+        c.pump(1.0)
+    except (EOFError, ConnectionError):
+        pass
+
+
+def main():
+    old = "--old" in sys.argv
+    if old:
+        sys.argv.remove("--old")
+    said = {}
+    def check(what, ok):
+        said[what] = ok
+        print(("ok    " if ok else "WRONG ") + what)
+    with tempfile.TemporaryDirectory() as folder:
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(folder + "/wayland-fake")
+        listener.listen(1)
+        env = dict(os.environ, XDG_RUNTIME_DIR=folder, WAYLAND_DISPLAY="wayland-fake", LC_ALL="en_US.UTF-8")
+        client = subprocess.Popen([sys.argv[1], "20"], env=env, stderr=subprocess.PIPE, text=True)
+        listener.settimeout(5)
+        c = Compositor(listener.accept()[0], OLD if old else GLOBALS)
+        try:
+            (play_old if old else play)(c, check, sys.argv[2] if len(sys.argv) > 2 else None)
+        except (EOFError, ConnectionError):
+            check("stayed until the end", False)
+        finally:
+            c.sock.close()
+            try:
+                output = client.communicate(timeout=3)[1]
+            except subprocess.TimeoutExpired:
+                client.kill()
+                output = client.communicate()[0] or client.stderr.read()
+                check("ended by itself", False)
+    print(output)
+    lines = output.splitlines()
+    has = lambda *want: all(w in lines for w in want)
+    # In this order, others may be in between
+    rest = iter(lines)
+    follows = lambda *want: all(any(w == l for l in rest) for w in want)
+    ended = client.returncode == 0 and "close" in lines and lines[-1].startswith("closed")
+    if old:
+        check("the edge isn't the app's", follows("move 100.0 100.0", "leave", "move 50.0 50.0") and "down" not in output)
+        check("two notches up", has("wheel 0.0 -96.0 precise false notch"))
+        check("hidden on no screen", follows("visible false", "visible true"))
+        check("its own title bar", "own title bar: true" in lines[0])
+        check("ended by itself", ended)
+        sys.exit(not all(said.values()))
+    check("scale and size", has("resize 320.0 200.0 scale 1.25", "resize 500.0 300.0 scale 1.25"))
+    check("moves in one batch are one", not has("move 110.0 60.0") and has("move 130.0 60.0"))
+    check("a double click", has("down 130.0 60.0 left true clicks 1", "down 130.0 60.0 left true clicks 2"))
+    check("a notch", has("wheel 0.0 48.0 precise false notch"))
+    check("fingers", lines.count("wheel 0.0 10.0 precise true moving") == 6)
+    coast = [float(l.split()[2]) for l in lines if l.endswith("coasting")]
+    check("goes on and slows down", len(coast) > 20 and coast[0] > 2 and coast[-1] < 0.5 and lines.count("wheel 0.0 0.0 precise true ended") == 1)
+    check("a pinch", has("pinch 1.5 moving", "pinch 2.0 moving", "pinch 1.0 ended"))
+    check("keys by layout", has("key down Z ctrl false shift false repeat false", "text z"))
+    repeats = lines.count("key down A ctrl false shift false repeat true")
+    check("the key repeats", 3 <= repeats <= 6 and lines.count("text a") == repeats + 1)
+    check("dead keys", has("text \u00e9"))
+    check("Ctrl types nothing", not has("text v") and has("key down V ctrl true shift false repeat false"))
+    check("pasted", "paste zwei\nZeilen, gr\u00fcn" in output)
+    check("composed", follows("compose '\u306b\u307b' 6", "compose '' 0", "text \u65e5\u672c"))
+    check("dropped", has("drop 30.0 40.0 /home/me/a b.txt|/c.txt"))
+    check("hidden and back", follows("visible false", "visible true"))
+    check("focus", has("focus true", "focus false"))
+    check("ended by itself", ended)
+    sys.exit(not all(said.values()))
+
+
+main()

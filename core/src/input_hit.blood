@@ -25,7 +25,31 @@ pub fn Ui.find_node(ui: Ui, id: u64) -> u32 {
     NIL
 }
 
-/// Where a node's top left is painted, in the window.
+/// Takes back how a node is scaled and turned around its middle, as [[paint]] does it.
+priv fn Kept.unturned(kept: Kept, at: Vec2) -> Vec2 {
+    let scale = kept.channels.now[6]
+    let turn = kept.channels.now[7]
+    // Nothing can be seen at 0, so there's no place to find
+    if (scale == 1.0 && turn == 0.0) || scale <= 0.0 { return at }
+    let middle = kept.shown.center()
+    let d = at.sub(middle).scale(1.0 / scale)
+    let sin = std.f32.sin(turn * FULL_TURN)
+    let cos = std.f32.cos(turn * FULL_TURN)
+    vec2(middle.x + d.x * cos + d.y * sin, middle.y + d.y * cos - d.x * sin)
+}
+
+/// A point of the window to where it would be if neither `n` nor anything around it was scaled or turned, which is how
+/// [[Kept.shown]] counts. Floats don't turn with what they're declared in.
+fn Ui.point_in(ui: Ui, n: u32, at: Vec2) -> Vec2 {
+    if n == NIL { return at }
+    let outer = if ui.nodes[n].style.place.floats() { at } else { ui.point_in(ui.nodes[n].parent, at) }
+    ui.kept[ui.nodes[n].kept].unturned(outer)
+}
+
+/// Where a point of the window is from the node's own top left.
+fn Ui.point_from(ui: Ui, n: u32, at: Vec2) -> Vec2 { ui.point_in(n, at).sub(ui.shown_at(n)) }
+
+/// Where a node's top left is in the window, before scale and rotation.
 fn Ui.shown_at(ui: Ui, n: u32) -> Vec2 {
     let r = ui.kept[ui.nodes[n].kept].shown
     vec2(r.x, r.y)
@@ -71,11 +95,43 @@ fn is_inside(ui: Ui, n: u32, outer: u32) -> bool {
 /// ghost that's disabled counts. Goes by [[Ui.order]], so it's only right after a layout.
 pub fn node_at(ui: Ui, at: Vec2) -> u32 {
     let from = modal_from(ui)
+    let points = turned_points(ui, at)
     for back in 1..=(ui.order.len() - from) {
         let n = ui.order[ui.order.len() - back]
-        if ui.kept[ui.nodes[n].kept].visible.contains(at) && ui.is_alive(n) && takes_point(ui, n, at) { return n }
+        let over = if points.is_empty() { ui.kept[ui.nodes[n].kept].visible.contains(at) } else { points[n].inside }
+        if over && ui.is_alive(n) && takes_point(ui, n, at) { return n }
     }
     NIL
+}
+
+/// A point as one node sees it, whether nothing around cuts it off there, and whether it's in the node's box too.
+@derive(Copy)
+struct TurnedPoint { at: Vec2, open: bool, inside: bool }
+
+/// For each node, when any is scaled or turned. Mostly none is, and then this is empty and [[Kept.visible]] is right.
+priv fn turned_points(ui: Ui, at: Vec2) -> Vec<TurnedPoint> {
+    let points: Vec<TurnedPoint> = []
+    let turned = for n in 0..ui.nodes.len() {
+        let k = ui.nodes[n].kept
+        let scale = ui.kept[k].channels.now[6]
+        if (scale != 1.0 && scale > 0.0) || ui.kept[k].channels.now[7] != 0.0 { break true }
+    } else { false }
+    if !turned { return points }
+    points.reserve(ui.nodes.len())
+    for n in 0..ui.nodes.len() {
+        let p = ui.nodes[n].parent
+        let outer = at
+        let open = true
+        if p != NIL && !ui.nodes[n].style.place.floats() {
+            outer = points[p].at
+            // What isn't cut can reach out of its parent, but not out of what cuts the parent
+            let style = ui.nodes[p].style
+            open = if style.clip || style.scroll_x || style.scroll_y { points[p].inside } else { points[p].open }
+        }
+        let own = ui.kept[ui.nodes[n].kept].unturned(outer)
+        points.push(TurnedPoint { at: own, open, inside: open && ui.kept[ui.nodes[n].kept].shown.contains(own) })
+    }
+    points
 }
 
 /// Whether a node with `at` in its box is really there: not a ghost, and inside its outline and those that cut it.

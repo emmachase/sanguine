@@ -61,6 +61,7 @@ pub struct Ui {
     pub texts: Texts
     pub motions: Motions
     pub marks: Vec<Mark> = []
+    pub brush: Brush
     /// What widgets said with [[Ui.describe]]
     pub said: Vec<Said> = []
     pub spans: Vec<Span> = []
@@ -73,7 +74,9 @@ pub struct Ui {
     pub floats: Floats = .{}
 }
 
-pub fn Ui.new() -> Ui { Ui { index: Map.new(), input: Input.new(), texts: Texts.new(), motions: Motions.new() } }
+pub fn Ui.new() -> Ui {
+    Ui { index: Map.new(), input: Input.new(), texts: Texts.new(), motions: Motions.new(), brush: Brush.new() }
+}
 
 /// The kept half of `id`, made when it's new.
 fn Ui.keep(mut ui: Ui, id: u64) -> u32 {

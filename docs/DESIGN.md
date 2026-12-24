@@ -81,6 +81,9 @@ popovers) have a required key. The same key twice gets a different id and is rep
   the target changes and give the same result at any frame rate.
 - Snaps instead: the first frame of a node or window, resizing the window, scrolling by touch, dragging, typing, and
   position and size with reduced motion.
+- Followed directly: a target that changes in two frames in a row, since something else is moving it already, and floating
+  nodes with an `anchor` of their own.
+- `ui.unsettled` says something is still on its way, without counting endless animations. Tools wait for that.
 - Boxes are painted at their shown size with true corners and borders, never scaled. Text wraps once, at its final width.
 - By hand: `motion: .None` or another motion on any node (and everything inside it), `ui.animate(key, to, motion)` for any
   number, and `ui.drive(..)` when a gesture owns the value.
@@ -113,7 +116,9 @@ in the core, so text behaves the same everywhere. `ui.rich` makes one paragraph 
 | `sanguine.win` | `win` | Win32 window, input, clipboard, IME | yes |
 | `sanguine.d3d12` | `d3d12` | The renderer for Windows, also without a window | yes |
 | `sanguine.dwrite` | `dwrite` | `Fonts` with DirectWrite | yes |
-| `sanguine.linux` | `linux` | Wayland, Vulkan, FreeType and HarfBuzz | yes |
+| `sanguine.wayland` | `wayland` | Wayland window, input, clipboard | yes |
+| `sanguine.freetype` | `freetype` | `Fonts` with fontconfig, HarfBuzz and FreeType | yes |
+| `sanguine.vulkan` | `vulkan` | The renderer for Linux | yes |
 | `sanguine.mac` | `mac` | AppKit, Metal, Core Text | yes |
 | `sanguine.drive` | `drive` | Agent protocol, snapshots, lint, record and replay | no |
 | `sanguine.run` | `run` | `sg.open`, the loop, choosing the platform | no |

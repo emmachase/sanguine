@@ -1,14 +1,321 @@
-/// Writes the [[Scene]] from the tree.
+/// Writes the [[Scene]] from the tree, node by node as [[Ui.order]] has them.
+///
+/// [[Kept.shown]] is taken as where a node is in the window with scrolling and `x`/`y`, but without any `scale` or
+/// `rotate`, its own or those around it. Those are put on top here, around the middle of the node that has them.
 namespace sg
 
-/// One thing drawn by [[Ui.canvas]], in points from its node's top left.
-pub enum Mark {
-    Quad(Quad)
-    Label { at: Vec2, text: str, size: f32, color: Color }
-    Custom { shader: ShaderId, numbers: [f32; 16] }
-}
+// Where the looks are in Channels.now, in the order of `Channel`
+const NOW_SCALE: u64 = 6
+const NOW_ROTATE: u64 = 7
+const NOW_OPACITY: u64 = 8
+const NOW_BLUR: u64 = 9
+const NOW_BG: u64 = 10
+const NOW_FG: u64 = 14
+const NOW_BORDER_COLOR: u64 = 18
+const NOW_BORDER: u64 = 22
+const NOW_RADIUS: u64 = 23
+const NOW_SHADOW: u64 = 24
+
+/// Less than half a step of 8 bits
+const SEEN: f32 = 0.002
 
 /// Every glyph has to be sent again. Hosts call [[Ui.resend]].
-fn Ui.forget_atlas(mut ui: Ui) {}
+fn Ui.forget_atlas(mut ui: Ui) {
+    ui.brush.atlas.forget()
+    ui.scene.atlas.clear()
+    ui.brush.changed = true
+}
 
-fn paint(mut ui: Ui) needs { Fonts } {}
+fn paint(mut ui: Ui) needs { Fonts } {
+    // The brush holds the scene meanwhile and leaves what the app drew in the tree, so the tree can be read freely
+    let b = std.mem.replace(mut ui.brush, Brush.new())
+    std.mem.swap(mut b.scene, mut ui.scene)
+    std.mem.swap(mut b.pool, mut ui.brush.pool)
+    std.mem.swap(mut b.icons, mut ui.brush.icons)
+    for change in move std.mem.take(mut ui.images.changes) { b.scene.images.push(move change) }
+    b.start((ui.size.x * ui.scale).round().to_u32(), (ui.size.y * ui.scale).round().to_u32())
+    if b.scene.scale != ui.scale || b.scene.clear.pack() != ui.theme.bg.pack() { b.changed = true }
+    b.scene.scale = ui.scale
+    b.scene.clear = ui.theme.bg
+    paint_nodes(ui, mut b)
+    b.end()
+    b.labels.tidy(b.atlas.now)
+    std.mem.swap(mut b.scene, mut ui.scene)
+    std.mem.swap(mut b.pool, mut ui.brush.pool)
+    std.mem.swap(mut b.icons, mut ui.brush.icons)
+    ui.brush = move b
+}
+
+/// `b.open` has the nodes around the one being painted. In the order a node is followed by all that's inside it, except
+/// for floats, which start over from the window.
+priv fn paint_nodes(ui: Ui, mut b: Brush) needs { Fonts } {
+    for n in ui.order {
+        let parent = ui.nodes[n].parent
+        let floats = parent != NIL && ui.nodes[n].style.place.floats()
+        let last = b.open.len()
+        while last > 0 && (floats || b.open[last - 1].node != parent) {
+            b.close_node()
+            last -= 1
+        }
+        if floats || last == 0 {
+            let s = float_spot(ui, b, parent)
+            if s.opacity < SEEN { b.hide_node(ui, n, s) } else { paint_node(ui, mut b, n, s) }
+        } else {
+            let above = b.open[last - 1]
+            if above.hidden { b.hide_node(ui, n, above.spot) } else { paint_node(ui, mut b, n, above.spot) }
+        }
+    }
+    while b.open.len() > 0 { b.close_node() }
+}
+
+priv fn Brush.close_node(mut b: Brush) {
+    let last = b.open.len() - 1
+    if b.open[last].layered { b.end_layer() }
+    b.open.truncate(last)
+}
+
+/// Nothing in this node can be seen, so what's inside is passed over.
+priv fn Brush.hide_node(mut b: Brush, ui: Ui, n: u32, s: Spot) {
+    if ui.nodes[n].first != NIL { b.open.push(OpenNode { node: n, spot: s, hidden: true, layered: false }) }
+}
+
+/// Floats aren't cut or turned by what they're declared in, but they fade with it and take its text color and size.
+priv fn float_spot(ui: Ui, b: Brush, parent: u32) -> Spot {
+    let s = Spot { k: ui.scale, cut: b.window, fg: NO_COLOR, text_size: UNSET }
+    let at = parent
+    while at != NIL {
+        let kept = ui.kept[ui.nodes[at].kept]
+        s.opacity *= or_else(kept.channels.now[NOW_OPACITY], 1.0).clamp(0.0, 1.0)
+        if !s.fg.is_set() { s.fg = color_now(kept.channels.now, NOW_FG) }
+        if !is_set(s.text_size) { s.text_size = ui.nodes[at].style.size }
+        s.moving = s.moving || (kept.moving && on_its_way(kept))
+        at = ui.nodes[at].parent
+    }
+    s.fg = s.fg.or_else(ui.theme.text)
+    s.text_size = or_else(s.text_size, ui.theme.size)
+    s
+}
+
+@inline
+priv fn color_now(now: [f32], at: u64) -> Color { Color { r: now[at], g: now[at + 1], b: now[at + 2], a: now[at + 3] } }
+
+/// Position, size, scale or angle are on their way. Colors may change on whole pixels.
+priv fn on_its_way(k: Kept) -> bool {
+    for i in 0..8u64 { if k.channels.now[i] != k.channels.to[i] { return true } }
+    false
+}
+
+/// A canvas that keeps its drawing and has this many marks gets a layer, so the GPU can keep it too
+const KEPT_MARKS: u32 = 256
+
+priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
+    let node = ui.nodes[n]
+    let style = node.style
+    let kept = ui.kept[node.kept]
+    let now: [f32] = kept.channels.now
+    let opacity = or_else(now[NOW_OPACITY], 1.0).min(1.0)
+    let scale = or_else(now[NOW_SCALE], 1.0)
+    if opacity * above.opacity < SEEN || scale <= 0.0 {
+        b.hide_node(ui, n, above)
+        return
+    }
+    let s = above
+    let shown = kept.shown
+    if scale != 1.0 { s = s.grown(scale, shown.center()) }
+    if kept.moving {
+        s.moving = s.moving || on_its_way(kept)
+        s.scaling = s.scaling || scale != kept.channels.to[NOW_SCALE]
+    }
+    let real = s.px_rect(shown)
+    let turn = or_else(now[NOW_ROTATE], 0.0)
+    let shadowed = now[NOW_SHADOW + 3] > 0.0
+    let shape = style.outline.n
+    let cuts = style.clip || style.scroll_x || style.scroll_y
+    // Most of what's off screen ends here. A shadow, an outline or something turned can still reach in.
+    let out = shape == 0 && !touches(real, s.cut)
+    if out && turn == 0.0 && !shadowed && (cuts || (node.first == NIL && node.para == NIL && node.marks_from == node.marks_to)) {
+        b.hide_node(ui, n, s)
+        return
+    }
+
+    if turn != 0.0 {
+        s = b.turn(s, turn, real.center())
+        out = shape == 0 && !touches(real, s.cut)
+    }
+    let r = if s.moving { real } else { snap_rect(real) }
+    if style.fade != (Edges {}) {
+        let f = style.fade
+        s = b.clip_by(s, Clip { rect: r, radii: times(Corners { tl: f.l, tr: f.t, br: f.r, bl: f.b }, s.k), kind: .Fade })
+        s.cut = s.cut.intersect(r)
+    }
+    if style.mask.kind != .None {
+        let data = b.gradient(style.mask, r, CLEAR, 1.0)
+        if data != 0 { s = b.clip_by(s, Clip { rect: r, kind: .Mask, data }) }
+    }
+
+    let border_color = color_now(now, NOW_BORDER_COLOR)
+    if border_color.a.is_nan() { border_color = ui.theme.line }
+    let border = border_px(style, now[NOW_BORDER], s, now[NOW_BORDER] != kept.channels.to[NOW_BORDER])
+    let radii = box_radii(style, or_else(now[NOW_RADIUS], 0.0), s.k, r)
+    let look = BoxLook { radii, border, border_color, smooth: style.smooth, fill: color_now(now, NOW_BG).or_else(CLEAR) }
+    let shadow = Shadow {
+        color: color_now(now, NOW_SHADOW), x: now[NOW_SHADOW + 4], y: now[NOW_SHADOW + 5], blur: now[NOW_SHADOW + 6],
+        spread: now[NOW_SHADOW + 7],
+    }
+
+    let within = inner_rect(r, border)
+    let picture = Shown {
+        image: style.image, size: ui.images.size(style.image), fit: style.fit, at: style.image_at, beyond: style.beyond,
+        silhouette: style.silhouette, tint: if style.silhouette { color_now(now, NOW_FG).or_else(s.fg) } else { WHITE },
+    }
+    let blur = or_else(now[NOW_BLUR], 0.0).max(0.0) * s.k
+    let kept_drawing = style.keep != 0 && node.marks_to - node.marks_from > KEPT_MARKS && !s.moving
+    let layered = blur > 0.05 || kept_drawing || (opacity < 1.0 && paints_twice(ui, mut b, n))
+    // A blurred picture keeps a sharp edge: it goes on outside, and the layer is cut
+    let spill: f32 = 0.0
+    if layered {
+        let frame = Option<Clip>.None
+        if blur > 0.05 && picture.size.x > 0.0 && turn == 0.0 {
+            spill = 3.0 * blur + 1.0
+            let s = Spot { opacity: s.opacity * opacity, ..s }
+            if shape != 0 && shape <= ui.outlines.len() {
+                let o = b.place_outline(s, ui.outlines[shape - 1], r)
+                b.outline_shadow(s, o, shadow)
+                frame = .Some(Clip { rect: o.reach, radii: Corners { tl: o.count.to_f32() }, kind: .Sdf, data: o.first, xform: s.xform })
+            } else {
+                b.shadow(s, r, radii, shadow, false)
+                let edge = picture.area(within, s.k)
+                frame = .Some(Clip { rect: edge, radii: if edge == within { inner_radii(radii, border) } else { Corners {} }, xform: s.xform })
+            }
+        }
+        s = b.begin_layer(s, s.opacity * opacity, blur)
+        b.layers[b.layers.len() - 1].frame = frame
+    } else { s.opacity *= opacity }
+
+    let inner = s
+    let inner_corners = inner_radii(radii, border)
+    if shape != 0 && shape <= ui.outlines.len() {
+        let o = b.place_outline(s, ui.outlines[shape - 1], r)
+        if style.backdrop > 0.0 {
+            // The step takes a box, so the outline comes in as a clip
+            let q = b.boxed(b.clip_to_outline(s, o, 0.0), o.reach, .{})
+            b.backdrop(s, q, style.backdrop)
+        }
+        if spill == 0.0 { b.outline_shadow(s, o, shadow) }
+        if style.gradient.kind != .None { look.gradient = b.gradient(style.gradient, r, look.fill, s.opacity) }
+        let line = border.l.max(border.t).max(border.r).max(border.b)
+        if look.fill.a > 0.0 || look.gradient != 0 || (line > 0.0 && border_color.a > 0.0) { b.outlined(s, o, look) }
+        // A blurred picture is cut with its layer
+        if spill > 0.0 { b.picture(s, r, Corners {}, picture, spill) }
+        let pictured = picture.size.x > 0.0 && spill == 0.0
+        if cuts || pictured {
+            let clipped = b.clip_to_outline(s, o, line)
+            if pictured { b.picture(clipped, r, Corners {}, picture, 0.0) }
+            if cuts { inner = clipped }
+        }
+    } else {
+        if style.backdrop > 0.0 && touches(r, s.cut) {
+            let q = b.boxed(s, r, BoxLook { border: Edges {}, ..look })
+            b.backdrop(s, q, style.backdrop)
+        }
+        if shadowed && spill == 0.0 { b.shadow(s, r, radii, shadow, false) }
+        if !out {
+            if style.gradient.kind != .None { look.gradient = b.gradient(style.gradient, r, look.fill, s.opacity) }
+            if look.fill.a > 0.0 || look.gradient != 0 || (border != (Edges {}) && border_color.a > 0.0) { b.box(s, r, look) }
+            if picture.size.x > 0.0 { b.picture(s, within, inner_corners, picture, spill) }
+        }
+        if cuts { inner = b.clip_to(s, within, inner_corners) }
+    }
+
+    // What's inside
+    inner.fg = color_now(now, NOW_FG).or_else(s.fg)
+    inner.text_size = or_else(style.size, s.text_size)
+    let hidden = inner.cut.is_empty()
+    if !hidden {
+        if node.para != NIL {
+            let pad = style.padding()
+            let at = shown.offset(vec2(pad.l, pad.t))
+            paint_text(ui, mut b, inner, n, ui.texts.paras[node.para], at)
+        }
+        if node.marks_to > node.marks_from {
+            paint_marks(ui, mut b, node.marks_from, node.marks_to, Spot { tx: r.x, ty: r.y, ..inner }, within)
+        }
+    }
+    if node.first != NIL { b.open.push(OpenNode { node: n, spot: inner, hidden, layered }) } else if layered { b.end_layer() }
+}
+
+priv fn Brush.backdrop(mut b: Brush, s: Spot, move q: Quad, blur: f32) {
+    if q.rect.is_empty() { return }
+    q.color = WHITE.alpha(s.opacity).pack()
+    b.flush()
+    let quad = b.put_quad(q)
+    b.aside(.Backdrop { quad, blur: blur * s.k })
+}
+
+@inline
+fn touches(a: Rect, b: Rect) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+/// Border widths in pixels: at rest whole ones, and at least 1.
+priv fn border_px(style: Style, now: f32, s: Spot, animates: bool) -> Edges {
+    let all = or_else(now, 0.0)
+    let e = style.borders ?? Edges { l: all, t: all, r: all, b: all }
+    if e == (Edges {}) { return e }
+    let whole = !animates && !s.scaling
+    Edges { l: line_px(e.l, s.k, whole), t: line_px(e.t, s.k, whole), r: line_px(e.r, s.k, whole), b: line_px(e.b, s.k, whole) }
+}
+
+priv fn line_px(w: f32, k: f32, whole: bool) -> f32 {
+    if w <= 0.0 { 0.0 } else if whole { (w * k + 0.01).floor().max(1.0) } else { w * k }
+}
+
+priv fn box_radii(style: Style, all: f32, k: f32, r: Rect) -> Corners {
+    let c = style.corners ?? corners(all)
+    if c == (Corners {}) { return c }
+    fit_radii(Corners { tl: c.tl * k, tr: c.tr * k, br: c.br * k, bl: c.bl * k }, r.w, r.h)
+}
+
+// Whether opacity can go into the colors
+
+/// Something in this node covers something else in it, so fading each would let the lower one shine through.
+priv fn paints_twice(ui: Ui, mut b: Brush, n: u32) -> bool {
+    b.rects.clear()
+    collect_painted(ui, mut b, n)
+}
+
+/// Enough to say yes without looking further
+const FADE_CHECKS: u64 = 24
+
+priv fn collect_painted(ui: Ui, mut b: Brush, n: u32) -> bool {
+    let node = ui.nodes[n]
+    let kept = ui.kept[node.kept]
+    let now: [f32] = kept.channels.now
+    let style = node.style
+    let edge = now[NOW_BORDER] > 0.0 || style.borders is .Some(_)
+    let shadow = now[NOW_SHADOW + 3] > 0.0
+    // A picture over a background, and text over its own
+    if style.image.n != 0 && now[NOW_BG + 3] > 0.0 { return true }
+    if node.spans_to > node.spans_from || !ui.selected_in(n).is_empty() { return true }
+    if now[NOW_BG + 3] > 0.0 || edge || style.image.n != 0 || style.gradient.kind != .None || style.backdrop > 0.0 || shadow {
+        let more = if shadow {
+            now[NOW_SHADOW + 6] * 1.5 + now[NOW_SHADOW + 7].max(0.0) + now[NOW_SHADOW + 4].abs().max(now[NOW_SHADOW + 5].abs())
+        } else { 0.0 }
+        if b.covers_painted(kept.shown.inset(0.0 - more)) { return true }
+    }
+    if node.marks_to > node.marks_from + 1 { return true }
+    if node.para != NIL || node.marks_to > node.marks_from { if b.covers_painted(kept.shown) { return true } }
+    let child = node.first
+    while child != NIL {
+        if !ui.nodes[child].style.place.floats() && collect_painted(ui, mut b, child) { return true }
+        child = ui.nodes[child].next
+    }
+    false
+}
+
+priv fn Brush.covers_painted(mut b: Brush, r: Rect) -> bool {
+    if b.rects.len() >= FADE_CHECKS { return true }
+    for other in b.rects { if touches(r, other) { return true } }
+    b.rects.push(r)
+    false
+}

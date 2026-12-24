@@ -1,0 +1,528 @@
+/// Drawing by hand: `ui.canvas(w: .Fill, h: .Px(120.0)) { p => p.line(a, b, color: t.accent, width: 2.0) }`.
+/// Also icons and images, which are nodes with one thing drawn in them.
+namespace sg
+
+/// The ends of a line.
+@derive(Copy, Eq)
+pub enum Cap { Butt, Round, Square }
+
+/// How something is drawn. Shapes are filled unless `width` is set, then their outline is drawn that wide, half of it
+/// on each side. Lines are 1 wide when it isn't set.
+@derive(Copy)
+pub struct Ink {
+    /// The text color when it isn't set
+    pub color: Color = NO_COLOR
+    /// Instead of `color`, across the whole shape
+    pub gradient: Gradient = .{}
+    pub width: f32 = 0.0
+    /// Rounds the corners of a rectangle
+    pub radius: f32 = 0.0
+    pub corners: Option<Corners> = .None
+    pub cap: Cap = .Butt
+    /// Length of the dashes of a line, 0 for none, and of the space between them, the same when it isn't set
+    pub dash: f32 = 0.0
+    pub space: f32 = UNSET
+    /// Holes of a path are where it overlaps itself, whatever its direction
+    pub even_odd: bool = false
+    /// Level and upright edges of rectangles and lines go on whole pixels. Turn it off for what moves slowly.
+    pub snap: bool = true
+}
+
+/// How [[Painter.text]] looks and which part of it is at its point.
+@derive(Copy)
+pub struct TextInk {
+    pub color: Color = NO_COLOR
+    /// The size around the canvas when it isn't set
+    pub size: f32 = UNSET
+    pub weight: Weight = .Theme
+    pub italic: bool = false
+    /// `Start` has the point at the left, `Center` in the middle, `End` at the right
+    pub align: Align = .Start
+    /// `Start` has the point at the top, `Center` in the middle, `End` at the bottom
+    pub valign: Align = .Start
+}
+
+/// How [[Painter.image]] shows a picture, as in [[Style]].
+@derive(Copy)
+pub struct ImageInk {
+    pub fit: Fit = .Cover
+    /// The point that stays visible when it's cut, 0 to 1
+    pub at: Vec2 = Vec2 { x: 0.5, y: 0.5 }
+    pub beyond: Beyond = .Clear
+    /// Only its alpha counts, filled with `tint`, which is then the text color when it isn't set
+    pub silhouette: bool = false
+    /// Multiplied with its colors
+    pub tint: Color = NO_COLOR
+    pub radius: f32 = 0.0
+    pub corners: Option<Corners> = .None
+}
+
+@derive(Copy)
+pub struct IconInk {
+    /// The `viewBox` it was made for
+    pub view: Rect = ICON_VIEW
+    /// The text color when it isn't set
+    pub color: Color = NO_COLOR
+}
+
+/// What most sets of icons use
+pub const ICON_VIEW: Rect = Rect { w: 24.0, h: 24.0 }
+
+@derive(Copy)
+pub struct Rounding { pub radius: f32 = 0.0, pub corners: Option<Corners> = .None }
+
+@derive(Copy)
+struct Fill {
+    color: Color
+    /// Index in [[MarkPool.gradients]] plus 1, 0 for none
+    gradient: u32 = 0
+}
+
+@derive(Copy)
+struct Stroke { width: f32, cap: Cap, dash: f32, space: f32 }
+
+/// One thing drawn by [[Ui.canvas]], in points from its node's top left. Ranges are in the lists of [[MarkPool]].
+@derive(Copy)
+pub enum Mark {
+    Box { area: Rect, radii: Corners, width: f32, fill: Fill, snap: bool }
+    Shadow { area: Rect, radii: Corners, shadow: Shadow, inner: bool }
+    Line { from: Vec2, to: Vec2, stroke: Stroke, fill: Fill, snap: bool }
+    Polyline { from: u32, to: u32, closed: bool, stroke: Stroke, fill: Fill }
+    Arc { center: Vec2, radius: f32, width: f32, start: f32, sweep: f32, round: bool, fill: Fill }
+    Path { from: u32, to: u32, stroke: Stroke, even_odd: bool, fill: Fill }
+    Icon { icon: u32, area: Rect, view: Rect, color: Color }
+    Sdf { from: u32, to: u32, area: Rect, fill: Fill }
+    Text { from: u32, to: u32, at: Vec2, ink: TextInk }
+    Image { image: ImageId, area: Rect, ink: ImageInk }
+    Shader { shader: ShaderId, area: Rect, numbers: u32 }
+    // What follows is drawn moved, larger, turned or cut, until Pop
+    Translate { by: Vec2 }
+    Scale { by: f32, middle: Vec2 }
+    Rotate { turns: f32, middle: Vec2 }
+    Clip { area: Rect, radii: Corners }
+    Fade { opacity: f32 }
+    Pop
+}
+
+/// What doesn't fit into a [[Mark]].
+struct MarkPool {
+    gradients: Vec<Gradient> = []
+    points: Vec<Vec2> = []
+    ops: Vec<PathOp> = []
+    sdf: Vec<SdfOp> = []
+    numbers: Vec<[f32; 4]> = []
+    text: str = ""
+}
+
+fn MarkPool.clear(mut p: MarkPool) {
+    p.gradients.clear()
+    p.points.clear()
+    p.ops.clear()
+    p.sdf.clear()
+    p.numbers.clear()
+    if p.text.len() > 0 { p.text = "" }
+}
+
+/// Outlines read from SVG path text, kept for as long as the window.
+struct Icons { index: Map<u64, u32>, paths: Vec<Path> = [] }
+
+fn Icons.new() -> Icons { Icons { index: Map.new() } }
+
+fn Icons.find(mut icons: Icons, svg: str) -> u32 {
+    let key = id_of(0, svg)
+    if icons.index.index_of_opt(key) is .Some(i) { return icons.index.values_view()[i] }
+    let path = Path {}
+    path.svg(svg)
+    icons.paths.push(move path)
+    let n = (icons.paths.len() - 1).to_u32()
+    icons.index.insert(key, n)
+    n
+}
+
+/// What [[Ui.canvas]] draws with. Everything is in points from the top left of the node.
+pub struct Painter {
+    /// How big the canvas is
+    pub size: Vec2
+    pub theme: Theme
+    /// Seconds, for things that move. Ask for more frames with `ui.awake = true`.
+    pub now: f64
+    marks: Vec<Mark> = []
+    pool: MarkPool = .{}
+    icons: Icons
+}
+
+/// A node with something drawn by hand in it. The body runs when the app declares, with the size from the last layout,
+/// and once more before anything is shown when that turns out to be different. With `keep: version` in the style it only
+/// runs when the version or the size changed, which saves time when there's a lot to draw.
+pub fn Ui.canvas(mut ui: Ui, move style: Style = .{}, body: (mut Painter) -> ()) {
+    if style.role == .None { style.role = .Canvas }
+    let guess = vec2(if style.w is .Px(w) { w } else { 0.0 }, if style.h is .Px(h) { h } else { 0.0 })
+    let keep = style.keep
+    let n = ui.start(move style)
+    let k = ui.nodes[n].kept
+    let last = ui.kept[k].drawn
+    let size = if last.size == (Vec2 {}) { guess } else { last.size }
+    let from = ui.marks.len().to_u32()
+    if keep != 0 && last.keep == keep && last.size == size && last.frame == ui.brush.old_frame {
+        ui.copy_marks(last.from, last.to)
+    } else {
+        let p = Painter {
+            size, theme: ui.theme, now: ui.now, marks: std.mem.replace(mut ui.marks, []),
+            pool: std.mem.replace(mut ui.brush.pool, MarkPool {}), icons: std.mem.replace(mut ui.brush.icons, Icons.new()),
+        }
+        body(mut p)
+        std.mem.swap(mut ui.marks, mut p.marks)
+        std.mem.swap(mut ui.brush.pool, mut p.pool)
+        std.mem.swap(mut ui.brush.icons, mut p.icons)
+    }
+    let to = ui.marks.len().to_u32()
+    ui.nodes[n].marks_from = from
+    ui.nodes[n].marks_to = to
+    ui.brush.canvases.push(DrawnCanvas { node: n, size })
+    ui.shut()
+}
+
+/// Draws the text of an SVG path, its `d`, in the text color or `fg`, made for a `viewBox` of 24 x 24.
+/// A little larger than the text around it when neither `w` nor `h` is set.
+pub fn Ui.icon(mut ui: Ui, svg: str, move style: Style = .{}) { ui.icon_in(svg, ICON_VIEW, move style) }
+
+/// The same for another `viewBox`.
+pub fn Ui.icon_in(mut ui: Ui, svg: str, view: Rect, move style: Style = .{}) {
+    let side = (ui.size_around(style.size) * 1.25).round()
+    if style.w is .Fit { style.w = if style.h is .Px(h) { .Px(h * view.w / view.h) } else { .Px(side) } }
+    if style.h is .Fit { style.h = if style.w is .Px(w) { .Px(w * view.h / view.w) } else { .Px(side) } }
+    if style.role == .None { style.role = .Image }
+    let icon = ui.brush.icons.find(svg)
+    ui.one_mark(move style, .Icon { icon, area: Rect {}, view, color: NO_COLOR })
+}
+
+/// Shows a picture from [[Images.add]], see `fit`, `image_at` and `beyond` in [[Style]]. Without `w` and `h` a pixel of it
+/// is a point, and one of them is enough to keep its shape.
+pub fn Ui.image(mut ui: Ui, image: ImageId, move style: Style = .{}) {
+    let size = ui.images.size(image)
+    if size.x > 0.0 && size.y > 0.0 {
+        if style.w is .Fit && style.h is .Fit && !is_set(style.aspect) {
+            style.w = .Px(size.x)
+            style.h = .Px(size.y)
+        } else if (style.w is .Fit || style.h is .Fit) && !is_set(style.aspect) { style.aspect = size.x / size.y }
+    }
+    if style.role == .None { style.role = .Image }
+    style.image = image
+    ui.block(move style)
+}
+
+priv fn Ui.one_mark(mut ui: Ui, move style: Style, mark: Mark) {
+    let n = ui.start(move style)
+    ui.nodes[n].marks_from = ui.marks.len().to_u32()
+    ui.marks.push(mark)
+    ui.nodes[n].marks_to = ui.marks.len().to_u32()
+    ui.shut()
+}
+
+/// The text size where the next node goes.
+priv fn Ui.size_around(ui: Ui, own: f32) -> f32 {
+    if is_set(own) { return own }
+    let i = ui.open.len()
+    while i > 0 {
+        i -= 1
+        let size = ui.nodes[ui.open[i]].style.size
+        if is_set(size) { return size }
+    }
+    ui.theme.size
+}
+
+// Between frames
+
+/// Copies some of [[Ui.old_marks]] to the end of this frame's, for a canvas that's kept and for nodes that play their exit.
+fn Ui.copy_marks(mut ui: Ui, from: u32, to: u32) {
+    for i in from..to {
+        let mark = copied_mark(ui.old_marks[i], ui.brush.old_pool, mut ui.brush.pool)
+        ui.marks.push(mark)
+    }
+}
+
+priv fn copied_fill(f: Fill, old: MarkPool, mut new: MarkPool) -> Fill {
+    if f.gradient == 0 { return f }
+    new.gradients.push(old.gradients[f.gradient - 1])
+    Fill { color: f.color, gradient: new.gradients.len().to_u32() }
+}
+
+priv fn copied_mark(m: Mark, old: MarkPool, mut new: MarkPool) -> Mark {
+    match m {
+        .Box { area, radii, width, fill, snap } => .Box { area, radii, width, fill: copied_fill(fill, old, mut new), snap }
+        .Line { from, to, stroke, fill, snap } => .Line { from, to, stroke, fill: copied_fill(fill, old, mut new), snap }
+        .Polyline { from, to, closed, stroke, fill } => {
+            let at = new.points.len().to_u32()
+            for i in from..to { new.points.push(old.points[i]) }
+            .Polyline { from: at, to: at + to - from, closed, stroke, fill: copied_fill(fill, old, mut new) }
+        }
+        .Arc { center, radius, width, start, sweep, round, fill } => {
+            .Arc { center, radius, width, start, sweep, round, fill: copied_fill(fill, old, mut new) }
+        }
+        .Path { from, to, stroke, even_odd, fill } => {
+            let at = new.ops.len().to_u32()
+            for i in from..to { new.ops.push(old.ops[i]) }
+            .Path { from: at, to: at + to - from, stroke, even_odd, fill: copied_fill(fill, old, mut new) }
+        }
+        .Sdf { from, to, area, fill } => {
+            let at = new.sdf.len().to_u32()
+            for i in from..to { new.sdf.push(old.sdf[i]) }
+            .Sdf { from: at, to: at + to - from, area, fill: copied_fill(fill, old, mut new) }
+        }
+        .Text { from, to, at, ink } => {
+            let start = new.text.len().to_u32()
+            new.text.push(old.text[from..to])
+            .Text { from: start, to: new.text.len().to_u32(), at, ink }
+        }
+        .Shader { shader, area, numbers } => {
+            let at = new.numbers.len().to_u32()
+            for i in numbers..numbers + 4 { new.numbers.push(old.numbers[i]) }
+            .Shader { shader, area, numbers: at }
+        }
+        _ => m
+    }
+}
+
+/// After layout: notes what canvases were drawn for, and asks for another pass when one got another size. What the
+/// drawing says can change the size again, so after a few passes the rest waits for the next frame.
+fn check_canvases(mut ui: Ui) {
+    let found = false
+    for i in 0..ui.brush.canvases.len() {
+        let c = ui.brush.canvases[i]
+        let size = vec2(ui.nodes[c.node].rect.w, ui.nodes[c.node].rect.h)
+        let same = size == c.size
+        if !same { found = true }
+        ui.kept[ui.nodes[c.node].kept].drawn = Drawn {
+            // Marks for another size are no use
+            size, keep: if same { ui.nodes[c.node].style.keep } else { 0 }, frame: ui.frame,
+            from: ui.nodes[c.node].marks_from, to: ui.nodes[c.node].marks_to,
+        }
+    }
+    if !found { return }
+    if ui.passes < MOST_PASSES { ui.again = true } else { ui.awake = true }
+}
+
+// What apps draw with
+
+priv fn Painter.fill(mut p: Painter, ink: Ink) -> Fill {
+    if ink.gradient.kind == .None { return Fill { color: ink.color } }
+    p.pool.gradients.push(ink.gradient)
+    Fill { color: ink.color, gradient: p.pool.gradients.len().to_u32() }
+}
+
+priv fn Ink.stroke(ink: Ink) -> Stroke {
+    Stroke {
+        width: if ink.width > 0.0 { ink.width } else { 1.0 }, cap: ink.cap, dash: ink.dash.max(0.0),
+        space: or_else(ink.space, ink.dash).max(0.0),
+    }
+}
+
+pub fn Painter.rect(mut p: Painter, area: Rect, ink: Ink = .{}) {
+    let radii = fit_radii(ink.corners ?? corners(ink.radius), area.w, area.h)
+    if ink.width > 0.0 && (ink.dash > 0.0 || ink.gradient.kind != .None) {
+        // The border of a box has one color and no dashes
+        p.path(ink) { d => d.round_rect(area, radii) }
+        return
+    }
+    let fill = p.fill(ink)
+    p.marks.push(.Box { area, radii, width: ink.width, fill, snap: ink.snap })
+}
+
+pub fn Painter.circle(mut p: Painter, center: Vec2, radius: f32, ink: Ink = .{}) {
+    if ink.width > 0.0 && (ink.dash > 0.0 || ink.gradient.kind != .None) {
+        p.arc(center, radius, 0.0, 1.0, ink)
+        return
+    }
+    let fill = p.fill(ink)
+    let area = around(center, radius, radius)
+    p.marks.push(.Box { area, radii: corners(radius), width: ink.width, fill, snap: false })
+}
+
+pub fn Painter.ellipse(mut p: Painter, center: Vec2, radii: Vec2, ink: Ink = .{}) {
+    p.path(ink) { d =>
+        d.move_to(vec2(center.x + radii.x, center.y))
+        push_arc(mut d.ops, center, radii.x, radii.y, 0.0, 0.0, std.f32.TAU)
+        d.close()
+    }
+}
+
+pub fn Painter.line(mut p: Painter, from: Vec2, to: Vec2, ink: Ink = .{}) {
+    let fill = p.fill(ink)
+    p.marks.push(.Line { from, to, stroke: ink.stroke(), fill, snap: ink.snap })
+}
+
+/// Lines from point to point, with round joints.
+pub fn Painter.polyline(mut p: Painter, points: [Vec2], ink: Ink = .{}) { p.push_polyline(points, false, ink) }
+
+/// The same and back to the first point. Fills it when `width` isn't set.
+pub fn Painter.polygon(mut p: Painter, points: [Vec2], ink: Ink = .{}) {
+    if ink.width > 0.0 {
+        p.push_polyline(points, true, ink)
+        return
+    }
+    p.path(ink) { d =>
+        for i in 0..points.len() { if i == 0 { d.move_to(points[i]) } else { d.line_to(points[i]) } }
+        d.close()
+    }
+}
+
+priv fn Painter.push_polyline(mut p: Painter, points: [Vec2], closed: bool, ink: Ink) {
+    if points.len() < 2 { return }
+    let from = p.pool.points.len().to_u32()
+    for at in points { p.pool.points.push(at) }
+    let fill = p.fill(ink)
+    p.marks.push(.Polyline { from, to: p.pool.points.len().to_u32(), closed, stroke: ink.stroke(), fill })
+}
+
+/// A cubic Bezier curve as a line.
+pub fn Painter.bezier(mut p: Painter, from: Vec2, control1: Vec2, control2: Vec2, to: Vec2, ink: Ink = .{}) {
+    p.path(Ink { width: ink.stroke().width, ..ink }) { d =>
+        d.move_to(from)
+        d.cubic_to(control1, control2, to)
+    }
+}
+
+/// A part of a circle as a line. `start` and `sweep` are in turns, clockwise from the right.
+pub fn Painter.arc(mut p: Painter, center: Vec2, radius: f32, start: f32, sweep: f32, ink: Ink = .{}) {
+    let width = ink.stroke().width
+    if ink.dash > 0.0 {
+        p.path(Ink { width, ..ink }) { d => d.arc(center, radius, start, sweep.clamp(-1.0, 1.0)) }
+        return
+    }
+    let fill = p.fill(ink)
+    p.push_arc_mark(center, radius, width, start, sweep, ink.cap == .Round, fill)
+}
+
+/// A slice, filled to the middle.
+pub fn Painter.pie(mut p: Painter, center: Vec2, radius: f32, start: f32, sweep: f32, ink: Ink = .{}) {
+    let fill = p.fill(ink)
+    p.push_arc_mark(center, radius, 0.0, start, sweep, false, fill)
+}
+
+/// The renderer wants a sweep from 0 to 1, so one that goes back starts at its other end.
+priv fn Painter.push_arc_mark(mut p: Painter, center: Vec2, radius: f32, width: f32, start: f32, sweep: f32, round: bool, fill: Fill) {
+    let from = if sweep < 0.0 { start + sweep } else { start }
+    p.marks.push(.Arc { center, radius, width, start: from, sweep: sweep.abs().min(1.0), round, fill })
+}
+
+/// An outline made in the body, filled unless `width` is set.
+pub fn Painter.path(mut p: Painter, ink: Ink = .{}, body: (mut Path) -> ()) {
+    let from = p.pool.ops.len().to_u32()
+    let d = Path { ops: std.mem.replace(mut p.pool.ops, []) }
+    body(mut d)
+    std.mem.swap(mut p.pool.ops, mut d.ops)
+    let to = p.pool.ops.len().to_u32()
+    if to == from { return }
+    let fill = p.fill(ink)
+    let stroke = Stroke { width: ink.width, ..ink.stroke() }
+    p.marks.push(.Path { from, to, stroke, even_odd: ink.even_odd, fill })
+}
+
+/// The text of an SVG path, its `d`, as large as fits into `area`.
+pub fn Painter.icon(mut p: Painter, svg: str, area: Rect, ink: IconInk = .{}) {
+    let icon = p.icons.find(svg)
+    p.marks.push(.Icon { icon, area, view: ink.view, color: ink.color })
+}
+
+/// Text that only wraps at newlines, each line aligned to `at`.
+pub fn Painter.text(mut p: Painter, at: Vec2, text: str, ink: TextInk = .{}) {
+    let from = p.pool.text.len().to_u32()
+    p.pool.text.push(text)
+    p.marks.push(.Text { from, to: p.pool.text.len().to_u32(), at, ink })
+}
+
+/// A picture from [[Images.add]].
+pub fn Painter.image(mut p: Painter, image: ImageId, area: Rect, ink: ImageInk = .{}) {
+    p.marks.push(.Image { image, area, ink })
+}
+
+pub fn Painter.shadow(mut p: Painter, area: Rect, radius: f32, shadow: Shadow) {
+    p.marks.push(.Shadow { area, radii: fit_radii(corners(radius), area.w, area.h), shadow, inner: false })
+}
+
+/// A shadow that falls into the box from its edges.
+pub fn Painter.inner_shadow(mut p: Painter, area: Rect, radius: f32, shadow: Shadow) {
+    p.marks.push(.Shadow { area, radii: fit_radii(corners(radius), area.w, area.h), shadow, inner: true })
+}
+
+/// Shapes that melt into each other or cut each other, all in one color or gradient:
+/// `p.sdf(color: RED) { s => s.circle(a, 20.0) s.join_box(r, 4.0, smooth: 8.0) }`
+pub fn Painter.sdf(mut p: Painter, ink: Ink = .{}, body: (mut Sdf) -> ()) {
+    let s = Sdf {}
+    body(mut s)
+    if s.ops.is_empty() { return }
+    let from = p.pool.sdf.len().to_u32()
+    let area = Rect {}
+    for o in s.ops {
+        let op = o.at(rect(0.0, 0.0, p.size.x, p.size.y))
+        area = area.union(sdf_reach(op))
+        p.pool.sdf.push(op)
+    }
+    if area.is_empty() { return }
+    let fill = p.fill(ink)
+    p.marks.push(.Sdf { from, to: p.pool.sdf.len().to_u32(), area, fill })
+}
+
+/// Fills a rectangle with an app's own shader. It gets the first 16 `numbers`, the missing ones are 0.
+pub fn Painter.shader(mut p: Painter, shader: ShaderId, area: Rect, numbers: [f32]) {
+    let at = p.pool.numbers.len().to_u32()
+    for i in 0..4u64 {
+        let v = [0.0f32; 4]
+        for j in 0..4u64 { if i * 4 + j < numbers.len() { v[j] = numbers[i * 4 + j] } }
+        p.pool.numbers.push(v)
+    }
+    p.marks.push(.Shader { shader, area, numbers: at })
+}
+
+/// What the body draws is moved.
+pub fn Painter.translate(mut p: Painter, by: Vec2, body: (mut Painter) -> ()) {
+    p.marks.push(.Translate { by })
+    body(mut p)
+    p.marks.push(.Pop)
+}
+
+/// What the body draws is larger or smaller around `middle`. Lines and text too, and they stay sharp.
+pub fn Painter.scale(mut p: Painter, by: f32, middle: Vec2, body: (mut Painter) -> ()) {
+    p.marks.push(.Scale { by, middle })
+    body(mut p)
+    p.marks.push(.Pop)
+}
+
+/// What the body draws is turned clockwise around `middle`.
+pub fn Painter.rotate(mut p: Painter, turns: f32, middle: Vec2, body: (mut Painter) -> ()) {
+    p.marks.push(.Rotate { turns, middle })
+    body(mut p)
+    p.marks.push(.Pop)
+}
+
+/// What the body draws is cut off outside `area`.
+pub fn Painter.clip(mut p: Painter, area: Rect, how: Rounding = .{}, body: (mut Painter) -> ()) {
+    p.marks.push(.Clip { area, radii: fit_radii(how.corners ?? corners(how.radius), area.w, area.h) })
+    body(mut p)
+    p.marks.push(.Pop)
+}
+
+/// The colors of what the body draws are fainter, each on its own.
+pub fn Painter.fade(mut p: Painter, opacity: f32, body: (mut Painter) -> ()) {
+    p.marks.push(.Fade { opacity })
+    body(mut p)
+    p.marks.push(.Pop)
+}
+
+/// A rectangle with round corners, clockwise from the top left.
+pub fn Path.round_rect(mut d: Path, r: Rect, c: Corners) {
+    // How far control points are from the corner to look like a circle
+    let k: f32 = 1.0 - 0.5522848
+    let e = r.right()
+    let b = r.bottom()
+    d.move_to(vec2(r.x + c.tl, r.y))
+    d.line_to(vec2(e - c.tr, r.y))
+    if c.tr > 0.0 { d.cubic_to(vec2(e - c.tr * k, r.y), vec2(e, r.y + c.tr * k), vec2(e, r.y + c.tr)) }
+    d.line_to(vec2(e, b - c.br))
+    if c.br > 0.0 { d.cubic_to(vec2(e, b - c.br * k), vec2(e - c.br * k, b), vec2(e - c.br, b)) }
+    d.line_to(vec2(r.x + c.bl, b))
+    if c.bl > 0.0 { d.cubic_to(vec2(r.x + c.bl * k, b), vec2(r.x, b - c.bl * k), vec2(r.x, b - c.bl)) }
+    d.line_to(vec2(r.x, r.y + c.tl))
+    if c.tl > 0.0 { d.cubic_to(vec2(r.x, r.y + c.tl * k), vec2(r.x + c.tl * k, r.y), vec2(r.x + c.tl, r.y)) }
+    d.close()
+}

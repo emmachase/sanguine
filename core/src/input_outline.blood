@@ -9,7 +9,7 @@ fn Ui.inside_outline(ui: Ui, n: u32, at: Vec2) -> bool {
     // The first one is 1
     if id == 0 || id > ui.outlines.len() { return true }
     let box = ui.kept[ui.nodes[n].kept].shown
-    outline_distance(ui.outlines[id - 1], rect(0.0, 0.0, box.w, box.h), at.sub(vec2(box.x, box.y))) <= 0.0
+    outline_distance(ui.outlines[id - 1], rect(0.0, 0.0, box.w, box.h), ui.point_from(n, at)) <= 0.0
 }
 
 /// How far `at` is outside, negative inside.
