@@ -280,7 +280,7 @@ fn Brush.end_layer(mut b: Brush) {
     if s.xform == 0 { bounds = bounds.intersect(whole_box(s.cut.inset(0.0 - room))) }
     if b.scene.steps.len() == l.at + 1 || bounds.is_empty() {
         b.scene.steps.truncate(l.at)
-        b.changed = true
+        b.changed = b.changed || l.changed
         b.reach = l.around
         return
     }

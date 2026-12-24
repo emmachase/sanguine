@@ -559,6 +559,19 @@ test "a scene says when it's the same as the last one" {
     }
 }
 
+test "a layer with nothing in it doesn't make scenes differ" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        for i in 0u32..2 {
+            paint_view(mut ui) { ui =>
+                ui.block(w: .Px(10.0), h: .Px(10.0), bg: RED)
+                ui.row(blur: 4.0, w: .Px(30.0), h: .Px(30.0)) { ui => ui.block(w: .Px(10.0), h: .Px(10.0)) }
+            }
+            assert ui.scene.steps.len() == 1 && ui.scene.same == (i == 1)
+        }
+    }
+}
+
 test "glyphs that weren't sent wait for the next render" {
     provide { Fonts.Mono } {
         let ui = Ui.new()

@@ -85,7 +85,8 @@ pub fn Ui.resend(mut ui: Ui) {
     for n in 1..ui.images.all.len() {
         if !ui.images.all[n].alive || ui.images.all[n].rgba.is_empty() {
             // Its pixels may be on their way already, or in a scene that wasn't drawn
-            if !waits_in(ui.images.changes, n.to_u32()) && !waits_in(ui.scene.images, n.to_u32()) { ui.images.drop(ImageId { n: n.to_u32() }) }
+            let waits = waits_in(ui.images.changes, n.to_u32()) || waits_in(ui.scene.images, n.to_u32())
+            if !waits { ui.images.drop(ImageId { n: n.to_u32() }) }
             continue
         }
         let rgba = std.mem.take(mut ui.images.all[n].rgba)
