@@ -174,6 +174,18 @@ Linux needs Wayland and Vulkan 1.2 with descriptor indexing and timeline semapho
 dialogs, menus, tray, notifications, single instance or start at login yet. Where the compositor draws no title bars
 (GNOME) a window has none unless the app has its own (`own_bar`). `tools/linux/fake_compositor.py` tests windows.
 
+## An app and its system
+
+What an app can ask for while it declares is in `ui`: `copy_text`, `paste`, `open_url`, `set_title`, and `ask` for dialogs
+and menus, whose answer comes later. The rest belongs to the window or the program:
+
+- `win.set_dark(.Some(true))` for a setting with "System", "Dark" and "Light": title bar and theme. `.None` is the system's.
+- `win.set_icon([..])`, or the same icon for the program and all its windows with `sg pack app.exe --icon app.ico`.
+- `win.tray`, `win.notify`, `win.reveal`, `win.single`, `win.placement`, `sg.start_at_login`: see `run/src/desktop.blood`.
+- `sg.relaunch(["--updated"])` starts the program again, for example after it put a new version in its place, and
+  `sg.relaunch(["--fix"], elevated: true)` with an administrator's rights, for which Windows asks. After `.Started` the app
+  closes. With `win.single` the new one waits for that instead of handing over.
+
 ## Small programs
 
 The linker drops what isn't reached, so that's the feature system:

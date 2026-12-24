@@ -310,7 +310,7 @@ pub fn Window.apply(mut w: Window, move requests: Vec<sg.Request>) needs { Nativ
             .Paste => w.paste(),
             .Cursor(c) => w.set_cursor(c)?,
             .Ime(caret) => w.set_caret(caret),
-            .OpenUrl(url) => open_url(url),
+            .OpenUrl(url) => if sg.is_web_address(url) { open_url(url) },
             .Title(title) => w.set_title(title),
             // Files are asked for through the desktop's portal, which speaks D-Bus: a package of its own, later
             .Ask { key, .. } => w.events.push(.Answer { key: move key, answer: .Cancelled }),

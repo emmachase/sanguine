@@ -296,12 +296,7 @@ pub fn Window.ask_clipboard(w: Window) needs { Kernel, User, std.Unsafe } { w.co
 
 /// Opens web and mail addresses. Anything else could start a program, so it's ignored.
 pub fn Window.open_url(w: Window, url: str) needs { Kernel, User, std.Unsafe } {
-    if is_safe_url(url) { w.command(rec_with(Rec { kind: C_URL }, url)) }
-}
-
-fn is_safe_url(url: str) -> bool {
-    let start = std.text.lower(url)
-    start.starts_with("https://") || start.starts_with("http://") || start.starts_with("mailto:")
+    if sg.is_web_address(url) { w.command(rec_with(Rec { kind: C_URL }, url)) }
 }
 
 /// Moves the window's top left corner, in pixels of the desktop.

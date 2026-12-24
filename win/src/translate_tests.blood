@@ -124,11 +124,6 @@ test "the parts of an own title bar" {
     assert hit_area(areas, 320.0, 3.0, 400.0, 0.0) == HTMAXBUTTON
 }
 
-test "only addresses of the web and mail open" {
-    assert is_safe_url("HTTPS://blood-lang.org") && is_safe_url("mailto:a@b.c")
-    assert !is_safe_url("file:///c:/windows/system32/calc.exe") && !is_safe_url("calc.exe")
-}
-
 test "words of a command line" {
     assert has_word("\"C:\\a b\\app.exe\" --drive x", "--drive")
     assert !has_word("app.exe --driver", "--drive")
