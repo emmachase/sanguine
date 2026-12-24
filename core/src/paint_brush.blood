@@ -18,8 +18,6 @@ struct Spot {
     depth: u32 = 0
     /// Goes into the colors
     opacity: f32 = 1.0
-    /// What layers around this do, for nodes that are painted outside of them
-    outer: f32 = 1.0
     /// Edges are where they are instead of on whole pixels
     moving: bool = false
     /// The scale animates, so glyphs come in steps
@@ -38,10 +36,27 @@ fn Spot.grown(s: Spot, by: f32, middle: Vec2) -> Spot {
     Spot { k: s.k * by, tx: s.tx + middle.x * s.k * (1.0 - by), ty: s.ty + middle.y * s.k * (1.0 - by), ..s }
 }
 
+/// A layer that's being written.
 @derive(Copy)
-struct Later { node: u32, spot: Spot }
+struct OpenLayer {
+    /// Its step
+    at: u64
+    /// Where the layer itself goes
+    spot: Spot
+    opacity: f32
+    blur: f32
+    /// What the layer around it covers so far, and whether anything before differed
+    around: Rect
+    changed: bool
+    /// Cut to this too, for pictures that are blurred up to their edge
+    frame: Option<Clip> = .None
+}
 
-/// Rounded clips behind each other. The last of the 4 is kept for a plain rectangle.
+/// A node whose children are being painted.
+@derive(Copy)
+struct OpenNode { node: u32, spot: Spot, hidden: bool, layered: bool }
+
+/// Clips behind each other. The last of the 4 is kept for a plain rectangle.
 const ROUND_CLIPS: u32 = 3
 
 /// What painting keeps from frame to frame, and the scene while it's written.
@@ -57,15 +72,20 @@ pub struct Brush {
     /// The first quad that isn't in a step yet
     run: u32 = 0
     window: Rect = .{}
-    /// How many layers are open, and what the last one covers
-    layers: u32 = 0
+    /// The layers that are open, and what the last one covers
+    layers: Vec<OpenLayer> = []
     reach: Rect = .{}
     /// The last ext of a box, since neighbors often look the same
     last_box: u32 = 0
     last_cut: u32 = 0
+    /// Any transform differs from the last frame
+    turned: bool = false
+    /// For [[Step.Begin]]
+    next_keep: u64 = 1
 
     atlas: Atlas = .{}
-    later: Vec<Later> = []
+    open: Vec<OpenNode> = []
+    pieces: Vec<TextPiece> = []
     rects: Vec<Rect> = []
     spots: Vec<Spot> = []
     bands: Bands = .{}
@@ -77,15 +97,15 @@ pub struct Brush {
     pool: MarkPool = .{}
     old_marks: Vec<Mark> = []
     old_pool: MarkPool = .{}
+    old_outlines: Vec<Outline> = []
     canvases: Vec<u32> = []
     resized_at: f64 = -1.0
     resized: u32 = 0
     labels: Labels
     icons: Icons
-    image_sizes: Map<u32, Vec2>
 }
 
-fn Brush.new() -> Brush { Brush { labels: Labels.new(), icons: Icons.new(), image_sizes: Map.new() } }
+fn Brush.new() -> Brush { Brush { labels: Labels.new(), icons: Icons.new() } }
 
 fn Brush.start(mut b: Brush, w: u32, h: u32) {
     if b.scene.w != w || b.scene.h != h { b.changed = true }
@@ -96,7 +116,9 @@ fn Brush.start(mut b: Brush, w: u32, h: u32) {
     b.xforms = 0
     b.data = 0
     b.run = 0
-    b.layers = 0
+    b.layers.clear()
+    b.open.clear()
+    b.turned = false
     b.reach = Rect {}
     b.last_box = 0
     b.last_cut = 0
@@ -122,8 +144,9 @@ fn Brush.end(mut b: Brush) {
     if !b.changed {
         for i in 0..b.scene.steps.len() { if b.scene.steps[i] != b.old_steps[i] { b.changed = true } }
     }
-    std.mem.swap(mut b.scene.atlas, mut b.atlas.patches)
-    b.scene.same = !b.changed && b.scene.atlas.is_empty()
+    // Those that weren't sent yet stay in front
+    for patch in move std.mem.take(mut b.atlas.patches) { b.scene.atlas.push(move patch) }
+    b.scene.same = !b.changed && b.scene.atlas.is_empty() && b.scene.images.is_empty()
     b.changed = false
 }
 
@@ -150,7 +173,8 @@ fn Brush.put_clip(mut b: Brush, c: Clip) -> u32 {
     b.clips += 1
     if i < b.scene.clips.len() {
         let old = b.scene.clips[i]
-        if old.rect != c.rect || old.radii != c.radii || old.parent != c.parent || old.xform != c.xform {
+        if old.rect != c.rect || old.radii != c.radii || old.parent != c.parent || old.xform != c.xform || old.kind != c.kind
+            || old.data != c.data {
             b.scene.clips[i] = c
             b.changed = true
         }
@@ -169,10 +193,12 @@ fn Brush.put_xform(mut b: Brush, m: Affine) -> u32 {
         if old.a != m.a || old.b != m.b || old.c != m.c || old.d != m.d || old.tx != m.tx || old.ty != m.ty {
             b.scene.xforms[i] = m
             b.changed = true
+            b.turned = true
         }
     } else {
         b.scene.xforms.push(m)
         b.changed = true
+        b.turned = true
     }
     i
 }
@@ -185,7 +211,7 @@ fn Brush.put_quad(mut b: Brush, q: Quad) -> u32 {
         let old = b.scene.quads[i]
         if old.rect.x != q.rect.x || old.rect.y != q.rect.y || old.rect.w != q.rect.w || old.rect.h != q.rect.h
             || old.color != q.color || old.shape != q.shape || old.clip != q.clip || old.xform != q.xform
-            || old.a != q.a || old.b != q.b || old.c != q.c {
+            || old.a != q.a || old.b != q.b || old.c != q.c || old.flags != q.flags {
             b.scene.quads[i] = q
             b.changed = true
         }
@@ -193,7 +219,7 @@ fn Brush.put_quad(mut b: Brush, q: Quad) -> u32 {
         b.scene.quads.push(q)
         b.changed = true
     }
-    if b.layers > 0 { b.reach = b.reach.union(b.on_window(q.rect, q.xform)) }
+    if b.layers.len() > 0 { b.reach = b.reach.union(b.on_window(q.rect, q.xform)) }
     i
 }
 
@@ -226,29 +252,57 @@ fn Brush.aside(mut b: Brush, step: Step) {
     b.run = b.quads
 }
 
-/// Opens a layer and returns what [[Brush.end_layer]] needs: its step and what the layer around it covers so far.
-fn Brush.begin_layer(mut b: Brush, opacity: f32, blur: f32) -> (u64, Rect) {
+/// Opens a layer and returns where painting goes on inside it. The clips around it cut the finished layer, so nothing
+/// inside needs them, and a blur gets what's just outside too.
+fn Brush.begin_layer(mut b: Brush, s: Spot, opacity: f32, blur: f32) -> Spot {
     b.flush()
-    let at = b.scene.steps.len()
-    let around = b.reach
+    b.layers.push(OpenLayer { at: b.scene.steps.len(), spot: s, opacity, blur, around: b.reach, changed: b.changed })
     b.scene.steps.push(.Begin { bounds: Rect {}, opacity, blur })
-    b.layers += 1
     b.reach = Rect {}
-    (at, around)
+    // To know whether what's inside differs, it can't share anything with what came before
+    b.changed = false
+    b.last_box = 0
+    b.last_cut = 0
+    Spot { cut: s.cut.inset(-3.0 * blur), soft: true, clip: 0, depth: 0, opacity: 1.0, ..s }
 }
 
-fn Brush.end_layer(mut b: Brush, opened: (u64, Rect), opacity: f32, blur: f32) {
+fn Brush.end_layer(mut b: Brush) {
     b.flush()
-    b.layers -= 1
-    let bounds = whole_box(b.reach.inset(-3.0 * blur)).intersect(b.window)
-    if b.scene.steps.len() == opened.0 + 1 || bounds.is_empty() {
-        b.scene.steps.truncate(opened.0)
-        b.reach = opened.1
+    let l = b.layers[b.layers.len() - 1]
+    b.layers.truncate(b.layers.len() - 1)
+    let s = l.spot
+    let room = 3.0 * l.blur
+    let bounds = whole_box(b.reach.inset(0.0 - room)).intersect(b.window)
+    if s.xform == 0 { bounds = bounds.intersect(whole_box(s.cut.inset(0.0 - room))) }
+    if b.scene.steps.len() == l.at + 1 || bounds.is_empty() {
+        b.scene.steps.truncate(l.at)
+        b.changed = true
+        b.reach = l.around
         return
     }
-    b.scene.steps[opened.0] = .Begin { bounds, opacity, blur }
+    b.last_box = 0
+    b.last_cut = 0
     b.scene.steps.push(.End)
-    b.reach = opened.1.union(bounds)
+    // The same as in the last frame, whatever happens to the layer as a whole
+    let keep: u64 = 0
+    if !b.changed && !(b.turned && s.xform != 0) && b.atlas.patches.is_empty() && b.scene.images.is_empty()
+        && b.old_steps.len() >= b.scene.steps.len() {
+        let same = true
+        for i in l.at + 1..b.scene.steps.len() { if b.scene.steps[i] != b.old_steps[i] { same = false } }
+        if same && b.old_steps[l.at] is .Begin { bounds: before, keep: k, .. } { if before == bounds { keep = k } }
+    }
+    if keep == 0 {
+        keep = b.next_keep
+        b.next_keep += 1
+        b.changed = true
+    }
+    b.changed = b.changed || l.changed
+    let clip = if s.xform == 0 && (s.soft || bounds.intersect(s.cut) == bounds) { b.clip_of(s, bounds) } else if s.soft {
+        s.clip
+    } else { b.cut_clip(s) }
+    if l.frame is .Some(c) { clip = b.put_clip(Clip { parent: clip, ..c }) }
+    b.scene.steps[l.at] = .Begin { bounds, opacity: l.opacity, blur: l.blur, clip, keep }
+    b.reach = l.around.union(bounds)
 }
 
 /// The whole pixels a rectangle touches.
@@ -280,16 +334,31 @@ fn Brush.clip_to(mut b: Brush, s: Spot, r: Rect, radii: Corners) -> Spot {
     out
 }
 
+/// Everything after this is multiplied by a [[Clip]] of another kind. Behind three others it's left out.
+fn Brush.clip_by(mut b: Brush, s: Spot, c: Clip) -> Spot {
+    if s.depth >= ROUND_CLIPS { return s }
+    Spot { clip: b.put_clip(Clip { parent: s.clip, xform: s.xform, ..c }), depth: s.depth + 1, ..s }
+}
+
 /// The innermost clip that touches `r`, 0 if `r` is safely inside of all.
 @inline
 fn Brush.clip_of(b: Brush, s: Spot, r: Rect) -> u32 {
     let i = s.clip
     while i != 0 {
         let c = b.scene.clips[i]
-        if c.xform != s.xform || !inside_rounded(c, r) { return i }
+        if c.xform != s.xform || !clip_spares(c, r) { return i }
         i = c.parent
     }
     0
+}
+
+/// The clip leaves `r` as it is.
+priv fn clip_spares(c: Clip, r: Rect) -> bool {
+    if c.kind == .Box { return inside_rounded(c, r) }
+    if c.kind != .Fade { return false }
+    let e = c.radii
+    let clear = rect(c.rect.x + e.tl, c.rect.y + e.tr, c.rect.w - e.tl - e.br, c.rect.h - e.tr - e.bl)
+    r.x >= clear.x && r.y >= clear.y && r.right() <= clear.right() && r.bottom() <= clear.bottom()
 }
 
 priv fn inside_rounded(c: Clip, r: Rect) -> bool {
@@ -535,10 +604,10 @@ fn Brush.gradient(mut b: Brush, g: Gradient, r: Rect, under: Color, opacity: f32
             b.put([c.x - cos * half, c.y - sin * half, c.x + cos * half, c.y + sin * half])
         }
         .Radial => {
-            // Through the farthest corner, in the shape of the box
+            // Without radii through the farthest corner, in the shape of the box
             let rx = (at.x - r.x).max(r.right() - at.x) * 1.4142135
             let ry = (at.y - r.y).max(r.bottom() - at.y) * 1.4142135
-            b.put([at.x, at.y, rx, ry])
+            b.put([at.x, at.y, or_else(g.radius.x * r.w, rx), or_else(g.radius.y * r.h, ry)])
         }
         _ => b.put([at.x, at.y, g.angle, 0.0f32])
     }

@@ -36,6 +36,12 @@ pub struct Ui {
     pub scope: u64 = 0
     /// Another frame is wanted even if nothing happens
     pub awake: bool = false
+    /// When the app wants a frame although nothing happens, as in `now`. See [[Ui.wake_in]].
+    pub wake_at: f64 = NEVER
+    /// The window is hidden, minimized or covered
+    pub hidden: bool = false
+    /// Answers the app hasn't taken
+    pub answers: Vec<Answered> = []
     /// Input changed something, so declare once more before painting
     pub again: bool = false
     /// The node that has the keyboard, 0 for none
@@ -48,6 +54,11 @@ pub struct Ui {
     pub texts: Texts
     pub marks: Vec<Mark> = []
     pub brush: Brush
+    pub spans: Vec<Span> = []
+    pub outlines: Vec<Outline> = []
+    pub images: Images = .{}
+    /// Nodes in the order they're painted, which is also what's on top for the pointer, from the bottom. See [[arrange]].
+    pub order: Vec<u32> = []
     pub theme: Theme = .{}
 }
 
@@ -152,6 +163,38 @@ pub fn Ui.text(mut ui: Ui, text: str, move style: Style = .{}) {
     ui.text_pool.push(text)
     ui.nodes[n].text_to = ui.text_pool.len().to_u32()
     ui.shut()
+}
+
+/// Text with more than one style that wraps as one paragraph:
+/// `ui.rich(size: 14.0) { mut p => p.text("12:40 ", fg: t.muted); p.text(message) }`
+pub fn Ui.rich(mut ui: Ui, move style: Style = .{}, body: (mut Paragraph) -> ()) {
+    if style.role == .None { style.role = .Text }
+    let n = ui.start(move style)
+    let base = ui.text_pool.len().to_u32()
+    let p = Paragraph { pool: std.mem.take(mut ui.text_pool), spans: std.mem.take(mut ui.spans) }
+    let from = p.spans.len().to_u32()
+    body(mut p)
+    let Paragraph { pool, spans } = move p
+    ui.text_pool = move pool
+    ui.spans = move spans
+    ui.nodes[n].text_from = base
+    ui.nodes[n].text_to = ui.text_pool.len().to_u32()
+    ui.nodes[n].spans_from = from
+    ui.nodes[n].spans_to = ui.spans.len().to_u32()
+    ui.shut()
+}
+
+pub struct Paragraph {
+    pool: str
+    spans: Vec<Span>
+}
+
+/// Adds text. What isn't given is as in the paragraph's own style.
+pub fn Paragraph.text(mut p: Paragraph, text: str, move look: Span = .{}) {
+    look.from = p.pool.len().to_u32()
+    p.pool.push(text)
+    look.to = p.pool.len().to_u32()
+    p.spans.push(move look)
 }
 
 /// The id of the node being declared, to anchor something to it or to talk to it from elsewhere.

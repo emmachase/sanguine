@@ -1,0 +1,13 @@
+/// Shapes and rasterizes text on Windows with DirectWrite.
+Package {
+    name: "sanguine.dwrite"
+    src: "src"
+    deps: [
+        Dep { name: "sanguine" },
+        Dep { name: "sanguine.com", allow_ffi: true },
+    ]
+    ffi: Ffi {
+        symbols: ["@indirect", "DWriteCreateFactory", "VirtualAlloc", "VirtualFree", "GetUserDefaultLocaleName", "sg_dwrite_*"]
+        windows: Link { libs: ["dwrite", "kernel32"] }
+    }
+}

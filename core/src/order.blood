@@ -1,0 +1,71 @@
+/// What's painted over what. Painting goes through [[Ui.order]] forward and the pointer backward, so they always agree.
+namespace sg
+
+/// Above everything that isn't, wherever it's declared.
+pub fn Place.floats(p: Place) -> bool { !(p is .Inline | .Absolute) }
+
+/// Fills [[Ui.order]]: parents before what's inside, siblings by `z` and then by declaration, and floating nodes after
+/// everything else. A float inside a float comes after it.
+fn arrange(mut ui: Ui) {
+    let order = std.mem.take(mut ui.order)
+    order.clear()
+    if ui.nodes.len() == 0 {
+        ui.order = move order
+        return
+    }
+    let floats: Vec<u32> = [0]
+    let next: u64 = 0
+    while next < floats.len() {
+        let root = floats[next]
+        next += 1
+        arrange_from(ui, root, mut order, mut floats)
+    }
+    ui.order = move order
+}
+
+/// Adds `root` and what's inside it, and collects the floats in it.
+priv fn arrange_from(ui: Ui, root: u32, mut order: Vec<u32>, mut floats: Vec<u32>) {
+    let todo: Vec<u32> = [root]
+    while todo.len() > 0 {
+        let n = todo[todo.len() - 1]
+        todo.truncate(todo.len() - 1)
+        order.push(n)
+        let from = todo.len()
+        let layered = false
+        let at = ui.nodes[n].first
+        while at != NIL {
+            if ui.nodes[at].style.place.floats() {
+                floats.push(at)
+            } else {
+                if ui.nodes[at].style.z != 0 { layered = true }
+                todo.push(at)
+            }
+            at = ui.nodes[at].next
+        }
+        if layered { sort_by_z(ui, mut todo, from) }
+        // The last one pushed is taken first
+        let a = from
+        let b = todo.len()
+        while a + 1 < b {
+            b -= 1
+            let t = todo[a]
+            todo[a] = todo[b]
+            todo[b] = t
+            a += 1
+        }
+    }
+}
+
+/// Insertion sort, which keeps the order of equals and is quick for the few children that use `z`.
+priv fn sort_by_z(ui: Ui, mut todo: Vec<u32>, from: u64) {
+    for i in (from + 1)..todo.len() {
+        let n = todo[i]
+        let z = ui.nodes[n].style.z
+        let j = i
+        while j > from && ui.nodes[todo[j - 1]].style.z > z {
+            todo[j] = todo[j - 1]
+            j -= 1
+        }
+        todo[j] = n
+    }
+}

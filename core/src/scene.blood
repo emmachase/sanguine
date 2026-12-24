@@ -32,7 +32,8 @@ pub enum Shape {
     Shadow
     /// Shadow inside a box. The same ext, where [0] is the hole and [3] the box it's inside of.
     InnerShadow
-    /// `a`: ext or 0 as for Box, `b`: [[ImageId]], `c`: index of an entry with the part shown as x y w h from 0 to 1.
+    /// `a`: ext or 0 as for Box, `b`: [[ImageId]], `c`: index of an entry with the part shown as x y w h from 0 to 1,
+    /// which can reach outside when there's a [[Beyond]]. `flags`: [[Beyond]] times 2 (bits 1 and 2), 8 uses only its alpha.
     /// Tinted by `color`, white leaves it as it is.
     Image
     /// Coverage from the glyph atlas times `color`. `a`: x | y << 16 in texels, `b`: page. The quad is as big as the glyph,
@@ -53,6 +54,12 @@ pub enum Shape {
     /// curves, monotone in y, 2 entries each: [0] p0, p1, [1] p2, -, -
     Path
     /// `a`: the first of `b` operations of 3 entries each, see [[SdfOp]]. `c`: gradient or 0
+    /// `flags >> 8`: 0 or an index to more, for boxes with an outline of their own:
+    /// [0] border width, sigma, spread, what (0 the shape, 1 its shadow, 2 a shadow inside it), [1] border color,
+    /// [2] how far the shadow is moved x y, -, -.
+    /// The border is inside the edge, over the fill, and follows it: from distance -width to 0. A shadow is the shape moved and
+    /// grown by the spread, as soft as a Gaussian of sigma makes a straight edge, erf of the distance, in `color`. 1 leaves
+    /// out where the shape itself is, 2 is what's left of the shape when the moved one, made smaller by the spread, is taken away.
     Sdf
 }
 
@@ -61,6 +68,7 @@ pub enum Shape {
 ///     1 subtract, 2 intersect, 3 exclude), smoothness of the join in pixels, rounding,
 /// [1] and [2] its numbers. Circle: middle, radius. Box: middle, half size, corner radius. Segment: from, to, half width.
 ///     Ellipse: middle, radii. Star: middle, outer radius, inner radius, points, turn. Triangle: three points.
+/// A star with turn 0 has a point at the top, and turns clockwise.
 @derive(Copy)
 pub struct SdfOp { pub head: [f32; 4], pub a: [f32; 4], pub b: [f32; 4] }
 
@@ -80,7 +88,7 @@ pub struct Quad {
     pub a: u32 = 0
     pub b: u32 = 0
     pub c: u32 = 0
-    /// Bits: 1 don't dither, the rest are free
+    /// Bits: 1 don't dither, for the others see [[Shape]]
     pub flags: u32 = 0
 }
 
@@ -93,6 +101,21 @@ pub fn Color.pack(c: Color) -> u32 {
     r | (g << 8) | (b << 16) | (a << 24)
 }
 
+/// How a [[Clip]] cuts. All of them are a factor from 0 to 1 for every pixel, so none needs a layer.
+@derive(Copy, Eq)
+@repr(u32)
+pub enum ClipKind {
+    /// `rect` with `radii`
+    Box
+    /// `radii` hold how far it fades from the left, top, right and bottom of `rect`. On a side with 0 it doesn't fade, and
+    /// outside `rect` there's nothing on any side.
+    Fade
+    /// The alpha of the gradient at `data`. It goes on outside `rect`.
+    Mask
+    /// The operations at `data`, how many are in `radii.tl`. `radii.tr` is how far inside the edge it cuts, the width of a border.
+    Sdf
+}
+
 /// 48 bytes. A rounded rectangle that what refers to it is cut to, inside its parent. The core cuts by plain rectangles itself
 /// where nothing is turned, so only rounded or turned ones end up here, at most 4 behind each other.
 @derive(Copy)
@@ -102,8 +125,9 @@ pub struct Clip {
     pub radii: Corners = .{}
     pub parent: u32 = 0
     pub xform: u32 = 0
-    pub pad0: u32 = 0
-    pub pad1: u32 = 0
+    pub kind: ClipKind = .Box
+    /// For the kinds that need it an index in [[Scene.data]]
+    pub data: u32 = 0
 }
 
 /// `x' = a x + c y + tx`, `y' = b x + d y + ty`, and the inverse of its first four numbers.
@@ -128,6 +152,7 @@ pub struct Affine {
 @derive(Copy, Eq)
 pub struct ShaderId { pub n: u32 }
 
+/// From [[Images.add]], 0 is none.
 @derive(Copy, Eq)
 pub struct ImageId { pub n: u32 }
 
@@ -140,8 +165,10 @@ pub enum Step {
     /// Like that of `Backdrop`, it isn't in the range of any `Quads`. The alpha of its color is the opacity.
     Custom { quad: u32, shader: ShaderId, data: u32 }
     /// What follows goes into a layer of its own, painted at `End` with this opacity and blur. `bounds` are whole
-    /// pixels of the window, with room for the blur.
-    Begin { bounds: Rect, opacity: f32, blur: f32 }
+    /// pixels of the window, with room for the blur. `clip` cuts the result, and what's inside doesn't refer to it.
+    /// When `keep` isn't 0 and the same as in the last scene, what's inside hasn't changed and the renderer may use
+    /// the layer it still has, also when opacity, blur or clip are different.
+    Begin { bounds: Rect, opacity: f32, blur: f32, clip: u32 = 0, keep: u64 = 0 }
     End
     /// Blurs what's painted so far inside quad `quad`
     Backdrop { quad: u32, blur: f32 }
@@ -161,6 +188,8 @@ pub struct Scene {
     pub steps: Vec<Step> = []
     /// New glyphs, uploaded once before drawing. A renderer that lost its textures says so with [[Ui.forget_atlas]].
     pub atlas: Vec<AtlasPatch> = []
+    /// Done before drawing, in order, and gone after
+    pub images: Vec<ImageChange> = []
     /// Nothing differs from the scene painted before, so there's nothing to draw
     pub same: bool = false
 }

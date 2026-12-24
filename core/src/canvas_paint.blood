@@ -4,8 +4,8 @@ namespace sg
 /// How far curves may be off, in pixels
 const CURVE_OFF: f32 = 0.05
 
-/// Paints a range of [[Ui.marks]]. Point 0, 0 is where `at` says. `inside` and `radii` are the node inside its border.
-fn paint_marks(ui: Ui, mut b: Brush, from: u32, to: u32, at: Spot, inside: Rect, radii: Corners) needs { Fonts } {
+/// Paints a range of [[Ui.marks]]. Point 0, 0 is where `at` says, and `inside` is the node inside its border, in pixels.
+fn paint_marks(ui: Ui, mut b: Brush, from: u32, to: u32, at: Spot, inside: Rect) needs { Fonts } {
     let s = at
     let depth = b.spots.len()
     let pool = ui.brush.pool
@@ -65,14 +65,19 @@ fn paint_marks(ui: Ui, mut b: Brush, from: u32, to: u32, at: Spot, inside: Rect,
                 if !touches(covers.inset(-1.0), s.cut) { continue }
                 let (color, gradient) = b.ink(pool, s, fill, covers, 1.0)
                 if color == 0 { continue }
-                let a = put_sdf(mut b, pool.sdf, from, to, s)
+                let a = b.data
+                for j in from..to { b.put_sdf_op(pool.sdf[j], s) }
                 b.cover(s, Quad { rect: covers.inset(-1.0), color, shape: .Sdf, a, b: to - from, c: gradient })
             }
             .Text { from, to, at, ink } => paint_label(mut b, s, pool.text[from.to_u64()..to.to_u64()], at, ink)
-            .Image { image, area, radii, fit, tint } => {
-                paint_image(ui, mut b, s, image, if s.moving { s.px_rect(area) } else { snap_rect(s.px_rect(area)) }, times(radii, s.k), fit, tint)
+            .Image { image, area, ink } => {
+                let r = if s.moving { s.px_rect(area) } else { snap_rect(s.px_rect(area)) }
+                let c = fit_radii(times(ink.corners ?? corners(ink.radius), s.k), r.w, r.h)
+                b.picture(s, r, c, Shown {
+                    image, size: ui.images.size(image), fit: ink.fit, at: ink.at, beyond: ink.beyond, silhouette: ink.silhouette,
+                    tint: if ink.silhouette { ink.tint.or_else(s.fg) } else { ink.tint.or_else(WHITE) },
+                }, 0.0)
             }
-            .Picture { image, fit, tint } => paint_image(ui, mut b, s, image, inside, radii, fit, tint)
             .Shader { shader, area, numbers } => {
                 let q = b.boxed(s, if s.moving { s.px_rect(area) } else { snap_rect(s.px_rect(area)) }, .{})
                 if q.rect.is_empty() { continue }
@@ -339,47 +344,6 @@ fn put_bands(mut b: Brush, bands: Bands) -> u32 {
     a
 }
 
-/// `r` and `radii` are the box to fill, in pixels.
-fn paint_image(ui: Ui, mut b: Brush, s: Spot, image: ImageId, r: Rect, radii: Corners, fit: Fit, tint: Color) {
-    if image.n == 0 || !touches(r, s.cut) { return }
-    let size = b.image_sizes.lookup(image.n) ?? vec2(r.w, r.h)
-    let (area, part) = fit_image(r, size, fit, s.k)
-    if area.is_empty() { return }
-    let q = b.boxed(s, area, BoxLook { radii: if area == r { radii } else { Corners {} } })
-    if q.rect.is_empty() { return }
-    // Trimmed, so less of the image too
-    let seen = rect(
-        part.x + (q.rect.x - area.x) / area.w * part.w, part.y + (q.rect.y - area.y) / area.h * part.h,
-        q.rect.w / area.w * part.w, q.rect.h / area.h * part.h,
-    )
-    q.c = b.put([seen.x, seen.y, seen.w, seen.h])
-    q.b = image.n
-    q.shape = .Image
-    q.color = tint.alpha(s.opacity).pack()
-    let _ = b.put_quad(q)
-}
-
-/// Where an image of `size` points goes in the box `r`, and which part of it from 0 to 1.
-fn fit_image(r: Rect, size: Vec2, fit: Fit, k: f32) -> (Rect, Rect) {
-    let all = rect(0.0, 0.0, 1.0, 1.0)
-    if fit == .Fill || size.x <= 0.0 || size.y <= 0.0 { return (r, all) }
-    let across = r.w / size.x
-    let down = r.h / size.y
-    let grow = match fit {
-        .Contain => across.min(down)
-        .Cover => across.max(down)
-        _ => k
-    }
-    // The part of the image that's inside, and where that goes
-    let w = (size.x * grow).min(r.w)
-    let h = (size.y * grow).min(r.h)
-    let part_w = w / (size.x * grow)
-    let part_h = h / (size.y * grow)
-    let x = if w < r.w { ((r.w - w) * 0.5).round() } else { 0.0 }
-    let y = if h < r.h { ((r.h - h) * 0.5).round() } else { 0.0 }
-    (rect(r.x + x, r.y + y, w, h), rect((1.0 - part_w) * 0.5, (1.0 - part_h) * 0.5, part_w, part_h))
-}
-
 // Text
 
 /// One line of shaped text of a canvas.
@@ -432,6 +396,7 @@ priv fn paint_label(mut b: Brush, s: Spot, text: str, at: Vec2, ink: TextInk) ne
         .Medium => 500
         .Semibold => 600
         .Bold => 700
+        .Exact(n) => n
         _ => 400
     }
     let now = b.atlas.now

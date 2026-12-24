@@ -20,6 +20,8 @@ pub fn Ui.begin(mut ui: Ui, move events: Vec<Event>, now: f64) {
     ui.nodes.clear()
     ui.text_pool = ""
     turn_marks(mut ui)
+    ui.spans.clear()
+    ui.wake_at = NEVER
     ui.open.clear()
     ui.scope = 0
     let _ = ui.start(Style { key: "window", role: .Window, w: .Px(ui.size.x), h: .Px(ui.size.y) })
@@ -32,8 +34,10 @@ pub fn Ui.finish(mut ui: Ui) -> Outcome needs { Fonts } {
     retire(mut ui)
     keep_old_marks(mut ui)
     layout(mut ui)
-    // A canvas was drawn for another size than it got
-    if canvas_resized(mut ui) { return .Again }
+    // A canvas that got another size than it was drawn for is drawn again
+    check_canvases(mut ui)
+    if ui.again { return .Again }
+    arrange(mut ui)
     move_on(mut ui)
     settle_input(mut ui)
     if ui.again { return .Again }

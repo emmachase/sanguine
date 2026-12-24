@@ -42,18 +42,34 @@ pub struct TextInk {
     pub valign: Align = .Start
 }
 
-/// How an image fills its box.
-@derive(Copy, Eq)
-pub enum Fit {
-    /// Covers the box and is cut where it sticks out
-    Cover
-    /// As big as it can be without being cut
-    Contain
-    /// Stretched
-    Fill
-    /// A pixel of the image is a point, in the middle
-    None
+/// How [[Painter.image]] shows a picture, as in [[Style]].
+@derive(Copy)
+pub struct ImageInk {
+    pub fit: Fit = .Cover
+    /// The point that stays visible when it's cut, 0 to 1
+    pub at: Vec2 = Vec2 { x: 0.5, y: 0.5 }
+    pub beyond: Beyond = .Clear
+    /// Only its alpha counts, filled with `tint`, which is then the text color when it isn't set
+    pub silhouette: bool = false
+    /// Multiplied with its colors
+    pub tint: Color = NO_COLOR
+    pub radius: f32 = 0.0
+    pub corners: Option<Corners> = .None
 }
+
+@derive(Copy)
+pub struct IconInk {
+    /// The `viewBox` it was made for
+    pub view: Rect = ICON_VIEW
+    /// The text color when it isn't set
+    pub color: Color = NO_COLOR
+}
+
+/// What most sets of icons use
+pub const ICON_VIEW: Rect = Rect { w: 24.0, h: 24.0 }
+
+@derive(Copy)
+pub struct Rounding { pub radius: f32 = 0.0, pub corners: Option<Corners> = .None }
 
 @derive(Copy)
 struct Fill {
@@ -77,9 +93,7 @@ pub enum Mark {
     Icon { icon: u32, area: Rect, view: Rect, color: Color }
     Sdf { from: u32, to: u32, area: Rect, fill: Fill }
     Text { from: u32, to: u32, at: Vec2, ink: TextInk }
-    Image { image: ImageId, area: Rect, radii: Corners, fit: Fit, tint: Color }
-    /// Fills the node, inside its border and with its corners
-    Picture { image: ImageId, fit: Fit, tint: Color }
+    Image { image: ImageId, area: Rect, ink: ImageInk }
     Shader { shader: ShaderId, area: Rect, numbers: u32 }
     // What follows is drawn moved, larger, turned or cut, until Pop
     Translate { by: Vec2 }
@@ -138,31 +152,43 @@ pub struct Painter {
 }
 
 /// A node with something drawn by hand in it. The body runs when the app declares, with the size from the last layout,
-/// and once more before anything is shown when that turns out to be different.
+/// and once more before anything is shown when that turns out to be different. With `keep: version` in the style it only
+/// runs when the version or the size changed, which saves time when there's a lot to draw.
 pub fn Ui.canvas(mut ui: Ui, move style: Style = .{}, body: (mut Painter) -> ()) {
     if style.role == .None { style.role = .Canvas }
     let guess = vec2(if style.w is .Px(w) { w } else { 0.0 }, if style.h is .Px(h) { h } else { 0.0 })
+    let keep = style.keep
     let n = ui.start(move style)
     let k = ui.nodes[n].kept
-    if ui.kept[k].drawn == (Vec2 {}) { ui.kept[k].drawn = guess }
+    let last = ui.kept[k].drawn
+    let size = if last.size == (Vec2 {}) { guess } else { last.size }
     let from = ui.marks.len().to_u32()
-    let p = Painter {
-        size: ui.kept[k].drawn, theme: ui.theme, now: ui.now, marks: std.mem.replace(mut ui.marks, []),
-        pool: std.mem.replace(mut ui.brush.pool, MarkPool {}), icons: std.mem.replace(mut ui.brush.icons, Icons.new()),
+    if keep != 0 && last.keep == keep && last.size == size && last.frame + 1 == ui.frame {
+        ui.copy_marks(last.from, last.to)
+    } else {
+        let p = Painter {
+            size, theme: ui.theme, now: ui.now, marks: std.mem.replace(mut ui.marks, []),
+            pool: std.mem.replace(mut ui.brush.pool, MarkPool {}), icons: std.mem.replace(mut ui.brush.icons, Icons.new()),
+        }
+        body(mut p)
+        std.mem.swap(mut ui.marks, mut p.marks)
+        std.mem.swap(mut ui.brush.pool, mut p.pool)
+        std.mem.swap(mut ui.brush.icons, mut p.icons)
     }
-    body(mut p)
-    std.mem.swap(mut ui.marks, mut p.marks)
-    std.mem.swap(mut ui.brush.pool, mut p.pool)
-    std.mem.swap(mut ui.brush.icons, mut p.icons)
+    let to = ui.marks.len().to_u32()
     ui.nodes[n].marks_from = from
-    ui.nodes[n].marks_to = ui.marks.len().to_u32()
+    ui.nodes[n].marks_to = to
+    ui.kept[k].drawn = Drawn { size, keep, frame: ui.frame, from, to }
     ui.brush.canvases.push(n)
     ui.shut()
 }
 
-/// Draws the text of an SVG path, its `d`, in the text color or `fg`. `view` is the `viewBox` it was made for.
+/// Draws the text of an SVG path, its `d`, in the text color or `fg`, made for a `viewBox` of 24 x 24.
 /// A little larger than the text around it when neither `w` nor `h` is set.
-pub fn Ui.icon(mut ui: Ui, svg: str, view: Rect = Rect { w: 24.0, h: 24.0 }, move style: Style = .{}) {
+pub fn Ui.icon(mut ui: Ui, svg: str, move style: Style = .{}) { ui.icon_in(svg, ICON_VIEW, move style) }
+
+/// The same for another `viewBox`.
+pub fn Ui.icon_in(mut ui: Ui, svg: str, view: Rect, move style: Style = .{}) {
     let side = (ui.size_around(style.size) * 1.25).round()
     if style.w is .Fit { style.w = if style.h is .Px(h) { .Px(h * view.w / view.h) } else { .Px(side) } }
     if style.h is .Fit { style.h = if style.w is .Px(w) { .Px(w * view.h / view.w) } else { .Px(side) } }
@@ -171,21 +197,20 @@ pub fn Ui.icon(mut ui: Ui, svg: str, view: Rect = Rect { w: 24.0, h: 24.0 }, mov
     ui.one_mark(move style, .Icon { icon, area: Rect {}, view, color: NO_COLOR })
 }
 
-/// Shows an image. Without `w` and `h` it's as big as [[Ui.image_size]] says, one of them is enough to keep its shape.
-pub fn Ui.image(mut ui: Ui, image: ImageId, fit: Fit = .Cover, move style: Style = .{}) {
-    let size = ui.brush.image_sizes.lookup(image.n) ?? Vec2 {}
+/// Shows a picture from [[Images.add]], see `fit`, `image_at` and `beyond` in [[Style]]. Without `w` and `h` a pixel of it
+/// is a point, and one of them is enough to keep its shape.
+pub fn Ui.image(mut ui: Ui, image: ImageId, move style: Style = .{}) {
+    let size = ui.images.size(image)
     if size.x > 0.0 && size.y > 0.0 {
-        if style.w is .Fit && style.h is .Fit {
+        if style.w is .Fit && style.h is .Fit && !is_set(style.aspect) {
             style.w = .Px(size.x)
             style.h = .Px(size.y)
         } else if (style.w is .Fit || style.h is .Fit) && !is_set(style.aspect) { style.aspect = size.x / size.y }
     }
     if style.role == .None { style.role = .Image }
-    ui.one_mark(move style, .Picture { image, fit, tint: WHITE })
+    style.image = image
+    ui.block(move style)
 }
-
-/// How big an image is, in points. Whoever loads images says it here, since [[Fit]] and nodes without a size need it.
-pub fn Ui.image_size(mut ui: Ui, image: ImageId, w: f32, h: f32) { ui.brush.image_sizes.insert(image.n, vec2(w, h)) }
 
 priv fn Ui.one_mark(mut ui: Ui, move style: Style, mark: Mark) {
     let n = ui.start(move style)
@@ -209,28 +234,44 @@ priv fn Ui.size_around(ui: Ui, own: f32) -> f32 {
 
 // Between frames
 
-/// A new frame's marks, the last ones stay for nodes that play their exit.
+/// A new frame's marks and outlines, the last ones stay for nodes that play their exit.
 fn turn_marks(mut ui: Ui) {
     std.mem.swap(mut ui.marks, mut ui.brush.old_marks)
     std.mem.swap(mut ui.brush.pool, mut ui.brush.old_pool)
+    std.mem.swap(mut ui.outlines, mut ui.brush.old_outlines)
     ui.marks.clear()
     ui.brush.pool.clear()
+    ui.outlines.clear()
     ui.brush.canvases.clear()
 }
 
-/// Nodes that were brought back for their exit still have their old range of marks: copies those to this frame.
+/// Copies marks of the last frame to the end of this one's.
+priv fn Ui.copy_marks(mut ui: Ui, from: u32, to: u32) {
+    for i in from..to {
+        let mark = copied_mark(ui.brush.old_marks[i], ui.brush.old_pool, mut ui.brush.pool)
+        ui.marks.push(mark)
+    }
+}
+
+/// Nodes that were brought back for their exit still have their old range of marks and their old outline: copies
+/// those to this frame.
 fn keep_old_marks(mut ui: Ui) {
-    if ui.brush.old_marks.is_empty() { return }
+    if ui.brush.old_marks.is_empty() && ui.brush.old_outlines.is_empty() { return }
     for n in 0..ui.nodes.len() {
+        if ui.kept[ui.nodes[n].kept].seen == ui.frame { continue }
         let from = ui.nodes[n].marks_from
         let to = ui.nodes[n].marks_to
-        if from == to || ui.kept[ui.nodes[n].kept].seen == ui.frame || to > ui.brush.old_marks.len() { continue }
-        ui.nodes[n].marks_from = ui.marks.len().to_u32()
-        for i in from..to {
-            let mark = copied_mark(ui.brush.old_marks[i], ui.brush.old_pool, mut ui.brush.pool)
-            ui.marks.push(mark)
+        if from < to && to <= ui.brush.old_marks.len() {
+            ui.nodes[n].marks_from = ui.marks.len().to_u32()
+            ui.copy_marks(from, to)
+            ui.nodes[n].marks_to = ui.marks.len().to_u32()
         }
-        ui.nodes[n].marks_to = ui.marks.len().to_u32()
+        let outline = ui.nodes[n].style.outline.n
+        if outline > 0 && outline <= ui.brush.old_outlines.len() {
+            let copy = ui.brush.old_outlines[outline - 1].clone()
+            ui.outlines.push(move copy)
+            ui.nodes[n].style.outline = OutlineId { n: ui.outlines.len().to_u32() }
+        }
     }
 }
 
@@ -278,29 +319,26 @@ priv fn copied_mark(m: Mark, old: MarkPool, mut new: MarkPool) -> Mark {
 
 /// Asks for another pass when a canvas got another size than it was drawn for. At most twice in a frame, in case
 /// what's drawn changes the size, and the rest waits for the next.
-fn canvas_resized(mut ui: Ui) -> bool {
+fn check_canvases(mut ui: Ui) {
     let found = false
     for i in 0..ui.brush.canvases.len() {
-        let n = ui.nodes[ui.brush.canvases[i]]
-        let size = vec2(n.rect.w, n.rect.h)
-        let k = n.kept
-        if ui.kept[k].drawn != size {
-            ui.kept[k].drawn = size
+        let n = ui.brush.canvases[i]
+        let size = vec2(ui.nodes[n].rect.w, ui.nodes[n].rect.h)
+        let k = ui.nodes[n].kept
+        if ui.kept[k].drawn.size != size {
+            ui.kept[k].drawn.size = size
+            // Its marks are for another size
+            ui.kept[k].drawn.keep = 0
             found = true
         }
     }
-    if !found { return false }
+    if !found { return }
     if ui.brush.resized_at != ui.now {
         ui.brush.resized_at = ui.now
         ui.brush.resized = 0
     }
     ui.brush.resized += 1
-    if ui.brush.resized > 2 {
-        ui.awake = true
-        return false
-    }
-    ui.again = true
-    true
+    if ui.brush.resized > 2 { ui.awake = true } else { ui.again = true }
 }
 
 // What apps draw with
@@ -419,10 +457,10 @@ pub fn Painter.path(mut p: Painter, ink: Ink = .{}, body: (mut Path) -> ()) {
     p.marks.push(.Path { from, to, stroke, even_odd: ink.even_odd, fill })
 }
 
-/// The text of an SVG path, its `d`, stretched so that `view` fills `area`.
-pub fn Painter.icon(mut p: Painter, svg: str, area: Rect, view: Rect = Rect { w: 24.0, h: 24.0 }, color: Color = NO_COLOR) {
+/// The text of an SVG path, its `d`, as large as fits into `area`.
+pub fn Painter.icon(mut p: Painter, svg: str, area: Rect, ink: IconInk = .{}) {
     let icon = p.icons.find(svg)
-    p.marks.push(.Icon { icon, area, view, color })
+    p.marks.push(.Icon { icon, area, view: ink.view, color: ink.color })
 }
 
 /// One line of text.
@@ -432,8 +470,9 @@ pub fn Painter.text(mut p: Painter, at: Vec2, text: str, ink: TextInk = .{}) {
     p.marks.push(.Text { from, to: p.pool.text.len().to_u32(), at, ink })
 }
 
-pub fn Painter.image(mut p: Painter, image: ImageId, area: Rect, fit: Fit = .Cover, radius: f32 = 0.0, tint: Color = WHITE) {
-    p.marks.push(.Image { image, area, radii: fit_radii(corners(radius), area.w, area.h), fit, tint })
+/// A picture from [[Images.add]].
+pub fn Painter.image(mut p: Painter, image: ImageId, area: Rect, ink: ImageInk = .{}) {
+    p.marks.push(.Image { image, area, ink })
 }
 
 pub fn Painter.shadow(mut p: Painter, area: Rect, radius: f32, shadow: Shadow) {
@@ -448,14 +487,19 @@ pub fn Painter.inner_shadow(mut p: Painter, area: Rect, radius: f32, shadow: Sha
 /// Shapes that melt into each other or cut each other, all in one color or gradient:
 /// `p.sdf(color: RED) { s => s.circle(a, 20.0) s.join_box(r, 4.0, smooth: 8.0) }`
 pub fn Painter.sdf(mut p: Painter, ink: Ink = .{}, body: (mut Sdf) -> ()) {
-    let from = p.pool.sdf.len().to_u32()
-    let s = Sdf { ops: std.mem.replace(mut p.pool.sdf, []) }
+    let s = Sdf {}
     body(mut s)
-    std.mem.swap(mut p.pool.sdf, mut s.ops)
-    let to = p.pool.sdf.len().to_u32()
-    if to == from || s.box.is_empty() { return }
+    if s.ops.is_empty() { return }
+    let from = p.pool.sdf.len().to_u32()
+    let area = Rect {}
+    for o in s.ops {
+        let op = o.at(rect(0.0, 0.0, p.size.x, p.size.y))
+        area = area.union(sdf_reach(op))
+        p.pool.sdf.push(op)
+    }
+    if area.is_empty() { return }
     let fill = p.fill(ink)
-    p.marks.push(.Sdf { from, to, area: s.box, fill })
+    p.marks.push(.Sdf { from, to: p.pool.sdf.len().to_u32(), area, fill })
 }
 
 /// Fills a rectangle with an app's own shader. It gets the first 16 `numbers`, the missing ones are 0.
@@ -491,8 +535,8 @@ pub fn Painter.rotate(mut p: Painter, turns: f32, middle: Vec2, body: (mut Paint
 }
 
 /// What the body draws is cut off outside `area`.
-pub fn Painter.clip(mut p: Painter, area: Rect, radius: f32 = 0.0, body: (mut Painter) -> ()) {
-    p.marks.push(.Clip { area, radii: fit_radii(corners(radius), area.w, area.h) })
+pub fn Painter.clip(mut p: Painter, area: Rect, how: Rounding = .{}, body: (mut Painter) -> ()) {
+    p.marks.push(.Clip { area, radii: fit_radii(how.corners ?? corners(how.radius), area.w, area.h) })
     body(mut p)
     p.marks.push(.Pop)
 }

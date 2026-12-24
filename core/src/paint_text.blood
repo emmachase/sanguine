@@ -33,41 +33,135 @@ fn glyph_look(s: Spot, size: f32, color: Color) -> GlyphLook {
     }
 }
 
+/// Which part of a text can be seen, and where it is in pixels.
+@derive(Copy)
+struct TextSpot { origin: Vec2, inside: bool, clip: u32, from: u64, to: u64 }
+
 /// `at` is the text's box, in points.
-fn paint_para(mut b: Brush, s: Spot, para: Para, at: Rect) needs { Fonts } {
-    if s.fg.a * s.opacity < SEEN || para.lines.is_empty() { return }
-    let look = glyph_look(s, s.text_size, s.fg)
-    if look.px16 == 0 { return }
+priv fn text_spot(b: Brush, s: Spot, para: Para, at: Rect, size: f32) -> TextSpot {
     let origin = s.px(vec2(at.x, at.y))
     // Accents and slanted letters can stick out this far
-    let room = s.text_size * s.k
+    let room = size * s.k
     let area = rect(origin.x, origin.y, at.w.max(para.w) * s.k, at.h.max(para.h) * s.k).inset(0.0 - room)
-    if !touches(area, s.cut) { return }
-    look.inside = area.intersect(s.cut) == area
-    look.clip = b.clip_of(s, area)
-    // The first line that can be seen
-    let lo: u64 = 0
+    if !touches(area, s.cut) { return TextSpot { origin, inside: false, clip: 0, from: 0, to: 0 } }
+    // Lines go down, so the first and the last that can be seen are found by halving
+    let y = (s.cut.y - origin.y - room) / s.k
+    let end = (s.cut.bottom() - origin.y + room) / s.k
+    let from: u64 = 0
     let hi = para.lines.len()
-    while lo < hi {
-        let mid = (lo + hi) / 2
-        if origin.y + (para.lines[mid].y + para.lines[mid].h) * s.k + room < s.cut.y { lo = mid + 1 } else { hi = mid }
+    while from < hi {
+        let mid = (from + hi) / 2
+        if para.lines[mid].y + para.lines[mid].h < y { from = mid + 1 } else { hi = mid }
     }
-    for i in lo..para.lines.len() {
+    let to = from
+    while to < para.lines.len() && para.lines[to].y <= end { to += 1 }
+    TextSpot { origin, inside: area.intersect(s.cut) == area, clip: b.clip_of(s, area), from, to }
+}
+
+@inline
+priv fn baseline(s: Spot, y: f32) -> f32 { if s.moving { y } else { y.round() } }
+
+/// Text in one style.
+fn paint_para(mut b: Brush, s: Spot, para: Para, at: Rect) needs { Fonts } {
+    if s.fg.a * s.opacity < SEEN { return }
+    let t = text_spot(b, s, para, at, s.text_size)
+    let look = GlyphLook { inside: t.inside, clip: t.clip, ..glyph_look(s, s.text_size, s.fg) }
+    if look.px16 == 0 { return }
+    for i in t.from..t.to {
         let line = para.lines[i]
-        if origin.y + line.y * s.k - room > s.cut.bottom() { return }
-        let base = origin.y + line.base * s.k
-        paint_line(mut b, s, look, para.shaped, line, origin.x + line.x * s.k, if s.moving { base } else { base.round() })
+        let pen = t.origin.x + line.x * s.k
+        let base = baseline(s, t.origin.y + line.base * s.k)
+        // Runs are taken in logical order, here and in `paint_rich`. Where directions mix, layout knows the visual one.
+        for run in para.shaped.runs {
+            if run.end <= line.start || run.start >= line.end { continue }
+            let (from, to) = glyphs_between(para.shaped, run, line.start, line.end)
+            pen = paint_glyphs(mut b, s, look, para.shaped, run.font, from, to, pen, base)
+        }
     }
 }
 
-/// The glyphs of one line from left to right. Runs are taken in logical order here. Where directions mix, layout
-/// knows the visual order and this is the only place to change.
-priv fn paint_line(mut b: Brush, s: Spot, look: GlyphLook, shaped: Shaped, line: ParaLine, x: f32, base: f32) needs { Fonts } {
+/// Glyphs of one run and one span, next to each other.
+@derive(Copy)
+struct TextPiece { span: u32, font: u32, from: u32, to: u32, x: f32, end: f32 }
+
+/// Text with spans, whose ranges count from `base` less than the text's. What isn't in a span is like the node.
+fn paint_rich(mut b: Brush, s: Spot, para: Para, at: Rect, spans: [Span], base: u32) needs { Fonts } {
+    let largest = s.text_size
+    for p in spans { largest = largest.max(or_else(p.size, 0.0)) }
+    let t = text_spot(b, s, para, at, largest)
+    let pieces = std.mem.replace(mut b.pieces, [])
+    for i in t.from..t.to {
+        let line = para.lines[i]
+        pieces.clear()
+        line_pieces(para.shaped, line, spans, base, t.origin.x + line.x * s.k, s.k, mut pieces)
+        // Backgrounds of a line lie under all of its glyphs
+        for p in pieces {
+            if p.span == NIL || !spans[p.span].bg.is_set() { continue }
+            b.box(s, snap_unless(s, rect(p.x, t.origin.y + line.y * s.k, p.end - p.x, line.h * s.k)), BoxLook { fill: spans[p.span].bg })
+        }
+        let y = baseline(s, t.origin.y + line.base * s.k)
+        for p in pieces {
+            let color = if p.span == NIL { s.fg } else { spans[p.span].fg.or_else(s.fg) }
+            let size = if p.span == NIL { s.text_size } else { or_else(spans[p.span].size, s.text_size) }
+            let look = GlyphLook { inside: t.inside, clip: t.clip, ..glyph_look(s, size, color) }
+            if look.px16 == 0 || color.a * s.opacity < SEEN { continue }
+            let _ = paint_glyphs(mut b, s, look, para.shaped, p.font, p.from, p.to, p.x, y)
+            if p.span == NIL { continue }
+            // The font's own places for these don't come through [[Fonts]]
+            let thick = (size * s.k / 14.0).round().max(1.0)
+            if spans[p.span].underline {
+                b.box(s, snap_unless(s, rect(p.x, y + (size * s.k * 0.1).max(1.0), p.end - p.x, thick)), BoxLook { fill: color })
+            }
+            if spans[p.span].strike {
+                b.box(s, snap_unless(s, rect(p.x, y - size * s.k * 0.28 - thick * 0.5, p.end - p.x, thick)), BoxLook { fill: color })
+            }
+        }
+    }
+    b.pieces = move pieces
+}
+
+priv fn snap_unless(s: Spot, r: Rect) -> Rect { if s.moving { r } else { snap_rect(r) } }
+
+/// Cuts a line where runs and spans end, from left to right.
+priv fn line_pieces(shaped: Shaped, line: ParaLine, spans: [Span], base: u32, x: f32, k: f32, mut out: Vec<TextPiece>) {
     let pen = x
     for run in shaped.runs {
-        if run.end <= line.start || run.start >= line.end { continue }
-        let (from, to) = glyphs_between(shaped, run, line.start, line.end)
-        pen = paint_glyphs(mut b, s, look, shaped, run.font, from, to, pen, base)
+        let start = if run.start > line.start { run.start } else { line.start }
+        let end = least32(run.end, line.end)
+        if start >= end { continue }
+        let first = out.len()
+        let at = start
+        while at < end {
+            // The span here, and where that or the space before the next one ends
+            let span = NIL
+            let until = end
+            for i in 0..spans.len() {
+                let from = spans[i].from - base
+                let to = spans[i].to - base
+                if from <= at && at < to {
+                    span = i.to_u32()
+                    until = least32(end, to)
+                } else if from > at { until = least32(until, from) }
+            }
+            let (from, to) = glyphs_between(shaped, run, at, until)
+            if from < to { out.push(TextPiece { span, font: run.font, from, to, x: 0.0, end: 0.0 }) }
+            at = until
+        }
+        // From right to left the last bytes come first
+        if run.level % 2 == 1 {
+            let a = first
+            let z = out.len()
+            while a + 1 < z {
+                z -= 1
+                out.swap(a, z)
+                a += 1
+            }
+        }
+        for i in first..out.len() {
+            out[i].x = pen
+            for g in out[i].from..out[i].to { pen += shaped.glyphs[g].advance * k }
+            out[i].end = pen
+        }
     }
 }
 
