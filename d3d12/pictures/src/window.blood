@@ -1,0 +1,84 @@
+/// A real window that never takes the focus, to try presenting and resizing.
+namespace sg.d3d12.pictures
+
+shareable extern service User {
+    fn create_window(
+        extra: u32, @ptr class: [u16], @ptr title: [u16], style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64,
+        module: u64, param: u64,
+    ) -> u64 = "CreateWindowExW"
+    fn destroy(hwnd: u64) -> i32 = "DestroyWindow"
+    fn show(hwnd: u64, how: i32) -> i32 = "ShowWindow"
+    fn place(hwnd: u64, after: u64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos"
+    fn inside(hwnd: u64, mut r: Inside) -> i32 = "GetClientRect"
+    fn peek(mut m: Message, hwnd: u64, from: u32, to: u32, remove: u32) -> i32 = "PeekMessageW"
+    fn dispatch(m: Message) -> i64 = "DispatchMessageW"
+    fn foreground() -> u64 = "GetForegroundWindow"
+}
+
+@derive(Copy)
+@repr(C)
+struct Message { hwnd: u64 = 0, what: u32 = 0, w: u64 = 0, l: i64 = 0, time: u32 = 0, x: i32 = 0, y: i32 = 0, more: u32 = 0 }
+
+@derive(Copy)
+@repr(C)
+struct Inside { l: i32 = 0, t: i32 = 0, r: i32 = 0, b: i32 = 0 }
+
+/// 200 frames in a small window that changes its size. It must never take the focus, someone may be typing: it's made with
+/// WS_EX_NOACTIVATE and shown with SW_SHOWNOACTIVATE. Run it only when presenting itself has changed, the pictures need none.
+fn try_window(warp: bool) needs { sg.d3d12.Native, User, std.Unsafe, std.sys.Stdio } fails { sg.com.Failed } {
+    let before = User.foreground()
+    // The system's own procedure does all this needs. "Static" is a class that always exists.
+    let style: u32 = 0x00cf0000
+    // Not activated, and a tool window so that it isn't in the taskbar
+    let hwnd = User.create_window(0x08000080, std.sys.utf8_to_utf16_nul("Static"), std.sys.utf8_to_utf16_nul("Sanguine"), style, 60, 60, 320, 240, 0, 0, 0, 0)
+    if hwnd == 0 { fail sg.com.Failed { code: 0, what: "CreateWindowExW" } }
+    let _ = User.show(hwnd, 4)
+    let done = try present_many(hwnd, warp)
+    let kept = User.foreground() == before
+    let _ = User.destroy(hwnd)
+    std.sys.Stdio.eprintln("the window in front stayed the same: $kept")
+    done?
+}
+
+fn pump() needs { User } {
+    let m: Message = .{}
+    while User.peek(mut m, 0, 0, 0, 1) != 0 { let _ = User.dispatch(m) }
+}
+
+fn present_many(hwnd: u64, warp: bool) needs { sg.d3d12.Native, User, std.Unsafe, std.sys.Stdio } fails { sg.com.Failed } {
+    let card: sg.d3d12.Card = if warp { .Warp } else { .Display }
+    let r: Inside = .{}
+    let _ = User.inside(hwnd, mut r)
+    let gpu = sg.d3d12.open_window(hwnd, r.r.to_u32(), r.b.to_u32(), .{ card, debug: true, timing: true })?
+    gpu.use_blur()
+    let start = std.perf.now_ns()
+    let (late, hidden, resized): (u32, u32, u32) = (0, 0, 0)
+    for i in 0i32..200 {
+        pump()
+        if i >= 50 && i < 150 {
+            // Not activated, not in front, not moved
+            let _ = User.place(hwnd, 0, 0, 0, 320 + (i - 50), 240 + (i - 50) / 2, 0x16)
+        }
+        let _ = User.inside(hwnd, mut r)
+        if !gpu.wait_for_frame() { late += 1 }
+        if r.r.to_u32() != gpu.w || r.b.to_u32() != gpu.h { resized += 1 }
+        let d = gpu.render(moving(r.r.to_u32(), r.b.to_u32(), i.to_f32()))?
+        if d.hidden { hidden += 1 }
+        assert !d.lost
+    }
+    let took = (std.perf.now_ns() - start).to_f32() / 1e6
+    std.sys.Stdio.eprintln("200 frames in $took ms, $late late, $hidden hidden, $resized resized, now ${gpu.w} x ${gpu.h}")
+    for m in gpu.messages() { std.sys.Stdio.eprintln(m) }
+    gpu.close()
+}
+
+fn moving(w: u32, h: u32, t: f32) -> sg.Scene {
+    let s = blank(w, h, 0x26303a)
+    confetti(mut s, sg.rect(10.0, 10.0, w.to_f32() - 20.0, h.to_f32() - 20.0))
+    let r = sg.rect(40.0 + (t * 0.05).sin() * 30.0 + 100.0, 60.0, 260.0, 200.0)
+    let e = round_ext(mut s, even(20.0), even(1.0), sg.WHITE.alpha(0.5))
+    let q = aside(mut s, sg.Quad { rect: r, color: hex(0xffffff), a: e })
+    s.steps.push(.Backdrop { quad: q, blur: 14.0 })
+    let _ = draw(mut s, sg.Quad { rect: r, color: hexa(0xffffff, 0.15), a: e })
+    s
+}

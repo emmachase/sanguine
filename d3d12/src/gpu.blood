@@ -1,0 +1,530 @@
+/// The device and what lives as long as it: frames in flight, descriptors, textures, the window's swapchain.
+namespace sg.d3d12
+
+/// Which graphics card to use.
+@derive(Copy, Eq)
+pub enum Card {
+    /// The one the main display is connected to, so nothing has to be copied between cards
+    Display
+    /// The one that needs the least power
+    Saving
+    /// The fastest
+    Fast
+    /// None: Windows' own renderer on the CPU, WARP. Also used when nothing else works.
+    Warp
+}
+
+@derive(Copy)
+pub struct Options {
+    pub card: Card = .Display
+    /// Direct3D's checks, slow. What they say is in [[Gpu.messages]].
+    pub debug: bool = false
+    /// Measure how long the card takes, see [[Gpu.gpu_ms]]
+    pub timing: bool = false
+}
+
+/// Something with pixels on the card. `slot` is its place in the table of textures, `view` that among render targets.
+@derive(Copy)
+struct Texture {
+    object: u64 = 0
+    w: u32 = 0
+    h: u32 = 0
+    mips: u32 = 1
+    format: u32 = 0
+    state: u32 = 0
+    slot: u32 = 0
+    view: u32 = NO_VIEW
+}
+
+/// One of the frames in flight. Its memory is reused when the card is done with `fence`.
+@derive(Copy)
+struct Flight {
+    allocator: u64 = 0
+    fence: u64 = 0
+    /// Written by the CPU, and read by the card over the bus. Copying it to the card first, or writing straight into the
+    /// card's memory, was no faster with 1,000 to 100,000 quads.
+    buffer: u64 = 0
+    mapped: u64 = 0
+    size: u64 = 0
+    /// Two time stamps
+    times: u64 = 0
+    timed: bool = false
+}
+
+/// To release when the card is done with `fence`.
+@derive(Copy)
+struct Retired { texture: Texture, fence: u64 }
+
+struct Shader { code: Vec<u8>, pipeline: u64 = 0 }
+
+/// The renderer. It isn't freed by itself, see [[Gpu.close]]. Use it from one thread.
+pub struct Gpu {
+    pub options: Options
+    pub hwnd: u64 = 0
+    pub w: u32
+    pub h: u32
+    /// How long the card took for the last frame it finished, with [[Options.timing]]
+    pub gpu_ms: f32 = 0.0
+    /// How often the device was lost
+    pub losses: u32 = 0
+    priv lost_at: u64 = 0
+
+    priv factory: u64 = 0
+    priv device: u64 = 0
+    priv queue: u64 = 0
+    priv list: u64 = 0
+    priv fence: u64 = 0
+    priv fence_event: u64 = 0
+    /// The last one given to the queue
+    priv fence_value: u64 = 0
+    priv flights: Vec<Flight> = []
+    priv flight: u64 = 0
+    priv retired: Vec<Retired> = []
+    /// Commands are being recorded
+    priv recording: bool = false
+
+    priv root: u64 = 0
+    priv main: u64 = 0
+    /// What the app turned on, see blur.blood, image.blood and custom.blood
+    priv pass_vs: Vec<u8> = []
+    priv blur_ps: Vec<u8> = []
+    priv blur_pipeline: u64 = 0
+    priv mips_ps: Vec<u8> = []
+    priv mips_pipeline: u64 = 0
+    priv shaders: Vec<Shader> = []
+
+    priv table: u64 = 0
+    priv table_cpu: u64 = 0
+    priv table_gpu: u64 = 0
+    priv table_step: u64 = 0
+    priv free_slots: Vec<u32> = []
+    priv next_slot: u32 = OWN_SLOTS
+    priv views: u64 = 0
+    priv views_cpu: u64 = 0
+    priv views_step: u64 = 0
+    priv free_views: Vec<u32> = []
+    priv next_view: u32 = 0
+
+    priv swapchain: u64 = 0
+    priv waitable: u64 = 0
+    /// Something was presented since the last wait
+    priv presented: bool = false
+    priv background: sg.Color = sg.NO_COLOR
+    /// The window's buffers, or the one texture that is drawn to without a window
+    priv targets: Vec<Texture> = []
+    /// Which of them was drawn last
+    priv drawn: u64 = 0
+
+    priv gray: Vec<Texture> = []
+    priv color: Vec<Texture> = []
+    /// By [[sg.ImageId]]
+    priv images: Vec<Texture> = []
+    priv pool: Vec<Pooled> = []
+
+    priv queries: u64 = 0
+    priv ticks_per_ms: f64 = 1.0
+
+    /// The look of text: DirectWrite's gamma correction and contrast
+    priv gamma: [f32; 4]
+    priv contrast: f32 = 1.0
+    priv frame: Recording = .{}
+}
+
+const NOTHING: SrvDesc = SrvDesc { format: FMT_RGBA8, mips: 1 }
+const NO_VIEW: u32 = 0xffffffff
+/// The table of textures, see shaders/common.hlsl
+const TABLE_SIZE: u32 = 16384
+const GRAY_PAGES: u32 = 1
+const COLOR_PAGES: u32 = 65
+const MAX_PAGES: u32 = 64
+/// The renderer's layers, then the pictures by their id
+const OWN_SLOTS: u32 = 129
+const FIRST_IMAGE: u32 = 1024
+const VIEWS: u32 = 512
+const IN_FLIGHT: u64 = 2
+const BACK_BUFFERS: u32 = 3
+const SWAP_FLAGS: u32 = 0x40
+
+/// A renderer for a window. `w` and `h` are the size of its inside in pixels.
+pub fn open_window(hwnd: u64, w: u32, h: u32, options: Options = .{}) -> Gpu
+needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    open_any(hwnd, w, h, options)?
+}
+
+/// A renderer that draws into memory, see [[Gpu.read_back]].
+pub fn open_headless(w: u32, h: u32, options: Options = .{}) -> Gpu
+needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    open_any(0, w, h, options)?
+}
+
+priv fn open_any(hwnd: u64, w: u32, h: u32, options: Options) -> Gpu
+needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    let gpu = Gpu { options, hwnd, w: std.num.max(w, 1), h: std.num.max(h, 1), gamma: gamma_numbers(1.8) }
+    let made = try gpu.build()
+    if made is .Err(e) {
+        gpu.close()
+        fail e
+    }
+    gpu
+}
+
+/// Makes everything from the device on. What an app registered stays valid, but textures are empty.
+fn Gpu.build(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    if gpu.options.debug {
+        let debug: u64 = 0
+        if Sys.debug_interface(IID_DEBUG, mut debug) >= 0 {
+            Calls.call_plain(sg.com.slot(debug, 3), debug)
+            sg.com.release(mut debug)
+        }
+    }
+    let flags: u32 = if gpu.options.debug { 1 } else { 0 }
+    sg.com.check(Sys.create_factory(flags, IID_FACTORY4, mut gpu.factory), "CreateDXGIFactory2")?
+    gpu.make_device()?
+    let device = gpu.device
+    sg.com.check(Calls.create_queue(sg.com.slot(device, 8), device, .{}, IID_QUEUE, mut gpu.queue), "CreateCommandQueue")?
+    sg.com.check(Calls.create_fence(sg.com.slot(device, 36), device, 0, 0, IID_FENCE, mut gpu.fence), "CreateFence")?
+    gpu.fence_value = 0
+    if gpu.fence_event == 0 { gpu.fence_event = Sys.create_event(0, 0, 0, 0) }
+
+    sg.com.check(Calls.create_heap(sg.com.slot(device, 14), device, HeapDesc { kind: 0, count: TABLE_SIZE, flags: 1 },
+        IID_HEAP, mut gpu.table), "CreateDescriptorHeap")?
+    let _ = Calls.heap_start(sg.com.slot(gpu.table, 9), gpu.table, mut gpu.table_cpu)
+    let _ = Calls.heap_start(sg.com.slot(gpu.table, 10), gpu.table, mut gpu.table_gpu)
+    gpu.table_step = Calls.increment(sg.com.slot(device, 15), device, 0).to_u64()
+    sg.com.check(Calls.create_heap(sg.com.slot(device, 14), device, HeapDesc { kind: 2, count: VIEWS },
+        IID_HEAP, mut gpu.views), "CreateDescriptorHeap")?
+    let _ = Calls.heap_start(sg.com.slot(gpu.views, 9), gpu.views, mut gpu.views_cpu)
+    gpu.views_step = Calls.increment(sg.com.slot(device, 15), device, 2).to_u64()
+    // Reading a slot without a texture gives transparent black
+    for i in 0..TABLE_SIZE { gpu.describe(0, i, NOTHING) }
+
+    // The root signature is part of the main vertex shader
+    sg.com.check(Calls.create_root(sg.com.slot(device, 16), device, 0, MAIN_VS, MAIN_VS.len(), IID_ROOT, mut gpu.root),
+        "CreateRootSignature")?
+    gpu.main = gpu.make_pipeline(MAIN_VS, MAIN_PS, FMT_BGRA8, OVER)?
+
+    gpu.flights.clear()
+    for _ in 0..IN_FLIGHT {
+        let f: Flight = .{}
+        sg.com.check(Calls.create_allocator(sg.com.slot(device, 9), device, 0, IID_ALLOCATOR, mut f.allocator),
+            "CreateCommandAllocator")?
+        if gpu.options.timing { f.times = gpu.make_buffer(16, HEAP_READBACK, STATE_COPY_DEST)? }
+        gpu.flights.push(f)
+    }
+    gpu.flight = 0
+    let allocator = gpu.flights[0].allocator
+    sg.com.check(Calls.create_list(sg.com.slot(device, 12), device, 0, 0, allocator, 0, IID_LIST, mut gpu.list),
+        "CreateCommandList")?
+    let _ = Calls.call_code(sg.com.slot(gpu.list, 9), gpu.list)
+
+    if gpu.options.timing {
+        sg.com.check(Calls.create_queries(sg.com.slot(device, 39), device, QueryDesc { kind: 1, count: 4 }, IID_QUERIES,
+            mut gpu.queries), "CreateQueryHeap")?
+        let ticks: u64 = 1
+        let _ = Calls.frequency(sg.com.slot(gpu.queue, 16), gpu.queue, mut ticks)
+        gpu.ticks_per_ms = ticks.to_f64() / 1000.0
+    }
+    if gpu.hwnd != 0 { gpu.make_swapchain()? }
+    gpu.make_targets()?
+}
+
+priv fn Gpu.make_device(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    let adapter: u64 = 0
+    let preference: u32 = match gpu.options.card { .Saving => 1, .Fast => 2, _ => 0 }
+    if preference != 0 {
+        let factory6 = sg.com.query(gpu.factory, IID_FACTORY6, "IDXGIFactory6") ?? 0
+        if factory6 != 0 {
+            let _ = Calls.adapter_by_preference(sg.com.slot(factory6, 29), factory6, 0, preference, IID_ADAPTER1, mut adapter)
+        }
+        sg.com.release(mut factory6)
+    }
+    let made: i32 = -1
+    if gpu.options.card != .Warp {
+        made = Sys.create_device(adapter, 0xb000, IID_DEVICE, mut gpu.device)
+        sg.com.release(mut adapter)
+    }
+    if made < 0 {
+        gpu.options.card = .Warp
+        sg.com.check(Calls.warp_adapter(sg.com.slot(gpu.factory, 27), gpu.factory, IID_ADAPTER1, mut adapter),
+            "EnumWarpAdapter")?
+        made = Sys.create_device(adapter, 0xb000, IID_DEVICE, mut gpu.device)
+        sg.com.release(mut adapter)
+        sg.com.check(made, "D3D12CreateDevice")?
+    }
+}
+
+fn Gpu.make_pipeline(gpu: Gpu, vs: [u8], ps: [u8], format: u32, blend: Blend) -> u64
+needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    let desc = PipelineDesc {
+        root: gpu.root,
+        vs: Sys.address(vs, 0, 0), vs_len: vs.len(), ps: Sys.address(ps, 0, 0), ps_len: ps.len(),
+        blend: [blend, REPLACE, REPLACE, REPLACE, REPLACE, REPLACE, REPLACE, REPLACE],
+        format: [format, 0, 0, 0, 0, 0, 0, 0],
+    }
+    let out: u64 = 0
+    sg.com.check(Calls.create_pipeline(sg.com.slot(gpu.device, 10), gpu.device, desc, IID_PIPELINE, mut out),
+        "CreateGraphicsPipelineState")?
+    out
+}
+
+// ---- The window's buffers ----
+
+priv fn Gpu.make_swapchain(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    // Three buffers keep the rate while two are held elsewhere, and sequential allows panels to refresh themselves.
+    // The buffers are read too, by backdrop blur.
+    let desc = SwapDesc {
+        w: gpu.w, h: gpu.h, format: FMT_BGRA8, usage: 0x30, buffers: BACK_BUFFERS, scaling: 1, effect: 3, alpha: 3,
+        flags: SWAP_FLAGS,
+    }
+    let first: u64 = 0
+    sg.com.check(Calls.swapchain_for_window(sg.com.slot(gpu.factory, 15), gpu.factory, gpu.queue, gpu.hwnd, desc, 0, 0,
+        mut first), "CreateSwapChainForHwnd")?
+    // Alt+Enter stays an ordinary key
+    let _ = Calls.window_association(sg.com.slot(gpu.factory, 8), gpu.factory, gpu.hwnd, 2)
+    gpu.swapchain = sg.com.query(first, IID_SWAPCHAIN3, "IDXGISwapChain3")?
+    sg.com.release(mut first)
+    sg.com.check(Calls.set_latency(sg.com.slot(gpu.swapchain, 31), gpu.swapchain, 1), "SetMaximumFrameLatency")?
+    gpu.waitable = Calls.get_u64(sg.com.slot(gpu.swapchain, 33), gpu.swapchain)
+    // The first wait succeeds at once, as if something had been presented
+    gpu.presented = true
+    gpu.background = sg.NO_COLOR
+}
+
+/// The buffers of the swapchain, or a texture without one.
+priv fn Gpu.make_targets(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    gpu.drawn = 0
+    if gpu.swapchain == 0 {
+        let t = gpu.make_texture(gpu.w, gpu.h, 1, FMT_BGRA8, true)?
+        gpu.targets.push(t)
+        return
+    }
+    for i in 0..BACK_BUFFERS {
+        let t = Texture { w: gpu.w, h: gpu.h, format: FMT_BGRA8, state: STATE_PRESENT }
+        sg.com.check(Calls.get_buffer(sg.com.slot(gpu.swapchain, 9), gpu.swapchain, i, IID_RESOURCE, mut t.object),
+            "GetBuffer")?
+        gpu.view_texture(mut t, true)?
+        gpu.targets.push(t)
+    }
+}
+
+/// Changes the size. Do this before rendering a scene of another size, or let [[Gpu.render]] do it.
+pub fn Gpu.resize(mut gpu: Gpu, w: u32, h: u32) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    if w == 0 || h == 0 || (w == gpu.w && h == gpu.h) { return }
+    gpu.wait_idle()?
+    // The swapchain only resizes when nobody holds its buffers, so they go now and not after the next frame
+    while (try gpu.targets.pop()).ok() is .Some(t) { gpu.retired.push(Retired { texture: t, fence: gpu.fence_value }) }
+    gpu.w = w
+    gpu.h = h
+    gpu.collect()
+    if gpu.swapchain != 0 {
+        sg.com.check(Calls.resize_buffers(sg.com.slot(gpu.swapchain, 13), gpu.swapchain, BACK_BUFFERS, w, h, FMT_BGRA8,
+            SWAP_FLAGS), "ResizeBuffers")?
+    }
+    gpu.make_targets()?
+}
+
+/// Waits until the display is ready for the next frame, at most `ms`. Call it before reading input, so what's drawn is
+/// as new as possible. Waits once for each frame presented and returns at once otherwise. False if the time ran out.
+pub fn Gpu.wait_for_frame(mut gpu: Gpu, ms: u32 = 1000) -> bool needs { Native, std.Unsafe } {
+    if gpu.waitable == 0 || !gpu.presented { return true }
+    if Sys.wait(gpu.waitable, ms) != 0 { return false }
+    gpu.presented = false
+    true
+}
+
+/// The handle behind [[Gpu.wait_for_frame]] to wait for together with others, 0 when there's nothing to wait for.
+/// After a wait for it that succeeded call [[Gpu.frame_waited]].
+pub fn Gpu.frame_handle(gpu: Gpu) -> u64 { if gpu.presented { gpu.waitable } else { 0 } }
+pub fn Gpu.frame_waited(mut gpu: Gpu) { gpu.presented = false }
+
+// ---- Waiting for the card ----
+
+fn Gpu.done(gpu: Gpu) -> u64 needs { Native, std.Unsafe } { Calls.get_u64(sg.com.slot(gpu.fence, 8), gpu.fence) }
+
+fn Gpu.wait_for(gpu: Gpu, value: u64) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    if gpu.done() >= value { return }
+    sg.com.check(Calls.event_at(sg.com.slot(gpu.fence, 9), gpu.fence, value, gpu.fence_event), "SetEventOnCompletion")?
+    // After ten seconds the card hangs, and Windows has reset it long before
+    if Sys.wait(gpu.fence_event, 10000) != 0 { fail sg.com.Failed { code: DXGI_HUNG, what: "waiting for the GPU" } }
+}
+
+fn Gpu.signal(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    gpu.fence_value += 1
+    sg.com.check(Calls.signal(sg.com.slot(gpu.queue, 14), gpu.queue, gpu.fence, gpu.fence_value), "Signal")?
+}
+
+fn Gpu.wait_idle(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    gpu.signal()?
+    gpu.wait_for(gpu.fence_value)?
+}
+
+/// Frees what the card is done with.
+fn Gpu.collect(mut gpu: Gpu) needs { Native, std.Unsafe } {
+    let done = gpu.done()
+    let i: u64 = 0
+    while i < gpu.retired.len() {
+        let r = gpu.retired[i]
+        if r.fence > done { i += 1; continue }
+        let t = r.texture
+        sg.com.release(mut t.object)
+        if t.slot != 0 { gpu.describe(0, t.slot, NOTHING) }
+        if t.slot != 0 && t.slot < FIRST_IMAGE { gpu.free_slots.push(t.slot) }
+        if t.view != NO_VIEW { gpu.free_views.push(t.view) }
+        let _ = try gpu.retired.swap_remove(i)
+    }
+}
+
+/// Releases an object and its places in the tables once the frame being made, and all before it, are done.
+fn Gpu.retire(mut gpu: Gpu, t: Texture) { gpu.retired.push(Retired { texture: t, fence: gpu.fence_value + 1 }) }
+
+// ---- Buffers, textures and their places in the tables ----
+
+fn Gpu.make_buffer(gpu: Gpu, size: u64, heap: u32, state: u32) -> u64
+needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    let out: u64 = 0
+    let desc = ResourceDesc { dimension: 1, width: size, height: 1, format: 0, layout: 1 }
+    sg.com.check(Calls.create_resource(sg.com.slot(gpu.device, 27), gpu.device, HeapProps { kind: heap }, 0, desc, state,
+        0, IID_RESOURCE, mut out), "CreateCommittedResource")?
+    out
+}
+
+fn map_buffer(buffer: u64) -> u64 needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    let at: u64 = 0
+    sg.com.check(Calls.map(sg.com.slot(buffer, 8), buffer, 0, 0, mut at), "Map")?
+    at
+}
+
+fn Gpu.make_texture(mut gpu: Gpu, w: u32, h: u32, mips: u32, format: u32, target: bool) -> Texture
+needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    let state = if target { STATE_TARGET } else { STATE_COPY_DEST }
+    let t = Texture { w, h, mips, format, state }
+    let desc = ResourceDesc {
+        dimension: 3, width: w.to_u64(), height: h, mips: mips.to_u16(), format,
+        flags: if target || mips > 1 { 1 } else { 0 },
+    }
+    let made = if target {
+        Calls.create_target(sg.com.slot(gpu.device, 27), gpu.device, HeapProps { kind: HEAP_DEFAULT }, 0, desc, state,
+            ClearValue { format }, IID_RESOURCE, mut t.object)
+    } else {
+        Calls.create_resource(sg.com.slot(gpu.device, 27), gpu.device, HeapProps { kind: HEAP_DEFAULT }, 0, desc, state,
+            0, IID_RESOURCE, mut t.object)
+    }
+    sg.com.check(made, "CreateCommittedResource")?
+    gpu.view_texture(mut t, target)?
+    t
+}
+
+/// Gives a texture its places in the tables.
+fn Gpu.view_texture(mut gpu: Gpu, mut t: Texture, target: bool) needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    t.slot = gpu.take_slot()?
+    gpu.describe(t.object, t.slot, SrvDesc { format: t.format, mips: t.mips })
+    if target {
+        t.view = gpu.take_view()?
+        gpu.describe_target(t.object, t.view, RtvDesc { format: t.format })
+    }
+}
+
+fn Gpu.take_slot(mut gpu: Gpu) -> u32 fails { sg.com.Failed } {
+    if (try gpu.free_slots.pop()).ok() is .Some(i) { return i }
+    if gpu.next_slot >= FIRST_IMAGE { fail sg.com.Failed { code: 0x8007000e, what: "more than 890 layers" } }
+    gpu.next_slot += 1
+    gpu.next_slot - 1
+}
+
+fn Gpu.take_view(mut gpu: Gpu) -> u32 fails { sg.com.Failed } {
+    if (try gpu.free_views.pop()).ok() is .Some(i) { return i }
+    if gpu.next_view >= VIEWS { fail sg.com.Failed { code: 0x8007000e, what: "more than 512 render targets" } }
+    gpu.next_view += 1
+    gpu.next_view - 1
+}
+
+fn Gpu.describe(gpu: Gpu, object: u64, slot: u32, desc: SrvDesc) needs { Native, std.Unsafe } {
+    Calls.create_srv(sg.com.slot(gpu.device, 18), gpu.device, object, desc, gpu.table_cpu + slot.to_u64() * gpu.table_step)
+}
+
+fn Gpu.view_at(gpu: Gpu, view: u32) -> u64 { gpu.views_cpu + view.to_u64() * gpu.views_step }
+
+fn Gpu.describe_target(gpu: Gpu, object: u64, view: u32, desc: RtvDesc) needs { Native, std.Unsafe } {
+    Calls.create_rtv(sg.com.slot(gpu.device, 20), gpu.device, object, desc, gpu.view_at(view))
+}
+
+// ---- The end ----
+
+/// Releases everything. The window has to exist until then.
+pub fn Gpu.close(mut gpu: Gpu) needs { Native, std.Unsafe } {
+    gpu.let_go()
+    if gpu.fence_event != 0 { let _ = Sys.close_handle(gpu.fence_event) }
+    gpu.fence_event = 0
+}
+
+/// Releases all that belongs to the device, whether it still works or not.
+fn Gpu.let_go(mut gpu: Gpu) needs { Native, std.Unsafe } {
+    if gpu.queue != 0 && gpu.fence != 0 { let _ = try gpu.wait_idle() }
+    for t in gpu.targets { let o = t.object; sg.com.release(mut o) }
+    for t in gpu.gray { let o = t.object; sg.com.release(mut o) }
+    for t in gpu.color { let o = t.object; sg.com.release(mut o) }
+    for p in gpu.pool { let o = p.texture.object; sg.com.release(mut o) }
+    for r in gpu.retired { let o = r.texture.object; sg.com.release(mut o) }
+    for t in gpu.images { let o = t.object; sg.com.release(mut o) }
+    for s in mut gpu.shaders { sg.com.release(mut s.pipeline) }
+    for f in mut gpu.flights {
+        sg.com.release(mut f.buffer)
+        sg.com.release(mut f.times)
+        sg.com.release(mut f.allocator)
+    }
+    gpu.targets.clear()
+    gpu.gray.clear()
+    gpu.color.clear()
+    gpu.pool.clear()
+    gpu.retired.clear()
+    gpu.images.clear()
+    gpu.flights.clear()
+    gpu.free_slots.clear()
+    gpu.free_views.clear()
+    gpu.next_view = 0
+    gpu.next_slot = OWN_SLOTS
+    if gpu.waitable != 0 { let _ = Sys.close_handle(gpu.waitable) }
+    gpu.waitable = 0
+    gpu.presented = false
+    gpu.recording = false
+    sg.com.release(mut gpu.swapchain)
+    sg.com.release(mut gpu.queries)
+    sg.com.release(mut gpu.blur_pipeline)
+    sg.com.release(mut gpu.mips_pipeline)
+    sg.com.release(mut gpu.main)
+    sg.com.release(mut gpu.root)
+    sg.com.release(mut gpu.table)
+    sg.com.release(mut gpu.views)
+    sg.com.release(mut gpu.list)
+    sg.com.release(mut gpu.fence)
+    sg.com.release(mut gpu.queue)
+    sg.com.release(mut gpu.device)
+    sg.com.release(mut gpu.factory)
+}
+
+/// What the debug layer has said since the last call, with [[Options.debug]].
+pub fn Gpu.messages(mut gpu: Gpu) -> Vec<str> needs { Native, std.Unsafe } {
+    let out: Vec<str> = []
+    if gpu.device == 0 || !gpu.options.debug { return out }
+    let info = sg.com.query(gpu.device, IID_INFO, "ID3D12InfoQueue") ?? 0
+    if info == 0 { return out }
+    for i in 0..Calls.get_u64(sg.com.slot(info, 8), info) {
+        let size: u64 = 0
+        let _ = Calls.message_size(sg.com.slot(info, 5), info, i, 0, mut size)
+        if size < 32 { continue }
+        let raw: Vec<u8> = Vec.filled(size, 0)
+        let _ = Calls.get_message(sg.com.slot(info, 5), info, i, mut raw.view_of_mut(), mut size)
+        let id = read_u32(raw, 8)
+        // 820: cleared to another color than announced, which windows do. 1424 and above are about shader caches.
+        if id == 820 { continue }
+        let text = std.text.from_utf8_lossy(raw.view_of()[32..size])
+        out.push("${read_u32(raw, 4)} $id: $text")
+    }
+    Calls.call_plain(sg.com.slot(info, 4), info)
+    sg.com.release(mut info)
+    out
+}
+
+priv fn read_u32(b: [u8], at: u64) -> u32 {
+    b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24)
+}

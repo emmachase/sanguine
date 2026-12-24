@@ -1,0 +1,73 @@
+/// Pictures of what needs more than one draw: layers, blurs and custom shaders.
+namespace sg.d3d12.pictures
+
+/// Something with edges and colors to blur.
+fn confetti(mut s: sg.Scene, r: sg.Rect) {
+    for i in 0u32..40 {
+        let x = r.x + (i * 37 % 100).to_f32() * 0.01 * (r.w - 24.0)
+        let y = r.y + (i * 61 % 100).to_f32() * 0.01 * (r.h - 24.0)
+        let color = sg.oklch(0.65, 0.18, i.to_f32() * 0.13).pack()
+        let q = rounded(mut s, sg.rect(x, y, 24.0, 24.0), if i % 2 == 0 { 12.0 } else { 3.0 }, color)
+        let _ = draw(mut s, q)
+    }
+}
+
+fn layers() -> sg.Scene {
+    let s = blank(640, 420, 0xf0f0f0)
+    // Two boxes over each other at half opacity, as one and as two
+    for i in 0u32..2 {
+        let x = 20.0 + i.to_f32() * 130.0
+        if i == 0 { s.steps.push(.Begin { bounds: sg.rect(x, 20.0, 110.0, 90.0), opacity: 0.5, blur: 0.0 }) }
+        let a = if i == 0 { 1.0f32 } else { 0.5 }
+        let q = rounded(mut s, sg.rect(x, 20.0, 70.0, 60.0), 10.0, hexa(0xff3355, a))
+        let _ = draw(mut s, q)
+        let q = rounded(mut s, sg.rect(x + 40.0, 50.0, 70.0, 60.0), 10.0, hexa(0x3355ff, a))
+        let _ = draw(mut s, q)
+        if i == 0 { s.steps.push(.End) }
+    }
+    // One inside another, cut by a clip that turns
+    let x = around(mut s, 340.0, 65.0, 0.05, 1.0, 1.0)
+    let c = clip_to(mut s, .{ rect: sg.rect(290.0, 25.0, 100.0, 80.0), radii: .{ tl: 20.0, tr: 20.0, br: 20.0, bl: 20.0 }, xform: x })
+    s.steps.push(.Begin { bounds: sg.rect(280.0, 10.0, 120.0, 110.0), opacity: 0.9, blur: 0.0, clip: c })
+    stripes(mut s, sg.rect(280.0, 10.0, 120.0, 110.0), 0)
+    s.steps.push(.Begin { bounds: sg.rect(300.0, 30.0, 80.0, 70.0), opacity: 0.5, blur: 0.0 })
+    let _ = draw(mut s, sg.Quad { rect: sg.rect(300.0, 30.0, 80.0, 70.0), color: hex(0x000000) })
+    s.steps.push(.End)
+    s.steps.push(.End)
+    // Blurred by 1, 3, 5, 10 and 24 pixels
+    let at: f32 = 60.0
+    for sigma in [1.0f32, 3.0, 5.0, 10.0, 24.0] {
+        let r = sg.rect(at - 30.0, 160.0, 80.0, 80.0)
+        s.steps.push(.Begin { bounds: grown(r, (sigma * 3.0).ceil()), opacity: 1.0, blur: sigma })
+        let q = rounded(mut s, r, 8.0, hex(0x223344))
+        let _ = draw(mut s, q)
+        s.steps.push(.End)
+        at += 125.0
+    }
+    // Text-like things under glass
+    confetti(mut s, sg.rect(10.0, 290.0, 620.0, 120.0))
+    let at: f32 = 30.0
+    for sigma in [2.0f32, 8.0, 20.0, 60.0] {
+        let r = sg.rect(at, 300.0, 120.0, 100.0)
+        let e = round_ext(mut s, even(20.0), even(1.0), sg.WHITE.alpha(0.7))
+        let q = aside(mut s, sg.Quad { rect: r, color: hex(0xffffff), a: e })
+        s.steps.push(.Backdrop { quad: q, blur: sigma })
+        let _ = draw(mut s, sg.Quad { rect: r, color: hexa(0xffffff, 0.25), a: e })
+        at += 150.0
+    }
+    s
+}
+
+fn customs(id: sg.ShaderId) -> sg.Scene {
+    let s = blank(400, 200, 0x202020)
+    for i in 0u32..2 {
+        let u = Rings { inner: [1.0, 0.8, 0.2, 1.0], outer: [0.4, 0.1, 0.6, 1.0], middle: v(75.0, 75.0), width: 20.0, time: 0.0 }
+        let n = u.numbers()
+        let numbers = put(mut s, [[n[0], n[1], n[2], n[3]], [n[4], n[5], n[6], n[7]], [n[8], n[9], n[10], n[11]], [n[12], n[13], n[14], n[15]]])
+        let e = round_ext(mut s, even(30.0), even(2.0), sg.WHITE)
+        let x = if i == 0 { 0 } else { around(mut s, 295.0, 95.0, 0.05, 1.0, 1.0) }
+        let q = sg.Quad { rect: sg.rect(20.0 + i.to_f32() * 200.0, 20.0, 150.0, 150.0), color: hexa(0xffffff, if i == 0 { 1.0 } else { 0.5 }), a: e, xform: x }
+        s.steps.push(.Custom { quad: aside(mut s, q), shader: id, data: numbers })
+    }
+    s
+}

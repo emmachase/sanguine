@@ -1,0 +1,16 @@
+/// The renderer for Windows, straight on Direct3D 12.
+Package {
+    name: "sanguine.d3d12"
+    src: "src"
+    deps: [
+        Dep { name: "sanguine", source: .Path { path: "../core" } }
+        Dep { name: "sanguine.com", source: .Path { path: "../com" } }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "D3D12CreateDevice", "D3D12GetDebugInterface", "CreateDXGIFactory2", "CreateEventW", "CloseHandle",
+            "WaitForSingleObject", "RtlMoveMemory", "memmove", "@indirect",
+        ]
+        windows: Link { libs: ["d3d12", "dxgi"] }
+    }
+}
