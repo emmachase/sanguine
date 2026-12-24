@@ -10,7 +10,7 @@ sg new <folder>                  a new app
 sg diff <a.png> <b.png> [out.png]  how two pictures differ, and where
 sg [-s name] [--json] <command>  -s when several apps run
 
-<sel> is #key, a ref like e4kd from snap, "Name", or role "Name". Quote it: '#save'
+<sel> is #key, a ref like e4kd from snap, a name, or role "Name". Quote it: '#save'
 "#
 
 /// What a call prints, and whether it went well.

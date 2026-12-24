@@ -32,6 +32,7 @@ test "selectors find by key, role, name, pattern and place" {
     assert selected(ui, "save") == "button \"Save all\" #save"
     assert selected(ui, "button \"Save all\"") == "button \"Save all\" #save"
     assert selected(ui, "\"Save all\"") == "button \"Save all\" #save"
+    assert selected(ui, "Save all") == "button \"Save all\" #save"
     assert selected(ui, "button /^save/i") == "button \"Save all\" #save"
     assert selected(ui, "button#save") == "button \"Save all\" #save"
     assert selected(ui, "#t1 button") == "button \"Delete\""
