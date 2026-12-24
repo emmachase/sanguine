@@ -1,0 +1,640 @@
+/// The model of a text field: caret, selection, undo, composing. It knows nothing of nodes, and the text stays with
+/// the app: every function takes it.
+///
+/// A widget keeps one [[Editor]] per field that has the focus, gives it each event from [[Ui.take_keys]] with
+/// [[Editor.handle]], and paints [[Editor.view]]. Where the lines are comes from [[EditLines]].
+namespace sg
+
+/// The wrapped lines of what [[Editor.view]] returned, for moving up and down and for clicks. The text part of the
+/// layout has them. Lines count from 0 and there's always one, an empty text or a line break at the end makes one too.
+pub trait EditLines {
+    fn total(l: Self) -> u64;
+    /// The bytes of a line, without a line break or the spaces it was wrapped at
+    fn bytes(l: Self, line: u64) -> EditRange;
+    fn x_at(l: Self, line: u64, at: u64) -> f32;
+    /// The place between two characters that's nearest to `x`
+    fn at_x(l: Self, line: u64, x: f32) -> u64;
+}
+
+/// For fields with one line where nobody clicks: all of it is one line, and every byte is a point wide.
+@derive(Copy)
+pub struct OneLine { pub len: u64 }
+
+impl EditLines for OneLine {
+    fn total(l: OneLine) -> u64 { 1 }
+    fn bytes(l: OneLine, line: u64) -> EditRange { EditRange { from: 0, to: l.len } }
+    fn x_at(l: OneLine, line: u64, at: u64) -> f32 { at.to_f32() }
+    fn at_x(l: OneLine, line: u64, x: f32) -> u64 { std.num.min(x.max(0.0).to_u64(), l.len) }
+}
+
+@derive(Copy, Eq)
+pub enum EditMove { Left, Right, WordLeft, WordRight, LineStart, LineEnd, Up, Down, PageUp, PageDown, Start, End }
+
+@derive(Copy, Eq)
+priv enum EditKind { Typed, Backspaced, Deleted, Other }
+
+/// One thing to undo: at `at`, `removed` became `inserted`.
+struct EditStep {
+    at: u64
+    removed: str
+    inserted: str
+    /// The selection before and the caret after
+    anchor: u64
+    caret: u64
+    after: u64
+    kind: EditKind
+    time: f64
+}
+
+/// What a selection grows by while dragging.
+@derive(Copy, Eq)
+priv enum EditGrain { Char, Word, Line }
+
+/// Typing goes into the same step until a pause of this many seconds.
+const EDIT_PAUSE: f64 = 1.0
+const EDIT_STEPS: u64 = 1000
+
+pub struct Editor {
+    /// Bytes, always between two characters. What's between the two is selected.
+    pub caret: u64 = 0
+    pub anchor: u64 = 0
+    /// Where a line is wrapped inside a word, one byte is the end of a line and the start of the next. This is the end.
+    pub at_line_end: bool = false
+
+    /// Enter makes a new line, and pasted line breaks stay
+    pub multiline: bool = false
+    /// A password: shown as dots, can't be copied, and moving by words gives nothing away
+    pub secret: bool = false
+    /// The most characters, as the user counts them. 0 for any number.
+    pub max: u64 = 0
+    /// How many lines Page Up and Page Down go
+    pub page: u64 = 10
+
+    /// What an input method is composing at the caret. The text gets it when it's committed.
+    pub composing: str = ""
+    pub composing_caret: u64 = 0
+
+    /// Where up and down want to go when lines are shorter
+    goal: f32 = UNSET
+    undo: Vec<EditStep> = []
+    redo: Vec<EditStep> = []
+    /// The next edit may still join the last step
+    joining: bool = false
+    grain: EditGrain = .Char
+    pivot: EditRange = .{}
+    known: bool = false
+    seen_hash: u64 = 0
+    seen_len: u64 = 0
+}
+
+/// What an event did to the text, and what the widget has to do.
+pub struct EditReply {
+    pub changed: bool = false
+    /// Enter in a single line, or Ctrl+Enter
+    pub submitted: bool = false
+    /// For [[Ui.copy]]
+    pub copy: Option<str> = .None
+    /// Ask with [[Ui.paste]]
+    pub paste: bool = false
+    /// The editor had a use for the event
+    pub used: bool = false
+}
+
+/// How the text looks right now.
+pub struct EditView {
+    /// With what's being composed in it, dots for a password
+    pub text: str
+    /// These are bytes of this `text`
+    pub caret: u64
+    pub selected: EditRange
+    /// Underlined, what's being composed
+    pub composed: EditRange
+}
+
+pub fn Editor.selection(e: Editor) -> EditRange {
+    if e.caret < e.anchor { EditRange { from: e.caret, to: e.anchor } } else { EditRange { from: e.anchor, to: e.caret } }
+}
+
+pub fn Editor.has_selection(e: Editor) -> bool { e.caret != e.anchor }
+pub fn Editor.is_composing(e: Editor) -> bool { e.composing.len() > 0 }
+pub fn Editor.can_undo(e: Editor) -> bool { e.undo.len() > 0 }
+pub fn Editor.can_redo(e: Editor) -> bool { e.redo.len() > 0 }
+
+/// The selected text, empty for a password.
+pub fn Editor.selected(e: Editor, text: str) -> str {
+    let s = e.selection()
+    if e.secret || s.to > text.len() { return "" }
+    text[s.from..s.to].clone()
+}
+
+/// Notices when the app changed the text by itself, and says so. The caret stays at the end if it was there, otherwise
+/// where it was as far as that still exists. There's nothing to undo then, the steps wouldn't fit anymore.
+/// Everything here calls it, a widget does too before it reads `caret`.
+pub fn Editor.sync(mut e: Editor, text: str) -> bool {
+    let hash = text.hash()
+    if e.known && e.seen_len == text.len() && e.seen_hash == hash { return false }
+    let was_known = e.known
+    let at_end = was_known && e.caret == e.seen_len && !e.has_selection()
+    e.known = true
+    e.seen_len = text.len()
+    e.seen_hash = hash
+    e.caret = if at_end { text.len() } else { caret_near(text, e.caret) }
+    e.anchor = if at_end { text.len() } else { caret_near(text, e.anchor) }
+    e.at_line_end = false
+    e.goal = UNSET
+    e.joining = false
+    e.undo.clear()
+    e.redo.clear()
+    was_known
+}
+
+// Changing the text
+
+/// Puts `with` over bytes `from..to` without a word to anyone.
+fn Editor.splice(mut e: Editor, mut text: str, from: u64, to: u64, with: str) {
+    let out = std.text.with_capacity(text.len() - (to - from) + with.len())
+    out.push(text[..from])
+    out.push(with)
+    out.push(text[to..])
+    text = move out
+    e.seen_len = text.len()
+    e.seen_hash = text.hash()
+    e.at_line_end = false
+    e.goal = UNSET
+}
+
+/// Replaces bytes `from..to` as a step that can be undone, joined to the last one where that's what the user expects.
+fn Editor.edit(mut e: Editor, mut text: str, from: u64, to: u64, with: str, kind: EditKind, now: f64) {
+    let removed = text[from..to].clone()
+    let anchor = e.anchor
+    let caret = e.caret
+    e.splice(mut text, from, to, with)
+    e.caret = caret_near(text, from + with.len())
+    e.anchor = e.caret
+    e.redo.clear()
+    let after = e.caret
+    let joins = e.joining && e.undo.len() > 0 && joins_step(e.undo[e.undo.len() - 1], from, removed, with, kind, now)
+    e.joining = kind != .Other
+    if joins {
+        let last = e.undo.len() - 1
+        match kind {
+            .Backspaced => {
+                removed.push(e.undo[last].removed)
+                e.undo[last].removed = move removed
+                e.undo[last].at = from
+            }
+            .Deleted => e.undo[last].removed.push(removed)
+            _ => e.undo[last].inserted.push(with)
+        }
+        e.undo[last].after = after
+        e.undo[last].time = now
+        return
+    }
+    if e.undo.len() >= EDIT_STEPS { e.undo.drop_front(1) }
+    e.undo.push(EditStep { at: from, removed: move removed, inserted: with.clone(), anchor, caret, after, kind, time: now })
+}
+
+priv fn joins_step(last: EditStep, from: u64, removed: str, with: str, kind: EditKind, now: f64) -> bool {
+    if last.kind != kind || now - last.time >= EDIT_PAUSE { return false }
+    match kind {
+        .Typed => {
+            // A new word is a new step
+            let new_word = ends_blank(last.inserted) && !ends_blank(with)
+            removed.is_empty() && from == last.at + last.inserted.len() && !new_word
+        }
+        .Backspaced => from + removed.len() == last.at
+        .Deleted => from == last.at
+        .Other => false
+    }
+}
+
+priv fn ends_blank(text: str) -> bool {
+    if text.is_empty() { return false }
+    std.text.is_whitespace(std.text.decode_char(text, std.text.char_start_before(text, text.len())).c)
+}
+
+/// `typed` without what doesn't belong in a field, and with line breaks as this field has them.
+fn Editor.cleaned(e: Editor, typed: str) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    while at < typed.len() {
+        let c = std.text.decode_char(typed, at)
+        at += c.len
+        if c.c == '\r' && at < typed.len() && typed.byte(at) == '\n' { continue }
+        let is_break = c.c == '\n' || c.c == '\r' || c.c == 0x2028 || c.c == 0x2029
+        if is_break {
+            // One line copied somewhere often comes with its line break
+            if e.multiline { out.push("\n") } else if at < typed.len() { out.push(" ") }
+        } else if c.c == '\t' || (c.c >= 0x20 && !(c.c >= 0x7f && c.c < 0xa0)) {
+            std.text.push_scalar(mut out, c.c)
+        }
+    }
+    out
+}
+
+/// As much of `typed` as fits over bytes `from..to` with [[Editor.max]].
+fn Editor.fitting(e: Editor, text: str, from: u64, to: u64, move typed: str) -> str {
+    if e.max == 0 { return typed }
+    loop {
+        if typed.is_empty() { return typed }
+        let whole = text[..from].clone()
+        whole.push(typed)
+        whole.push(text[to..])
+        let count = std.text.grapheme_count(whole)
+        if count <= e.max { return typed }
+        // At least so many have to go. Characters may join at the seams, so it's counted again.
+        let end = typed.len()
+        for i in 0..(count - e.max) {
+            if end > 0 { end = std.text.prev_grapheme(typed, end) }
+        }
+        typed = typed[..end].clone()
+    }
+}
+
+/// Types `typed` over the selection. `false` when nothing of it was allowed in.
+pub fn Editor.insert(mut e: Editor, mut text: str, typed: str, now: f64) -> bool {
+    e.put(mut text, typed, .Typed, now)
+}
+
+/// The same for the clipboard, as a step of its own.
+pub fn Editor.paste(mut e: Editor, mut text: str, pasted: str, now: f64) -> bool {
+    e.put(mut text, pasted, .Other, now)
+}
+
+fn Editor.put(mut e: Editor, mut text: str, typed: str, kind: EditKind, now: f64) -> bool {
+    let _ = e.sync(text)
+    let s = e.selection()
+    let clean = e.fitting(text, s.from, s.to, e.cleaned(typed))
+    if clean.is_empty() { return false }
+    e.edit(mut text, s.from, s.to, clean, kind, now)
+    true
+}
+
+/// Deletes the selection, or from the caret to where `go` leads: a character with `.Left`, a word with `.WordRight`,
+/// and so on. Lines here are lines as written, wrapping doesn't matter.
+pub fn Editor.delete(mut e: Editor, mut text: str, go: EditMove, now: f64) -> bool {
+    let _ = e.sync(text)
+    let s = e.selection()
+    if !s.is_empty() {
+        e.edit(mut text, s.from, s.to, "", .Other, now)
+        return true
+    }
+    let at = e.caret
+    let to = match go {
+        .Left => caret_before(text, at)
+        .Right => caret_after(text, at)
+        .WordLeft => if e.secret { 0 } else { word_before(text, at) }
+        .WordRight => if e.secret { text.len() } else { word_after(text, at) }
+        .LineStart => line_around(text, at).from
+        .LineEnd => line_around(text, at).to
+        .Start | .Up | .PageUp => 0
+        .End | .Down | .PageDown => text.len()
+    }
+    if to < at {
+        e.edit(mut text, to, at, "", .Backspaced, now)
+    } else if to > at {
+        e.edit(mut text, at, to, "", .Deleted, now)
+    }
+    to != at
+}
+
+/// Deletes the selection and returns it for the clipboard. Leaves passwords alone.
+pub fn Editor.cut(mut e: Editor, mut text: str, now: f64) -> str {
+    let _ = e.sync(text)
+    let taken = e.selected(text)
+    if taken.len() > 0 { let _ = e.delete(mut text, .Left, now) }
+    taken
+}
+
+pub fn Editor.undo(mut e: Editor, mut text: str) -> bool {
+    let _ = e.sync(text)
+    if e.is_composing() { return false }
+    let popped = e.undo.try_pop()
+    match move popped {
+        .Some(step) => {
+            e.splice(mut text, step.at, step.at + step.inserted.len(), step.removed)
+            e.anchor = step.anchor
+            e.caret = step.caret
+            e.joining = false
+            e.redo.push(move step)
+            true
+        }
+        .None => false
+    }
+}
+
+pub fn Editor.redo(mut e: Editor, mut text: str) -> bool {
+    let _ = e.sync(text)
+    if e.is_composing() { return false }
+    let popped = e.redo.try_pop()
+    match move popped {
+        .Some(step) => {
+            e.splice(mut text, step.at, step.at + step.removed.len(), step.inserted)
+            e.caret = step.after
+            e.anchor = step.after
+            e.joining = false
+            e.undo.push(move step)
+            true
+        }
+        .None => false
+    }
+}
+
+// Input methods
+
+/// What's being composed now, with the caret in bytes of it. Takes the place of the selection. Empty ends it without
+/// a trace, what's committed comes as typed text.
+pub fn Editor.compose(mut e: Editor, mut text: str, composing: str, caret: u64, now: f64) {
+    let _ = e.sync(text)
+    if composing.len() > 0 && e.has_selection() {
+        let s = e.selection()
+        // As typed, so that one undo brings back what was there before the composed text
+        e.edit(mut text, s.from, s.to, "", .Typed, now)
+    }
+    // However long composing takes, it's one go
+    if e.joining && e.undo.len() > 0 { e.undo[e.undo.len() - 1].time = now }
+    e.composing = composing.clone()
+    e.composing_caret = std.text.floor_char_boundary(composing, caret)
+}
+
+pub fn Editor.end_compose(mut e: Editor) {
+    e.composing = ""
+    e.composing_caret = 0
+}
+
+// Moving
+
+/// Puts the caret at a byte of the text, `select` leaves the other end of the selection where it is.
+pub fn Editor.move_to(mut e: Editor, text: str, at: u64, select: bool = false) {
+    let _ = e.sync(text)
+    e.caret = caret_near(text, at)
+    if !select { e.anchor = e.caret }
+    e.at_line_end = false
+    e.goal = UNSET
+    e.joining = false
+}
+
+pub fn Editor.select_all(mut e: Editor, text: str) {
+    e.move_to(text, 0)
+    e.move_to(text, text.len(), true)
+}
+
+/// The line the caret is in.
+pub fn Editor.line<L: EditLines>(e: Editor, text: str, lines: L) -> u64 {
+    line_with(lines, e.to_view(text, e.caret), e.at_line_end)
+}
+
+priv fn line_with<L: EditLines>(lines: L, at: u64, at_line_end: bool) -> u64 {
+    let lo: u64 = 0
+    let hi = lines.total()
+    // The last line that starts at or before `at`
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if lines.bytes(mid).from <= at { lo = mid } else { hi = mid }
+    }
+    if at_line_end && lo > 0 && lines.bytes(lo).from == at && lines.bytes(lo - 1).to == at { lo - 1 } else { lo }
+}
+
+pub fn Editor.go<L: EditLines>(mut e: Editor, text: str, go: EditMove, select: bool, lines: L) {
+    let _ = e.sync(text)
+    let s = e.selection()
+    let leaves = !select && !s.is_empty()
+    match go {
+        .Left => e.move_to(text, if leaves { s.from } else { caret_before(text, e.caret) }, select)
+        .Right => e.move_to(text, if leaves { s.to } else { caret_after(text, e.caret) }, select)
+        .WordLeft => e.move_to(text, if e.secret { 0 } else { word_before(text, e.caret) }, select)
+        .WordRight => e.move_to(text, if e.secret { text.len() } else { word_after(text, e.caret) }, select)
+        .Start => e.move_to(text, 0, select)
+        .End => e.move_to(text, text.len(), select)
+        .LineStart => {
+            let line = e.line(text, lines)
+            e.move_to(text, e.from_view(text, lines.bytes(line).from), select)
+        }
+        .LineEnd => {
+            let line = e.line(text, lines)
+            e.move_in_line(text, lines, line, lines.bytes(line).to, select)
+        }
+        .Up => e.go_lines(text, lines, 1, true, select)
+        .Down => e.go_lines(text, lines, 1, false, select)
+        .PageUp => e.go_lines(text, lines, e.page, true, select)
+        .PageDown => e.go_lines(text, lines, e.page, false, select)
+    }
+}
+
+/// To byte `at` of the view, which is in `line` even if it's also the start of the next.
+fn Editor.move_in_line<L: EditLines>(mut e: Editor, text: str, lines: L, line: u64, at: u64, select: bool) {
+    e.move_to(text, e.from_view(text, at), select)
+    let shown = e.to_view(text, e.caret)
+    e.at_line_end = line + 1 < lines.total() && shown == lines.bytes(line).to && lines.bytes(line + 1).from == shown
+}
+
+/// Up from the first line goes to the start, down from the last to the end.
+fn Editor.go_lines<L: EditLines>(mut e: Editor, text: str, lines: L, by: u64, up: bool, select: bool) {
+    let line = e.line(text, lines)
+    let last = lines.total() - 1
+    let x = if is_set(e.goal) { e.goal } else { lines.x_at(line, e.to_view(text, e.caret)) }
+    if up && line == 0 {
+        e.move_to(text, 0, select)
+    } else if !up && line >= last {
+        e.move_to(text, text.len(), select)
+    } else {
+        let to = if up { line - std.num.min(by, line) } else { std.num.min(line + by, last) }
+        e.move_in_line(text, lines, to, lines.at_x(to, x), select)
+    }
+    e.goal = x
+}
+
+/// The pointer went down at `x` in a line. Two clicks select a word and three a line, `extend` (Shift) moves only the
+/// end of the selection.
+pub fn Editor.press<L: EditLines>(mut e: Editor, text: str, lines: L, line: u64, x: f32, clicks: u32, extend: bool) {
+    let _ = e.sync(text)
+    e.end_compose()
+    let line = std.num.min(line, lines.total() - 1)
+    e.grain = if extend || clicks <= 1 { .Char } else if clicks == 2 { .Word } else { .Line }
+    if extend {
+        e.pivot = EditRange { from: e.anchor, to: e.anchor }
+        e.drag(text, lines, line, x)
+        return
+    }
+    e.pivot = e.unit_at(text, lines, line, x)
+    if e.grain == .Char {
+        e.move_in_line(text, lines, line, lines.at_x(line, x), false)
+    } else {
+        e.move_to(text, e.pivot.from)
+        e.move_to(text, e.pivot.to, true)
+    }
+}
+
+/// The pointer moved while down.
+pub fn Editor.drag<L: EditLines>(mut e: Editor, text: str, lines: L, line: u64, x: f32) {
+    let _ = e.sync(text)
+    let line = std.num.min(line, lines.total() - 1)
+    let unit = e.unit_at(text, lines, line, x)
+    let p = EditRange { from: caret_near(text, e.pivot.from), to: caret_near(text, e.pivot.to) }
+    if unit.from < p.from {
+        e.move_to(text, p.to)
+        e.move_to(text, unit.from, true)
+    } else {
+        e.move_to(text, p.from)
+        if e.grain == .Char {
+            e.move_in_line(text, lines, line, lines.at_x(line, x), true)
+        } else {
+            e.move_to(text, std.num.max(unit.to, p.to), true)
+        }
+    }
+}
+
+/// The character, word or line under the pointer.
+fn Editor.unit_at<L: EditLines>(e: Editor, text: str, lines: L, line: u64, x: f32) -> EditRange {
+    let shown = lines.at_x(line, x)
+    let at = caret_near(text, e.from_view(text, shown))
+    if e.grain == .Char { return EditRange { from: at, to: at } }
+    if e.secret { return EditRange { from: 0, to: text.len() } }
+    if e.grain == .Line { return line_around(text, at) }
+    // `at` is the nearer side of the character, the word needs the character itself
+    let on_left = at > 0 && x < lines.x_at(line, shown)
+    word_around(text, if on_left { std.text.prev_grapheme(text, at) } else { at })
+}
+
+// Showing
+
+const EDIT_DOT: str = "\u{2022}"
+
+/// What to lay out and paint.
+pub fn Editor.view(e: Editor, text: str) -> EditView {
+    let caret = std.text.floor_char_boundary(text, e.caret)
+    let s = e.selection()
+    let out: str = ""
+    push_shown(mut out, text[..caret], e.secret)
+    let from = out.len()
+    push_shown(mut out, e.composing, e.secret)
+    let to = out.len()
+    push_shown(mut out, text[caret..], e.secret)
+    EditView {
+        text: move out,
+        caret: from + shown_len(e.composing[..e.composing_caret], e.secret),
+        selected: EditRange { from: e.to_view(text, s.from), to: e.to_view(text, s.to) },
+        composed: EditRange { from, to },
+    }
+}
+
+priv fn push_shown(mut out: str, text: str, secret: bool) {
+    if !secret {
+        out.push(text)
+        return
+    }
+    for i in 0..std.text.grapheme_count(text) { out.push(EDIT_DOT) }
+}
+
+priv fn shown_len(text: str, secret: bool) -> u64 {
+    if secret { std.text.grapheme_count(text) * EDIT_DOT.len() } else { text.len() }
+}
+
+/// From a byte of the text to one of [[EditView.text]].
+pub fn Editor.to_view(e: Editor, text: str, at: u64) -> u64 {
+    let at = std.text.floor_char_boundary(text, at)
+    let shown = shown_len(text[..at], e.secret)
+    if at > e.caret { shown + shown_len(e.composing, e.secret) } else { shown }
+}
+
+/// From a byte of [[EditView.text]] to one of the text. All of what's being composed is at the caret.
+pub fn Editor.from_view(e: Editor, text: str, shown: u64) -> u64 {
+    let start = shown_len(text[..std.text.floor_char_boundary(text, e.caret)], e.secret)
+    let len = shown_len(e.composing, e.secret)
+    let rest = if shown <= start { shown } else if shown <= start + len { start } else { shown - len }
+    if !e.secret { return caret_near(text, rest) }
+    let at: u64 = 0
+    for i in 0..(rest / EDIT_DOT.len()) { at = caret_after(text, at) }
+    at
+}
+
+// Events
+
+/// Does what an event means in a text field. `now` in seconds, for joining what's typed quickly into one step.
+/// `lines` may be from before the last change, then up and down are only roughly right.
+pub fn Editor.handle<L: EditLines>(mut e: Editor, mut text: str, event: Event, lines: L, now: f64) -> EditReply {
+    let r = EditReply {}
+    match event {
+        .Text(typed) => {
+            e.end_compose()
+            r.changed = e.insert(mut text, typed, now)
+            r.used = true
+        }
+        .Compose { text: composing, caret } => {
+            let before = text.len()
+            e.compose(mut text, composing, caret.to_u64(), now)
+            r.changed = text.len() != before
+            r.used = true
+        }
+        .Paste(pasted) => {
+            r.changed = e.paste(mut text, pasted, now)
+            r.used = true
+        }
+        .KeyDown { key, mods, .. } => {
+            // While composing, keys belong to the input method
+            if !e.is_composing() { r = e.key(mut text, key, mods, lines, now) }
+        }
+        _ => {}
+    }
+    r
+}
+
+/// Ctrl works like Command here and Alt like Option, since no system uses the others for something else in a text.
+fn Editor.key<L: EditLines>(mut e: Editor, mut text: str, key: Key, mods: Mods, lines: L, now: f64) -> EditReply {
+    let r = EditReply { used: true }
+    let go = edit_move_of(key, mods)
+    if go is .Some(way) {
+        if !e.multiline && (key == .Up || key == .Down || key == .PageUp || key == .PageDown) && !mods.super_key {
+            return EditReply {}
+        }
+        e.go(text, way, mods.shift, lines)
+        return r
+    }
+    let word = mods.ctrl || mods.alt
+    let command = (mods.ctrl || mods.super_key) && !mods.alt
+    match key {
+        .Backspace => r.changed = e.delete(mut text, if mods.super_key { .LineStart } else if word { .WordLeft } else { .Left }, now)
+        .Delete => {
+            if mods.shift && !word {
+                r.copy = some_text(e.cut(mut text, now))
+                r.changed = r.copy is .Some(_)
+            } else {
+                r.changed = e.delete(mut text, if word { .WordRight } else { .Right }, now)
+            }
+        }
+        .Enter => {
+            if e.multiline && !command { r.changed = e.insert(mut text, "\n", now) } else { r.submitted = true }
+        }
+        .Insert => {
+            if mods.shift { r.paste = true } else if mods.ctrl { r.copy = some_text(e.selected(text)) } else { r.used = false }
+        }
+        .A if command => e.select_all(text)
+        .C if command => r.copy = some_text(e.selected(text))
+        .X if command => {
+            r.copy = some_text(e.cut(mut text, now))
+            r.changed = r.copy is .Some(_)
+        }
+        .V if command => r.paste = true
+        .Z if command => r.changed = if mods.shift { e.redo(mut text) } else { e.undo(mut text) }
+        .Y if command => r.changed = e.redo(mut text)
+        _ => r.used = false
+    }
+    r
+}
+
+priv fn some_text(move text: str) -> Option<str> { if text.is_empty() { .None } else { .Some(text) } }
+
+fn edit_move_of(key: Key, mods: Mods) -> Option<EditMove> {
+    let word = mods.ctrl || mods.alt
+    match key {
+        .Left => .Some(if mods.super_key { .LineStart } else if word { .WordLeft } else { .Left })
+        .Right => .Some(if mods.super_key { .LineEnd } else if word { .WordRight } else { .Right })
+        .Up => .Some(if mods.super_key { .Start } else { .Up })
+        .Down => .Some(if mods.super_key { .End } else { .Down })
+        .Home => .Some(if mods.ctrl { .Start } else { .LineStart })
+        .End => .Some(if mods.ctrl { .End } else { .LineEnd })
+        .PageUp => .Some(.PageUp)
+        .PageDown => .Some(.PageDown)
+        _ => .None
+    }
+}
