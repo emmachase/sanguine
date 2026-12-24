@@ -1,0 +1,66 @@
+/// Pictures in boxes: where they go, which part of them, and what's outside their edges.
+namespace sg
+
+/// A picture and how it's shown.
+@derive(Copy)
+struct Shown {
+    image: ImageId
+    /// In points, 0 when there's no such picture
+    size: Vec2
+    fit: Fit
+    at: Vec2
+    beyond: Beyond
+    silhouette: bool
+    tint: Color
+}
+
+/// Where all of the picture would be when shown in `r`, which can be larger than `r`. In pixels.
+fn Shown.place(p: Shown, r: Rect, k: f32) -> Rect {
+    if p.fit == .Stretch { return r }
+    let contain = (r.w / p.size.x).min(r.h / p.size.y)
+    let grow = match p.fit {
+        .Cover => (r.w / p.size.x).max(r.h / p.size.y)
+        .Contain => contain
+        .Shrink => contain.min(k)
+        _ => k
+    }
+    let w = p.size.x * grow
+    let h = p.size.y * grow
+    // As in CSS, 0.5 is in the middle whether it's too large or too small
+    let x = (r.w - w) * p.at.x
+    let y = (r.h - h) * p.at.y
+    rect(r.x + if w < r.w { x.round() } else { x }, r.y + if h < r.h { y.round() } else { y }, w, h)
+}
+
+/// The part of `r` that has something of it.
+fn Shown.area(p: Shown, r: Rect, k: f32) -> Rect { if p.beyond == .Clear { r.intersect(p.place(r, k)) } else { r } }
+
+/// Paints it in the box `r`, in pixels. With a `spill` its edges go on that far outside, for a blur that shouldn't
+/// fade there.
+fn Brush.picture(mut b: Brush, s: Spot, r: Rect, radii: Corners, p: Shown, spill: f32) {
+    if p.size.x <= 0.0 || p.size.y <= 0.0 || r.is_empty() { return }
+    let whole = p.place(r, s.k)
+    let area = p.area(r, s.k)
+    if area.is_empty() || whole.is_empty() { return }
+    let beyond = p.beyond
+    if spill > 0.0 {
+        area = area.inset(0.0 - spill)
+        if beyond == .Clear { beyond = .Clamp }
+    }
+    let q = b.boxed(s, area, BoxLook { radii: if area == r { radii } else { Corners {} } })
+    if q.rect.is_empty() { return }
+    q.shape = .Image
+    q.b = p.image.n
+    q.c = b.put([
+        (q.rect.x - whole.x) / whole.w, (q.rect.y - whole.y) / whole.h, q.rect.w / whole.w, q.rect.h / whole.h,
+    ])
+    q.color = p.tint.alpha(s.opacity).pack()
+    let mode: u32 = match beyond {
+        .Clear => 0
+        .Clamp => 2
+        .Repeat => 4
+        .Mirror => 6
+    }
+    q.flags = mode | (if p.silhouette { 8 } else { 0 })
+    let _ = b.put_quad(q)
+}

@@ -1,0 +1,82 @@
+/// One small file for each running app, in a folder of the user's. It says where its keeper listens and has the token
+/// without which that doesn't answer.
+namespace sg.tool
+
+pub struct Session {
+    pub name: str
+    pub port: u16
+    pub token: str
+    pub pid: u32
+    /// The app's path
+    pub program: str
+}
+
+/// Where sessions are, or `SG_HOME`.
+pub fn sessions_folder() -> str needs { std.sys.Env } fails { Trouble } {
+    if std.sys.Env.var_non_empty("SG_HOME") is .Some(p) { return p }
+    if std.sys.Env.var_non_empty("LOCALAPPDATA") is .Some(p) { return "$p/sanguine/sg" }
+    if std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") is .Some(p) { return "$p/sanguine-sg" }
+    if std.sys.Env.var_non_empty("HOME") is .Some(p) { return "$p/.cache/sanguine-sg" }
+    fail Trouble { why: "there's no home folder to keep sessions in, set SG_HOME to one" }
+}
+
+pub fn Session.to_json(s: Session) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"port\":${s.port},\"pid\":${s.pid},\"token\":")
+    std.json.push_str(mut b, s.token)
+    b.push_str(",\"program\":")
+    std.json.push_str(mut b, s.program)
+    b.push_str("}")
+    b.to_str() ?? ""
+}
+
+pub fn Session.from_json(name: str, text: str) -> Option<Session> {
+    try { .Some(read_session(name, text)?) } catch { std.json.Bad => .None }
+}
+
+priv fn read_session(name: str, text: str) -> Session fails { std.json.Bad } {
+    let c = std.json.Cursor.new(text)
+    let port = c.field("port")?.as_u64()?
+    let pid = c.field("pid")?.as_u64()?
+    Session {
+        name: name.clone(), port: (port % 65536).to_u16(), pid: (pid % 0x1_0000_0000).to_u32(),
+        token: c.field("token")?.as_str()?, program: c.field("program")?.as_str()?,
+    }
+}
+
+/// Readable by the user only: 0600 where files have modes, and on Windows the profile folder's own rights.
+pub fn Session.save(s: Session, folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder)?
+    // Readers see all of it or nothing
+    let path = "$folder/${s.name}.json"
+    let _ = try std.sys.Fs.remove("$path.new")
+    write_private("$path.new", s.to_json())?
+    std.sys.Fs.rename("$path.new", path)?
+}
+
+priv fn write_private(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600)?
+    let done = try std.sys.Fs.write_all(fd, text)
+    std.sys.Fs.close_quiet(move fd)
+    if done is .Err { error } { fail error }
+}
+
+pub fn load_session(folder: str, name: str) -> Option<Session> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$folder/$name.json") catch { _ => return .None }
+    Session.from_json(name, text)
+}
+
+pub fn forget_session(folder: str, name: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.remove("$folder/$name.json")
+}
+
+pub fn all_sessions(folder: str) -> Vec<Session> needs { std.sys.Fs } {
+    let out: Vec<Session> = []
+    let files = std.sys.Fs.list(folder) catch { _ => return out }
+    for f in files {
+        if !f.name.ends_with(".json") { continue }
+        let name: str = f.name[0..f.name.len() - 5].clone()
+        if load_session(folder, name) is .Some(s) { out.push(move s) }
+    }
+    out
+}

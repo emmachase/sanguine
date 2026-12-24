@@ -1,0 +1,126 @@
+namespace sg
+
+/// What a renderer does: finds the band, then counts the curves to the right of the point.
+fn wound(b: Bands, p: Vec2) -> i32 {
+    if p.y < b.box.y || p.y >= b.box.bottom() { return 0 }
+    let band = least(((p.y - b.box.y) / b.step).to_u64(), b.first.len() - 2)
+    let turns: i32 = 0
+    for i in b.first[band]..b.first[band + 1] {
+        let c = b.curves[b.list[i]]
+        let down = c.p2.y > c.p0.y
+        let lo = if down { c.p0.y } else { c.p2.y }
+        let hi = if down { c.p2.y } else { c.p0.y }
+        if p.y < lo || p.y >= hi { continue }
+        // Monotone, so halving finds the one place
+        let t0: f32 = 0.0
+        let t1: f32 = 1.0
+        for _ in 0..24u32 {
+            let t = (t0 + t1) * 0.5
+            let y = toward(toward(c.p0, c.p1, t), toward(c.p1, c.p2, t), t).y
+            if (y <= p.y) == down { t0 = t } else { t1 = t }
+        }
+        if toward(toward(c.p0, c.p1, t0), toward(c.p1, c.p2, t0), t0).x > p.x { turns += if down { 1 } else { -1 } }
+    }
+    turns
+}
+
+/// The same by brute force from a fine polygon.
+fn wound_slowly(points: Vec<Vec2>, parts: Vec<PathPart>, p: Vec2) -> i32 {
+    let turns: i32 = 0
+    for part in parts {
+        for i in part.from..part.to {
+            let a = points[i]
+            let b = points[if i + 1 == part.to { part.from } else { i + 1 }]
+            if (a.y <= p.y) == (b.y <= p.y) { continue }
+            if a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) > p.x { turns += if b.y > a.y { 1 } else { -1 } }
+        }
+    }
+    turns
+}
+
+fn check_fill(svg: str, k: f32) -> bool {
+    let d = Path {}
+    d.svg(svg)
+    let m = PathMap { k, at: vec2(3.3, 7.7) }
+    let b = Bands {}
+    outline_curves(d.ops, m, 0.02, mut b.curves)
+    b.sort()
+    let points: Vec<Vec2> = []
+    let parts: Vec<PathPart> = []
+    outline_points(d.ops, m, 0.001, mut points, mut parts)
+    let inside: u32 = 0
+    let wrong: u32 = 0
+    for iy in 0..120u32 {
+        for ix in 0..120u32 {
+            let p = vec2(
+                b.box.x - 2.0 + (b.box.w + 4.0) * (ix.to_f32() + 0.37) / 120.0,
+                b.box.y - 2.0 + (b.box.h + 4.0) * (iy.to_f32() + 0.41) / 120.0,
+            )
+            let slow = wound_slowly(points, parts, p)
+            if slow != 0 { inside += 1 }
+            if wound(b, p) != slow { wrong += 1 }
+        }
+    }
+    // Points that sit within the allowed distance of the outline may differ
+    inside > 200 && wrong <= 12
+}
+
+test "bands say the same as brute force about what's inside" {
+    // A heart of arcs and curves, a ring with a hole the other way around, a star that crosses itself
+    assert check_fill("M12 21C5 15 2 12 2 8a5 5 0 0 1 10-1.5A5 5 0 0 1 22 8c0 4-3 7-10 13z", 4.0)
+    assert check_fill("M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 4a6 6 0 1 1 0 12 6 6 0 0 1 0-12z", 9.0)
+    assert check_fill("M12 1 18 22 1 8H23L6 22Z", 5.0)
+    assert check_fill("M0 0Q20 40 40 0T80 0V50H0", 2.0)
+}
+
+test "every curve is monotone in y" {
+    let d = Path {}
+    d.svg("M0 0C10 50 20-50 30 10S50 90 60 0Q70-20 80 5A20 7 30 1 0 30 60z")
+    let curves: Vec<PathCurve> = []
+    outline_curves(d.ops, .{ k: 3.0 }, 0.05, mut curves)
+    assert curves.len() > 10
+    for c in curves {
+        assert (c.p0.y <= c.p1.y && c.p1.y <= c.p2.y) || (c.p0.y >= c.p1.y && c.p1.y >= c.p2.y)
+    }
+}
+
+test "svg numbers need no space between them" {
+    let d = Path {}
+    d.svg("m1.5.5-2-3e1 1,1h2v-1z")
+    assert d.ops.len() == 6
+    assert d.ops[0] == PathOp { verb: .Move, c: vec2(1.5, 0.5) }
+    assert d.ops[1] == PathOp { verb: .Line, c: vec2(-0.5, -29.5) }
+    assert d.ops[2] == PathOp { verb: .Line, c: vec2(0.5, -28.5) }
+    assert d.ops[3] == PathOp { verb: .Line, c: vec2(2.5, -28.5) }
+    assert d.ops[4] == PathOp { verb: .Line, c: vec2(2.5, -29.5) }
+    assert d.ops[5].verb == .Close
+}
+
+test "smooth curves reflect the last control point" {
+    let d = Path {}
+    d.svg("M0 0C1 2 3 4 5 5s3 1 4 0Q10 0 12 2t2 0")
+    assert d.ops[2] == PathOp { verb: .Cubic, a: vec2(7.0, 6.0), b: vec2(8.0, 6.0), c: vec2(9.0, 5.0) }
+    assert d.ops[4] == PathOp { verb: .Quad, a: vec2(14.0, 4.0), c: vec2(14.0, 2.0) }
+}
+
+test "arc flags can stick together and the arc goes the right way around" {
+    let d = Path {}
+    d.svg("M0 0a5 5 0 0110 0")
+    // Clockwise on screen from left to right goes over the top
+    let points: Vec<Vec2> = []
+    let parts: Vec<PathPart> = []
+    outline_points(d.ops, .{}, 0.01, mut points, mut parts)
+    let top: f32 = 0.0
+    for p in points {
+        assert (vec2(p.x - 5.0, p.y).length() - 5.0).abs() < 0.01
+        top = top.min(p.y)
+    }
+    assert (top + 5.0).abs() < 0.02
+    assert points[points.len() - 1] == vec2(10.0, 0.0)
+}
+
+test "a broken path keeps what came before the mistake" {
+    let d = Path {}
+    d.svg("M0 0L5 5L7 x")
+    assert d.ops.len() == 2
+}

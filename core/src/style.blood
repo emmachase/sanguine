@@ -32,7 +32,7 @@ pub enum Flow {
     Row
     /// On top of each other, each placed by `align` and `justify`
     Stack
-    /// `cols` equal columns, or as many of at least `col_min` as fit
+    /// `cols` equal columns, as many of at least `col_min` as fit, or `columns` with a width each
     Grid
 }
 
@@ -182,6 +182,11 @@ pub struct Style {
     pub wrap: bool = false
     pub cols: u32 = 0
     pub col_min: f32 = UNSET
+    /// A width for each column of a grid, instead of `cols`: `.Fit` is as wide as its widest cell, the rest as in a row
+    pub columns: Vec<Len> = []
+    /// How many columns and rows of a grid this one covers
+    pub span: u32 = 1
+    pub row_span: u32 = 1
     pub scroll_x: bool = false
     pub scroll_y: bool = false
     /// Cuts off what sticks out
@@ -282,6 +287,8 @@ pub struct Style {
     pub cursor: Cursor = .Default
     /// The pointer goes through
     pub ghost: bool = false
+    /// For [[Ui.canvas]]: when it's the same as in the last frame, and not 0, the canvas isn't drawn again
+    pub keep: u64 = 0
     /// Tab stays inside, and what's painted below it can't be pressed. What's above it still can.
     pub modal: bool = false
     /// Tab sees what can have the focus in it as one, and these keys move between them

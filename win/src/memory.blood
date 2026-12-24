@@ -1,0 +1,280 @@
+/// What a window's two threads share: a block from VirtualAlloc with a lock, a few numbers and two rings, one with
+/// events for the app and one with commands for the window. Blood has no globals and neither thread may touch the
+/// other's heap, so longer texts travel as UTF-16 from the process heap and belong to whoever takes them out.
+///
+/// Rule: never call a function that can send a window message while holding the lock or between reading and writing
+/// [[Own]]. The closures of [[with]] and [[with_own]] can't call the system, so they keep it by themselves.
+namespace sg.win
+
+// Where things are in the block
+const AT_LOCK: u64 = 0
+const AT_SHARED: u64 = 64
+/// Only the window's thread touches this
+const AT_OWN: u64 = 1024
+const AT_AREAS: u64 = 2048
+/// For structs and texts the system reads by address, only for the window's thread
+const AT_SCRATCH: u64 = 3072
+const AT_EVENTS: u64 = 4096
+const EVENTS: u32 = 2048
+const AT_COMMANDS: u64 = 135168
+const COMMANDS: u32 = 256
+const BLOCK_SIZE: u64 = 151552
+const REC_SIZE: u64 = 64
+/// Moves, wheels and keys leave this many places for what must not get lost, like releases and closing
+const KEPT_FREE: u32 = 256
+const MAX_AREAS: u64 = 48
+
+/// Kinds of [[Rec]] from the window.
+const E_MOVE: u32 = 1
+const E_LEAVE: u32 = 2
+const E_DOWN: u32 = 3
+const E_UP: u32 = 4
+const E_WHEEL: u32 = 5
+const E_KEY_DOWN: u32 = 6
+const E_KEY_UP: u32 = 7
+const E_TEXT: u32 = 8
+const E_COMPOSE: u32 = 9
+const E_PASTE: u32 = 10
+const E_RESIZE: u32 = 11
+const E_FOCUS: u32 = 12
+const E_DROP: u32 = 13
+const E_DARK: u32 = 14
+const E_REDUCED: u32 = 15
+const E_CLOSE: u32 = 16
+const E_VISIBLE: u32 = 17
+const E_PINCH: u32 = 18
+/// `text` is the key, a 0 and the paths with a 0 behind each. `n`: 0 cancelled, 1 paths, 2 item `m` of a menu.
+const E_ANSWER: u32 = 19
+
+/// Kinds of [[Rec]] to the window.
+const C_SHOW: u32 = 1
+const C_TITLE: u32 = 2
+const C_CURSOR: u32 = 3
+const C_IME: u32 = 4
+const C_COPY: u32 = 5
+const C_PASTE: u32 = 6
+const C_URL: u32 = 7
+const C_PLACE: u32 = 8
+const C_SIZE: u32 = 9
+const C_STATE: u32 = 10
+const C_DARK: u32 = 11
+/// Runs the function at `call` on the window's thread, see [[Calls]]
+const C_CALL: u32 = 12
+
+/// One event or command. What the numbers mean depends on the kind.
+@derive(Copy)
+@repr(C)
+pub struct Rec {
+    pub kind: u32 = 0
+    /// Bits: shift 1, ctrl 2, alt 4, super 8
+    pub mods: u32 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub n: u32 = 0
+    pub m: u32 = 0
+    /// UTF-16 from the process heap, 0 for none
+    pub text: u64 = 0
+    /// In units of UTF-16
+    pub len: u64 = 0
+    /// For [[C_CALL]]
+    pub call: u64 = 0
+    pub data: u64 = 0
+}
+
+/// The filled part of a ring.
+@derive(Copy)
+@repr(C)
+pub struct Ring { pub first: u32 = 0, pub len: u32 = 0 }
+
+@derive(Copy)
+@repr(C)
+struct SharedPart {
+    window: u64 = 0
+    /// Set when there's an event, resets itself
+    event: u64 = 0
+    /// Set by other threads that want the app to run, resets itself
+    poke: u64 = 0
+    /// Set when the app presented, resets itself
+    presented: u64 = 0
+    /// Set when the window exists or failed to
+    ready: u64 = 0
+    events: Ring = .{}
+    commands: Ring = .{}
+    /// The number of [[Area]]s
+    areas: u32 = 0
+    /// The inner size in pixels the app last presented
+    shown_w: u32 = 0
+    shown_h: u32 = 0
+    hz: u32 = 60
+    /// A message that says there are commands is on its way
+    called: bool = false
+    /// The app is closing the window, so nothing waits for it any more
+    closing: bool = false
+    /// The app missed the time limit for a frame in the new size
+    late: bool = false
+    minimized: bool = false
+    maximized: bool = false
+    visible: bool = false
+    /// Someone has a [[Waker]]
+    poke_lent: bool = false
+    /// For dialogs, see [[Options.desktop]]
+    desktop: u64 = 0
+    /// Threads of dialogs that still use this memory
+    guests: u32 = 0
+    /// The thread of the open dialog, 0 without one, and what closes the dialog, see [[Calls]]
+    guest: u32 = 0
+    end_guest: u64 = 0
+    failed: u32 = 0
+    /// Which step of opening failed
+    failed_at: u32 = 0
+}
+
+/// A part of the window that acts like a piece of a title bar, in points.
+@derive(Copy, Eq)
+@repr(C)
+pub struct Area { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub kind: u32 }
+
+fn peek<T: std.Copy>(at: u64) -> T needs { std.Unsafe } { std.ffi.Ptr.from_raw<T>(at).read() }
+fn poke<T: std.Copy>(at: u64, move value: T) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<T>(at).write(move value) }
+
+/// Changes the shared numbers while holding the lock.
+fn with(mem: u64, f: (mut SharedPart) -> ()) needs { Kernel, std.Unsafe } {
+    Kernel.AcquireSRWLockExclusive(mem + AT_LOCK)
+    let s = peek<SharedPart>(mem + AT_SHARED)
+    f(mut s)
+    poke(mem + AT_SHARED, s)
+    Kernel.ReleaseSRWLockExclusive(mem + AT_LOCK)
+}
+
+fn shared(mem: u64) -> SharedPart needs { Kernel, std.Unsafe } {
+    Kernel.AcquireSRWLockExclusive(mem + AT_LOCK)
+    let s = peek<SharedPart>(mem + AT_SHARED)
+    Kernel.ReleaseSRWLockExclusive(mem + AT_LOCK)
+    s
+}
+
+/// The place of the `i`th record of a ring with `cap` places, `i` counted from its first.
+fn ring_place(r: Ring, i: u32, cap: u32) -> u64 { ((r.first + i) % cap).to_u64() * REC_SIZE }
+
+fn ring_push(base: u64, mut r: Ring, cap: u32, rec: Rec) -> bool needs { std.Unsafe } {
+    if r.len >= cap { return false }
+    poke(base + ring_place(r, r.len, cap), rec)
+    r.len += 1
+    true
+}
+
+fn ring_pop(base: u64, mut r: Ring, cap: u32) -> Option<Rec> needs { std.Unsafe } {
+    if r.len == 0 { return .None }
+    let rec = peek<Rec>(base + ring_place(r, 0, cap))
+    r.first = (r.first + 1) % cap
+    r.len -= 1
+    .Some(rec)
+}
+
+/// Moves, sizes and wheels that the app hasn't seen yet become one, so a slow app doesn't fall behind.
+fn merged(last: Rec, next: Rec) -> Option<Rec> {
+    if last.kind != next.kind { return .None }
+    if next.kind == E_MOVE || next.kind == E_RESIZE { return .Some(next) }
+    if next.kind == E_WHEEL && last.n == next.n && last.mods == next.mods {
+        return .Some(Rec { w: last.w + next.w, h: last.h + next.h, ..next })
+    }
+    if next.kind == E_PINCH { return .Some(Rec { w: last.w * next.w, ..next }) }
+    .None
+}
+
+fn may_be_lost(kind: u32) -> bool {
+    kind == E_MOVE || kind == E_WHEEL || kind == E_PINCH || kind == E_DOWN || kind == E_KEY_DOWN || kind == E_TEXT || kind == E_COMPOSE
+}
+
+/// Gives the app an event and wakes it.
+fn send_event(mem: u64, rec: Rec) needs { Kernel, std.Unsafe } {
+    Kernel.AcquireSRWLockExclusive(mem + AT_LOCK)
+    let s = peek<SharedPart>(mem + AT_SHARED)
+    let ok = push_event(mem + AT_EVENTS, mut s.events, rec)
+    poke(mem + AT_SHARED, s)
+    Kernel.ReleaseSRWLockExclusive(mem + AT_LOCK)
+    if !ok { free_text(rec) }
+    let _ = Kernel.SetEvent(s.event)
+}
+
+fn push_event(base: u64, mut ring: Ring, rec: Rec) -> bool needs { std.Unsafe } {
+    if ring.len > 0 {
+        let at = base + ring_place(ring, ring.len - 1, EVENTS)
+        if merged(peek<Rec>(at), rec) is .Some(both) {
+            poke(at, both)
+            return true
+        }
+    }
+    if may_be_lost(rec.kind) && ring.len + KEPT_FREE >= EVENTS { return false }
+    ring_push(base, mut ring, EVENTS, rec)
+}
+
+fn next_event(mem: u64) -> Option<Rec> needs { Kernel, std.Unsafe } {
+    Kernel.AcquireSRWLockExclusive(mem + AT_LOCK)
+    let s = peek<SharedPart>(mem + AT_SHARED)
+    let rec = ring_pop(mem + AT_EVENTS, mut s.events, EVENTS)
+    poke(mem + AT_SHARED, s)
+    Kernel.ReleaseSRWLockExclusive(mem + AT_LOCK)
+    rec
+}
+
+/// Gives the window's thread something to do. A message wakes it, because every loop inside Windows delivers those.
+fn send_command(mem: u64, rec: Rec) needs { Kernel, User, std.Unsafe } {
+    Kernel.AcquireSRWLockExclusive(mem + AT_LOCK)
+    let s = peek<SharedPart>(mem + AT_SHARED)
+    let ok = ring_push(mem + AT_COMMANDS, mut s.commands, COMMANDS, rec)
+    let call = !s.called
+    s.called = true
+    poke(mem + AT_SHARED, s)
+    Kernel.ReleaseSRWLockExclusive(mem + AT_LOCK)
+    if !ok { free_text(rec) }
+    if call && User.PostMessageW(s.window, WM_COMMANDS, 0, 0) == 0 { with(mem) { mut s => s.called = false } }
+}
+
+fn next_command(mem: u64) -> Option<Rec> needs { Kernel, std.Unsafe } {
+    Kernel.AcquireSRWLockExclusive(mem + AT_LOCK)
+    let s = peek<SharedPart>(mem + AT_SHARED)
+    let rec = ring_pop(mem + AT_COMMANDS, mut s.commands, COMMANDS)
+    if rec is .None { s.called = false }
+    poke(mem + AT_SHARED, s)
+    Kernel.ReleaseSRWLockExclusive(mem + AT_LOCK)
+    rec
+}
+
+/// Room for `units` of UTF-16, 0 when there's no memory.
+fn new_text(units: u64) -> u64 needs { Kernel } { Kernel.HeapAlloc(Kernel.GetProcessHeap(), 0, units * 2 + 2) }
+
+fn free_text(rec: Rec) needs { Kernel } {
+    if rec.text != 0 { let _ = Kernel.HeapFree(Kernel.GetProcessHeap(), 0, rec.text) }
+}
+
+/// `rec` with `text` as UTF-16 that ends in 0.
+fn rec_with(rec: Rec, text: str) -> Rec needs { Kernel, std.Unsafe } {
+    let units = wide(text)
+    let at = new_text(units.len())
+    if at == 0 { return rec }
+    write_units(at, units)
+    Rec { text: at, len: units.len() - 1, ..rec }
+}
+
+fn write_units(at: u64, units: [u16]) needs { std.Unsafe } {
+    let to = std.ffi.MutPtr.from_raw<u16>(at)
+    for i in 0..units.len() { to.write_at(i, units[i]) }
+}
+
+fn read_units(at: u64, n: u64) -> Vec<u16> needs { std.Unsafe } {
+    let from = std.ffi.Ptr.from_raw<u16>(at)
+    let out: Vec<u16> = Vec.with_capacity(n)
+    for i in 0..n { out.push(from.read_at(i)) }
+    out
+}
+
+/// How many units come before the 0.
+fn wide_len(at: u64) -> u64 needs { std.Unsafe } {
+    let from = std.ffi.Ptr.from_raw<u16>(at)
+    let n: u64 = 0
+    while from.read_at(n) != 0 { n += 1 }
+    n
+}

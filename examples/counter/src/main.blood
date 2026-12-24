@@ -1,0 +1,34 @@
+namespace counter
+
+struct App { count: i64 = 0 }
+
+fn view(mut app: App, mut ui: sg.Ui) {
+    let t = ui.theme
+    ui.col(w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 16.0, bg: t.bg) { ui =>
+        ui.text("${app.count}", size: 48.0, weight: .Bold)
+        ui.row(gap: 8.0) { ui =>
+            if button(mut ui, "Less") { app.count -= 1 }
+            if button(mut ui, "More") { app.count += 1 }
+        }
+    }
+}
+
+/// Until there are widgets.
+fn button(mut ui: sg.Ui, label: str) -> bool {
+    let t = ui.theme
+    let clicked = false
+    ui.row(label: label.clone(), role: .Button, pressable: true, pad_x: 16.0, pad_y: 8.0, radius: t.radius, bg: t.raised,
+        hover: .{ bg: t.hover }) { ui =>
+        ui.text(label)
+        clicked = ui.signals().clicked
+    }
+    clicked
+}
+
+pub fn main() {
+    provide { std.Unsafe } { provide { sg.Native } {
+        let app = App {}
+        let win = sg.open(title: "Counter", w: 420.0, h: 280.0)
+        while win.frame() { view(mut app, mut win.ui) }
+    } }
+}

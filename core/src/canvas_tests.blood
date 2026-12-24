@@ -1,0 +1,227 @@
+namespace sg
+
+/// One canvas of 100 x 50 at 10, 10, and nothing else.
+fn paint_canvas(mut ui: Ui, body: (mut Painter) -> ()) needs { Fonts } {
+    paint_view(mut ui) { ui => ui.canvas(left: 10.0, top: 10.0, w: .Px(100.0), h: .Px(50.0), fg: BLUE) { p => body(mut p) } }
+}
+
+test "a canvas draws from its top left in the text color" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let size = Vec2 {}
+        paint_canvas(mut ui) { p =>
+            size = p.size
+            p.rect(rect(1.0, 2.0, 10.0, 5.0))
+            p.circle(vec2(20.0, 20.0), 5.0, color: RED)
+            p.rect(rect(10.0, 10.0, 10.0, 10.0), width: 2.0, radius: 3.0)
+            p.line(vec2(0.0, 5.0), vec2(100.0, 5.0))
+        }
+        assert size == vec2(100.0, 50.0)
+        let q = ui.scene.quads
+        assert q[0].rect == rect(11.0, 12.0, 10.0, 5.0) && q[0].color == BLUE_PACKED && q[0].a == 0
+        assert q[1].rect == rect(25.0, 25.0, 10.0, 10.0) && same_entry(entry(ui, q[1].a), [5.0, 5.0, 5.0, 5.0])
+        // Half the width of the line on each side
+        assert q[2].rect == rect(19.0, 19.0, 12.0, 12.0) && q[2].color == 0
+        assert same_entry(entry(ui, q[2].a), [4.0, 4.0, 4.0, 4.0]) && same_entry(entry(ui, q[2].a + 1), [2.0, 2.0, 2.0, 2.0])
+        assert q[3].shape == .Box && q[3].rect == rect(10.0, 15.0, 100.0, 1.0)
+    }
+}
+
+test "a polyline knows its neighbors and how far along it is" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_canvas(mut ui) { p =>
+            p.polyline([vec2(0.0, 0.0), vec2(30.0, 40.0), vec2(30.0, 40.0), vec2(40.0, 40.0)], width: 2.0, cap: .Round, dash: 4.0)
+            p.polygon([vec2(0.0, 0.0), vec2(10.0, 0.0), vec2(0.0, 10.0)], width: 2.0)
+        }
+        let q = ui.scene.quads
+        assert q.len() == 5 && q[0].shape == .Segment
+        assert q[0].rect == rect(8.0, 8.0, 34.0, 44.0)
+        assert same_entry(entry(ui, 1), [10.0, 10.0, 40.0, 50.0]) && same_entry(entry(ui, 2), [10.0, 10.0, 50.0, 50.0])
+        assert same_entry(entry(ui, 3), [1.0, 1.0, 4.0, 0.0])
+        assert same_entry(entry(ui, 4), [40.0, 50.0, 50.0, 50.0]) && same_entry(entry(ui, 5), [10.0, 10.0, 50.0, 50.0])
+        assert same_entry(entry(ui, 6), [1.0, 1.0, 4.0, 50.0])
+        // Around the triangle: before the first comes the last point, and after the last the second
+        assert same_entry(entry(ui, 8), [10.0, 20.0, 10.0, 20.0])
+        assert same_entry(entry(ui, 13), [10.0, 20.0, 10.0, 10.0]) && same_entry(entry(ui, 14), [20.0, 10.0, 20.0, 10.0])
+    }
+}
+
+test "thin lines are a pixel wide and fainter" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_canvas(mut ui) { p => p.line(vec2(0.0, 0.0), vec2(30.0, 40.0), width: 0.5, color: RED) }
+        assert entry(ui, 3)[0] == 0.5 && ui.scene.quads[0].color == 0x800000ff
+    }
+}
+
+test "dashes with their own space are cut here" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_canvas(mut ui) { p => p.polyline([vec2(0.0, 5.0), vec2(6.0, 5.0), vec2(20.0, 5.0)], dash: 8.0, space: 3.0) }
+        // 0 to 8 around the point at 6, 11 to 19
+        assert ui.scene.quads.len() == 3
+        assert same_entry(entry(ui, 1), [10.0, 15.0, 16.0, 15.0]) && same_entry(entry(ui, 4), [16.0, 15.0, 18.0, 15.0])
+        assert same_entry(entry(ui, 7), [21.0, 15.0, 29.0, 15.0])
+    }
+}
+
+test "arcs and pies are around the middle of their quad" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_canvas(mut ui) { p =>
+            p.arc(vec2(20.0, 20.0), 10.0, 0.25, 0.5, width: 4.0, cap: .Round)
+            p.pie(vec2(20.0, 20.0), 10.0, 0.5, -0.25)
+        }
+        assert ui.scene.quads[0].rect == rect(17.0, 17.0, 26.0, 26.0)
+        assert same_entry(entry(ui, 1), [10.0, 2.0, 0.25, 0.5]) && entry(ui, 2)[0] == 1.0
+        assert same_entry(entry(ui, 3), [10.0, 0.0, 0.25, 0.25]) && ui.scene.quads[1].rect == rect(19.0, 19.0, 22.0, 22.0)
+    }
+}
+
+test "a filled path is written in bands as the scene describes them" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_canvas(mut ui) { p => p.path(color: RED, even_odd: true) { d =>
+            d.move_to(vec2(0.0, 0.0))
+            d.line_to(vec2(10.0, 0.0))
+            d.line_to(vec2(10.0, 12.0))
+            d.close()
+        } }
+        let q = ui.scene.quads[0]
+        assert q.shape == .Path && q.rect == rect(9.0, 9.0, 12.0, 14.0) && q.c == 1 && q.a == 1
+        // Two curves, so two bands of 6 from 10 on. The level line on top isn't one.
+        assert same_entry(entry(ui, 1), [10.0, 6.0, 2.0, 2.0])
+        assert same_entry(entry(ui, 2), [0.0, 2.0, 0.0, 0.0]) && same_entry(entry(ui, 3), [2.0, 2.0, 0.0, 0.0])
+        assert same_entry(entry(ui, 4), [0.0, 1.0, 0.0, 1.0])
+        assert same_entry(entry(ui, 5), [20.0, 10.0, 20.0, 16.0]) && same_entry(entry(ui, 6), [20.0, 22.0, 0.0, 0.0])
+        assert same_entry(entry(ui, 7), [20.0, 22.0, 15.0, 16.0]) && same_entry(entry(ui, 8), [10.0, 10.0, 0.0, 0.0])
+        assert ui.scene.data.len() == 9
+    }
+}
+
+test "scopes move, scale, cut and turn, and end" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_canvas(mut ui) { p =>
+            p.translate(vec2(5.0, 5.0)) { p => p.scale(2.0, vec2(0.0, 0.0)) { p => p.rect(rect(1.0, 1.0, 4.0, 4.0)) } }
+            p.clip(rect(0.0, 0.0, 10.0, 10.0)) { p => p.rect(rect(5.0, 5.0, 20.0, 2.0)) }
+            p.clip(rect(0.0, 0.0, 10.0, 10.0), radius: 5.0) { p => p.rect(rect(0.0, 0.0, 10.0, 10.0)) }
+            p.rotate(0.5, vec2(0.0, 0.0)) { p => p.rect(rect(-10.0, -10.0, 10.0, 10.0)) }
+            p.fade(0.5) { p => p.rect(rect(0.0, 0.0, 10.0, 10.0), color: RED) }
+            p.rect(rect(0.0, 0.0, 10.0, 10.0))
+        }
+        let q = ui.scene.quads
+        assert q[0].rect == rect(17.0, 17.0, 8.0, 8.0)
+        assert q[1].rect == rect(15.0, 15.0, 5.0, 2.0) && q[1].clip == 0
+        assert q[2].clip == 1 && ui.scene.clips[1].radii == corners(5.0)
+        assert q[3].xform == 1 && q[3].rect == rect(0.0, 0.0, 10.0, 10.0)
+        assert q[4].color == 0x800000ff
+        assert q[5].rect == rect(10.0, 10.0, 10.0, 10.0) && q[5].xform == 0 && q[5].clip == 0 && q[5].color == BLUE_PACKED
+    }
+}
+
+test "text goes where its alignment says" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_canvas(mut ui) { p =>
+            p.text(vec2(50.0, 20.0), "ab", size: 10.0)
+            p.text(vec2(50.0, 20.0), "ab", size: 10.0, align: .Center, valign: .Center, color: RED)
+            p.text(vec2(50.0, 20.0), "ab", size: 10.0, align: .End, valign: .End)
+        }
+        // 12 wide and 12 high with the baseline at 9, 7 above it are drawn
+        let q = ui.scene.quads
+        assert q[0].rect == rect(60.0, 32.0, 5.0, 7.0) && q[1].rect.x == 66.0
+        assert q[2].rect == rect(54.0, 26.0, 5.0, 7.0) && q[2].color == RED_PACKED
+        assert q[4].rect == rect(48.0, 20.0, 5.0, 7.0)
+    }
+}
+
+test "sdf shapes keep their joins and one quad covers them" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_canvas(mut ui) { p => p.sdf(color: RED) { s =>
+            s.circle(vec2(20.0, 20.0), 10.0)
+            s.join_box(rect(25.0, 15.0, 20.0, 10.0), 2.0, smooth: 8.0)
+            s.cut_circle(vec2(20.0, 20.0), 4.0)
+        } }
+        let q = ui.scene.quads[0]
+        assert q.shape == .Sdf && q.a == 1 && q.b == 3 && q.c == 0 && q.flags == 0
+        assert q.rect == rect(19.0, 19.0, 39.0, 22.0)
+        assert same_entry(entry(ui, 2), [30.0, 30.0, 10.0, 0.0])
+        assert same_entry(entry(ui, 4), [1.0, 0.0, 8.0, 0.0]) && same_entry(entry(ui, 5), [45.0, 30.0, 10.0, 5.0]) && entry(ui, 6)[0] == 2.0
+        assert same_entry(entry(ui, 7), [0.0, 1.0, 0.0, 0.0])
+    }
+}
+
+test "a shader gets its box and 16 numbers in a step of its own" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_canvas(mut ui) { p =>
+            p.rect(rect(0.0, 0.0, 5.0, 5.0))
+            p.shader(ShaderId { n: 3 }, rect(0.0, 0.0, 20.0, 20.0), [1.0, 2.0, 3.0, 4.0, 5.0])
+        }
+        assert ui.scene.steps.len() == 2
+        assert ui.scene.steps[1] == .Custom { quad: 1, shader: ShaderId { n: 3 }, data: 1 }
+        assert same_entry(entry(ui, 1), [1.0, 2.0, 3.0, 4.0]) && same_entry(entry(ui, 2), [5.0, 0.0, 0.0, 0.0]) && ui.scene.data.len() == 5
+    }
+}
+
+test "an icon fits into its box and is read only once" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        for i in 0u32..2 {
+            paint_view(mut ui) { ui => ui.icon("M0 0H24V24H0Z", w: .Px(12.0), h: .Px(30.0), fg: RED) }
+        }
+        let q = ui.scene.quads[0]
+        // 12 x 12 in the middle, and a pixel around
+        assert q.shape == .Path && q.rect == rect(-1.0, 8.0, 14.0, 14.0) && q.color == RED_PACKED
+        assert ui.brush.icons.paths.len() == 1
+    }
+}
+
+test "a canvas that keeps its drawing isn't run again until version or size change" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let runs: u32 = 0
+        for step in [(1u64, 100.0f32), (1u64, 100.0f32), (2u64, 100.0f32), (2u64, 100.0f32)] {
+            paint_view(mut ui) { ui => ui.canvas(keep: step.0, w: .Px(step.1), h: .Px(50.0)) { p =>
+                runs += 1
+                p.line(vec2(0.0, 0.0), vec2(9.0, 9.0), gradient: linear(RED, BLUE, 0.0))
+                p.path() { d => d.svg("M0 0L9 9H0z") }
+                p.text(vec2(0.0, 0.0), "hi")
+                p.sdf() { s => s.circle(vec2(9.0, 9.0), 3.0) }
+            } }
+            assert ui.scene.quads.len() == 5
+        }
+        assert runs == 2 && ui.scene.same
+    }
+}
+
+test "a large drawing that's kept is a layer the renderer can keep too" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let keeps: Vec<u64> = []
+        for color in [RED, RED, BLUE] {
+            paint_view(mut ui) { ui =>
+                ui.canvas(keep: 7, w: .Px(100.0), h: .Px(50.0)) { p =>
+                    for i in 0u32..300 { p.rect(rect(i.to_f32() * 0.1, 0.0, 9.0, 9.0), color: WHITE) }
+                }
+                ui.block(top: 60.0, w: .Px(9.0), h: .Px(9.0), bg: color)
+            }
+            keeps.push(first_keep(ui))
+        }
+        assert keeps[0] != 0 && keeps[1] == keeps[0] && keeps[2] == keeps[0] && !ui.scene.same
+    }
+}
+
+test "a picture in a canvas is cut to its corners" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let pic = ui.images.add(2, 1, Vec.zeroed_u8(8))
+        paint_canvas(mut ui) { p => p.image(pic, rect(5.0, 5.0, 20.0, 20.0), radius: 4.0, fit: .Cover) }
+        let q = ui.scene.quads[0]
+        assert q.shape == .Image && q.b == pic.n && q.rect == rect(15.0, 15.0, 20.0, 20.0)
+        assert same_entry(entry(ui, q.a), [4.0, 4.0, 4.0, 4.0]) && same_entry(entry(ui, q.c), [0.25, 0.0, 0.5, 1.0])
+    }
+}

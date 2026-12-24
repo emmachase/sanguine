@@ -88,7 +88,7 @@ pub fn Ui.drag_ended(mut ui: Ui) -> bool {
 }
 
 /// Where the pointer is, from the open node's top left.
-pub fn Ui.at(ui: Ui) -> Vec2 { ui.input.pointer.sub(ui.shown_at(ui.here())) }
+pub fn Ui.at(ui: Ui) -> Vec2 { ui.point_from(ui.here(), ui.input.pointer) }
 
 /// Where the pointer is in the window.
 pub fn Ui.pointer(ui: Ui) -> Vec2 { ui.input.pointer }

@@ -84,6 +84,8 @@ Speed
 
 - Labeled arguments are sugar for a last struct argument: `fn f(a: u64, s: Style = .{})` is called `f(1, gap: 8.0)` or
   `f(1)`. `..base` doesn't work among labels, write `f(1, .{ gap: 8.0, ..base })`.
+- Give such a function no other parameter with a default before the last. A struct with one silently takes the labels
+  meant for the last (`g(1, w: 2.0)` with `g(a, v: S = .{}, s: S = .{})` fills `v`), a scalar with one makes labels an error.
 - Attributes: write `needs { .. }` after the return type. `self` is a keyword, name the first parameter something else.
 - `for x in app.items { .. }` with a body that changes `app` is refused, loop over `0..app.items.len()`.
 - A `const` can call plain functions: `const RED: Color = rgb(0xff0000)`.
@@ -104,3 +106,9 @@ Speed
 - Say what isn't obvious, in short plain sentences. `///` on what others use. No comments that repeat the code.
 - Small functions, plain data, no cleverness. Line width about 120.
 - Tests in `*_tests.blood` next to the code, named after what should happen.
+
+## Found while building Sanguine
+
+- Passing `ui.nodes[n]` next to `mut ui.kept[k]` copies the whole node (1400 bytes). Take the `Vec` out with
+  `std.mem.take` first and put it back after.
+- `blood check` and `blood test` of the same checkout at the same time stop each other. Run them one after the other.

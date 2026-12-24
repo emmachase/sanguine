@@ -169,7 +169,7 @@ priv fn row_base_style(ui: Ui, role: Role, l: ListShape, st: ListPlace, reorder:
 fn short_count(n: u64) -> u32 { std.num.min(n, 0xffff_ffff).to_u32() }
 
 /// The background of something selected. Text can be read on it in every color the theme has for text.
-pub fn Theme.picked(t: Theme) -> Color { t.accent.alpha(if t.bg.luminance() < 0.5 { 0.24 } else { 0.09 }) }
+pub fn Theme.picked(t: Theme) -> Color { t.accent.alpha(if t.is_dark() { 0.24 } else { 0.09 }) }
 
 /// Declares row `n` and returns its node, or that of the gap it left when it's dragged.
 priv fn list_row(mut ui: Ui, mut st: ListPlace, c: RowsNow, base: Style, n: i64, body: (mut Ui, u64) -> ()) -> u32 {
@@ -273,25 +273,22 @@ fn Ui.take_note(mut ui: Ui, list: u64, kind: RowNoteKind) -> Option<RowNote> {
     ui.rolls.notes.try_remove(i)
 }
 
-/// The id of a widget in the open node by its key.
-fn Ui.id_here(ui: Ui, key: str) -> u64 { id_of(ui.id() ^ ui.scope, key) }
-
 /// Brings a row of a list, table or grid of tiles into view, by its index. Call it beside the list, in the same node.
 pub fn Ui.show_row(mut ui: Ui, key: str, i: u64) {
-    ui.note(ui.id_here(key), .Show, i, 0)
+    ui.note(ui.id_inside(key), .Show, i, 0)
     ui.declare_again()
 }
 
 /// A row, tile or tab was dragged somewhere else. The app moves it, see [[Moved.apply]].
 pub fn Ui.reordered(mut ui: Ui, key: str) -> Option<Moved> {
-    let n = ui.take_note(ui.id_here(key), .Moved) ?? return .None
+    let n = ui.take_note(ui.id_inside(key), .Moved) ?? return .None
     ui.declare_again()
     .Some(Moved { from: n.a, to: n.b })
 }
 
 /// A row was pressed twice, or Enter was pressed on it. Its rows have to use [[Ui.pick]].
 pub fn Ui.activated(mut ui: Ui, key: str) -> Option<u64> {
-    let n = ui.take_note(ui.id_here(key), .Activated) ?? return .None
+    let n = ui.take_note(ui.id_inside(key), .Activated) ?? return .None
     ui.declare_again()
     .Some(n.a)
 }

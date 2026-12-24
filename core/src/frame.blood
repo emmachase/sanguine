@@ -26,13 +26,17 @@ pub fn Ui.begin(mut ui: Ui, move events: Vec<Event>, now: f64) {
         std.mem.swap(mut ui.marks, mut ui.old_marks)
         std.mem.swap(mut ui.spans, mut ui.old_spans)
         std.mem.swap(mut ui.outlines, mut ui.old_outlines)
+        std.mem.swap(mut ui.brush.pool, mut ui.brush.old_pool)
+        ui.brush.old_frame = ui.frame - 1
     }
     ui.nodes.clear()
     ui.text_pool = ""
     ui.marks.clear()
+    ui.outlines.clear()
+    ui.brush.pool.clear()
+    ui.brush.canvases.clear()
     ui.said.clear()
     ui.spans.clear()
-    ui.outlines.clear()
     ui.wake_at = NEVER
     ui.open.clear()
     ui.scope = 0
@@ -47,6 +51,8 @@ pub fn Ui.finish(mut ui: Ui) -> Outcome needs { Fonts } {
     retire(mut ui)
     layout(mut ui)
     check_reads(mut ui)
+    // A canvas that got another size than it was drawn for is drawn again
+    check_canvases(mut ui)
     if ui.again { return .Again }
     arrange(mut ui)
     move_on(mut ui)

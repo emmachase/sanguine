@@ -1,0 +1,10 @@
+/// Windows on Windows: a thread for each, their input, clipboard and input methods.
+Package {
+    name: "sanguine.win"
+    src: "src"
+    deps: [Dep { name: "sanguine" }, Dep { name: "sanguine.com", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["*", "@indirect"]
+        windows: Link { libs: ["user32", "gdi32", "dwmapi", "imm32", "shell32", "advapi32", "ole32"] }
+    }
+}

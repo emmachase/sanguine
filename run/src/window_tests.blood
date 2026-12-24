@@ -1,0 +1,292 @@
+/// The loop with time and events by hand, and once with a real window on a desktop that's never shown.
+namespace sg
+
+test "headless has its size from the first frame" {
+    provide { std.Unsafe } { provide { Native } {
+        let win = headless(w: 300.0, h: 200.0)
+        assert win.frame()
+        assert win.ui.size == Vec2 { x: 300.0, y: 200.0 }
+        win.resize(400.0, 100.0)
+        assert win.frame()
+        assert win.ui.size == Vec2 { x: 400.0, y: 100.0 }
+    } }
+}
+
+test "time only moves when told" {
+    provide { std.Unsafe } { provide { Native } {
+        let win = headless()
+        for i in 0u32..3 { assert win.frame() && win.ui.now == 0.0 }
+        win.pass(0.25)
+        assert win.frame() && win.ui.now == 0.25
+        assert win.frame() && win.ui.now == 0.25
+    } }
+}
+
+test "closing ends the loop after one more frame" {
+    provide { std.Unsafe } { provide { Native } {
+        let win = headless()
+        assert win.frame()
+        win.send(.Close)
+        assert win.frame() && win.closing
+        assert !win.frame() && !win.is_open() && !win.frame()
+    } }
+}
+
+test "an app can refuse to close, but not its own close" {
+    provide { std.Unsafe } { provide { Native } {
+        let win = headless()
+        assert win.frame()
+        // Nobody asked yet
+        win.keep_open()
+        win.send(.Close)
+        assert win.frame() && win.closing
+        win.keep_open()
+        assert win.frame() && !win.closing
+        win.close()
+        win.keep_open()
+        assert !win.frame()
+    } }
+}
+
+test "copy and paste without a system" {
+    provide { std.Unsafe } { provide { Native } {
+        let win = headless()
+        assert win.frame()
+        win.ui.requests.push(.Copy("text"))
+        win.ui.requests.push(.Paste)
+        assert win.frame()
+        assert win.clipboard == "text"
+    } }
+}
+
+test "input that never settles doesn't stop the loop" {
+    provide { std.Unsafe } { provide { Native } {
+        let win = headless()
+        for i in 0u32..20 {
+            assert win.frame()
+            win.ui.again = true
+        }
+        // It's passed on at last, although nothing was painted
+        assert win.owed || win.passes > 0
+        win.ui.again = false
+        win.passes = 0
+        assert win.frame() && !win.owed
+    } }
+}
+
+test "hidden is said once and showing too" {
+    provide { std.Unsafe } { provide { Native } {
+        let win = headless(hidden: true)
+        assert win.frame() && !win.told
+        win.show()
+        assert win.frame() && win.told
+        win.hide()
+        win.hide()
+        assert win.frame() && !win.told
+        // Covered counts as well, whatever the platform says about the rest
+        win.show()
+        win.covered = true
+        assert win.frame() && !win.told
+        win.covered = false
+        assert win.frame() && win.told
+    } }
+}
+
+test "several windows go on until the last is closed" {
+    provide { std.Unsafe } { provide { Native } {
+        let windows: Vec<Window> = []
+        windows.push(headless())
+        windows.push(headless())
+        assert frames(mut windows)
+        windows[0].close()
+        assert frames(mut windows) && windows.len() == 1
+        windows[0].close()
+        assert !frames(mut windows)
+    } }
+}
+
+test "the parts of an own title bar" {
+    provide { std.Unsafe } { provide { Native } {
+        let win = headless(w: 300.0, h: 200.0)
+        for i in 0u32..3 {
+            assert win.frame()
+            win.ui.row(key: BAR, w: .Fill, h: .Px(30.0)) { ui =>
+                ui.block(key: "menu", w: .Px(40.0), h: .Px(30.0), pressable: true)
+                // Only a picture, the window can be moved with it
+                ui.block(key: "logo", w: .Px(40.0), h: .Px(30.0))
+                ui.block(key: BAR_CLOSE, w: .Px(40.0), h: .Px(30.0), pressable: true)
+            }
+            win.ui.block(key: "below", w: .Px(40.0), h: .Px(30.0), pressable: true)
+        }
+        // Layout isn't this package's, so the places are set by hand
+        let x: f32 = 0.0
+        for i in 0..win.ui.nodes.len() {
+            let node = win.ui.nodes[i].kept
+            let key = win.ui.nodes[i].style.key.clone()
+            let rect = Rect { x, y: 0.0, w: 40.0, h: 30.0 }
+            if key == "window" { rect = Rect { x: 0.0, y: 0.0, w: 300.0, h: 200.0 } } else if key == BAR {
+                rect = Rect { x: 0.0, y: 0.0, w: 300.0, h: 30.0 }
+            } else if key == "below" {
+                rect = Rect { x: 0.0, y: 30.0, w: 40.0, h: 30.0 }
+            } else {
+                x += 40.0
+            }
+            win.ui.kept[node].visible = rect
+        }
+        let areas = bar_areas(win.ui)
+        assert areas.len() == 3
+        assert areas[0] == BarArea { part: .Bar, rect: Rect { x: 0.0, y: 0.0, w: 300.0, h: 30.0 } }
+        assert areas[1] == BarArea { part: .Inside, rect: Rect { x: 0.0, y: 0.0, w: 40.0, h: 30.0 } }
+        assert areas[2] == BarArea { part: .Close, rect: Rect { x: 80.0, y: 0.0, w: 40.0, h: 30.0 } }
+    } }
+}
+
+test "errors say what went wrong" {
+    let why = windows_reason(.Window, 5)
+    assert why.contains("refused") && why.contains("error 5")
+}
+
+@target(os: "windows")
+shareable extern service RunTestSys {
+    fn CreateDesktopW(@ptr name: [u16], device: u64, mode: u64, flags: u32, access: u32, sec: u64) -> u64 = "CreateDesktopW"
+    fn CloseDesktop(desktop: u64) -> i32 = "CloseDesktop"
+}
+priv bundle RunTestAll = { Native, RunTestSys }
+
+/// A window like [[open]] makes it, on a desktop nobody sees.
+priv fn open_unseen(desktop: u64, move options: WindowOptions = .{}) -> Window needs { Native, std.Unsafe } fails { sg.win.NotOpened } {
+    let win = headless(move options)
+    win.host = .Some(Host { win: sg.win.open(sg.win.Options { w: 300.0, h: 200.0, desktop })? })
+    win.queue.clear()
+    win.last = host_now()
+    win.there = !win.options.hidden
+    win.told = true
+    win.showing = win.there
+    win.tell_visible()
+    win
+}
+
+priv fn unseen_desktop() -> u64 needs { RunTestSys } {
+    RunTestSys.CreateDesktopW(sg.win.wide("sanguine-run-tests"), 0, 0, 0, 0x1000_0000, 0)
+}
+
+/// Frames until the window has said all it has to say at the start.
+priv fn settle(mut win: Window) needs { Native, std.Unsafe } {
+    let since = host_now()
+    while host_now() - since < 0.5 {
+        win.ui.wake_in(0.1)
+        assert win.frame()
+    }
+}
+
+test "a real window sleeps until its time comes, or a waker" {
+    provide { std.Unsafe } { provide { RunTestAll } { provide { std.tasks.PoolTasks } {
+        let desktop = unseen_desktop()
+        let win = open_unseen(desktop)?
+        win.options.quiet = true
+        settle(mut win)
+        assert win.told && win.ui.size == Vec2 { x: 300.0, y: 200.0 }
+        // The clock of the tree goes on while it sleeps
+        win.ui.wake_at = NEVER
+        win.ui.wake_in(0.3)
+        let start = host_now()
+        let due = win.ui.wake_at
+        assert win.frame()
+        let slept = host_now() - start
+        assert slept > 0.25 && slept < 1.0
+        assert win.ui.now >= due
+        // Things that move now start at their beginning
+        assert win.ui.dt < 0.04
+
+        let inbox: Inbox<str> = Inbox.new()
+        let to = inbox.sink()
+        let waker = win.waker()
+        scope {
+            let task = fork {
+                sg.win.Kernel.Sleep(100)
+                waker.send(to, "one") && waker.send(to, "two")
+            }
+            let got: Vec<str> = []
+            while got.len() < 2 {
+                assert win.frame()
+                for m in inbox.take() { got.push(m.clone()) }
+            }
+            assert got == ["one", "two"]
+            assert task.join_ok()
+        }
+        inbox.close()
+        assert !waker.send(to, "late")
+        to.release()
+
+        win.close()
+        assert !win.frame()
+        // Late, but harmless
+        waker.wake()
+        let _ = RunTestSys.CloseDesktop(desktop)
+    } } }
+}
+
+test "an app outlives its window" {
+    provide { std.Unsafe } { provide { RunTestAll } {
+        let desktop = unseen_desktop()
+        let win = open_unseen(desktop, WindowOptions { hidden: true, quiet: true })?
+        assert win.frame() && !win.told
+        // Something moves, but nobody sees it, so only the timer counts
+        let frames_seen: u32 = 0
+        let start = host_now()
+        while host_now() - start < 0.6 {
+            win.ui.awake = true
+            win.ui.wake_in(0.2)
+            assert win.frame()
+            frames_seen += 1
+        }
+        assert frames_seen < 8 && !win.told && !win.shown
+        win.show()
+        settle(mut win)
+        assert win.told && win.shown
+        win.hide()
+        settle(mut win)
+        assert !win.told
+        win.show()
+        settle(mut win)
+        assert win.told
+        win.close()
+        assert !win.frame()
+        let _ = RunTestSys.CloseDesktop(desktop)
+    } }
+}
+
+test "without sg.Dialogs a question is cancelled" {
+    provide { std.Unsafe } { provide { RunTestAll } {
+        let desktop = unseen_desktop()
+        let win = open_unseen(desktop, WindowOptions { quiet: true })?
+        settle(mut win)
+        win.ui.ask("open", .OpenFile { title: "Open" })
+        win.do_requests()
+        assert win.queue.any({ e => e is .Answer { key, answer } && key == "open" && answer is .Cancelled })
+        win.close()
+        assert !win.frame()
+        let _ = RunTestSys.CloseDesktop(desktop)
+    } }
+}
+
+/// What a lost device or a covered window do is decided by the stub of the renderer, so the flags are set by hand.
+test "a covered window looks again by itself, a lost frame is drawn again" {
+    provide { std.Unsafe } { provide { RunTestAll } {
+        let desktop = unseen_desktop()
+        let win = open_unseen(desktop, WindowOptions { quiet: true })?
+        settle(mut win)
+        win.covered = true
+        let start = host_now()
+        assert win.rest_for() <= LOOK_AGAIN && win.may_rest()
+        assert win.frame()
+        assert host_now() - start < LOOK_AGAIN + 0.3 && !win.covered
+        settle(mut win)
+        assert win.may_rest()
+        win.owed = true
+        assert !win.may_rest()
+        win.close()
+        assert !win.frame()
+        let _ = RunTestSys.CloseDesktop(desktop)
+    } }
+}

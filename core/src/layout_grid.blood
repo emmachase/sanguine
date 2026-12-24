@@ -1,0 +1,344 @@
+/// Grids: which columns and rows a cell covers, and how wide and high those are.
+///
+/// Cells go from left to right, and into the next row when there isn't room. A cell takes the first place after the one
+/// before it where all of its `span` columns are free, so it flows around what still reaches down from above with
+/// `row_span`. Holes stay empty, the order is always the one of the children. A `span` wider than the grid is cut to it.
+/// A row that no cell starts in doesn't exist, so a `row_span` past the last row is cut to it, and a large one simply
+/// means all the way down.
+///
+/// Without `columns` all are equally wide. With it, a column has a [[Len]] as if it were a child of a row:
+///   - `.Fit` is as wide as its widest cell. When there's too little room, all of these get narrower in proportion to
+///     what they can give, down to their longest word, and texts in them wrap.
+///   - `.Fill` and `.Share` divide what the others leave, and are never narrower than the longest word. Texts wrap.
+///   - `.Px` stays as it is, and `.Part` is of the inside of the grid.
+/// When it's too narrow even so, columns stick out at the right. Room that nobody fills stays empty there.
+///
+/// `min_w` and `max_w` of a cell count for how much it asks of its columns. The column isn't limited by them: a cell with
+/// a `max_w` in a wider column is placed in it with `align`, which is for both directions.
+///
+/// A cell over several columns asks only for what they're missing together. If some of them fill, these take it in
+/// proportion to their shares and the others don't grow. Otherwise the `.Fit` ones do, each by the same. `.Px` never
+/// grows, and what doesn't fit in it sticks out. Cells with a smaller `span` are asked first.
+///
+/// Rows are as high as their highest cell and never lower. A row with a cell that fills shares what's left of the height.
+/// `row_span` works like `span`: what's missing goes to the rows that fill, or to all of them evenly. When a cell over
+/// several rows fills and none of its rows does so already, they all do.
+///
+/// Cells with `Align.Baseline` stand on one line with the others of the row they start in, and at the left of their column.
+namespace sg
+
+/// Buffers for grids, which stay from frame to frame.
+struct GridWork {
+    /// The `columns` of all grids, from [[LBox.track]] on
+    columns: Vec<Len> = []
+    /// The first row that's free again, for every column
+    free: Vec<u32> = []
+}
+
+/// Row spans are cut to this, so that rows can be counted without a check.
+priv const MOST_ROWS: u32 = 10000
+
+/// Notes the columns of a grid.
+fn LBox.use_columns(mut b: LBox, mut work: GridWork, columns: Vec<Len>) {
+    if columns.len() == 0 { return }
+    b.track = work.columns.len().to_u32()
+    b.cols = columns.len().to_u32()
+    for len in columns { work.columns.push(len) }
+}
+
+/// Notes how many columns and rows a cell covers.
+fn LBox.use_spans(mut b: LBox, s: Style) {
+    b.span = std.num.max(s.span, 1)
+    b.row_span = std.num.min(std.num.max(s.row_span, 1), MOST_ROWS)
+}
+
+/// Finds the place of every cell of grid `i`, whose number of columns is known.
+priv fn place_cells(mut boxes: Vec<LBox>, mut work: GridWork, i: u32) {
+    let cols = boxes[i].cols
+    work.free.clear()
+    for _ in 0..cols { work.free.push(0) }
+    let row: u32 = 0
+    let col: u32 = 0
+    let at = boxes[i].first
+    while at != NIL {
+        let span = std.num.min(boxes[at].span, cols)
+        loop {
+            let whole = col == 0
+            // How many columns next to each other are free up to `col`
+            let run: u32 = 0
+            while col < cols && run < span {
+                run = if work.free[col] <= row { run + 1 } else { 0 }
+                col += 1
+            }
+            if run == span { break }
+            col = 0
+            row = if whole { next_free(work.free, row) } else { row + 1 }
+        }
+        boxes[at].span = span
+        boxes[at].col = col - span
+        boxes[at].row = row
+        for c in col - span..col { work.free[c] = row + boxes[at].row_span }
+        at = boxes[at].next
+    }
+    drop_empty_rows(mut boxes, i)
+}
+
+/// The next row where another column gets free, after `row` had no room.
+priv fn next_free(free: Vec<u32>, row: u32) -> u32 {
+    let next: u32 = NIL
+    for f in free {
+        if f > row { next = std.num.min(next, f) }
+    }
+    next
+}
+
+/// Counts only rows that a cell starts in. Cells are in the order of their rows.
+priv fn drop_empty_rows(mut boxes: Vec<LBox>, i: u32) {
+    let at = boxes[i].first
+    let last = boxes[at].row
+    let row: u32 = 0
+    while at != NIL {
+        let own = boxes[at].row
+        if own != last { row += 1 }
+        last = own
+        if boxes[at].row_span > 1 {
+            let end = own + boxes[at].row_span
+            let rows: u32 = 1
+            let seen = own
+            let below = boxes[at].next
+            while below != NIL && boxes[below].row < end {
+                if boxes[below].row != seen { rows += 1 }
+                seen = boxes[below].row
+                below = boxes[below].next
+            }
+            boxes[at].row_span = rows
+        }
+        boxes[at].row = row
+        at = boxes[at].next
+    }
+}
+
+@inline
+priv fn LBox.track_from(b: LBox, a: u64) -> u64 { (if a == 0 { b.col } else { b.row }).to_u64() }
+
+@inline
+priv fn LBox.track_count(b: LBox, a: u64) -> u64 { (if a == 0 { b.span } else { b.row_span }).to_u64() }
+
+/// How little room the cells of grid `i` can do with and how much they want, without the padding.
+/// Going down, `flex` has the rows afterwards.
+fn measure_grid(mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, mut work: GridWork, a: u64, i: u32) -> (f32, f32) {
+    if a == 0 {
+        if boxes[i].cols == 0 && !is_set(boxes[i].col_min) { boxes[i].cols = 1 }
+        // With `col_min` it's not known yet how many there are
+        if boxes[i].cols > 0 { place_cells(mut boxes, mut work, i) }
+        if boxes[i].track == NIL { return measure_equal(boxes, i) }
+    }
+    ask_cells(boxes, mut flex, work, a, i, UNSET)
+    let low: f32 = 0.0
+    let fit: f32 = 0.0
+    let share: f32 = 0.0
+    let weights: f32 = 0.0
+    for t in flex {
+        low += t.low
+        if a == 0 && t.weight > 0.0 {
+            share = share.max(t.basis / t.weight)
+            weights += t.weight
+        } else {
+            fit += t.basis
+        }
+    }
+    let gaps = boxes[i].track_gap(a) * (flex.len() - 1).to_f32()
+    fit += share * weights + gaps
+    (if a == 0 { low + gaps } else { fit }, fit)
+}
+
+@inline
+priv fn LBox.track_gap(b: LBox, a: u64) -> f32 { if a == 0 { b.gap } else { b.gap_cross } }
+
+/// The same for columns that are all as wide as the one that needs the most.
+priv fn measure_equal(boxes: Vec<LBox>, i: u32) -> (f32, f32) {
+    let b = boxes[i]
+    let low: f32 = 0.0
+    let fit: f32 = 0.0
+    let count: u32 = 0
+    let at = b.first
+    while at != NIL {
+        let n = boxes[at].span.to_f32()
+        let gaps = b.gap * (n - 1.0)
+        low = low.max((boxes[at].low_across(0) - gaps) / n)
+        fit = fit.max((boxes[at].fit[0] - gaps) / n)
+        count += boxes[at].span
+        at = boxes[at].next
+    }
+    if b.cols == 0 {
+        // All of them next to each other
+        return (b.col_min, fit.max(b.col_min) * count.to_f32() + b.gap * (count - 1).to_f32())
+    }
+    let gaps = b.gap * (b.cols - 1).to_f32()
+    (low * b.cols.to_f32() + gaps, fit * b.cols.to_f32() + gaps)
+}
+
+/// Fills `flex` with the columns or rows of grid `i`, each with how much its cells need. `inner` is the room there is, or
+/// [[UNSET]] as long as that isn't known.
+priv fn ask_cells(boxes: Vec<LBox>, mut flex: Vec<FlexItem>, work: GridWork, a: u64, i: u32, inner: f32) {
+    let b = boxes[i]
+    flex.clear()
+    if a == 0 {
+        for c in 0..b.cols { flex.push(column_item(work.columns[b.track + c], inner)) }
+    } else {
+        for _ in 0..boxes[b.last].row + 1 { flex.push(column_item(.Fit, inner)) }
+        let at = b.first
+        while at != NIL {
+            let c = boxes[at]
+            if c.own == .Baseline { flex[c.row].base = flex[c.row].base.max(c.stands()) }
+            if c.row_span == 1 { flex[c.row].weight = flex[c.row].weight.max(c.len[1].weight()) }
+            at = c.next
+        }
+    }
+    let gap = b.track_gap(a)
+    let n: u64 = 1
+    while n > 0 {
+        // The next larger span
+        let more: u64 = 0
+        let at = b.first
+        while at != NIL {
+            let c = boxes[at]
+            let count = c.track_count(a)
+            if count == n {
+                let from = c.track_from(a)
+                if a == 1 && n > 1 { fill_rows(mut flex, from, from + n, c.len[1].weight()) }
+                let above = if a == 1 && c.own == .Baseline { flex[from].base - c.stands() } else { 0.0 }
+                widen_tracks(mut flex, from, from + n, gap, c.low_across(a) + above, c.fit[a] + above)
+            } else if count > n && (more == 0 || count < more) {
+                more = count
+            }
+            at = c.next
+        }
+        n = more
+    }
+}
+
+priv fn column_item(len: Len, inner: f32) -> FlexItem {
+    let item = FlexItem { node: NIL, basis: 0.0, low: 0.0, max: std.f32.INFINITY, weight: len.weight(), grows: true }
+    match len {
+        .Px(v) => {
+            item.basis = v
+            item.low = v
+            item.grows = false
+        }
+        .Part(p) => if is_set(inner) {
+            item.basis = p * inner
+            item.grows = false
+        },
+        _ => {}
+    }
+    item
+}
+
+/// Makes the rows of a cell that fills do so too, if none does.
+priv fn fill_rows(mut tracks: Vec<FlexItem>, from: u64, to: u64, weight: f32) {
+    for t in from..to {
+        if tracks[t].weight > 0.0 { return }
+    }
+    for t in from..to { tracks[t].weight = weight / (to - from).to_f32() }
+}
+
+/// Makes room for a cell that covers tracks `from` up to `to`.
+priv fn widen_tracks(mut tracks: Vec<FlexItem>, from: u64, to: u64, gap: f32, low: f32, fit: f32) {
+    let gaps = gap * (to - from - 1).to_f32()
+    let have = gaps
+    let weights: f32 = 0.0
+    let growing: f32 = 0.0
+    for t in from..to {
+        if tracks[t].weight > 0.0 { weights += tracks[t].weight } else {
+            have += tracks[t].basis
+            if tracks[t].grows { growing += 1.0 }
+        }
+    }
+    let missing = fit - have
+    let lows = gaps
+    let give: f32 = 0.0
+    for t in from..to {
+        let weight = tracks[t].weight
+        if weight > 0.0 {
+            tracks[t].basis = tracks[t].basis.max(missing * weight / weights)
+        } else if weights == 0.0 && tracks[t].grows && missing > 0.0 {
+            tracks[t].basis += missing / growing
+        }
+        lows += tracks[t].low
+        give += (tracks[t].basis - tracks[t].low).max(0.0)
+    }
+    // The smallest sizes go up in proportion to how far they're from the preferred ones, so they never pass those
+    if low <= lows || give <= 0.0 { return }
+    let part = ((low - lows) / give).min(1.0)
+    for t in from..to { tracks[t].low += (tracks[t].basis - tracks[t].low).max(0.0) * part }
+}
+
+/// Gives the cells of grid `i` their size and place.
+fn arrange_grid(mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, mut work: GridWork, a: u64, i: u32, start: f32, inner: f32) {
+    let gap = boxes[i].track_gap(a)
+    if a == 0 && boxes[i].track == NIL {
+        equal_columns(mut boxes, mut flex, mut work, i, inner)
+    } else {
+        ask_cells(boxes, mut flex, work, a, i, inner)
+        let scrolls = boxes[i].scrolls[a]
+        for t in 0..flex.len() {
+            // Rows don't get lower than their cells, and without a limit columns don't get narrower either
+            if a == 1 || (scrolls && flex[t].weight > 0.0) {
+                flex[t].low = flex[t].basis
+            } else if work.columns[boxes[i].track.to_u64() + t].is_share() {
+                flex[t].basis = flex[t].low
+            }
+        }
+        let _ = distribute(mut flex, inner - gap * (flex.len() - 1).to_f32(), a == 0 && !scrolls)
+    }
+    let x = start
+    for t in mut flex {
+        t.at = x
+        x += t.size + gap
+    }
+    let at = boxes[i].first
+    while at != NIL {
+        let from = boxes[at].track_from(a)
+        let to = from + boxes[at].track_count(a) - 1
+        let room = if from == to { flex[from].size } else { flex[to].at + flex[to].size - flex[from].at }
+        boxes[at].put(a, flex[from].at, room, room, boxes[at].own, true)
+        if a == 1 && boxes[at].own == .Baseline { boxes[at].at[1] += flex[from].base - boxes[at].stands() }
+        at = boxes[at].next
+    }
+}
+
+priv fn equal_columns(mut boxes: Vec<LBox>, mut flex: Vec<FlexItem>, mut work: GridWork, i: u32, inner: f32) {
+    let gap = boxes[i].gap
+    if boxes[i].cols == 0 {
+        boxes[i].cols = ((inner + gap + WRAP_SLACK) / (boxes[i].col_min + gap).max(1.0)).max(1.0).to_u32()
+        place_cells(mut boxes, mut work, i)
+    }
+    let cols = boxes[i].cols
+    let item = column_item(.Fit, inner)
+    item.size = ((inner - gap * (cols - 1).to_f32()) / cols.to_f32()).max(0.0)
+    flex.clear()
+    for _ in 0..cols { flex.push(item) }
+}
+
+/// Where the first line of text in grid `i` stands, right after [[measure_grid]] for its height.
+fn grid_base(boxes: Vec<LBox>, rows: Vec<FlexItem>, i: u32) -> f32 {
+    let y = boxes[i].before[1]
+    let row: u32 = 0
+    let at = boxes[i].first
+    while at != NIL {
+        let c = boxes[at]
+        while row < c.row {
+            y += rows[row].basis + boxes[i].gap_cross
+            row += 1
+        }
+        if is_set(c.base) {
+            if c.own == .Baseline { return y + rows[row].base }
+            let h = boxes[i].gap_cross * (c.row_span - 1).to_f32()
+            for r in row..row + c.row_span { h += rows[r].basis }
+            return y + c.base + moved(c.own, h - c.fit[1])
+        }
+        at = c.next
+    }
+    UNSET
+}

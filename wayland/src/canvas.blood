@@ -1,0 +1,65 @@
+/// Pictures in memory as a window's contents, without a graphics device. For tests and for when there's no Vulkan.
+namespace sg.wayland
+
+@derive(Copy)
+struct Page { buffer: u64 = 0, at: u64 = 0, size: u64 = 0, w: u32 = 0, h: u32 = 0, free: bool = true }
+
+/// Two pages that take turns.
+pub struct Canvas { pages: [Page; 2] = [.{}, .{}] }
+
+/// Shows `pixels`, premultiplied BGRA and `px_w` x `px_h` big. False when the compositor still reads both pages, then
+/// it has to be tried again after the next [[Window.wait]]. Call [[Window.begin_frame]] before.
+pub fn Canvas.show(mut c: Canvas, mut w: Window, pixels: [u8]) -> bool needs { Native, std.Unsafe } fails { Failed } {
+    assert pixels.len() == w.px_w.to_u64() * w.px_h.to_u64() * 4
+    if w.shm == 0 { fail Failed { why: "The compositor takes no pictures from memory (wl_shm)" } }
+    for gone in std.mem.take(mut w.released) {
+        for i in 0u64..2 { if c.pages[i].buffer == gone { c.pages[i].free = true } }
+    }
+    let i: u64 = if c.pages[0].free { 0 } else { 1 }
+    if !c.pages[i].free { return false }
+    if c.pages[i].w != w.px_w || c.pages[i].h != w.px_h {
+        drop_page(w, c.pages[i])
+        c.pages[i] = make_page(w)?
+    }
+    let page = c.pages[i]
+    let _ = Call.copy(Sys.dlsym(0, c_text("memcpy").view_of()), page.at, pixels)
+    c.pages[i].free = false
+    w.wire.send(w.surface, 1, [page.buffer, 0, 0])
+    // Everything, in versions that count in points too
+    w.wire.send(w.surface, 2, [0, 0, 0x7fffffff, 0x7fffffff])
+    w.wire.send(w.surface, 6, [])
+    let _ = w.wire.flush()
+    true
+}
+
+/// Before the window is closed.
+pub fn Canvas.close(mut c: Canvas, w: Window) needs { Native, std.Unsafe } {
+    for i in 0u64..2 {
+        drop_page(w, c.pages[i])
+        c.pages[i] = .{}
+    }
+}
+
+priv fn make_page(w: Window) -> Page needs { Native, std.Unsafe } fails { Failed } {
+    let stride = w.px_w.to_u64() * 4
+    let size = stride * w.px_h.to_u64()
+    let fd = Sys.memfd_create(c_text("sanguine").view_of(), 1)
+    if fd < 0 || Sys.ftruncate(fd, size.to_i64()) < 0 { fail Failed { why: "There's no memory for the window's picture" } }
+    // Read and write, shared
+    let at = Sys.mmap(0, size, 3, 1, fd, 0)
+    if at == std.u64.MAX { fail Failed { why: "There's no memory for the window's picture" } }
+    let pool = w.wire.make(w.shm, 0, "wl_shm_pool", 1, [0, fd.to_u64(), size])?
+    // ARGB8888 or XRGB8888, named after the numbers they are, so the bytes are BGRA
+    let format: u64 = if w.see_through { 0 } else { 1 }
+    let buffer = w.wire.make(pool, 0, "wl_buffer", 1, [0, 0, w.px_w.to_u64(), w.px_h.to_u64(), stride, format])?
+    w.wire.end(mut pool, 1)
+    let _ = Sys.close(fd)
+    Page { buffer, at, size, w: w.px_w, h: w.px_h }
+}
+
+priv fn drop_page(w: Window, page: Page) needs { Native, std.Unsafe } {
+    if page.buffer == 0 { return }
+    let buffer = page.buffer
+    w.wire.end(mut buffer, 0)
+    let _ = Sys.munmap(page.at, page.size)
+}

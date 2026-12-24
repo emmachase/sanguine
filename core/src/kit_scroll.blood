@@ -25,7 +25,7 @@ pub fn Ui.scroll(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) {
 const AREA_KEY: str = "area"
 
 /// The id the area in the open node has or will have.
-fn Ui.area_id(ui: Ui) -> u64 { id_of(ui.id() ^ ui.scope, AREA_KEY) }
+fn Ui.area_id(ui: Ui) -> u64 { ui.id_inside(AREA_KEY) }
 
 /// Takes what's about the inside out of a style.
 fn take_area_style(mut s: Style) -> Style {
@@ -33,6 +33,7 @@ fn take_area_style(mut s: Style) -> Style {
         key: AREA_KEY, role: .ScrollArea, w: .Fill, h: .Fill, flow: s.flow, gap: s.gap, gap_cross: s.gap_cross,
         pad: s.pad, pad_x: s.pad_x, pad_y: s.pad_y, pad_l: s.pad_l, pad_t: s.pad_t, pad_r: s.pad_r, pad_b: s.pad_b,
         align: s.align, justify: s.justify, wrap: s.wrap, cols: s.cols, col_min: s.col_min,
+        columns: std.mem.take(mut s.columns),
         scroll_x: s.scroll_x, scroll_y: s.scroll_y, stick_end: s.stick_end, fade: s.fade,
     }
     s.flow = .Column

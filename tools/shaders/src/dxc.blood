@@ -1,0 +1,57 @@
+/// Running dxc and writing what comes out as Blood.
+namespace sg.shaders
+
+/// Microsoft's release from GitHub. The one in the Windows SDK can't write SPIR-V.
+const DXC: str = "C:/tools/dxc-1.10.2611/bin/x64/dxc.exe"
+
+pub struct DxcFailed { pub message: str }
+
+@derive(Copy, Eq)
+pub enum Target { Dxil, Spirv }
+
+/// Compiles function `entry` of a file, `vs` or `ps`. `include` is where Sanguine's shaders are.
+pub fn compile(file: str, include: str, entry: str, target: Target) -> Vec<u8>
+needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { DxcFailed, std.sys.IoError } {
+    let out = "$file.$entry.tmp"
+    let cmd = std.sys.command(std.sys.Env.var("SANGUINE_DXC") ?? DXC)
+    cmd.args = ["-nologo", "-T", "${entry}_6_0", "-E", entry.clone(), "-O3", "-HV", "2021", "-WX", "-I", include.clone(),
+        "-Fo", out.clone()]
+    match target {
+        .Dxil => { for a in ["-Qstrip_debug", "-Qstrip_reflect"] { cmd.args.push(a.clone()) } }
+        .Spirv => {
+            for a in ["-spirv", "-fspv-target-env=vulkan1.2"] { cmd.args.push(a.clone()) }
+            if entry == "vs" { cmd.args.push("-fvk-invert-y") }
+        }
+    }
+    cmd.args.push(file.clone())
+    let done = std.sys.Process.run_status(cmd)?
+    if !(done.status is .Code(0)) { fail DxcFailed { message: std.text.from_utf8_lossy(done.stderr) } }
+    let bytes = std.sys.Fs.read(out)?
+    std.sys.Fs.remove(out)?
+    bytes
+}
+
+const HEX: str = "0123456789abcdef"
+
+/// `const NAME: [u8; n] = b"..";`
+pub fn const_bytes(name: str, bytes: [u8]) -> str {
+    let hex: [u8] = HEX
+    let out = std.bytes.Bytes.with_capacity(bytes.len() * 4 + 64)
+    out.push_str("const $name: [u8; ${bytes.len()}] = b\"")
+    for b in bytes {
+        out.push_byte('\\')
+        out.push_byte('x')
+        out.push_byte(hex[(b >> 4).to_u64()])
+        out.push_byte(hex[(b & 15).to_u64()])
+    }
+    out.push_str("\"\n")
+    out.to_str() ?? ""
+}
+
+/// Reads a file and hands on that it isn't text.
+pub fn read_source(path: str) -> str needs { std.sys.Fs } fails { DxcFailed, std.sys.IoError } {
+    std.sys.Fs.read_text(path) catch {
+        std.Malformed { .. } => { fail DxcFailed { message: "$path isn't UTF-8" } }
+        _ => ?
+    }
+}

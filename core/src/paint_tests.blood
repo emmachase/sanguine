@@ -1,0 +1,706 @@
+namespace sg
+
+/// Stands in for layout and motion: nodes are at `left`, `top` with their `w` and `h` in points, inside their parent.
+fn settle_by_hand(mut ui: Ui) {
+    ui.texts.paras.clear()
+    for n in 0..ui.nodes.len() {
+        let st = ui.nodes[n].style.clone()
+        let parent = ui.nodes[n].parent
+        let r = rect(
+            or_else(st.left, 0.0), or_else(st.top, 0.0),
+            if st.w is .Px(w) { w } else { 0.0 }, if st.h is .Px(h) { h } else { 0.0 },
+        )
+        ui.nodes[n].rect = r
+        let k = ui.nodes[n].kept
+        if parent != NIL {
+            let up = ui.kept[ui.nodes[parent].kept].shown
+            r = r.offset(vec2(up.x, up.y))
+        }
+        ui.kept[k].shown = r
+        let look = st.look()
+        let c = [0.0f32; 32]
+        c[NOW_SCALE] = look.scale
+        c[NOW_ROTATE] = look.rotate
+        c[NOW_OPACITY] = look.opacity
+        c[NOW_BLUR] = look.blur
+        c[NOW_BORDER] = look.border
+        c[NOW_RADIUS] = look.radius
+        put_color(mut c, NOW_BG, look.bg)
+        put_color(mut c, NOW_FG, look.fg)
+        put_color(mut c, NOW_BORDER_COLOR, look.border_color)
+        put_color(mut c, NOW_SHADOW, look.shadow.color)
+        c[NOW_SHADOW + 4] = look.shadow.x
+        c[NOW_SHADOW + 5] = look.shadow.y
+        c[NOW_SHADOW + 6] = look.shadow.blur
+        c[NOW_SHADOW + 7] = look.shadow.spread
+        ui.kept[k].channels.now = c
+        ui.kept[k].channels.to = c
+        ui.kept[k].moving = false
+        if ui.nodes[n].text_to > ui.nodes[n].text_from {
+            // One line of 10 point high boxes, 6 points each
+            ui.nodes[n].para = ui.texts.paras.len().to_u32()
+            let shaped = Shaped {}
+            let count = ui.nodes[n].text_to - ui.nodes[n].text_from
+            for i in 0..count {
+                let c = ui.text_pool.byte((ui.nodes[n].text_from + i).to_u64()).to_u32()
+                shaped.glyphs.push(Glyph { id: c, advance: 6.0, cluster: i })
+            }
+            shaped.runs.push(TextRun { font: 0, first: 0, count, start: 0, end: count, ascent: 8.0, descent: 2.0, line_gap: 0.0 })
+            let own: str = ""
+            own.push(ui.text_pool[ui.nodes[n].text_from.to_u64()..ui.nodes[n].text_to.to_u64()])
+            let size = ui.theme.size
+            let at = n.to_u32()
+            while at != NIL {
+                if is_set(ui.nodes[at].style.size) {
+                    size = ui.nodes[at].style.size
+                    break
+                }
+                at = ui.nodes[at].parent
+            }
+            let w = count.to_f32() * 6.0
+            let line = ParaLine { start: 0, end: count, tail: count, y: 0.0, base: 8.0, h: 10.0, x: 0.0, w }
+            ui.texts.paras.push(Para { text: move own, shaped: move shaped, sizes: [size], spec: TextSpec { size }, lines: [line], w, h: 10.0 })
+        }
+    }
+}
+
+priv fn put_color(mut c: [f32; 32], at: u64, v: Color) {
+    c[at] = v.r
+    c[at + 1] = v.g
+    c[at + 2] = v.b
+    c[at + 3] = v.a
+}
+
+/// A window of 200 x 100 at 100%, declared by the body and painted. Its text is 10 points high.
+fn paint_view(mut ui: Ui, body: (mut Ui) -> ()) needs { Fonts } {
+    ui.size = vec2(200.0, 100.0)
+    ui.theme.size = 10.0
+    ui.sent()
+    ui.begin([], 0.0)
+    body(mut ui)
+    ui.open.clear()
+    ui.motions.whole = true
+    settle_by_hand(mut ui)
+    check_canvases(mut ui)
+    arrange(mut ui)
+    paint(mut ui)
+}
+
+const RED: Color = rgb(0xff0000)
+const RED_PACKED: u32 = 0xff0000ff
+const BLUE: Color = rgb(0x0000ff)
+const BLUE_PACKED: u32 = 0xffff0000
+
+fn entry(ui: Ui, i: u32) -> [f32; 4] { ui.scene.data[i] }
+
+test "a plain box is one quad without an ext" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui => ui.block(left: 10.0, top: 20.0, w: .Px(30.0), h: .Px(40.0), bg: RED) }
+        assert ui.scene.quads.len() == 1
+        let q = ui.scene.quads[0]
+        assert q.rect == rect(10.0, 20.0, 30.0, 40.0)
+        assert q.color == RED_PACKED && q.shape == .Box && q.a == 0 && q.b == 0 && q.c == 0 && q.clip == 0 && q.xform == 0
+        assert ui.scene.steps.len() == 1 && ui.scene.steps[0] == .Quads { first: 0, count: 1 }
+        assert ui.scene.w == 200 && ui.scene.h == 100
+        // Entry 0 of each list isn't used
+        assert ui.scene.data.len() == 1 && ui.scene.clips.len() == 1 && ui.scene.xforms.len() == 1
+    }
+}
+
+test "a box with a border and corners has them in its ext" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.block(w: .Px(50.0), h: .Px(20.0), radius: 30.0, border: 1.0, border_color: BLUE, opacity: 0.5, smooth: 0.6)
+        }
+        let q = ui.scene.quads[0]
+        assert q.color == 0 && q.a == 1
+        // The radius is cut down to half the height
+        assert same_entry(entry(ui, 1), [10.0, 10.0, 10.0, 10.0])
+        assert same_entry(entry(ui, 2), [1.0, 1.0, 1.0, 1.0])
+        assert same_entry(entry(ui, 3), [0.0, 0.0, 1.0, 0.5])
+        assert same_entry(entry(ui, 4), [0.6, 0.0, 0.0, 0.0])
+    }
+}
+
+test "neighbors with the same look share an ext" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.block(w: .Px(50.0), h: .Px(20.0), radius: 4.0, bg: RED)
+            ui.block(left: 60.0, w: .Px(50.0), h: .Px(20.0), radius: 4.0, bg: BLUE)
+        }
+        assert ui.scene.quads[0].a == 1 && ui.scene.quads[1].a == 1 && ui.scene.data.len() == 5
+    }
+}
+
+test "edges snap to whole pixels at rest and don't while moving" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        ui.scale = 1.25
+        paint_view(mut ui) { ui => ui.block(left: 1.0, top: 1.0, w: .Px(10.0), h: .Px(0.1), bg: RED) }
+        // 1.25 to 13.75 becomes 1 to 14, and a thin line keeps a pixel
+        assert ui.scene.quads[0].rect == rect(1.0, 1.0, 13.0, 1.0)
+        let k = ui.nodes[1].kept
+        ui.kept[k].moving = true
+        ui.kept[k].channels.to[0] = 5.0
+        paint(mut ui)
+        assert ui.scene.quads[0].rect == rect(1.25, 1.25, 12.5, 0.125)
+    }
+}
+
+test "a shadow comes first and leaves out its box" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.block(
+                left: 50.0, top: 30.0, w: .Px(40.0), h: .Px(20.0), bg: RED, radius: 4.0,
+                shadow: .{ color: BLACK.alpha(0.5), y: 2.0, blur: 8.0, spread: 1.0 },
+            )
+        }
+        let q = ui.scene.quads[0]
+        assert ui.scene.quads.len() == 2 && q.shape == .Shadow && ui.scene.quads[1].shape == .Box
+        // Sigma is 4, so it reaches 3 * 4 + 1 around the box that casts it
+        assert q.rect == rect(36.0, 18.0, 68.0, 48.0)
+        assert q.color == 0x80000000 && q.a == 1
+        assert same_entry(entry(ui, 1), [49.0, 31.0, 42.0, 22.0])
+        assert same_entry(entry(ui, 2), [5.0, 5.0, 5.0, 5.0])
+        assert same_entry(entry(ui, 3), [4.0, 0.0, 0.0, 0.0])
+        assert same_entry(entry(ui, 4), [50.0, 30.0, 40.0, 20.0])
+        assert same_entry(entry(ui, 5), [4.0, 4.0, 4.0, 4.0])
+    }
+}
+
+test "a gradient lies over the background in one quad" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.block(left: 10.0, w: .Px(100.0), h: .Px(50.0), bg: BLUE, gradient: linear(RED, RED.alpha(0.5), 0.0))
+        }
+        let q = ui.scene.quads[0]
+        assert ui.scene.quads.len() == 1 && q.color == 0xffffffff && q.a == 0 && q.b == 1
+        assert same_entry(entry(ui, 1), [1.0, 2.0, 0.0, 0.0])
+        let line = entry(ui, 2)
+        assert (line[0] - 10.0).abs() < 0.01 && (line[2] - 110.0).abs() < 0.01 && (line[1] - 25.0).abs() < 0.01
+        assert same_entry(entry(ui, 3), [1.0, 0.0, 0.0, 1.0])
+        // Half red over blue
+        assert same_entry(entry(ui, 4), [0.5, 0.0, 0.5, 1.0])
+        assert same_entry(entry(ui, 5), [0.0, 1.0, 0.0, 0.0])
+    }
+}
+
+test "a radial gradient has its radii as parts of the box, or reaches the farthest corner" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.block(w: .Px(100.0), h: .Px(50.0), gradient: Gradient { radius: vec2(0.5, 0.5), ..radial(RED, BLUE) })
+            ui.block(w: .Px(100.0), h: .Px(50.0), gradient: radial(RED, BLUE))
+        }
+        assert same_entry(entry(ui, 2), [50.0, 25.0, 50.0, 25.0])
+        let far = entry(ui, ui.scene.quads[1].b + 1)
+        assert (far[2] - 70.71).abs() < 0.01 && (far[3] - 35.355).abs() < 0.01
+    }
+}
+
+test "text becomes glyphs on the baseline" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui => ui.text("a b", left: 10.3, top: 5.0, pad: 2.0, fg: RED) }
+        // The space isn't drawn
+        assert ui.scene.quads.len() == 2 && ui.scene.atlas.len() == 2
+        let q = ui.scene.quads[0]
+        // The pen is at 12.3, the nearest quarter is 12.25. Mono is 5 x 7 at 10 px and sits on the baseline at 5 + 2 + 8.
+        assert q.shape == .Glyph && q.rect == rect(12.0, 8.0, 5.0, 7.0)
+        assert q.color == RED_PACKED && q.a == (1 | (1 << 16)) && q.b == 0 && q.c == (5 | (7 << 16))
+        // 12 further
+        assert ui.scene.quads[1].rect == rect(24.0, 8.0, 5.0, 7.0)
+    }
+}
+
+test "text takes color and size from around it" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui => ui.col(fg: BLUE, size: 20.0) { ui =>
+            ui.text("a")
+            ui.text("b", place: .Below)
+        } }
+        assert ui.scene.quads[0].color == BLUE_PACKED && ui.scene.quads[0].rect.w == 10.0
+        assert ui.scene.quads[1].color == BLUE_PACKED && ui.scene.quads[1].rect.w == 10.0
+    }
+}
+
+test "parts of a rich text have their own looks" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.text("x", top: 50.0)
+            ui.rich(fg: RED) { p =>
+                p.text("ab")
+                p.text("cd", fg: BLUE, bg: WHITE, underline: true)
+                p.text("e", strike: true)
+            }
+        }
+        // x, the background, a b c d, the line under them, e and the line through it
+        assert ui.scene.quads.len() == 9
+        let q = ui.scene.quads
+        assert q[1].shape == .Box && q[1].rect == rect(12.0, 0.0, 12.0, 10.0) && q[1].color == 0xffffffff
+        assert q[2].color == RED_PACKED && q[3].rect.x == 6.0 && q[3].color == RED_PACKED
+        assert q[4].color == BLUE_PACKED && q[4].rect.x == 12.0 && q[5].rect.x == 18.0
+        assert q[6].rect == rect(12.0, 9.0, 12.0, 1.0) && q[6].color == BLUE_PACKED
+        assert q[7].rect.x == 24.0 && q[8].rect == rect(24.0, 5.0, 6.0, 1.0) && q[8].color == RED_PACKED
+    }
+}
+
+test "floats come after everything else and siblings go by z" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.col(w: .Px(1.0), h: .Px(1.0), bg: rgb(1)) { ui =>
+                ui.col(place: .Below, w: .Px(1.0), h: .Px(1.0), bg: rgb(6)) { ui =>
+                    ui.block(place: .Below, w: .Px(1.0), h: .Px(1.0), bg: rgb(8))
+                    ui.block(w: .Px(1.0), h: .Px(1.0), bg: rgb(7))
+                }
+                ui.block(w: .Px(1.0), h: .Px(1.0), bg: rgb(3), z: 1)
+                ui.block(w: .Px(1.0), h: .Px(1.0), bg: rgb(2))
+            }
+            ui.block(place: .Absolute, w: .Px(1.0), h: .Px(1.0), bg: rgb(4))
+            ui.block(w: .Px(1.0), h: .Px(1.0), bg: rgb(5))
+        }
+        let order = [((q.color >> 16) & 255) for q in ui.scene.quads]
+        assert order == [1u32, 2, 3, 4, 5, 6, 7, 8]
+    }
+}
+
+test "plain clips trim, floating nodes aren't cut and absolute ones are" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.col(left: 10.0, top: 10.0, w: .Px(50.0), h: .Px(50.0), clip: true) { ui =>
+                ui.block(left: -5.0, top: 40.0, w: .Px(20.0), h: .Px(20.0), bg: rgb(1))
+                ui.block(left: 60.0, w: .Px(20.0), h: .Px(20.0), bg: rgb(2))
+                ui.block(place: .Below, left: 60.0, w: .Px(20.0), h: .Px(20.0), bg: rgb(3))
+                ui.block(place: .Absolute, left: 40.0, w: .Px(20.0), h: .Px(20.0), bg: rgb(4))
+            }
+        }
+        assert ui.scene.quads.len() == 3 && ui.scene.clips.len() == 1
+        assert ui.scene.quads[0].rect == rect(10.0, 50.0, 15.0, 10.0)
+        assert ui.scene.quads[1].rect == rect(50.0, 10.0, 10.0, 20.0)
+        assert ui.scene.quads[2].rect == rect(70.0, 10.0, 20.0, 20.0)
+    }
+}
+
+test "trimming straight through a rounded box only loses the corners outside" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.col(w: .Px(50.0), h: .Px(50.0), clip: true) { ui =>
+                ui.block(top: 40.0, w: .Px(50.0), h: .Px(30.0), radius: 8.0, border: 1.0, border_color: RED)
+                ui.block(top: 45.0, w: .Px(50.0), h: .Px(8.0), radius: 4.0, bg: RED)
+            }
+        }
+        assert ui.scene.quads[0].rect == rect(0.0, 40.0, 50.0, 10.0) && ui.scene.quads[0].clip == 0
+        assert same_entry(entry(ui, 1), [8.0, 8.0, 0.0, 0.0]) && same_entry(entry(ui, 2), [1.0, 1.0, 1.0, 0.0])
+        // The cut goes through the corners of the second one, so the GPU has to do it
+        assert ui.scene.quads[1].rect == rect(0.0, 45.0, 50.0, 8.0) && ui.scene.quads[1].clip == 1
+        assert ui.scene.clips[1].rect == rect(0.0, 0.0, 50.0, 50.0) && ui.scene.clips[1].radii == (Corners {})
+    }
+}
+
+test "rounded clips only stay on what touches their corners" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.col(left: 10.0, w: .Px(60.0), h: .Px(60.0), radius: 10.0, border: 2.0, border_color: BLUE, clip: true) { ui =>
+                ui.block(left: 20.0, top: 20.0, w: .Px(10.0), h: .Px(10.0), bg: RED)
+                ui.block(left: 0.0, top: 0.0, w: .Px(60.0), h: .Px(10.0), bg: RED)
+            }
+        }
+        // Inside the border, so 2 smaller all around
+        assert ui.scene.clips.len() == 2
+        assert ui.scene.clips[1].rect == rect(12.0, 2.0, 56.0, 56.0) && ui.scene.clips[1].radii == corners(8.0)
+        assert ui.scene.quads[1].clip == 0
+        assert ui.scene.quads[2].clip == 1 && ui.scene.quads[2].rect == rect(12.0, 2.0, 56.0, 8.0)
+    }
+}
+
+test "a fade is a clip on what's near its edges, without a layer" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.col(w: .Px(50.0), h: .Px(50.0), fade: .{ t: 10.0, b: 5.0 }) { ui =>
+                ui.block(top: 4.0, w: .Px(50.0), h: .Px(10.0), bg: RED)
+                ui.block(top: 20.0, w: .Px(50.0), h: .Px(10.0), bg: RED)
+            }
+        }
+        let c = ui.scene.clips[1]
+        assert c.kind == .Fade && c.rect == rect(0.0, 0.0, 50.0, 50.0) && c.radii == Corners { tl: 0.0, tr: 10.0, br: 0.0, bl: 5.0 }
+        assert ui.scene.quads[0].clip == 1 && ui.scene.quads[1].clip == 0 && ui.scene.steps.len() == 1
+    }
+}
+
+test "a mask is a clip with a gradient for the node and all inside" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.col(w: .Px(50.0), h: .Px(50.0), bg: BLUE, mask: linear(WHITE, CLEAR, 0.0)) { ui =>
+                ui.block(top: 4.0, w: .Px(50.0), h: .Px(10.0), bg: RED)
+            }
+        }
+        assert ui.scene.clips[1].kind == .Mask && ui.scene.clips[1].data == 1 && entry(ui, 1)[0] == 1.0
+        assert ui.scene.quads[0].clip == 1 && ui.scene.quads[1].clip == 1
+    }
+}
+
+test "glyphs are trimmed by whole texels" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.col(w: .Px(10.0), h: .Px(5.0), clip: true) { ui => ui.text("abc", left: 0.0, top: -4.0) }
+        }
+        // Mono's glyphs are 5 x 7 at 0, 6 and 12, from -3 to 4
+        assert ui.scene.quads.len() == 2
+        let q = ui.scene.quads[1]
+        assert q.rect == rect(6.0, 0.0, 4.0, 4.0) && q.c == (4 | (4 << 16)) && q.clip == 0
+        // Behind a and its frame, and 3 further down
+        assert q.a == (8 | (4 << 16))
+    }
+}
+
+test "opacity goes into the colors unless something overlaps" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.row(opacity: 0.5) { ui =>
+                ui.block(w: .Px(10.0), h: .Px(10.0), bg: RED)
+                ui.block(left: 10.0, w: .Px(10.0), h: .Px(10.0), bg: RED)
+            }
+        }
+        assert ui.scene.steps.len() == 1 && ui.scene.quads[0].color == 0x800000ff
+        paint_view(mut ui) { ui =>
+            ui.block(w: .Px(5.0), h: .Px(5.0), bg: RED)
+            ui.row(opacity: 0.5, left: 20.0, top: 20.0, w: .Px(30.0), h: .Px(30.0), bg: BLUE) { ui =>
+                ui.block(left: 25.0, w: .Px(10.0), h: .Px(10.0), bg: RED)
+            }
+            ui.block(w: .Px(5.0), h: .Px(5.0), bg: RED)
+        }
+        assert ui.scene.steps.len() == 5
+        assert ui.scene.steps[0] == .Quads { first: 0, count: 1 }
+        assert ui.scene.steps[1] is .Begin { bounds: b, opacity: o, blur: s, clip: c, .. } && b == rect(20.0, 20.0, 35.0, 30.0)
+            && o == 0.5 && s == 0.0 && c == 0
+        assert ui.scene.steps[2] == .Quads { first: 1, count: 2 }
+        assert ui.scene.steps[3] == .End
+        assert ui.scene.steps[4] == .Quads { first: 3, count: 1 }
+        assert ui.scene.quads[1].color == BLUE_PACKED
+    }
+}
+
+/// The `keep` of the first step.
+fn first_keep(ui: Ui) -> u64 { if ui.scene.steps[0] is .Begin { keep, .. } { keep } else { 0 } }
+
+fn keep_test_view(mut ui: Ui, inside: Color, opacity: f32) needs { Fonts } {
+    paint_view(mut ui) { ui =>
+        ui.row(opacity: opacity, w: .Px(30.0), h: .Px(30.0), bg: BLUE) { ui => ui.block(w: .Px(10.0), h: .Px(10.0), bg: inside) }
+    }
+}
+
+test "a layer is kept while only its opacity changes" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        keep_test_view(mut ui, RED, 0.5)
+        let first = first_keep(ui)
+        assert first != 0
+        keep_test_view(mut ui, RED, 0.6)
+        assert first_keep(ui) == first && !ui.scene.same
+        keep_test_view(mut ui, WHITE, 0.6)
+        assert first_keep(ui) != first
+        let second = first_keep(ui)
+        keep_test_view(mut ui, WHITE, 0.6)
+        assert first_keep(ui) == second && ui.scene.same
+    }
+}
+
+test "a blurred subtree is a layer with room for the blur, and clips cut the layer" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        ui.scale = 2.0
+        paint_view(mut ui) { ui => ui.block(left: 50.0, top: 20.0, w: .Px(10.0), h: .Px(10.0), bg: RED, blur: 2.0) }
+        assert ui.scene.steps[0] is .Begin { bounds: b, blur: s, clip: c, .. } && b == rect(88.0, 28.0, 44.0, 44.0) && s == 4.0 && c == 0
+        ui.scale = 1.0
+        paint_view(mut ui) { ui => ui.col(w: .Px(60.0), h: .Px(25.0), clip: true) { ui =>
+            ui.block(left: 50.0, top: 20.0, w: .Px(30.0), h: .Px(10.0), bg: RED, blur: 2.0)
+        } }
+        assert ui.scene.quads[0].rect == rect(50.0, 20.0, 30.0, 10.0) && ui.scene.quads[0].clip == 0
+        assert ui.scene.steps[0] is .Begin { bounds: b2, clip: c2, .. } && b2 == rect(44.0, 14.0, 22.0, 17.0) && c2 == 1
+        assert ui.scene.clips[1].rect == rect(0.0, 0.0, 60.0, 25.0)
+    }
+}
+
+test "a backdrop names a quad that no other step draws" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.block(w: .Px(50.0), h: .Px(50.0), bg: RED)
+            ui.block(w: .Px(20.0), h: .Px(20.0), bg: BLUE.alpha(0.5), backdrop: 6.0, radius: 4.0)
+        }
+        assert ui.scene.steps.len() == 3
+        assert ui.scene.steps[0] == .Quads { first: 0, count: 1 }
+        assert ui.scene.steps[1] == .Backdrop { quad: 1, blur: 6.0 }
+        assert ui.scene.steps[2] == .Quads { first: 2, count: 1 }
+        assert ui.scene.quads[1].rect == ui.scene.quads[2].rect && ui.scene.quads[1].a == ui.scene.quads[2].a
+    }
+}
+
+test "scale makes real boxes around the middle, for children too" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.col(left: 20.0, top: 20.0, w: .Px(40.0), h: .Px(40.0), scale: 0.5, radius: 8.0, bg: RED) { ui =>
+                ui.block(left: 0.0, top: 0.0, w: .Px(20.0), h: .Px(20.0), bg: BLUE)
+            }
+        }
+        assert ui.scene.quads[0].rect == rect(30.0, 30.0, 20.0, 20.0) && ui.scene.quads[0].xform == 0
+        assert same_entry(entry(ui, 1), [4.0, 4.0, 4.0, 4.0])
+        assert ui.scene.quads[1].rect == rect(30.0, 30.0, 10.0, 10.0)
+    }
+}
+
+test "rotation turns clockwise around the middle and its inverse undoes it" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.col(left: 0.0, top: 0.0, w: .Px(60.0), h: .Px(60.0), clip: true) { ui =>
+                ui.block(left: 20.0, top: 10.0, w: .Px(40.0), h: .Px(20.0), rotate: 0.25, bg: RED)
+            }
+        }
+        let q = ui.scene.quads[0]
+        assert q.rect == rect(20.0, 10.0, 40.0, 20.0) && q.xform == 1
+        let m = ui.scene.xforms[1]
+        // The top left goes to the top right: 50, 0
+        assert (m.a * 20.0 + m.c * 10.0 + m.tx - 50.0).abs() < 0.001
+        assert (m.b * 20.0 + m.d * 10.0 + m.ty - 0.0).abs() < 0.001
+        assert (m.ia * m.a + m.ic * m.b - 1.0).abs() < 0.001 && (m.ia * m.c + m.ic * m.d).abs() < 0.001
+        assert (m.ib * m.a + m.id * m.b).abs() < 0.001 && (m.ib * m.c + m.id * m.d - 1.0).abs() < 0.001
+        // The clip around it is in the window's space
+        assert q.clip == 1 && ui.scene.clips[1].rect == rect(0.0, 0.0, 60.0, 60.0) && ui.scene.clips[1].xform == 0
+    }
+}
+
+test "what's off screen isn't written, turned or not" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.block(left: 300.0, w: .Px(40.0), h: .Px(20.0), bg: RED, radius: 3.0)
+            ui.block(left: 300.0, w: .Px(40.0), h: .Px(20.0), bg: RED, rotate: 0.1)
+            ui.text("abc", top: 150.0)
+            ui.col(w: .Px(40.0), h: .Px(20.0), bg: RED, opacity: 0.0) { ui =>
+                ui.block(w: .Px(40.0), h: .Px(20.0), bg: RED)
+                ui.block(place: .Below, w: .Px(40.0), h: .Px(20.0), bg: RED)
+            }
+        }
+        assert ui.scene.quads.is_empty() && ui.scene.steps.is_empty()
+    }
+}
+
+test "a popover shows when what it belongs to is scrolled away" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.col(w: .Px(50.0), h: .Px(50.0), clip: true) { ui =>
+                ui.col(top: 80.0, w: .Px(50.0), h: .Px(20.0), clip: true) { ui =>
+                    ui.block(w: .Px(20.0), h: .Px(5.0), bg: BLUE)
+                    ui.block(place: .Below, w: .Px(20.0), h: .Px(5.0), bg: RED)
+                }
+            }
+        }
+        assert ui.scene.quads.len() == 1 && ui.scene.quads[0].rect == rect(0.0, 80.0, 20.0, 5.0)
+    }
+}
+
+fn same_test_view(mut ui: Ui, text: str, shade: Color) needs { Fonts } {
+    paint_view(mut ui) { ui =>
+        ui.col(w: .Px(90.0), h: .Px(50.0), bg: shade, radius: 5.0, opacity: 0.5) { ui => ui.text(text) }
+    }
+}
+
+test "a scene says when it's the same as the last one" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        same_test_view(mut ui, "abc", RED)
+        assert !ui.scene.same && ui.scene.atlas.len() == 3
+        same_test_view(mut ui, "abc", RED)
+        assert ui.scene.same && ui.scene.atlas.is_empty()
+        same_test_view(mut ui, "ab", RED)
+        assert !ui.scene.same && ui.scene.quads.len() == 3
+        same_test_view(mut ui, "ab", RED)
+        assert ui.scene.same
+        same_test_view(mut ui, "ab", BLUE)
+        assert !ui.scene.same
+        ui.resend()
+        same_test_view(mut ui, "ab", BLUE)
+        assert !ui.scene.same && ui.scene.atlas.len() == 2
+    }
+}
+
+test "glyphs that weren't sent wait for the next render" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        same_test_view(mut ui, "ab", RED)
+        paint(mut ui)
+        assert ui.scene.atlas.len() == 2 && !ui.scene.same
+        ui.sent()
+        paint(mut ui)
+        assert ui.scene.atlas.is_empty() && ui.scene.same
+    }
+}
+
+test "a change that was never drawn isn't forgotten by painting again" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        same_test_view(mut ui, "", RED)
+        assert !ui.scene.same
+        paint(mut ui)
+        assert !ui.scene.same
+        ui.sent()
+        paint(mut ui)
+        assert ui.scene.same
+    }
+}
+
+test "a fourth rounded clip inside three others cuts straight" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            ui.col(w: .Px(50.0), h: .Px(50.0), radius: 5.0, clip: true) { ui =>
+                ui.col(w: .Px(48.0), h: .Px(48.0), radius: 5.0, clip: true) { ui =>
+                    ui.col(w: .Px(46.0), h: .Px(46.0), radius: 5.0, clip: true) { ui =>
+                        ui.col(w: .Px(44.0), h: .Px(44.0), radius: 5.0, clip: true) { ui =>
+                            ui.block(w: .Px(60.0), h: .Px(60.0), bg: RED)
+                        }
+                    }
+                }
+            }
+        }
+        let q = ui.scene.quads[0]
+        assert ui.scene.quads.len() == 1 && q.rect == rect(0.0, 0.0, 44.0, 44.0)
+        let c = q.clip
+        let depth: u32 = 0
+        while c != 0 {
+            c = ui.scene.clips[c].parent
+            depth += 1
+        }
+        assert depth == 3
+    }
+}
+
+test "a blurred picture in an outline is cut to the outline" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let pic = ui.images.add(1, 1, Vec.zeroed_u8(4))
+        paint_view(mut ui) { ui =>
+            let o = ui.outline { s => s.oval(Edges {}) }
+            ui.block(outline: o, image: pic, left: 50.0, top: 30.0, w: .Px(20.0), h: .Px(20.0), blur: 2.0)
+        }
+        assert ui.scene.quads.len() == 1 && ui.scene.quads[0].rect == rect(43.0, 23.0, 34.0, 34.0)
+        assert ui.scene.steps[0] is .Begin { clip: c, .. } && c == 1
+        let c = ui.scene.clips[1]
+        assert c.kind == .Sdf && c.radii.tl == 1.0 && c.rect == rect(50.0, 30.0, 20.0, 20.0)
+        assert same_entry(entry(ui, c.data + 1), [60.0, 40.0, 10.0, 10.0]) && entry(ui, c.data)[0] == 3.0
+    }
+}
+
+test "glyphs come in steps while the scale animates" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui => ui.text("a", scale: 0.9) }
+        let k = ui.nodes[1].kept
+        ui.kept[k].moving = true
+        ui.kept[k].channels.to[NOW_SCALE] = 1.0
+        ui.kept[k].channels.now[NOW_SCALE] = 0.95
+        ui.sent()
+        paint(mut ui)
+        // 9.5 px is nearest to 2^(13/4) = 9.51
+        assert ui.scene.atlas.len() == 1
+        ui.kept[k].channels.now[NOW_SCALE] = 0.98
+        ui.sent()
+        paint(mut ui)
+        assert ui.scene.atlas.is_empty()
+        let q = ui.scene.quads[0]
+        // Mono makes 4 x 6 of 9.5, drawn 9.8 / 9.5 larger
+        assert q.c == (4 | (6 << 16)) && (q.rect.w - 4.0 * 9.8 / 9.5).abs() < 0.001
+    }
+}
+
+test "huge glyphs are made smaller than they are shown" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui => ui.text("a", size: 1000.0) }
+        assert ui.scene.atlas.len() == 1 && ui.scene.atlas[0].w == 162
+        assert (ui.scene.quads[0].rect.w - 500.0).abs() < 0.01
+    }
+}
+
+test "pictures are cut, fitted and go on outside their edges" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let pic = ui.images.add(2, 1, Vec.zeroed_u8(8))
+        paint_view(mut ui) { ui =>
+            ui.block(image: pic, w: .Px(40.0), h: .Px(40.0), radius: 4.0, bg: BLUE)
+            ui.block(image: pic, w: .Px(40.0), h: .Px(40.0), radius: 4.0, fit: .Contain)
+            ui.block(image: pic, w: .Px(40.0), h: .Px(40.0), fit: .Contain, beyond: .Repeat, silhouette: true, fg: RED)
+            ui.image(pic, h: .Px(10.0))
+        }
+        assert ui.scene.images.len() == 1 && ui.images.changes.is_empty()
+        let q = ui.scene.quads
+        // 80 x 40 to cover it, so the middle half is shown
+        assert q[0].shape == .Box && q[1].shape == .Image && q[1].b == pic.n && q[1].color == 0xffffffff && q[1].flags == 0
+        assert same_entry(entry(ui, q[1].c), [0.25, 0.0, 0.5, 1.0]) && q[1].a == q[0].a && q[1].a != 0
+        assert q[2].rect == rect(0.0, 10.0, 40.0, 20.0) && q[2].a == 0 && same_entry(entry(ui, q[2].c), [0.0, 0.0, 1.0, 1.0])
+        assert q[3].rect == rect(0.0, 0.0, 40.0, 40.0) && same_entry(entry(ui, q[3].c), [0.0, -0.5, 1.0, 2.0])
+        assert q[3].flags == (4 | 8) && q[3].color == RED_PACKED
+        assert ui.nodes[4].style.aspect == 2.0
+    }
+}
+
+test "a blurred picture goes on outside and the layer is cut to the box" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let pic = ui.images.add(1, 1, Vec.zeroed_u8(4))
+        paint_view(mut ui) { ui => ui.block(image: pic, left: 50.0, top: 30.0, w: .Px(20.0), h: .Px(20.0), radius: 5.0, blur: 2.0) }
+        let q = ui.scene.quads[0]
+        // 3 * 2 + 1 further on every side, clamped
+        assert q.rect == rect(43.0, 23.0, 34.0, 34.0) && q.flags == 2 && q.a == 0
+        assert ui.scene.steps[0] is .Begin { clip: c, .. } && c == 1
+        assert ui.scene.clips[1].rect == rect(50.0, 30.0, 20.0, 20.0) && ui.scene.clips[1].radii == corners(5.0)
+    }
+}
+
+test "an outline gives fill, border, shadow and clip its shape" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            let ticket = ui.outline { s =>
+                s.fill(8.0)
+                s.from(.Right) { s => s.cut_circle(vec2(-2.0, 1.0), 6.0, smooth: 1.0) }
+            }
+            ui.col(
+                outline: ticket, left: 10.0, top: 20.0, w: .Px(60.0), h: .Px(40.0), bg: RED, border: 1.0, border_color: BLUE, clip: true,
+                shadow: .{ color: BLACK, y: 3.0, blur: 4.0 },
+            ) { ui => ui.block(left: 5.0, w: .Px(10.0), h: .Px(10.0), bg: BLUE) }
+        }
+        let q = ui.scene.quads
+        assert q.len() == 3 && q[0].shape == .Sdf && q[1].shape == .Sdf && q[2].shape == .Box
+        // The box: middle 40, 40 and half size 30 x 20. The notch: 2 left of and 1 below the middle of the right side.
+        assert q[0].a == 1 && q[0].b == 2 && q[1].a == 1 && q[1].b == 2
+        assert same_entry(entry(ui, 1), [1.0, 0.0, 0.0, 0.0]) && same_entry(entry(ui, 2), [40.0, 40.0, 30.0, 20.0]) && entry(ui, 3)[0] == 8.0
+        assert same_entry(entry(ui, 4), [0.0, 1.0, 1.0, 0.0]) && same_entry(entry(ui, 5), [68.0, 41.0, 6.0, 0.0])
+        let shadow = q[0].flags >> 8
+        assert same_entry(entry(ui, shadow), [0.0, 2.0, 0.0, 1.0]) && same_entry(entry(ui, shadow + 2), [0.0, 3.0, 0.0, 0.0])
+        // 3 further down, 3 * 2 + 1 more around
+        assert q[0].rect == rect(3.0, 16.0, 74.0, 54.0) && q[1].rect == rect(9.0, 19.0, 62.0, 42.0)
+        let border = q[1].flags >> 8
+        assert same_entry(entry(ui, border), [1.0, 0.0, 0.0, 0.0]) && same_entry(entry(ui, border + 1), [0.0, 0.0, 1.0, 1.0])
+        let c = ui.scene.clips[q[2].clip]
+        assert c.kind == .Sdf && c.data == 1 && c.radii.tl == 2.0 && c.radii.tr == 1.0
+    }
+}
