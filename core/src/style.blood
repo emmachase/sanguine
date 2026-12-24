@@ -139,6 +139,10 @@ pub enum Role {
     ListItem, Menu, MenuItem, Tab, TabList, TabPanel, Dialog, Tooltip, Progress, Image, ScrollArea, Table, Row, Cell, Tree, TreeItem, Canvas, RadioGroup, Status, Alert, Separator, Toolbar,
 }
 
+/// What something means, for widgets to choose colors by. `Quiet` has no background until the pointer is on it.
+@derive(Copy, Eq)
+pub enum Tone { Plain, Accent, Danger, Good, Quiet }
+
 pub struct Style {
     // Identity
     /// Tells this node from its siblings. Needed for lists whose items move, come or go.
@@ -146,6 +150,8 @@ pub struct Style {
     /// The accessible name, when the text inside doesn't say it
     pub label: str = ""
     pub role: Role = .None
+    /// Only widgets look at it
+    pub tone: Tone = .Plain
 
     // Size and flow
     pub flow: Flow = .Column
