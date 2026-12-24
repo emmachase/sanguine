@@ -377,7 +377,11 @@ pub fn Ui.pick(mut ui: Ui, mut picked: Picked, i: u64, how: Pick = .{}) -> bool 
     match act {
         .Only(n) => picked.only(n)
         .Toggle(n) => if how.many { picked.toggle(n) } else { picked.only(n) }
-        .Extend(n, keep) => picked.extend(n, keep)
+        .Extend(n, keep) => {
+            // The row Shift selects from may be gone
+            picked.anchor = std.num.min(picked.anchor, ui.rolls.lists[ui.rolls.lists.len() - 1].count - 1)
+            picked.extend(n, keep)
+        }
         .All => if ui.rolls.lists.len() > 0 { picked.all(ui.rolls.lists[ui.rolls.lists.len() - 1].count) }
         .None => {}
     }
@@ -480,6 +484,8 @@ priv fn list_keys(mut ui: Ui, mut st: ListPlace, l: ListShape, a: Items, told: u
     let last = a.first + a.count - 1
     if st.cursor != NO_ROW { st.cursor = if a.count > 0 { clamp_row(st.cursor, a.first, last) } else { NO_ROW } }
     open.cursor = st.cursor
+    // What's dragged may be gone, or not be for dragging any more
+    if st.drag != NO_ROW && (!reorder || st.drag < a.first || st.drag > last) { st.drag = NO_ROW }
     let dragging = st.drag != NO_ROW
     let picks = st.picks
     let got = ui.take_key({ key, mods => is_list_key(key, mods, picks, reorder, a.cols > 1) && (key != .Escape || dragging) })

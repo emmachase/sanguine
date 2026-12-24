@@ -399,3 +399,32 @@ test "a list without a height is as high as its rows, but not higher than the wi
         assert laid_height(ui, id_of(top_id("page"), "high")) == 500.0
     }
 }
+
+test "a dragged row that's gone isn't dragged any more" {
+    provide { Fonts.Mono } {
+        for left in [2u64, 0] {
+            let ui = kit_ui()
+            let app = pick_app()
+            for _ in 0u64..2 { let _ = kit_frame(mut ui, [], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) } }
+            let _ = kit_frame(mut ui, [kit_press(50.0, 90.0)], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) }
+            let _ = kit_frame(mut ui, [.Move(vec2(50.0, 45.0))], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) }
+            app.names.truncate(left)
+            for _ in 0u64..3 { let _ = kit_frame(mut ui, [], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) } }
+            let _ = kit_frame(mut ui, [kit_let_go(50.0, 45.0)], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) }
+            assert app.moves == 0
+        }
+    }
+}
+
+test "Shift selects from the last row when the one it began at is gone" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let app = pick_app()
+        for _ in 0u64..2 { let _ = kit_frame(mut ui, [], ui.now + 0.01) { mut ui => pick_view(mut ui, mut app) } }
+        for key in [Key.Tab, .End] { let _ = kit_frame(mut ui, [type_key(key)], ui.now + 1.0) { mut ui => pick_view(mut ui, mut app) } }
+        let _ = app.names.try_pop()
+        app.picked.removed(9, 1)
+        let _ = kit_frame(mut ui, [type_key(.Up, WITH_SHIFT)], ui.now + 1.0) { mut ui => pick_view(mut ui, mut app) }
+        assert app.picked.ranges == [RowRange { from: 7, to: 9 }]
+    }
+}
