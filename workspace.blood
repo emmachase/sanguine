@@ -1,4 +1,4 @@
 /// Sanguine, a native GUI library.
 Workspace {
-    members: ["core", "com"]
+    members: ["core", "com", "win"]
 }

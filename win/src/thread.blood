@@ -1,0 +1,516 @@
+/// The thread behind a window. It pumps messages, writes events down and carries out commands, nothing else, so
+/// moving, resizing and menus, which keep Windows in loops of its own, never stop the app. It uses no heap of Blood's.
+namespace sg.win
+
+/// What only the window's thread knows.
+@derive(Copy)
+@repr(C)
+struct Own {
+    // How it was opened
+    w: f32 = 0.0
+    h: f32 = 0.0
+    min_w: f32 = 0.0
+    min_h: f32 = 0.0
+    max_w: f32 = 0.0
+    max_h: f32 = 0.0
+    fixed: bool = false
+    own_bar: bool = false
+    backdrop: u32 = 0
+    title: u64 = 0
+    /// Another desktop to open on, for tests, 0 for the usual one
+    desktop: u64 = 0
+    /// How long a new size waits for the app, in milliseconds
+    patience: u32 = 0
+
+    dpi: u32 = 96
+    /// The first half of a character that comes in two
+    high: u32 = 0
+    clicks: Clicks = .{}
+    /// Buttons that are down, a bit each
+    held: u32 = 0
+    /// Where the pointer was last, in points
+    x: f32 = 0.0
+    y: f32 = 0.0
+    inside: bool = false
+    /// Over the parts of its own title bar
+    in_bar: bool = false
+    bar_pressed: i32 = 0
+    cursor: u32 = 0
+    lines: u32 = 3
+    chars: u32 = 3
+    /// When a wheel last turned by less than a notch
+    fine_at: u32 = 0
+    /// 0 light, 1 dark, 2 as the system
+    theme: u32 = 2
+    dark: bool = false
+    reduced: bool = false
+    /// The caret in pixels, for the input method
+    caret: Box32 = .{}
+}
+
+fn own(mem: u64) -> Own needs { std.Unsafe } { peek<Own>(mem + AT_OWN) }
+
+fn with_own(mem: u64, f: (mut Own) -> ()) needs { std.Unsafe } {
+    let o = peek<Own>(mem + AT_OWN)
+    f(mut o)
+    poke(mem + AT_OWN, o)
+}
+
+@target(os: "windows")
+@c_fn("sg_win_thread")
+pub fn sg_win_thread(mem: u64) -> u32 {
+    provide { std.Unsafe } { provide { Sys } {
+        let window = make(mem)
+        with(mem) { mut s => s.window = window }
+        let _ = Kernel.SetEvent(shared(mem).ready)
+        if window != 0 { pump() }
+    } }
+    0
+}
+
+@target(os: "windows")
+@c_fn("sg_win_proc")
+pub fn sg_win_proc(window: u64, msg: u32, a: u64, b: i64) -> i64 {
+    let result: i64 = 0
+    provide { std.Unsafe } { provide { Sys } {
+        // The address of the shared block comes with the first messages and stays with the window
+        if msg == WM_NCCREATE { let _ = User.SetWindowLongPtrW(window, -21, peek<i64>(b.to_u64())) }
+        let mem = User.GetWindowLongPtrW(window, -21).to_u64()
+        result = if mem == 0 { User.DefWindowProcW(window, msg, a, b) } else { on_message(mem, window, msg, a, b) }
+    } }
+    result
+}
+
+fn pump() needs { Sys, std.Unsafe } {
+    let m = Message {}
+    while User.GetMessageW(mut m, 0, 0, 0) > 0 {
+        let _ = User.TranslateMessage(m)
+        let _ = User.DispatchMessageW(m)
+    }
+}
+
+/// Opens the window hidden. Returns 0 and writes down the reason when that fails.
+fn make(mem: u64) -> u64 needs { Sys, std.Unsafe } {
+    let o = own(mem)
+    if o.desktop != 0 { let _ = User.SetThreadDesktop(o.desktop) }
+    let _ = User.SetThreadDpiAwarenessContext(-4)
+    let name = mem + AT_SCRATCH
+    let class_name: [u16; 9] = ['S', 'a', 'n', 'g', 'u', 'i', 'n', 'e', 0]
+    write_units(name, class_name)
+    let module = Kernel.GetModuleHandleW(0)
+    let class = WindowClass { proc_at: User.proc_address().raw(), module, name, cursor: User.LoadCursorW(0, 32512) }
+    // It stays registered for the next window
+    if User.RegisterClassExW(class) == 0 && Kernel.GetLastError() != 1410 { return give_up(mem, 1) }
+    let style = style_of(o)
+    let usual: i32 = std.i32.MIN
+    let window = User.CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_ACCEPTFILES, name, o.title, style, usual, usual,
+        usual, usual, 0, 0, module, mem)
+    if window == 0 { return give_up(mem, 2) }
+    let dpi = User.GetDpiForWindow(window)
+    with_own(mem) { mut o => o.dpi = dpi }
+    read_settings(mem, window, true)
+    if o.backdrop != 0 {
+        let kind: i32 = o.backdrop.to_i32()
+        let _ = Shell.DwmSetWindowAttribute(window, 38, mut kind, 4)
+        let _ = Shell.DwmExtendFrameIntoClientArea(window, Box32 { l: -1, t: -1, r: -1, b: -1 })
+    }
+    // Without a text field an input method would swallow shortcuts
+    let _ = Shell.ImmAssociateContextEx(window, 0, 0)
+    let dc = User.GetDC(window)
+    let hz = User.GetDeviceCaps(dc, 116)
+    let _ = User.ReleaseDC(window, dc)
+    with(mem) { mut s => s.hz = if hz > 1 { hz.to_u32() } else { 60 } }
+    resize_inside(mem, window, o.w, o.h, o.own_bar)
+    window
+}
+
+fn give_up(mem: u64, step: u32) -> u64 needs { Kernel, std.Unsafe } {
+    let code = Kernel.GetLastError()
+    with(mem) { mut s =>
+        s.failed = code
+        s.failed_at = step
+    }
+    0
+}
+
+fn style_of(o: Own) -> u32 { if o.fixed { WS_FIXED } else { WS_OVERLAPPEDWINDOW } }
+
+/// The size of the window around an inside of `w` by `h` points.
+fn outer_size(o: Own, w: f32, h: f32) -> Point32 needs { User } {
+    let r = Box32 { l: 0, t: 0, r: pixels(w, o.dpi), b: pixels(h, o.dpi) }
+    let _ = User.AdjustWindowRectExForDpi(mut r, style_of(o), 0, WS_EX_ACCEPTFILES, o.dpi)
+    // A window with its own title bar has nothing above its inside
+    Point32 { x: r.r - r.l, y: if o.own_bar { r.b } else { r.b - r.t } }
+}
+
+/// Gives the inside this size in points, or what fits on the monitor.
+fn resize_inside(mem: u64, window: u64, w: f32, h: f32, new_frame: bool) needs { Sys, std.Unsafe } {
+    let size = outer_size(own(mem), w, h)
+    let info = MonitorInfo {}
+    if User.GetMonitorInfoW(User.MonitorFromWindow(window, 2), mut info) != 0 {
+        size.x = std.num.min(size.x, info.work.r - info.work.l)
+        size.y = std.num.min(size.y, info.work.b - info.work.t)
+    }
+    let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | (if new_frame { SWP_FRAMECHANGED } else { 0 })
+    let _ = User.SetWindowPos(window, 0, 0, 0, size.x, size.y, flags)
+}
+
+/// Theme, motion and wheel as set in Windows. Tells the app what changed, or everything when `first`.
+fn read_settings(mem: u64, window: u64, first: bool) needs { Sys, std.Unsafe } {
+    let light: u32 = 1
+    let size: u32 = 4
+    // RRF_RT_REG_DWORD
+    let _ = Shell.RegGetValueW(0xffff_ffff_8000_0001, THEME_KEY, THEME_NAME, 0x10, 0, mut light, mut size)
+    let animated: u32 = 1
+    let _ = User.SystemParametersInfoW(0x1042, 0, mut animated, 0)
+    let lines: u32 = 3
+    let chars: u32 = 3
+    let _ = User.SystemParametersInfoW(0x68, 0, mut lines, 0)
+    let _ = User.SystemParametersInfoW(0x6c, 0, mut chars, 0)
+    let before = own(mem)
+    let dark = light == 0
+    let reduced = animated == 0
+    with_own(mem) { mut o =>
+        o.dark = dark
+        o.reduced = reduced
+        o.lines = lines
+        o.chars = chars
+    }
+    if first || dark != before.dark { send_event(mem, Rec { kind: E_DARK, n: if dark { 1 } else { 0 } }) }
+    if first || reduced != before.reduced { send_event(mem, Rec { kind: E_REDUCED, n: if reduced { 1 } else { 0 } }) }
+    paint_bar(window, own(mem))
+}
+
+/// `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`
+const THEME_KEY: [u16; 61] = ['S', 'o', 'f', 't', 'w', 'a', 'r', 'e', '\\', 'M', 'i', 'c', 'r', 'o', 's', 'o', 'f', 't', '\\',
+    'W', 'i', 'n', 'd', 'o', 'w', 's', '\\', 'C', 'u', 'r', 'r', 'e', 'n', 't', 'V', 'e', 'r', 's', 'i', 'o', 'n', '\\',
+    'T', 'h', 'e', 'm', 'e', 's', '\\', 'P', 'e', 'r', 's', 'o', 'n', 'a', 'l', 'i', 'z', 'e', 0]
+/// `AppsUseLightTheme`
+const THEME_NAME: [u16; 18] = ['A', 'p', 'p', 's', 'U', 's', 'e', 'L', 'i', 'g', 'h', 't', 'T', 'h', 'e', 'm', 'e', 0]
+
+fn paint_bar(window: u64, o: Own) needs { Shell } {
+    let on: i32 = if o.theme == 1 || (o.theme == 2 && o.dark) { 1 } else { 0 }
+    let _ = Shell.DwmSetWindowAttribute(window, 20, mut on, 4)
+}
+
+fn on_message(mem: u64, window: u64, msg: u32, a: u64, b: i64) -> i64 needs { Sys, std.Unsafe } {
+    match msg {
+        WM_COMMANDS => run_commands(mem, window),
+        WM_SIZE => on_size(mem, window, a, b),
+        WM_DPICHANGED => on_dpi(mem, window, a, b),
+        WM_PAINT => { let _ = User.ValidateRect(window, 0) },
+        WM_ERASEBKGND => return 1,
+        WM_GETMINMAXINFO => on_limits(own(mem), b),
+        WM_NCCALCSIZE => {
+            if a == 0 || !own(mem).own_bar { return User.DefWindowProcW(window, msg, a, b) }
+            return on_frame(mem, window, a, b)
+        },
+        WM_NCHITTEST => return on_hit(mem, window, a, b),
+
+        WM_MOUSEMOVE => on_move(mem, window, point_of(b), false),
+        WM_NCMOUSEMOVE => {
+            if a.to_i64() >= HTMINBUTTON && own(mem).own_bar { on_move(mem, window, on_screen(window, b), true) }
+            return User.DefWindowProcW(window, msg, a, b)
+        },
+        WM_MOUSELEAVE => on_leave(mem, false),
+        WM_NCMOUSELEAVE => on_leave(mem, true),
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => on_down(mem, window, 0, b),
+        WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => on_down(mem, window, 1, b),
+        WM_MBUTTONDOWN | WM_MBUTTONDBLCLK => on_down(mem, window, 2, b),
+        WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => {
+            on_down(mem, window, 2 + high_word(a), b)
+            return 1
+        },
+        WM_LBUTTONUP => on_up(mem, 0, b),
+        WM_RBUTTONUP => on_up(mem, 1, b),
+        WM_MBUTTONUP => on_up(mem, 2, b),
+        WM_XBUTTONUP => {
+            on_up(mem, 2 + high_word(a), b)
+            return 1
+        },
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK | WM_NCLBUTTONUP => {
+            if !own(mem).own_bar || !is_bar_button(a) { return User.DefWindowProcW(window, msg, a, b) }
+            on_bar_button(mem, window, a.to_i32(), msg != WM_NCLBUTTONUP, b)
+        },
+        WM_CAPTURECHANGED => on_capture_lost(mem),
+        WM_MOUSEWHEEL => on_wheel(mem, window, a, b, false),
+        WM_MOUSEHWHEEL => on_wheel(mem, window, a, b, true),
+        WM_SETCURSOR => {
+            if point_of(b).x != 1 { return User.DefWindowProcW(window, msg, a, b) }
+            show_cursor(own(mem).cursor)
+            return 1
+        },
+
+        WM_KEYDOWN | WM_KEYUP => on_key(mem, msg == WM_KEYDOWN, a, b),
+        WM_SYSKEYDOWN | WM_SYSKEYUP => {
+            on_key(mem, msg == WM_SYSKEYDOWN, a, b)
+            return User.DefWindowProcW(window, msg, a, b)
+        },
+        // Without this Alt with a letter beeps. Alt+Space opens the window's menu.
+        WM_SYSCHAR => { if a == 0x20 { return User.DefWindowProcW(window, msg, a, b) } },
+        // Alt alone would stop the window until the next key
+        WM_SYSCOMMAND => { if a & 0xfff0 != 0xf100 || b == 0x20 { return User.DefWindowProcW(window, msg, a, b) } },
+        WM_CHAR => on_char(mem, a.to_u32()),
+        WM_UNICHAR => {
+            if a != 0xffff { send_event(mem, Rec { kind: E_TEXT, n: a.to_u32() }) }
+            return 1
+        },
+        WM_IME_SETCONTEXT => return User.DefWindowProcW(window, msg, a, b & ~0x8000_0000i64),
+        WM_IME_STARTCOMPOSITION => place_candidates(window, own(mem).caret),
+        WM_IME_COMPOSITION => on_compose(mem, window, b),
+        WM_IME_ENDCOMPOSITION => send_event(mem, Rec { kind: E_COMPOSE }),
+
+        WM_SETFOCUS => send_event(mem, Rec { kind: E_FOCUS, n: 1 }),
+        WM_KILLFOCUS => send_event(mem, Rec { kind: E_FOCUS, n: 0 }),
+        WM_SETTINGCHANGE => read_settings(mem, window, false),
+        WM_DROPFILES => on_drop(mem, a),
+        WM_CLOSE => send_event(mem, Rec { kind: E_CLOSE }),
+        WM_DESTROY => User.PostQuitMessage(0),
+        _ => return User.DefWindowProcW(window, msg, a, b),
+    }
+    0
+}
+
+/// Tells the app the new size and waits a moment for a frame in it, so the edge and the content move together.
+fn on_size(mem: u64, window: u64, a: u64, b: i64) needs { Sys, std.Unsafe } {
+    let minimized = a == 1
+    with(mem) { mut s =>
+        s.minimized = minimized
+        s.maximized = a == 2
+    }
+    if minimized {
+        // Wakes the app, which finds out by itself
+        let _ = Kernel.SetEvent(shared(mem).poke)
+        return
+    }
+    let w = b.to_u16().to_u32()
+    let h = (b >> 16).to_u16().to_u32()
+    send_size(mem, w, h)
+    wait_for_frame(mem, w, h)
+}
+
+fn send_size(mem: u64, w: u32, h: u32) needs { Kernel, std.Unsafe } {
+    let dpi = own(mem).dpi
+    send_event(mem, Rec { kind: E_RESIZE, w: points(w.to_i32(), dpi), h: points(h.to_i32(), dpi), x: dpi.to_f32() / 96.0 })
+}
+
+fn wait_for_frame(mem: u64, w: u32, h: u32) needs { Sys, std.Unsafe } {
+    let until = seconds() + own(mem).patience.to_f64() / 1000.0
+    loop {
+        let s = shared(mem)
+        if !s.visible || s.closing || s.late || (s.shown_w == w && s.shown_h == h) { return }
+        let left = until - seconds()
+        if left <= 0.0 { break }
+        let ms = (left * 1000.0).ceil().to_u32()
+        // Other threads can be waiting for an answer from this window, DXGI among them, so those get through
+        if User.MsgWaitForMultipleObjectsEx(1, mem + AT_SHARED + PRESENTED, ms, 0x40, 0) == 1 {
+            let m = Message {}
+            let _ = User.PeekMessageW(mut m, 0, 0, 0, 0x40 << 16)
+        }
+    }
+    // It's busy with something else: no more waiting until it's back, or the window would stutter
+    with(mem) { mut s => s.late = true }
+}
+
+/// Where [[SharedPart.presented]] is.
+const PRESENTED: u64 = 24
+
+fn on_dpi(mem: u64, window: u64, a: u64, b: i64) needs { Sys, std.Unsafe } {
+    let dpi = a.to_u16().to_u32()
+    with_own(mem) { mut o => o.dpi = dpi }
+    let r = peek<Box32>(b.to_u64())
+    let _ = User.SetWindowPos(window, 0, r.l, r.t, r.r - r.l, r.b - r.t, SWP_NOZORDER | SWP_NOACTIVATE)
+    let c = Box32 {}
+    let _ = User.GetClientRect(window, mut c)
+    if c.r > 0 && c.b > 0 { send_size(mem, c.r.to_u32(), c.b.to_u32()) }
+}
+
+fn on_limits(o: Own, b: i64) needs { User, std.Unsafe } {
+    let m = peek<MinMax>(b.to_u64())
+    let min = outer_size(o, o.min_w, o.min_h)
+    if o.min_w > 0.0 { m.min_track.x = min.x }
+    if o.min_h > 0.0 { m.min_track.y = min.y }
+    let max = outer_size(o, o.max_w, o.max_h)
+    if o.max_w > 0.0 { m.max_track.x = max.x }
+    if o.max_h > 0.0 { m.max_track.y = max.y }
+    poke(b.to_u64(), m)
+}
+
+/// Takes the title bar away and leaves the borders that resize.
+fn on_frame(mem: u64, window: u64, a: u64, b: i64) -> i64 needs { Sys, std.Unsafe } {
+    let top = peek<Box32>(b.to_u64()).t
+    let result = User.DefWindowProcW(window, WM_NCCALCSIZE, a, b)
+    if result != 0 { return result }
+    let r = peek<Box32>(b.to_u64())
+    // A maximized window sticks out of the screen by its border
+    let border = if User.IsZoomed(window) != 0 { border_size(own(mem).dpi) } else { 0 }
+    poke(b.to_u64(), Box32 { t: top + border, ..r })
+    0
+}
+
+fn border_size(dpi: u32) -> i32 needs { User } { User.GetSystemMetricsForDpi(33, dpi) + User.GetSystemMetricsForDpi(92, dpi) }
+
+fn on_hit(mem: u64, window: u64, a: u64, b: i64) -> i64 needs { Sys, std.Unsafe } {
+    let usual = User.DefWindowProcW(window, WM_NCHITTEST, a, b)
+    let o = own(mem)
+    if !o.own_bar || usual != HTCLIENT { return usual }
+    let p = on_screen(window, b)
+    let c = Box32 {}
+    let _ = User.GetClientRect(window, mut c)
+    let edge = if o.fixed || User.IsZoomed(window) != 0 { 0.0 } else { points(border_size(o.dpi), o.dpi) }
+    let areas: [Area; 48] = [Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0, kind: 1 }; 48]
+    let n = read_areas(mem, mut areas)
+    hit_area(areas[..n], points(p.x, o.dpi), points(p.y, o.dpi), points(c.r, o.dpi), edge)
+}
+
+fn read_areas(mem: u64, mut out: [Area]) -> u64 needs { Kernel, std.Unsafe } {
+    Kernel.AcquireSRWLockExclusive(mem + AT_LOCK)
+    let n = std.num.min(peek<SharedPart>(mem + AT_SHARED).areas.to_u64(), out.len())
+    let from = std.ffi.Ptr.from_raw<Area>(mem + AT_AREAS)
+    for i in 0..n { out[i] = from.read_at(i) }
+    Kernel.ReleaseSRWLockExclusive(mem + AT_LOCK)
+    n
+}
+
+/// A position on the screen from an `lParam`, from the window's inside.
+fn on_screen(window: u64, b: i64) -> Point32 needs { User } {
+    let p = point_of(b)
+    let _ = User.ScreenToClient(window, mut p)
+    p
+}
+
+fn mods_now() -> u32 needs { User } {
+    let down = [User.GetKeyState(0x10) < 0, User.GetKeyState(0xa2) < 0, User.GetKeyState(0xa3) < 0,
+        User.GetKeyState(0xa4) < 0, User.GetKeyState(0xa5) < 0, User.GetKeyState(0x5b) < 0 || User.GetKeyState(0x5c) < 0]
+    mod_bits(down[0], down[1], down[2], down[3], down[4], down[5])
+}
+
+fn on_move(mem: u64, window: u64, p: Point32, bar: bool) needs { Sys, std.Unsafe } {
+    let o = own(mem)
+    let x = points(p.x, o.dpi)
+    let y = points(p.y, o.dpi)
+    with_own(mem) { mut o =>
+        o.x = x
+        o.y = y
+        o.inside = !bar
+        o.in_bar = bar
+    }
+    if (if bar { !o.in_bar } else { !o.inside }) {
+        let _ = User.TrackMouseEvent(mut TrackMouse { flags: if bar { 0x12 } else { 2 }, window })
+    }
+    // Windows repeats moves when something else changed
+    if x == o.x && y == o.y && (o.inside || o.in_bar) { return }
+    send_event(mem, Rec { kind: E_MOVE, x, y })
+}
+
+fn on_leave(mem: u64, bar: bool) needs { Kernel, std.Unsafe } {
+    let o = own(mem)
+    with_own(mem) { mut o =>
+        if bar { o.in_bar = false } else { o.inside = false }
+    }
+    // From the inside to the bar and back isn't leaving
+    if (if bar { o.inside } else { o.in_bar }) { return }
+    send_event(mem, Rec { kind: E_LEAVE })
+}
+
+fn on_down(mem: u64, window: u64, button: u32, b: i64) needs { Sys, std.Unsafe } {
+    let p = point_of(b)
+    let o = own(mem)
+    let slack = User.GetSystemMetricsForDpi(36, o.dpi)
+    let now = Clicks { button, x: p.x, y: p.y, time: User.GetMessageTime().to_u32() }
+    let clicks = o.clicks
+    let count = count_click(mut clicks, now, User.GetDoubleClickTime(), slack)
+    with_own(mem) { mut o =>
+        o.clicks = clicks
+        o.held |= 1 << button
+        o.x = points(p.x, o.dpi)
+        o.y = points(p.y, o.dpi)
+    }
+    if o.held == 0 { let _ = User.SetCapture(window) }
+    send_event(mem, Rec { kind: E_DOWN, n: button, m: count, x: points(p.x, o.dpi), y: points(p.y, o.dpi), mods: mods_now() })
+}
+
+fn on_up(mem: u64, button: u32, b: i64) needs { Sys, std.Unsafe } {
+    let p = point_of(b)
+    let o = own(mem)
+    if o.held & (1 << button) == 0 { return }
+    with_own(mem) { mut o => o.held &= ~(1 << button) }
+    if o.held == 1 << button { let _ = User.ReleaseCapture() }
+    send_event(mem, Rec { kind: E_UP, n: button, x: points(p.x, o.dpi), y: points(p.y, o.dpi), mods: mods_now() })
+}
+
+/// Another window took the pointer in the middle of a press: that's a release that hits nothing.
+fn on_capture_lost(mem: u64) needs { Kernel, std.Unsafe } {
+    let held = own(mem).held
+    if held == 0 { return }
+    with_own(mem) { mut o => o.held = 0 }
+    send_event(mem, Rec { kind: E_LEAVE })
+    for button in 0u32..5 {
+        if held & (1 << button) != 0 { send_event(mem, Rec { kind: E_UP, n: button, x: -1.0, y: -1.0 }) }
+    }
+}
+
+fn is_bar_button(a: u64) -> bool { a == 8 || a == 9 || a == 20 }
+
+/// The app's own minimize, maximize and close. Windows only shows its snap layouts when these aren't part of the inside,
+/// so they arrive here. The app sees the presses for its looks, the window acts by itself.
+fn on_bar_button(mem: u64, window: u64, which: i32, down: bool, b: i64) needs { Sys, std.Unsafe } {
+    let p = on_screen(window, b)
+    let o = own(mem)
+    with_own(mem) { mut o => o.bar_pressed = if down { which } else { 0 } }
+    send_event(mem, Rec { kind: if down { E_DOWN } else { E_UP }, m: 1, x: points(p.x, o.dpi), y: points(p.y, o.dpi) })
+    if down || o.bar_pressed != which { return }
+    if which == 20 {
+        send_event(mem, Rec { kind: E_CLOSE })
+    } else {
+        set_state(window, if which == 8 { 1 } else { 2 })
+    }
+}
+
+/// 1 minimizes, 2 maximizes or goes back, 3 goes back.
+fn set_state(window: u64, to: u32) needs { User } {
+    let how = if to == 1 { 6 } else if to == 2 && User.IsZoomed(window) == 0 { 3 } else { 9 }
+    let _ = User.ShowWindow(window, how)
+}
+
+@overflow(wrap)
+fn on_wheel(mem: u64, window: u64, a: u64, b: i64, sideways: bool) needs { Sys, std.Unsafe } {
+    let turn = high_word(a).to_u16().to_i16().to_i32()
+    let p = on_screen(window, b)
+    let o = own(mem)
+    let time = User.GetMessageTime().to_u32()
+    // A touchpad sends small parts of a notch, and a whole one now and then
+    let fine = turn % 120 != 0
+    let precise = fine || (o.fine_at != 0 && time - o.fine_at < 400)
+    if fine { with_own(mem) { mut o => o.fine_at = std.num.max(time, 1) } }
+    let c = Box32 {}
+    let _ = User.GetClientRect(window, mut c)
+    let mods = mods_now()
+    let across = sideways || (mods & 1 != 0 && !precise)
+    let page = points(if across { c.r } else { c.b }, o.dpi)
+    let far = wheel_points(turn, if sideways { o.chars } else { o.lines }, page)
+    // Away from the hand is up, and to the right is right
+    let dx = if sideways { far } else if across { 0.0 - far } else { 0.0 }
+    let dy = if across { 0.0 } else { 0.0 - far }
+    send_event(mem, Rec { kind: E_WHEEL, x: points(p.x, o.dpi), y: points(p.y, o.dpi), w: dx, h: dy, mods,
+        n: if precise { 1 } else { 0 } })
+}
+
+fn show_cursor(cursor: u32) needs { User } {
+    let _ = User.SetCursor(if cursor == 0 { 0 } else { User.LoadCursorW(0, cursor.to_u64()) })
+}
+
+fn on_key(mem: u64, down: bool, a: u64, b: i64) needs { Sys, std.Unsafe } {
+    // The input method has this one
+    if a == 0xe5 { return }
+    let scan = (b >> 16).to_u8().to_u32()
+    let again = if down && (b >> 30) & 1 != 0 { 0x100u32 } else { 0 }
+    send_event(mem, Rec { kind: if down { E_KEY_DOWN } else { E_KEY_UP }, n: a.to_u32(), m: scan | again, mods: mods_now() })
+}
+
+fn on_char(mem: u64, unit: u32) needs { Kernel, std.Unsafe } {
+    let high = own(mem).high
+    let c = next_char(mut high, unit)
+    with_own(mem) { mut o => o.high = high }
+    if is_text(c) { send_event(mem, Rec { kind: E_TEXT, n: c }) }
+}
