@@ -152,6 +152,9 @@ pub fn Selector.all(sel: Selector, ui: sg.Ui, sems: Vec<sg.Sem>, refs: Refs) -> 
     // The text in a button isn't meant when the button fits as well
     let whole = found.filter { i => !sems[i].folded }
     let best = if whole.len() > 0 { move whole } else { move found }
+    // Nor is the title above a field, or the box around both
+    let things = best.filter { i => sems[i].role != .Text && sems[i].role != .None }
+    if things.len() > 0 { best = move things }
     if sel.nth == 0 { return best }
     if sel.nth <= best.len() { [best[sel.nth - 1]] } else { [] }
 }

@@ -101,3 +101,12 @@ test "a ref stays with its node and says what it was when the node is gone" {
     let why = try { let _ = pick(ui, after, mut refs, save)?; "" } catch { Refused { why } => why }
     assert why.starts_with("$save is gone. It was button \"Save all\" #save.")
 }
+
+test "a name means the field and not the title above it" {
+    let ui = sg.Ui.new()
+    ui.begin([], 0.0)
+    ui.text("City")
+    ui.row(role: .TextField, label: "City", focusable: true) { _ => }
+    let _ = provide { sg.Fonts.Mono } { ui.finish() }
+    assert selected(ui, "City").starts_with("textfield") && selected(ui, "text \"City\"").starts_with("text ")
+}

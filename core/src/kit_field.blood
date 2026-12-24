@@ -108,7 +108,7 @@ pub fn Ui.search_field(mut ui: Ui, name: str, mut text: str, move options: Field
 }
 
 /// The id of the field with this name, or `key`, in the open node, for [[Ui.set_focus]] and [[Ui.rect_of]].
-pub fn Ui.field_id(ui: Ui, name: str) -> u64 { id_of(id_of(ui.id() ^ ui.scope, name), "field") }
+pub fn Ui.field_id(ui: Ui, name: str) -> u64 { id_of(id_of(ui.id() ^ ui.scope, name) ^ ui.scope, "field") }
 
 // What the kinds of fields share
 

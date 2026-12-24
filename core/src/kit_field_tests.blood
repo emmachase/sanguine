@@ -225,3 +225,19 @@ priv fn shown_caret(ui: Ui) -> f32 {
     for n in ui.nodes { if n.style.w is .Px(w) && w == CARET_W { return ui.kept[n.kept].shown.x } }
     -1.0
 }
+
+test "the id of a field is right inside of lists too" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let text: str = ""
+        let ids: Vec<u64> = []
+        let _ = live_frame(mut ui, [], 0.0) { ui =>
+            ids.clear()
+            ui.each(7) { ui =>
+                let _ = ui.text_field("City", mut text)
+                ids.push(ui.field_id("City"))
+            }
+        }
+        assert ui.find_node(ids[0]) != NIL && ui.nodes[ui.find_node(ids[0])].style.role == .TextField
+    }
+}

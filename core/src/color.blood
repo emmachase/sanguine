@@ -76,7 +76,7 @@ pub struct Gradient {
     pub s3: f32 = UNSET
 }
 
-pub fn linear(from: Color, to: Color, angle: f32) -> Gradient { Gradient { kind: .Linear, angle, c0: from, c1: to } }
+pub fn linear(from: Color, to: Color, angle: f32 = 0.25) -> Gradient { Gradient { kind: .Linear, angle, c0: from, c1: to } }
 pub fn radial(inner: Color, outer: Color) -> Gradient { Gradient { kind: .Radial, c0: inner, c1: outer } }
 pub fn conic(from: Color, to: Color) -> Gradient { Gradient { kind: .Conic, angle: 0.0, c0: from, c1: to } }
 

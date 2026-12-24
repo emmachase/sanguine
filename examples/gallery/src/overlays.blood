@@ -1,0 +1,83 @@
+namespace gallery
+
+struct Floating {
+    said: str = "Nothing yet"
+    popover: bool = false
+    dialog: bool = false
+    sheet: bool = false
+    asking: bool = false
+    name: str = ""
+    kind: u64 = 2
+    city: str = ""
+    grid: bool = true
+    count: u64 = 0
+}
+
+const KINDS: [str; 8] = ["O negative", "O positive", "A negative", "A positive", "B negative", "B positive", "AB negative", "AB positive"]
+const CITIES: [str; 9] = ["Berlin", "Bern", "Bergen", "Bistrița", "Brașov", "București", "Budapest", "Whitby", "London"]
+
+fn overlays_page(mut f: Floating, mut ui: sg.Ui) {
+    let t = ui.theme
+    panel(mut ui, "Menus") { ui =>
+        ui.row(gap: 10.0, align: .Center, wrap: true) { ui =>
+            ui.menu_button("File") { ui =>
+                if ui.menu_item("New", keys: "Ctrl+N") { f.said = "New" }
+                if ui.menu_item("Open", keys: "Ctrl+O") { f.said = "Open" }
+                ui.submenu("Recent") { ui =>
+                    if ui.menu_item("Whitby.txt") { f.said = "Whitby.txt" }
+                    if ui.menu_item("Carfax.txt") { f.said = "Carfax.txt" }
+                }
+                ui.menu_line()
+                let _ = ui.menu_check("Grid", mut f.grid)
+                if ui.menu_item("Delete", tone: .Danger) { f.said = "Delete" }
+            }
+            let _ = ui.combo("Blood type", mut f.kind, KINDS)
+            if ui.button("Popover") { f.popover = !f.popover }
+            f.popover = ui.popover(f.popover, anchor: ui.last_id(), arrow: true) { ui =>
+                ui.col(pad: 6.0, gap: 8.0, w: .Px(220.0)) { ui =>
+                    ui.text("A popover", weight: .Semibold)
+                    ui.text("It stays by its button, flips when there's no room, and goes when you press outside.", fg: t.muted, size: 13.0)
+                    if ui.button("Close") { ui.close() }
+                }
+            }
+            let _ = ui.button("Point at me")
+            ui.tip("A tip, after a moment", anchor: ui.last_id())
+        }
+        ui.row(key: "right", pad: 22.0, radius: 12.0, border: 1.0, border_color: t.line, justify: .Center, bg: t.raised.alpha(0.4)) { ui =>
+            ui.text("Right-click here", fg: t.muted)
+            ui.context_menu { ui =>
+                if ui.menu_item("Copy") { f.said = "Copy" }
+                if ui.menu_item("Paste") { f.said = "Paste" }
+            }
+        }
+        ui.text("Last chosen: ${f.said}", fg: t.muted, size: 13.0, key: "said")
+    }
+    panel(mut ui, "Above everything") { ui =>
+        ui.row(gap: 10.0) { ui =>
+            if ui.button("Dialog", tone: .Accent) { f.dialog = true }
+            if ui.button("Sheet") { f.sheet = true }
+            if ui.button("Delete ..", tone: .Danger) { f.asking = true }
+            if ui.button("Toast") {
+                f.count += 1
+                ui.toast("Saved ${f.count}", action: "Undo", tone: .Good, key: "saved")
+            }
+        }
+        if ui.toast_pressed("saved") { f.said = "Undo" }
+        let _ = ui.text_field("City", mut f.city, hint: "Type a city, like B", titled: true)
+        let _ = ui.suggest(ui.field_id("City"), mut f.city, CITIES)
+    }
+    f.dialog = ui.dialog("New donor", f.dialog) { ui =>
+        let _ = ui.text_field("Name", mut f.name, titled: true, autofocus: true, style: .{ w: .Fill })
+        ui.dialog_buttons { ui =>
+            if ui.button("Cancel") { ui.close() }
+            if ui.button("Add", tone: .Accent) || ui.enter_pressed() {
+                f.said = "Added ${f.name}"
+                ui.close()
+            }
+        }
+    }
+    f.sheet = ui.sheet("Details", f.sheet) { ui => ui.text("Slides in from the side, and can be dragged away.", fg: t.muted) }
+    if ui.confirm("Delete the donor?", "This can't be undone.", mut f.asking, yes: "Delete", tone: .Danger) is .Some(yes) {
+        f.said = if yes { "Deleted" } else { "Kept" }
+    }
+}
