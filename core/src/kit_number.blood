@@ -80,7 +80,7 @@ pub fn Ui.number_field(mut ui: Ui, name: str, mut value: f32, r: Range, move opt
             ui.icon(face)
             let by = f.hold_button(mut ui)
             steps += if up { by } else { -by }
-            held = held || ui.signals().pressed
+            held = held || ui.signals_here().pressed
             ui.shut()
         }
         if !held { f.again_at = 0.0 }
@@ -159,7 +159,7 @@ priv fn EditField.number_wheel(mut f: EditField, mut ui: Ui) -> f32 {
 
 /// How often the open button does its thing now: when it's pressed, and again and again while it's held.
 priv fn EditField.hold_button(mut f: EditField, mut ui: Ui) -> f32 {
-    let s = ui.signals()
+    let s = ui.signals_here()
     if s.press_started {
         f.again_at = ui.now + NUMBER_HOLD
         let _ = ui.used(true)

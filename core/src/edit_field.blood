@@ -117,7 +117,7 @@ pub fn Ui.edit_line(mut ui: Ui, mut text: str, move how: Editing = .{}) -> EditR
         let at = f.point_in(ui, f.text_id)
         let press = f.take_press(mut ui)
         if para != NIL && press == .Down {
-            let s = ui.signals()
+            let s = ui.signals_here()
             f.editor.press(text, ui.texts.paras[para], 0, at.x, s.clicks, ui.input.mods.shift)
         } else if para != NIL && press == .Held {
             f.editor.drag(text, ui.texts.paras[para], 0, at.x)
@@ -201,7 +201,7 @@ enum PressTurn { None, Down, Held }
 fn EditField.take_press(mut f: EditField, mut ui: Ui) -> PressTurn {
     // Dragging too, so what the field is in doesn't move
     ui.wants_input(ASK_PRESS | ASK_DRAG)
-    let s = ui.signals()
+    let s = ui.signals_here()
     if s.press_started {
         f.held = true
         f.woke = ui.now

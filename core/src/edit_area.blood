@@ -46,16 +46,16 @@ pub fn Ui.edit_area(mut ui: Ui, mut text: str, lines: u32, move how: Editing = .
         let press = f.take_press(mut ui)
         if keys.len() > 0 || press != .None {
             let at = f.point_in(ui, f.text_id)
-            let lines = AreaLines { area: move a, texts: std.mem.replace(mut ui.texts, Texts.new()) }
-            r = f.type_in(mut ui, mut text, move keys, lines)
+            let all = AreaLines { area: move a, texts: std.mem.replace(mut ui.texts, Texts.new()) }
+            r = f.type_in(mut ui, mut text, move keys, all)
             if press == .Down {
                 f.editor.end_compose()
-                let clicks = ui.signals().clicks
-                f.editor.press(text, lines, lines.line_at(at.y), at.x, clicks, ui.input.mods.shift)
+                let clicks = ui.signals_here().clicks
+                f.editor.press(text, all, all.line_at(at.y), at.x, clicks, ui.input.mods.shift)
             } else if press == .Held {
-                f.editor.drag(text, lines, lines.line_at(at.y), at.x)
+                f.editor.drag(text, all, all.line_at(at.y), at.x)
             }
-            let AreaLines { area, texts } = move lines
+            let AreaLines { area, texts } = move all
             ui.texts = move texts
             a = move area
             if r.changed { let _ = a.update(text) }
