@@ -1,5 +1,6 @@
 /// `shaders build [sanguine's folder]` compiles Sanguine's own shaders.
 /// `shaders custom file.hlsl [namespace] [sanguine's folder]` makes `file.blood` for a shader of an app.
+/// `shaders bytes file.hlsl to.dxil [sanguine's folder]` writes only the bytes, for changing a shader of a running app.
 /// The environment variable SANGUINE_DXC names another dxc.exe.
 namespace sg.shaders
 
@@ -58,6 +59,25 @@ needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { DxcFailed, BadParams,
     to
 }
 
+/// Compiles an app's shader for Direct3D and returns only its bytes. A running app hands them to `Gpu.replace_shader`
+/// when the file has changed. The numbers in `struct Params` have to stay the same.
+pub fn custom_dxil(file: str, root: str) -> Vec<u8>
+needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { DxcFailed, BadParams, std.sys.IoError } {
+    let source = read_source(file)?
+    let temp = "${file[0..file.rfind(".") ?? file.len()]}.reload.tmp.hlsl"
+    std.sys.Fs.write_atomic(temp, wrap(read_source("$root/shaders/custom.hlsl")?, source, file, params_of(source)?))?
+    // The file goes also when the shader is wrong, which is usual while someone works on it
+    let made = compile(temp, "$root/shaders", "ps", .Dxil) catch {
+        DxcFailed { message } => {
+            std.sys.Fs.remove(temp)?
+            fail DxcFailed { message }
+        }
+        _ => ?
+    }
+    std.sys.Fs.remove(temp)?
+    made
+}
+
 /// Puts an app's shader into shaders/custom.hlsl.
 priv fn wrap(frame: str, source: str, file: str, params: Vec<Param>) -> str {
     let out = ""
@@ -98,8 +118,11 @@ pub fn main() needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } 
         } else if verb == "custom" && std.sys.Env.arg(1) is .Some(file) {
             let made = custom(file, std.sys.Env.arg(2) ?? "app", std.sys.Env.arg(3) ?? ".")?
             std.sys.Stdio.eprintln("wrote $made")
+        } else if verb == "bytes" && std.sys.Env.arg(1) is .Some(file) && std.sys.Env.arg(2) is .Some(to) {
+            std.sys.Fs.write_atomic(to, custom_dxil(file, std.sys.Env.arg(3) ?? ".")?.view_of())?
         } else {
             std.sys.Stdio.eprintln("usage: shaders build [sanguine]\n       shaders custom file.hlsl [namespace] [sanguine]")
+            std.sys.Stdio.eprintln("       shaders bytes file.hlsl to.dxil [sanguine]")
         }
     } catch {
         DxcFailed { message } => {

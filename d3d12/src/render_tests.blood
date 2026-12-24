@@ -289,6 +289,32 @@ test "a lost device comes back and says so" {
     provide { std.Unsafe } { provide { Native } { assert why(try check_loss()) == "" } }
 }
 
+priv fn check_replacing() needs { Native, std.Unsafe } fails { sg.com.Failed } {
+    let gpu = open_headless(16, 16, TESTING)?
+    let bytes: Vec<u8> = []
+    bytes.push_bytes(MAIN_PS)
+    // Something that can't work, then the main shader, which draws the quad as a box
+    let id = gpu.add_shader(b"nonsense".to_vec())
+    let s = page(16, 16, 0x000000)
+    s.quads.push(plain(0.0, 0.0, 16.0, 16.0, 0xffffff))
+    s.steps.push(.Custom { quad: 0, shader: id, data: 0 })
+    assert (try gpu.render(s)).is_err()
+    gpu.replace_shader(id, move bytes)?
+    let _ = gpu.render(s)?
+    let got = gpu.read_back()?
+    assert red_at(got, 16, 8, 8) == 255
+    // A bad one leaves the good one in place
+    assert (try gpu.replace_shader(id, b"nonsense".to_vec())).is_err()
+    let _ = gpu.render(s)?
+    let again = gpu.read_back()?
+    assert red_at(again, 16, 8, 8) == 255
+    gpu.close()
+}
+
+test "a shader can be changed while running, and a bad one is refused" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_replacing()) == "" } }
+}
+
 priv fn check_sizes() needs { Native, std.Unsafe } fails { sg.com.Failed } {
     let gpu = open_headless(16, 16, TESTING)?
     for (w, h) in [(40u32, 20u32), (8, 60), (300, 200)] {
