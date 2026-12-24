@@ -1,0 +1,130 @@
+/// Things to press: buttons, buttons that stay down, groups of them, and links. All of them say `true` once when they're
+/// pressed with the pointer, or with Enter or Space.
+namespace sg
+
+/// `if ui.button("Save", tone: .Accent) { .. }`
+pub fn Ui.button(mut ui: Ui, label: str, move style: Style = .{}) -> bool {
+    let _ = ui.start_button(label, false, false, move style)
+    ui.text(label, lines: 1)
+    ui.end_button()
+}
+
+/// A button with anything in it: `if (ui.button_with(key: "go") { ui => .. }) { .. }`, with the parentheses. Give it a `label` when there's no text inside, or a `key`.
+pub fn Ui.button_with(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) -> bool {
+    let _ = ui.start_button("", false, false, move style)
+    body(mut ui)
+    ui.end_button()
+}
+
+/// Stays down while `on`: `ui.toggle_button("Bold", mut app.bold)`. `true` when it changed.
+pub fn Ui.toggle_button(mut ui: Ui, label: str, mut on: bool, move style: Style = .{}) -> bool {
+    let _ = ui.start_button(label, on, false, move style)
+    ui.describe(checked: if on { .On } else { .Off })
+    ui.text(label, lines: 1)
+    let hit = ui.end_button()
+    if hit { on = !on }
+    hit
+}
+
+/// A square button with a picture from SVG path text made for 24 x 24: `ui.icon_button("Star", STAR_PATH, tone: .Quiet)`.
+/// The label isn't shown, it's the name for screen readers.
+pub fn Ui.icon_button(mut ui: Ui, label: str, svg: str, move style: Style = .{}) -> bool {
+    let _ = ui.start_button(label, false, true, move style)
+    ui.icon(svg)
+    ui.end_button()
+}
+
+/// An icon button that stays down while `on`.
+pub fn Ui.icon_toggle(mut ui: Ui, label: str, svg: str, mut on: bool, move style: Style = .{}) -> bool {
+    let _ = ui.start_button(label, on, true, move style)
+    ui.describe(checked: if on { .On } else { .Off })
+    ui.icon(svg)
+    let hit = ui.end_button()
+    if hit { on = !on }
+    hit
+}
+
+/// Text that's pressed, in a paragraph's size: `if ui.link("Read more") { .. }`
+pub fn Ui.link(mut ui: Ui, label: str, move style: Style = .{}) -> bool {
+    let t = ui.theme
+    let ink = t.ink(if style.tone == .Plain { .Accent } else { style.tone })
+    let s = ui.dress(Style {
+        label: label.clone(), role: .Link, flow: .Row, fg: ink, radius: 3.0, cursor: .Pointer,
+        press: Look { fg: ink.mix(t.text, 0.5) }, focus: t.ring_look(), pressable: true, focusable: true,
+    }, move style)
+    let _ = ui.start(move s)
+    let hit = ui.clicked()
+    ui.press_at_once()
+    let underline = ui.hovered()
+    ui.rich { mut p => p.text(label, underline: underline) }
+    ui.shut()
+    hit
+}
+
+/// Joins the buttons inside to one, with a line between them. Arrow keys move in it.
+/// ```
+/// ui.button_group { ui =>
+///     let _ = ui.toggle_button("Bold", mut app.bold)
+///     let _ = ui.toggle_button("Italic", mut app.italic)
+/// }
+/// ```
+pub fn Ui.button_group(mut ui: Ui, move style: Style = .{}, body: (mut Ui) -> ()) {
+    let t = ui.theme
+    let s = ui.dress(Style {
+        role: .Toolbar, flow: .Row, gap: 1.0, pad: 1.0, bg: t.line, radius: t.radius, clip: true, arrows: .X,
+    }, move style)
+    let _ = ui.start(move s)
+    body(mut ui)
+    ui.shut()
+}
+
+/// Right inside of a [[Ui.button_group]].
+priv fn Ui.in_button_group(ui: Ui) -> bool {
+    let s: view Style = ui.nodes[ui.here()].style
+    s.role == .Toolbar && s.clip && s.arrows == .X
+}
+
+/// Opens a button. `on` is held down for good, `square` as wide as it's high.
+fn Ui.start_button(mut ui: Ui, label: str, on: bool, square: bool, move style: Style) -> u32 {
+    let t = ui.theme
+    let c = t.colors(style.tone)
+    if on {
+        if style.tone == .Plain {
+            c = t.colors(.Accent)
+        } else {
+            c = ToneColors { bg: c.press, hover: c.press, ..c }
+        }
+    }
+    let h = t.height(ui.text_size(style.size))
+    let base = Style {
+        label: label.clone(), role: .Button, flow: .Row, align: .Center, justify: .Center, gap: (h * 0.25).round(),
+        min_h: h, pad_x: if square { 0.0 } else { (h * 0.44).round() }, weight: .Medium,
+        bg: c.bg, fg: c.fg, hover: Look { bg: c.hover }, press: Look { bg: c.press },
+        cursor: .Pointer, pressable: true, focusable: true,
+    }
+    if square { base.w = .Px(h) }
+    if ui.in_button_group() {
+        // The group's line around it is part of the height
+        base.min_h = h - 2.0
+        // It's cut at the edge of the group, so the ring goes inside
+        base.focus = Look { border: 2.0, border_color: if style.tone == .Plain && !on { t.ring } else { c.fg } }
+    } else {
+        base.radius = t.radius
+        // Filled ones are told from the background by their color, plain ones by a line
+        if style.tone == .Plain && !on {
+            base.border = 1.0
+            base.border_color = c.line
+        }
+        base.focus = if style.tone == .Quiet || (style.tone == .Plain && !on) { t.ring_look() } else { t.ring_gap() }
+    }
+    let s = ui.dress(move base, move style)
+    ui.start(move s)
+}
+
+/// Closes what [[Ui.start_button]] opened, `true` when it was pressed.
+fn Ui.end_button(mut ui: Ui) -> bool {
+    let hit = ui.clicked()
+    ui.press_at_once()
+    ui.shut()
+    hit
+}
