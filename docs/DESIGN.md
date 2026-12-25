@@ -44,7 +44,9 @@ pub fn main() {
 - `ui.wake_in(secs)` asks for a frame later. Without it, and with nothing moving, there are no frames.
 - Closures can't be stored, so questions to the system have a key: `ui.ask("save", .SaveFile { .. })` now,
   `if ui.answer("save") is .Some(a)` some frames later. The headless driver sees and answers them too.
-- `hover:`, `press:`, `focus:`, `enter:` and `exit:` each take a `Look`, and everything moves there by itself.
+- `hover:`, `press:`, `focus:`, `enter:` and `exit:` each take a `Look`, and everything moves there by itself. What's new
+  comes in as a whole: `enter` inside something that's new itself only plays with `enter_nested: true`. What leaves needs
+  its parent to stay, and is painted above its siblings until it's gone.
 
 ## A frame
 

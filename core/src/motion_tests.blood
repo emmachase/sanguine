@@ -275,6 +275,35 @@ test "a node enters only into something that was there before" {
     assert enter_frame(mut late, 0.016, true, true, 0.0) == 1.0 && !late.awake
 }
 
+/// A frame with a page, a panel in it and a box in that, which enters `nested` or not. The box's opacity.
+fn page_frame(mut ui: Ui, page: bool, nested: bool) -> f32 {
+    after(mut ui, 0.016)
+    let box = NIL
+    if page {
+        let _ = ui.start(.{ key: "page", enter: .{ opacity: 0.0 } })
+        let _ = ui.start(.{ key: "panel" })
+        box = box_at(mut ui, .{}, .{ key: "a", enter: .{ opacity: 0.0 }, enter_nested: nested })
+        ui.shut()
+        ui.shut()
+    }
+    run_motion(mut ui)
+    if box == NIL { -1.0 } else { kept_of(ui, box).channels.now[8] }
+}
+
+test "a nested entry plays in something new, and once" {
+    for nested in [false, true] {
+        let ui = Ui.new()
+        let _ = page_frame(mut ui, false, nested)
+        let first = page_frame(mut ui, true, nested)
+        assert if nested { first < 0.5 } else { first == 1.0 }
+        for _ in 0u64..60 { let _ = page_frame(mut ui, true, nested) }
+        assert page_frame(mut ui, true, nested) == 1.0 && !ui.awake
+    }
+    // Also in the first frame there is
+    let ui = Ui.new()
+    assert page_frame(mut ui, true, true) < 0.5
+}
+
 test "a delayed entry waits, and the step that ends the wait counts only what's left" {
     let a = Ui.new()
     let b = Ui.new()

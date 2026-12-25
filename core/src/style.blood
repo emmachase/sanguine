@@ -285,6 +285,9 @@ pub struct Style {
     pub focus: Look = .{}
     pub enter: Look = .{}
     pub exit: Look = .{}
+    /// Plays `enter` also in something that's new itself, for parts of a page that come in one after the other as it
+    /// opens. What's new otherwise comes in as a whole, with the `enter` of the outermost
+    pub enter_nested: bool = false
 
     // Behavior
     pub motion: Motion = .Default

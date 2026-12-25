@@ -181,6 +181,7 @@ priv fn under_behavior(base: Style, mut s: Style) {
     if s.enter_motion is .Default { s.enter_motion = base.enter_motion }
     if s.exit_motion is .Default { s.exit_motion = base.exit_motion }
     if s.delay == 0.0 { s.delay = base.delay }
+    s.enter_nested = s.enter_nested || base.enter_nested
     s.pressable = s.pressable || base.pressable
     s.focusable = s.focusable || base.focusable
     s.keep_focus = s.keep_focus || base.keep_focus

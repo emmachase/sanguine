@@ -123,7 +123,7 @@ struct Above {
     /// The nodes whose motion holds, [[NIL]] for the theme's
     look_from: u32 = NIL
     place_from: u32 = NIL
-    /// It's new itself, so what's inside doesn't play `enter`
+    /// It's new itself, so what's inside doesn't play `enter`, unless it's `enter_nested`
     fresh: bool = true
     snap: bool = false
 }
@@ -447,7 +447,7 @@ priv fn whole_colors(bits: u32) -> u32 {
 /// Starts, turns, stops and advances what moves in a node.
 @inline(never)
 priv fn steer(style: Style, mut kept: Kept, mut runs: Runs, target: Rect, how: Manner, tempo: Tempo) {
-    let enters = !kept.motion.placed && !how.fresh && style.enter.says()
+    let enters = !kept.motion.placed && (!how.fresh || style.enter_nested) && style.enter.says()
     if enters { kept.motion.entering = true }
     // Later passes of a frame have no time
     if tempo.dt > 0.0 { kept.motion.before = std.mem.replace(mut kept.motion.changed, 0) }

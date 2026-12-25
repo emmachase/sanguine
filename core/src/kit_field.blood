@@ -153,7 +153,7 @@ fn Ui.open_field(mut ui: Ui, name: str, move style: Style, how: FieldFrame) -> u
         offset: style.offset, z: style.z, opacity: style.opacity, scale: style.scale, rotate: style.rotate, x: style.x,
         y: style.y, blur: style.blur, enter: style.enter, exit: style.exit, motion: style.motion,
         layout_motion: style.layout_motion, delay: style.delay, enter_motion: style.enter_motion,
-        exit_motion: style.exit_motion, disabled: style.disabled,
+        exit_motion: style.exit_motion, enter_nested: style.enter_nested, disabled: style.disabled,
     }
     if !(style.h is .Px(_) | .Fit) { placed.h = style.h }
     let sized = style.h
@@ -162,7 +162,8 @@ fn Ui.open_field(mut ui: Ui, name: str, move style: Style, how: FieldFrame) -> u
         h: if sized is .Px(_) { sized } else { .Fit }, w: .Fit, key: "", min_w: UNSET, max_w: UNSET, self_align: .None,
         place: .Inline, left: UNSET, top: UNSET, right: UNSET, bottom: UNSET, anchor: 0, offset: 0.0, z: 0, opacity: 1.0,
         scale: 1.0, rotate: 0.0, x: 0.0, y: 0.0, blur: 0.0, enter: .{}, exit: .{}, motion: .Default,
-        layout_motion: .Default, delay: 0.0, enter_motion: .Default, exit_motion: .Default, disabled: false, ..style
+        layout_motion: .Default, delay: 0.0, enter_motion: .Default, exit_motion: .Default, enter_nested: false,
+        disabled: false, ..style
     }
     if how.area && sized is .Px(_) { box.h = sized }
     let outer = ui.dress(move column, move placed)
