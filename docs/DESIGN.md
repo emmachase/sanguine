@@ -75,7 +75,7 @@ the user lets go, the window gets the last frame and comes back. [drag.blood](..
 [overlay.blood](../d3d12/src/overlay.blood) draws. What Windows draws is taken from a capture of the window.
 
 The drag mustn't begin late, so a helper thread does what takes long before it: the shadow and the devices when the pointer
-first comes into the window, the capture while it rests on a border. The first step waits 60 ms at most for the app to have
+first comes into the window, the capture while it rests on a border. The first step waits 100 ms at most for the app to have
 it all. Without it by then, which happens when the press also activates the window and the pointer moves at once, that drag
 goes on without the overlay. So it does if the capture doesn't explain the picture, on Windows 10 and with Mica, and other
 changes of the size never have one: there `WM_SIZE` waits a moment for the frame in the new size instead.

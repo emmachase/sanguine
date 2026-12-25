@@ -125,9 +125,10 @@ const DWELL_TIMER: u64 = 0x7370_01
 /// The app didn't hand back in time
 const OVER_TIMER: u64 = 0x7370_02
 const OVER_MS: u32 = 2000
-/// How long the first step of a drag waits when the app hasn't taken it by then, and for one that has. A drag that begins
-/// late is worse than one that goes on without the overlay.
-const ASK_MS: f64 = 60.0
+/// How long the first step of a drag waits when the app hasn't taken it by then, and for one that has. Without a rest on
+/// the border before it, the first picture of a large window alone takes 30 ms. A drag that begins later than this is
+/// worse than one that goes on without the overlay.
+const ASK_MS: f64 = 100.0
 const TAKE_MS: f64 = 1500.0
 
 fn is_border(hit: u64) -> bool { hit >= 10 && hit <= 17 }
