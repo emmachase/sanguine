@@ -33,6 +33,9 @@ ui.list("log", app.lines.len(), 20.0) { ui, i => .. }         // only declares r
   of each in `tab`. Keys, dragging, closing and the marker are those of `ui.tabs`.
 - Tabs of both kinds are stacked by `style: .{ flow: .Column }`. `marker` is the style of what slides to the chosen one,
   `bare: true` leaves it out for tabs that show it themselves, and `names` says what tabs without a text are called.
+- `ui.suggest(ui.field_id("City"), mut app.city, CITIES)` after a text field offers how its text could go on. That opens while
+  typing, `opens: .Pressed` also shows all of them when the field is pressed. The text can still be anything, unlike in a
+  combo box.
 - `app.page = ui.pager("steps", app.page, count) { ui, i => .. }` are pages turned by the wheel or two fingers, one with each
   scroll, `across: true` beside each other. `ui.pages` only shows the one it's told.
   `ui.pager_at("steps")` is where it is, 0.5 halfway to the second page, for something behind it that moves along.

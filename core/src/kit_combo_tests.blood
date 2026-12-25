@@ -1,6 +1,6 @@
 namespace sp
 
-struct ComboApp { fruit: u64 = 1, city: str = "", query: str = "", changes: u64 = 0, submits: u64 = 0 }
+struct ComboApp { opens: SuggestOpens = .Typed, fruit: u64 = 1, city: str = "", query: str = "", changes: u64 = 0, submits: u64 = 0 }
 
 const FRUITS: [str; 6] = ["Apple", "Banana", "Blueberry", "Cherry", "Red banana", "Zucchini"]
 
@@ -218,7 +218,7 @@ priv fn suggest_view(mut app: ComboApp, mut ui: Ui) {
     ui.col(pad: 20.0, align: .Start, w: .Fill, h: .Fill) { ui =>
         combo_field(mut ui, "City", mut app.city)
         let field = ui.last_id()
-        if ui.suggest(field, mut app.city, CITIES) { app.changes += 1 }
+        if ui.suggest(field, mut app.city, CITIES, opens: app.opens) { app.changes += 1 }
         if ui.shortcut("Enter") { app.submits += 1 }
         let _ = float_button(mut ui, "after")
     }
@@ -269,7 +269,7 @@ test "what starts with the search comes first" {
 priv fn real_field_view(mut app: ComboApp, mut ui: Ui) {
     ui.col(pad: 20.0, w: .Fill, h: .Fill) { ui =>
         let _ = ui.text_field("City", mut app.city)
-        if ui.suggest(ui.field_id("City"), mut app.city, CITIES) { app.changes += 1 }
+        if ui.suggest(ui.field_id("City"), mut app.city, CITIES, opens: app.opens) { app.changes += 1 }
         let _ = ui.combo_search("Fruit", mut app.fruit, FRUITS, mut app.query) { ui, mut query =>
             let _ = ui.search_field("Search", mut query)
         }
@@ -278,8 +278,8 @@ priv fn real_field_view(mut app: ComboApp, mut ui: Ui) {
 
 /// The name of the marked suggestion
 priv fn suggest_marked(ui: Ui) -> str {
-    let i = ui.said.find_index({ s => s.node == float_node(ui, "City") }) ?? return ""
-    let active = ui.said[i].meaning.active
+    let active: u64 = 0
+    for s in ui.said { if s.meaning.active != 0 { active = s.meaning.active } }
     for n in ui.nodes { if active != 0 && n.id == active { return n.style.label.clone() } }
     ""
 }
@@ -311,6 +311,88 @@ test "the pointer marks the first suggestion too, also when it's the only one" {
             float_go(mut ui, [float_key(.Enter)], mut now) { ui => suggest_view(mut app, mut ui) }
             assert app.city == first && app.submits == 1
         }
+    }
+}
+
+/// The suggestions there are, from the top, or nothing when the list is closed
+priv fn suggested(ui: Ui) -> str {
+    let out = ""
+    for n in ui.nodes { if n.style.role == .ListItem {
+        if !out.is_empty() { out.push(", ") }
+        out.push(n.style.label)
+    } }
+    out
+}
+
+test "a press of the field opens all suggestions when it's asked for" {
+    provide { Fonts.Mono } {
+        let all = "Berlin, Bern, New Bern, Paris"
+        let ui = Ui.new()
+        let app = ComboApp { opens: .Pressed, city: "Paris" }
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => real_field_view(mut app, mut ui) }
+        // Tab only goes there
+        float_go(mut ui, [float_key(.Tab)], mut now) { ui => real_field_view(mut app, mut ui) }
+        assert float_focus(ui) == "City" && suggested(ui) == ""
+        // Whatever the field says, and nothing is marked
+        let field = float_mid(ui, "City")
+        float_go(mut ui, float_click(field), mut now) { ui => real_field_view(mut app, mut ui) }
+        assert suggested(ui) == all && suggest_marked(ui) == "" && float_focus(ui) == "City"
+        float_go(mut ui, [float_key(.Enter)], mut now) { ui => real_field_view(mut app, mut ui) }
+        assert app.city == "Paris" && app.changes == 0
+        // Again leaves it open, for the caret
+        now += 2.0
+        float_go(mut ui, float_click(vec2(field.x - 5.0, field.y)), mut now) { ui => real_field_view(mut app, mut ui) }
+        assert suggested(ui) == all
+        // Closed by Escape until it's pressed again
+        float_go(mut ui, [float_key(.Escape)], mut now) { ui => real_field_view(mut app, mut ui) }
+        assert suggested(ui) == ""
+        now += 2.0
+        float_go(mut ui, float_click(field), mut now) { ui => real_field_view(mut app, mut ui) }
+        assert suggested(ui) == all
+        // Typing leaves what fits, and an empty field has all of it again
+        float_go(mut ui, [float_key(.A, Mods { ctrl: true }), .Text("ber")], mut now) { ui => real_field_view(mut app, mut ui) }
+        assert app.city == "ber" && suggested(ui) == "Berlin, Bern, New Bern"
+        float_go(mut ui, [float_key(.A, Mods { ctrl: true }), float_key(.Backspace)], mut now) { ui => real_field_view(mut app, mut ui) }
+        assert app.city == "" && suggested(ui) == all
+        // One that's typed to its end has nothing to add, until it's pressed or Down asks
+        for e in [float_click(field), [float_key(.Down)]] {
+            now += 2.0
+            float_go(mut ui, [float_key(.A, Mods { ctrl: true }), .Text("P")], mut now) { ui => real_field_view(mut app, mut ui) }
+            float_go(mut ui, [.Text("aris")], mut now) { ui => real_field_view(mut app, mut ui) }
+            assert app.city == "Paris" && suggested(ui) == ""
+            float_go(mut ui, e.clone(), mut now) { ui => real_field_view(mut app, mut ui) }
+            assert suggested(ui) == all && suggest_marked(ui) == ""
+        }
+        float_go(mut ui, float_click(float_mid(ui, "Bern")), mut now) { ui => real_field_view(mut app, mut ui) }
+        assert app.city == "Bern" && app.changes == 1 && suggested(ui) == "" && float_focus(ui) == "City"
+        // It goes with the focus
+        now += 2.0
+        float_go(mut ui, float_click(field), mut now) { ui => real_field_view(mut app, mut ui) }
+        assert suggested(ui) == all
+        float_go(mut ui, float_click(float_mid(ui, "Fruit")), mut now) { ui => real_field_view(mut app, mut ui) }
+        assert !float_there(ui, "Suggestions")
+    }
+}
+
+test "without asking for it only typing and Down open suggestions, and Down has all of them" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = ComboApp { city: "Paris" }
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => real_field_view(mut app, mut ui) }
+        float_go(mut ui, float_click(float_mid(ui, "City")), mut now) { ui => real_field_view(mut app, mut ui) }
+        assert float_focus(ui) == "City" && suggested(ui) == ""
+        float_go(mut ui, [float_key(.Down)], mut now) { ui => real_field_view(mut app, mut ui) }
+        assert suggested(ui) == "Berlin, Bern, New Bern, Paris" && suggest_marked(ui) == ""
+        float_go(mut ui, [float_key(.Down)], mut now) { ui => real_field_view(mut app, mut ui) }
+        assert suggest_marked(ui) == "Berlin" && app.city == "Paris"
+        float_go(mut ui, [float_key(.Escape)], mut now) { ui => real_field_view(mut app, mut ui) }
+        // An empty field closes it
+        float_go(mut ui, [float_key(.A, Mods { ctrl: true }), .Text("p")], mut now) { ui => real_field_view(mut app, mut ui) }
+        assert suggested(ui) == "Paris"
+        float_go(mut ui, [float_key(.Backspace)], mut now) { ui => real_field_view(mut app, mut ui) }
+        assert app.city == "" && suggested(ui) == ""
     }
 }
 

@@ -17,6 +17,22 @@ pub struct ComboOptions {
     pub style: Style = .{}
 }
 
+/// When suggestions open by themselves. Down opens them in any case.
+@derive(Copy, Eq)
+pub enum SuggestOpens {
+    /// Once something is typed
+    Typed
+    /// Also when the field is pressed, for a few things worth knowing about before typing
+    Pressed
+}
+
+/// How [[Ui.suggest]] works. What stands in an empty field is the field's own `hint`.
+pub struct SuggestOptions {
+    pub opens: SuggestOpens = .Typed
+    /// How many rows are seen at most, the rest scrolls
+    pub rows: u64 = 10
+}
+
 /// What the open list remembers.
 @derive(Copy)
 struct ComboOpen {
@@ -36,6 +52,8 @@ struct Suggesting {
     /// The text they were last made for, or that was taken from them
     known: str = ""
     open: bool = false
+    /// It was opened without typing, so it has everything, whatever the field says
+    all: bool = false
     /// Something is marked. Until then Enter is for the field.
     marked: bool = false
 }
@@ -130,9 +148,12 @@ pub fn Ui.combo_search(
 /// let _ = ui.text_field("City", mut app.city)
 /// if ui.suggest(ui.field_id("City"), mut app.city, CITIES) { .. }
 /// ```
-/// It opens while typing, or with Down. Down and Up mark a suggestion, Enter takes it, Escape closes the list until the
-/// text changes.
-pub fn Ui.suggest(mut ui: Ui, field: u64, mut text: str, items: [str], move how: ComboOptions = .{}) -> bool {
+/// It opens while typing with what fits the text, and is gone when nothing does. With Down, or a press of the field and
+/// `opens: .Pressed`, it has all items until the text changes. The Tab key never opens it.
+///
+/// Nothing is marked at first, so Enter is the field's. Down, Up and the pointer mark a suggestion, then Enter takes it.
+/// Escape closes the list until it's asked for again.
+pub fn Ui.suggest(mut ui: Ui, field: u64, mut text: str, items: [str], move how: SuggestOptions = .{}) -> bool {
     ui.input.read_focus = true
     if field == 0 || ui.focus != field { return false }
     if ui.floats.suggest.field != field || ui.floats.suggest.seen + 1 < ui.frame {
@@ -141,22 +162,32 @@ pub fn Ui.suggest(mut ui: Ui, field: u64, mut text: str, items: [str], move how:
     ui.floats.suggest.seen = ui.frame
     if ui.floats.suggest.known != text {
         ui.floats.suggest.known = text.clone()
-        ui.floats.suggest.open = !text.is_empty()
+        // An empty field has everything again when that's worth knowing about
+        ui.floats.suggest.open = !text.is_empty() || how.opens is .Pressed
+        ui.floats.suggest.all = false
         ui.start_unmarked()
     }
-    if !ui.floats.suggest.open {
-        if ui.shortcut_on(field, Shortcut { key: .Down }) || ui.shortcut_on(field, ALT_DOWN) {
-            ui.floats.suggest.open = true
-            ui.start_unmarked()
-        }
-        if !ui.floats.suggest.open { return false }
+    let wanted = if ui.floats.suggest.all { "" } else { text.clone() }
+    let list = if ui.floats.suggest.open { rows_for(items, wanted) } else { ListRows { count: 0 } }
+    let new = false
+    // Closed, or not there because it has nothing to add
+    if !adds_something(items, list, text) {
+        // The field asks for presses itself
+        let pressed = how.opens is .Pressed && (ui.input.signals.lookup(field) ?? Signals {}).press_started
+        new = ui.used(pressed) || ui.shortcut_on(field, Shortcut { key: .Down }) || ui.shortcut_on(field, ALT_DOWN)
+        if !new { return false }
+        ui.floats.suggest.open = true
+        ui.floats.suggest.all = true
+        ui.start_unmarked()
+        wanted = ""
+        list = rows_for(items, wanted)
+        if !adds_something(items, list, text) { return false }
     }
-    let list = rows_for(items, text)
-    // Nothing to add
-    if list.count == 0 || (list.count == 1 && items[list.item(0)] == text) { return false }
 
     let marked = ui.floats.suggest.marked
-    if !marked {
+    if new {
+        // Down has only opened it
+    } else if !marked {
         if ui.shortcut_on(field, Shortcut { key: .Down }) { ui.floats.suggest.marked = true }
         if ui.shortcut_on(field, Shortcut { key: .Up }) {
             ui.mark_row(list.count - 1, list)
@@ -173,7 +204,7 @@ pub fn Ui.suggest(mut ui: Ui, field: u64, mut text: str, items: [str], move how:
     let _ = ui.start_list(field, "Suggestions")
     let list_id = ui.id()
     let none = if ui.floats.suggest.marked { items.len() } else { items.len() + 1 }
-    let (hit, active) = ui.list_rows(items, list, none, text, how.rows, "")
+    let (hit, active) = ui.list_rows(items, list, none, wanted, how.rows, "")
     // The pointer marks too
     if active != 0 { ui.floats.suggest.marked = true }
     ui.wants_input(ASK_ESCAPE)
@@ -188,6 +219,11 @@ pub fn Ui.suggest(mut ui: Ui, field: u64, mut text: str, items: [str], move how:
     ui.floats.suggest.open = false
     ui.declare_again()
     true
+}
+
+/// Whether there's anything in a list that isn't in the field already.
+priv fn adds_something(items: [str], list: ListRows, text: str) -> bool {
+    list.count > 1 || (list.count == 1 && items[list.item(0)] != text)
 }
 
 /// Other suggestions: none is marked yet, also not by a pointer that rests where they appear.
