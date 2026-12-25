@@ -34,6 +34,24 @@ test "the shadow is the one Windows draws" {
     } }
 }
 
+test "a shadow made over for dark, light or another scale is like a new one" {
+    provide { std.Unsafe } { provide { Native } {
+        let part = HelperPart { key: TileKey { dpi: 96, round: true, dark: true } }
+        make_tile(mut part)
+        for key in [TileKey { dpi: 96, round: true, dark: false }, TileKey { dpi: 96, round: true, dark: true },
+            TileKey { dpi: 120, round: true, dark: true }, TileKey { dpi: 120, round: false, dark: true }] {
+            part.key = key
+            make_tile(mut part)
+            let (tile, at) = tile_in_memory(key)
+            for i in 0..(tile.side * tile.side).to_u64() {
+                assert std.ffi.Ptr.from_raw<f32>(part.tile).read_at(i) == std.ffi.Ptr.from_raw<f32>(at).read_at(i)
+            }
+            let _ = Drag.VirtualFree(at, 0, 0x8000)
+        }
+        let _ = Drag.VirtualFree(part.tile, 0, 0x8000)
+    } }
+}
+
 test "a pixel tells how much of it is line and how much content" {
     let line: [f32; 4] = [0.2, 0.2, 0.25, 0.6]
     let under: [f32; 3] = [0.8, 0.1, 0.3]

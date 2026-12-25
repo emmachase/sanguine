@@ -251,6 +251,11 @@ priv fn Gpu.make_ready(mut gpu: Gpu, place: DragPlace) -> bool needs { Native, s
 /// the two shadows it has shows where a corner is cut off.
 priv fn Gpu.right_tile(gpu: Gpu, w: i32, h: i32) -> HelperPart needs { Native, std.Unsafe } {
     let got = helper_part(gpu.overlay.helper)
+    // The window has moved to a monitor with another scale
+    if got.key.dpi != gpu.overlay.place.dpi {
+        let _ = ask_helper(gpu.overlay.helper, HelperPart { wish: WISH_TILE, key: TileKey { dpi: gpu.overlay.place.dpi, ..got.key }, ..got })
+        got = helper_part(gpu.overlay.helper)
+    }
     let p = WindowPicture { at: got.picture, w, h, top: got.top, bottom: got.bottom, tile: tile_of(got.key), tile_at: got.tile }
     let corner = p.alpha(0, h - 1)
     if corner >= 0.98 {

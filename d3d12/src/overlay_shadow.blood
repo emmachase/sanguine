@@ -44,14 +44,20 @@ fn tile_of(key: TileKey) -> Tile {
     }
 }
 
-/// How much memory [[fill_tile]] takes: the tile and three of the same size to work with, and a kernel.
+/// How much memory a tile takes: itself, its two blurs, two of the same size to work with, and a kernel.
 fn tile_bytes(t: Tile) -> u64 {
     let side = t.side.to_u64()
-    side * side * 4 * 4 + 4096 * 4
+    side * side * 4 * 5 + 4096 * 4
 }
 
 /// Makes the tile at `at`.
 fn fill_tile(key: TileKey, at: u64) needs { std.Unsafe } {
+    blur_shape(key, at)
+    mix_tile(key, at)
+}
+
+/// The part that takes long. It's the same for dark and light.
+fn blur_shape(key: TileKey, at: u64) needs { std.Unsafe } {
     let t = tile_of(key)
     let n = t.side.to_i64()
     let scale = key.dpi.to_f32() / 96.0
@@ -60,18 +66,25 @@ fn fill_tile(key: TileKey, at: u64) needs { std.Unsafe } {
     let inner = std.num.max((scale + 2.0) * 2.0, a)
     let r = std.num.min((if key.round { CORNER_RADIUS } else { 0.0 }) * scale, inner / 2.0)
     let area = (n * n).to_u64() * 4
-    let out = std.ffi.MutPtr.from_raw<f32>(at)
-    let shape = at + area
-    let one = at + area * 2
-    let two = at + area * 3
-    let kernel = at + area * 4
+    let shape = at + area * 3
+    let between = at + area * 4
+    let kernel = at + area * 5
     let to = std.ffi.MutPtr.from_raw<f32>(shape)
     for y in 0..n { for x in 0..n { to.write_at((y * n + x).to_u64(), square_part(x, y, a, a + inner, r)) } }
     let from = a.floor().to_i64()
-    blur_tile(shape, one, at, kernel, n, a / 3.0, from)
-    blur_tile(shape, one, two, kernel, n, b / 3.0, from)
-    let close = std.ffi.Ptr.from_raw<f32>(two)
-    let wide = std.ffi.Ptr.from_raw<f32>(at)
+    blur_tile(shape, between, at + area, kernel, n, a / 3.0, from)
+    blur_tile(shape, between, at + area * 2, kernel, n, b / 3.0, from)
+}
+
+/// Puts the tile together from what [[blur_shape]] left there.
+fn mix_tile(key: TileKey, at: u64) needs { std.Unsafe } {
+    let n = tile_of(key).side.to_i64()
+    let scale = key.dpi.to_f32() / 96.0
+    let a = WIDE_REACH * scale
+    let area = (n * n).to_u64() * 4
+    let out = std.ffi.MutPtr.from_raw<f32>(at)
+    let wide = std.ffi.Ptr.from_raw<f32>(at + area)
+    let close = std.ffi.Ptr.from_raw<f32>(at + area * 2)
     let wide_part: f32 = if key.dark { 0.56 } else { 0.28 }
     let close_part: f32 = if key.dark { 0.55 } else { 0.22 }
     // The close one is drawn this much higher than the wide one

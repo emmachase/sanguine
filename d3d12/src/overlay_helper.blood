@@ -37,6 +37,8 @@ struct HelperPart {
     key: TileKey = .{}
     /// [[tile_of]] `key`
     tile: u64 = 0
+    /// What the blurs in it were made for
+    blurred: TileKey = .{}
     /// Factories, which only the app's thread uses
     d2d: u64 = 0
     dwrite: u64 = 0
@@ -196,9 +198,16 @@ pub fn sp_drag_helper(mem: u64) -> u32 {
     0
 }
 
+/// Only blurs again for another scale or shape. Dark or light is asked for while a drag waits, and a window that's just
+/// becoming active has a shadow between those of [[TileKey]], so both are.
 fn make_tile(mut part: HelperPart) needs { Native, std.Unsafe } {
+    if part.tile != 0 && part.blurred == (TileKey { dark: part.blurred.dark, ..part.key }) {
+        mix_tile(part.key, part.tile)
+        return
+    }
     if part.tile != 0 { let _ = Drag.VirtualFree(part.tile, 0, 0x8000) }
     part.tile = Drag.VirtualAlloc(0, tile_bytes(tile_of(part.key)), 0x3000, 4)
+    part.blurred = part.key
     if part.tile != 0 { fill_tile(part.key, part.tile) }
 }
 
