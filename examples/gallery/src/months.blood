@@ -27,17 +27,18 @@ fn month_slider(mut m: Months, mut ui: sp.Ui) -> bool {
     let was = m.count
     let word = if was == 1.0 { "month" } else { "months" }
     ui.stack(w: .Px(LANE_OUT * 2.0), h: .Px(LANE_OUT * 2.0), align: .Center, justify: .Center) { ui =>
-        ui.col(align: .Center) { ui =>
-            ui.text("${m.count.to_u32()}", size: 80.0, weight: .Bold, line_height: 1.0, layout_motion: .None)
-            ui.text(word, size: 18.0, fg: t.muted)
+        ui.col(align: .Center, pad_b: 12.0) { ui =>
+            ui.text("${m.count.to_u32()}", size: 100.0, weight: .Bold, line_height: 0.9, layout_motion: .None)
+            ui.text(word, size: 20.0, weight: .Bold, line_height: 1.1)
         }
         let ring = ui.outline { s =>
             s.oval(.{})
             s.cut_oval(sp.edges(LANE_OUT - LANE_IN))
         }
         let depth = ui.paints([
-            .Gradient(sp.linear(sp.BLACK.alpha(0.2), sp.BLACK.alpha(0.06))),
-            .InnerShadow(.{ color: sp.BLACK.alpha(0.5), y: 20.0, blur: 50.0, spread: -30.0 }),
+            .Shadow(.{ color: sp.BLACK.alpha(0.38), y: -5.0, blur: 6.6, spread: -2.0 }),
+            .Gradient(.{ kind: .Linear, c0: sp.BLACK.alpha(0.13), s0: 0.1, c1: sp.BLACK.alpha(0.02), s1: 0.9 }),
+            .InnerShadow(.{ color: sp.BLACK.alpha(0.34), y: 20.0, blur: 28.0, spread: -12.0 }),
         ])
         ui.stack(
             key: "months", role: .Slider, label: "Months", place: .Absolute, left: 0.0, top: 0.0, w: .Fill, h: .Fill, clip: true, outline: ring,
@@ -65,20 +66,18 @@ fn month_slider(mut m: Months, mut ui: sp.Ui) -> bool {
             ui.describe(value: "${m.count.to_u32()} ${word}", now: m.count, min: 1.0, max: 12.0, step: 1.0)
             let part = ui.animate("part", m.count / months.to, sp.SNAPPY)
 
-            ui.canvas(w: .Fill, h: .Fill) { p => for i in 0u32..12 { p.circle(on_lane(i.to_f32() / 12.0), 2.0, color: t.text.alpha(0.5)) } }
+            ui.canvas(w: .Fill, h: .Fill) { p => for i in 0u32..12 { p.circle(on_lane(i.to_f32() / 12.0), 2.0, color: t.text.alpha(0.6)) } }
 
             let filled = ui.outline { s => s.from(.Center) { s => s.arc(.{}, LANE_MIDDLE, -0.25, part, LANE_OUT - LANE_IN - 6.0) } }
             let glow = ui.paints([
-                .Shadow(.{ color: sp.rgb(0xea1c5a).alpha(0.8), blur: 90.0 }),
-                .Shadow(.{ color: sp.BLACK.alpha(0.13), y: 3.0, blur: 10.0, spread: 3.0 }),
-                .Shadow(.{ color: sp.BLACK.alpha(0.07), blur: 5.0 }),
-                .Shadow(.{ color: sp.rgb(0x222222).alpha(0.27), blur: 2.0 }),
-                .Gradient(.{ kind: .Radial, radius: sp.vec2(0.5, 0.5), c0: sp.rgb(0xba0057), s0: 0.6, c1: sp.rgb(0xf91e50), s1: 1.0 }),
+                .Shadow(.{ color: sp.rgb(0xfd2149), blur: 64.0, spread: 14.0 }),
+                .Shadow(.{ color: sp.BLACK.alpha(0.68), y: 1.5, blur: 3.7 }),
+                .Gradient(.{ kind: .Radial, radius: sp.vec2(0.5, 0.5), c0: sp.rgb(0xae0253), s0: 0.61, c1: sp.rgb(0xff3453), s1: 0.88 }),
                 .Gradient(.{
-                    kind: .Radial, at: sp.vec2(0.5, 0.6), radius: sp.vec2(0.4, 0.4), c0: sp.rgb(0xdc4682), s0: 0.5,
-                    c1: sp.rgb(0xcf2d6c).alpha(0.0), s1: 1.0,
+                    kind: .Radial, at: sp.vec2(0.5, 0.41), radius: sp.vec2(0.5, 0.5), c0: sp.rgb(0xe55882), s0: 0.51,
+                    c1: sp.rgb(0xe55882).alpha(0.0), s1: 0.7,
                 }),
-                .InnerShadow(.{ color: sp.rgb(0xfa144b), y: 5.0, blur: 25.0, spread: -8.0 }),
+                .InnerShadow(.{ color: sp.rgb(0xff2d42), y: 4.2, blur: 20.0, spread: -2.4 }),
             ])
             ui.block(place: .Absolute, left: 0.0, top: 0.0, w: .Fill, h: .Fill, outline: filled, paints: glow)
 
