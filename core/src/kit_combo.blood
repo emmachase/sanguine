@@ -142,14 +142,12 @@ pub fn Ui.suggest(mut ui: Ui, field: u64, mut text: str, items: [str], move how:
     if ui.floats.suggest.known != text {
         ui.floats.suggest.known = text.clone()
         ui.floats.suggest.open = !text.is_empty()
-        ui.floats.suggest.marked = false
-        ui.floats.combo.at = 0
+        ui.start_unmarked()
     }
     if !ui.floats.suggest.open {
         if ui.shortcut_on(field, Shortcut { key: .Down }) || ui.shortcut_on(field, ALT_DOWN) {
             ui.floats.suggest.open = true
-            ui.floats.suggest.marked = false
-            ui.floats.combo.at = 0
+            ui.start_unmarked()
         }
         if !ui.floats.suggest.open { return false }
     }
@@ -174,11 +172,10 @@ pub fn Ui.suggest(mut ui: Ui, field: u64, mut text: str, items: [str], move how:
     }
     let _ = ui.start_list(field, "Suggestions")
     let list_id = ui.id()
-    let before = ui.floats.combo.at
     let none = if ui.floats.suggest.marked { items.len() } else { items.len() + 1 }
     let (hit, active) = ui.list_rows(items, list, none, text, how.rows, "")
     // The pointer marks too
-    if ui.floats.combo.at != before { ui.floats.suggest.marked = true }
+    if active != 0 { ui.floats.suggest.marked = true }
     ui.wants_input(ASK_ESCAPE)
     let escaped = ui.signals().escaped
     if ui.used(escaped) { ui.floats.suggest.open = false }
@@ -191,6 +188,13 @@ pub fn Ui.suggest(mut ui: Ui, field: u64, mut text: str, items: [str], move how:
     ui.floats.suggest.open = false
     ui.declare_again()
     true
+}
+
+/// Other suggestions: none is marked yet, also not by a pointer that rests where they appear.
+priv fn Ui.start_unmarked(mut ui: Ui) {
+    ui.floats.suggest.marked = false
+    ui.floats.combo.at = 0
+    ui.floats.combo.pointer = ui.pointer()
 }
 
 const ALT_DOWN: Shortcut = Shortcut { key: .Down, mods: Mods { alt: true } }
@@ -404,7 +408,7 @@ priv fn Ui.list_rows(
             h: .Px(row), radius: (t.radius - 3.0).max(0.0), pressable: true, motion: .None,
         })
         ui.scope = before
-        if ui.hovered() && moved && ui.floats.combo.at != r {
+        if ui.hovered() && moved && (!marks || ui.floats.combo.at != r) {
             ui.floats.combo.at = r
             marks = true
             ui.declare_again()

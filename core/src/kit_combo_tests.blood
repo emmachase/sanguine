@@ -276,6 +276,44 @@ priv fn real_field_view(mut app: ComboApp, mut ui: Ui) {
     }
 }
 
+/// The name of the marked suggestion
+priv fn suggest_marked(ui: Ui) -> str {
+    let i = ui.said.find_index({ s => s.node == float_node(ui, "City") }) ?? return ""
+    let active = ui.said[i].meaning.active
+    for n in ui.nodes { if active != 0 && n.id == active { return n.style.label.clone() } }
+    ""
+}
+
+test "the pointer marks the first suggestion too, also when it's the only one" {
+    provide { Fonts.Mono } {
+        for (typed, first) in [("ber", "Berlin"), ("par", "Paris")] {
+            let ui = Ui.new()
+            let app = ComboApp {}
+            let now: f64 = 0.0
+            float_go(mut ui, [], mut now) { ui => suggest_view(mut app, mut ui) }
+            float_go(mut ui, [float_key(.Tab)], mut now) { ui => suggest_view(mut app, mut ui) }
+            float_go(mut ui, [.Text(typed.clone())], mut now) { ui => suggest_view(mut app, mut ui) }
+            assert suggest_marked(ui) == ""
+            let at = float_mid(ui, first)
+            float_go(mut ui, [.Move(at)], mut now) { ui => suggest_view(mut app, mut ui) }
+            assert suggest_marked(ui) == first
+            // A list that opens under a pointer that rests marks nothing, so Enter stays the field's
+            float_go(mut ui, [float_key(.Backspace)], mut now) { ui => suggest_view(mut app, mut ui) }
+            assert !float_there(ui, "list")
+            float_go(mut ui, [.Move(vec2(at.x + 3.0, at.y))], mut now) { ui => suggest_view(mut app, mut ui) }
+            float_go(mut ui, [.Text(typed.clone())], mut now) { ui => suggest_view(mut app, mut ui) }
+            float_go(mut ui, [], mut now) { ui => suggest_view(mut app, mut ui) }
+            assert suggest_marked(ui) == ""
+            float_go(mut ui, [float_key(.Enter)], mut now) { ui => suggest_view(mut app, mut ui) }
+            assert app.submits == 1 && app.city == typed
+            float_go(mut ui, [.Move(at)], mut now) { ui => suggest_view(mut app, mut ui) }
+            assert suggest_marked(ui) == first
+            float_go(mut ui, [float_key(.Enter)], mut now) { ui => suggest_view(mut app, mut ui) }
+            assert app.city == first && app.submits == 1
+        }
+    }
+}
+
 test "suggestions and searching work with the library's own fields" {
     provide { Fonts.Mono } {
         let ui = Ui.new()
