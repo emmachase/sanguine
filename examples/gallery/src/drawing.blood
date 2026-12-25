@@ -69,7 +69,8 @@ fn drawing_page(mut d: Drawing, mut ui: sp.Ui) {
             }
         }
     }
-    ui.grid(cols: 2, gap: 24.0) { ui =>
+    // One column in a narrow window, and three in a wide one. The stars need the most room
+    ui.grid(col_min: 372.0, gap: 24.0) { ui =>
         panel(mut ui, "A slider made of layers") { ui =>
             ui.row(w: .Fill, justify: .Center) { ui => let _ = month_slider(mut d.months, mut ui) }
         }
