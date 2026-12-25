@@ -293,3 +293,47 @@ test "sheets and dialogs with a width of their own still fit into the window" {
         assert float_box(ui, "Small").w == 300.0 && float_box(ui, "Small").h == 200.0
     }
 }
+
+test "the theme says how dark it gets behind a modal box" {
+    provide { Fonts.Mono } {
+        let now: f64 = 0.0
+        for sheet in [false, true] {
+            let ui = Ui.new()
+            ui.theme.shade = rgba(0x11223380)
+            float_go(mut ui, [], mut now) { ui =>
+                let _ = if sheet { ui.sheet("One", true) { ui => ui.text("in it") } } else { ui.dialog("One", true) { ui => ui.text("in it") } }
+            }
+            assert same_paint(ui.nodes[float_node(ui, "shade One")].style.bg, rgba(0x11223380))
+        }
+    }
+}
+
+priv fn dialog_blocks(mut ui: Ui) {
+    for key in ["a", "b"] { ui.block(key: key.clone(), label: key.clone(), w: .Fill, h: .Px(30.0)) }
+}
+
+test "room and gap in the style of a dialog or sheet are for what's in it" {
+    provide { Fonts.Mono } {
+        let now: f64 = 0.0
+        for sheet in [false, true] {
+            let ui = Ui.new()
+            ui.size = vec2(400.0, 300.0)
+            float_go(mut ui, [], mut now) { ui =>
+                let style = Style { w: .Px(200.0), pad_x: 10.0, pad_b: 0.0, gap: 5.0, border: 1.0 }
+                let _ = if sheet {
+                    ui.sheet("Box", true, style: move style) { ui => dialog_blocks(mut ui) }
+                } else {
+                    ui.dialog("Box", true, style: move style) { ui => dialog_blocks(mut ui) }
+                }
+            }
+            let r = float_box(ui, "Box")
+            let a = float_box(ui, "a")
+            let b = float_box(ui, "b")
+            // Instead of the usual 20, and also under the heading
+            assert a.x - r.x == 10.0 && a.w == 180.0 && b.y - a.bottom() == 5.0
+            let head: view Style = ui.nodes[ui.nodes[float_node(ui, "body")].parent + 1].style
+            assert head.role == .Heading && head.pad_l == 10.0 && head.pad_r == 10.0
+            if !sheet { assert r.bottom() == b.bottom() }
+        }
+    }
+}

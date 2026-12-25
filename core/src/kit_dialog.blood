@@ -27,7 +27,8 @@ pub struct DialogOptions {
     pub scroll: bool = true
     /// Leaves out the heading, the title is only told to assistive technology then
     pub bare: bool = false
-    /// Of the box, 440 wide unless `w` says something else, and never bigger than the window
+    /// Of the box, 440 wide unless `w` says something else, and never bigger than the window. Padding, gap, how things
+    /// flow and `fade_ends` are for what's inside, as in [[Ui.scroll]], and the heading starts where that does.
     pub style: Style = .{}
 }
 
@@ -53,7 +54,8 @@ pub struct SheetOptions {
     pub drag: bool = true
     /// As in [[DialogOptions.scroll]]
     pub scroll: bool = true
-    /// `w` is for sheets from the sides, 360 by default, and `h` for the others, which are as high as what's in them
+    /// As in [[DialogOptions.style]]. `w` is for sheets from the sides, 360 by default, and `h` for the others, which are
+    /// as high as what's in them.
     pub style: Style = .{}
 }
 
@@ -69,6 +71,7 @@ const SHEET_FAST: f32 = 700.0
 pub fn Ui.dialog(mut ui: Ui, title: str, open: bool, move options: DialogOptions = .{}, body: (mut Ui) -> ()) -> bool {
     if !open { return false }
     let DialogOptions { escape, outside, scroll, bare, style } = move options
+    let inside = take_area_style(mut style)
     ui.shade(title)
     let base = Style {
         key: "dialog $title", label: title.clone(), role: .Dialog, place: .Center, modal: true, w: .Px(DIALOG_WIDE),
@@ -77,7 +80,7 @@ pub fn Ui.dialog(mut ui: Ui, title: str, open: bool, move options: DialogOptions
     }
     let most = vec2(base.max_w, base.max_h)
     let _ = ui.start(held_in(ui.dress(move base, move style), most))
-    let stays = ui.dialog_inside(title, InDialog { bare, scroll, escape, outside }, body)
+    let stays = ui.dialog_inside(title, InDialog { bare, scroll, escape, outside }, move inside, body)
     ui.shut()
     stays
 }
@@ -93,17 +96,23 @@ priv fn held_in(move s: Style, most: Vec2) -> Style {
 @derive(Copy)
 priv struct InDialog { bare: bool, scroll: bool, escape: bool, outside: bool }
 
-/// What's in a dialog or sheet. Returns whether it stays open.
-priv fn Ui.dialog_inside(mut ui: Ui, title: str, how: InDialog, body: (mut Ui) -> ()) -> bool {
+/// What's in a dialog or sheet, `inside` being what its style said about that. Returns whether it stays open.
+priv fn Ui.dialog_inside(mut ui: Ui, title: str, how: InDialog, move inside: Style, body: (mut Ui) -> ()) -> bool {
     let t = ui.theme
     if ui.appears() { ui.set_focus(ui.id()) }
+    inside.key = "body"
+    inside.role = .None
+    inside.h = if how.scroll { .Fit } else { .Fill }
+    let inner = Style {
+        scroll_y: how.scroll, pad_x: 20.0, pad_t: if how.bare { 20.0 } else { 6.0 }, pad_b: 20.0, gap: t.gap,
+    }.under(move inside)
     if !how.bare {
-        ui.text(title, role: .Heading, size: t.size * 1.2, weight: .Semibold, pad_x: 20.0, pad_t: 18.0, pad_b: 4.0)
+        let room = inner.padding()
+        ui.text(
+            title, role: .Heading, size: t.size * 1.2, weight: .Semibold, pad_l: room.l, pad_r: room.r, pad_t: 18.0, pad_b: 4.0,
+        )
     }
-    let _ = ui.start(Style {
-        key: "body", scroll_y: how.scroll, w: .Fill, h: if how.scroll { .Fit } else { .Fill },
-        pad_x: 20.0, pad_t: if how.bare { 20.0 } else { 6.0 }, pad_b: 20.0, gap: t.gap,
-    })
+    let _ = ui.start(move inner)
     let around = std.mem.replace(mut ui.floats.enter, false)
     body(mut ui)
     ui.shut()
@@ -117,10 +126,10 @@ priv fn Ui.dialog_inside(mut ui: Ui, title: str, how: InDialog, body: (mut Ui) -
     stays
 }
 
-/// Darkens what's behind a modal box.
+/// Covers what's behind a modal box with the theme's `shade`.
 priv fn Ui.shade(mut ui: Ui, title: str) {
     ui.block(
-        key: "shade $title", place: .Window, left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, bg: rgba(0x00000066),
+        key: "shade $title", place: .Window, left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, bg: ui.theme.shade,
         enter: .{ opacity: 0.0 }, exit: .{ opacity: 0.0 }, motion: ui.theme.motion,
     )
 }
@@ -192,6 +201,7 @@ pub fn Ui.confirm(mut ui: Ui, title: str, text: str, mut open: bool, move option
 pub fn Ui.sheet(mut ui: Ui, title: str, open: bool, move options: SheetOptions = .{}, body: (mut Ui) -> ()) -> bool {
     if !open { return false }
     let SheetOptions { from, modal, bare, drag, scroll, style } = move options
+    let inside = take_area_style(mut style)
     if modal { ui.shade(title) }
     let side = from == .Left || from == .Right
     let base = Style {
@@ -209,7 +219,7 @@ pub fn Ui.sheet(mut ui: Ui, title: str, open: bool, move options: SheetOptions =
     let out = match from { .Left => vec2(-r.w, 0.0), .Right => vec2(r.w, 0.0), .Top => vec2(0.0, -r.h), .Bottom => vec2(0.0, r.h) }
     ui.nodes[n].style.enter = Look { x: out.x, y: out.y }
     ui.nodes[n].style.exit = Look { x: out.x, y: out.y }
-    let stays = ui.dialog_inside(title, InDialog { bare, scroll, escape: modal, outside: modal }, body)
+    let stays = ui.dialog_inside(title, InDialog { bare, scroll, escape: modal, outside: modal }, move inside, body)
     if drag && ui.pushed_out(from, if side { r.w } else { r.h }) { stays = false }
     ui.shut()
     stays

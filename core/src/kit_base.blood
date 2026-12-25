@@ -192,7 +192,7 @@ priv fn under_behavior(base: Style, mut s: Style) {
     if s.keep == 0 { s.keep = base.keep }
 }
 
-priv fn same_paint(a: Color, b: Color) -> bool { a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a }
+fn same_paint(a: Color, b: Color) -> bool { a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a }
 
 /// The colors of something in a tone: at rest, under the pointer and pressed. `fg` can be read on all three.
 @derive(Copy)

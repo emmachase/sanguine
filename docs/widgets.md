@@ -51,6 +51,9 @@ ui.list("log", app.lines.len(), 20.0) { ui, i => .. }         // only declares r
 - States move by themselves through `hover`, `press`, `focus`, `enter` and `exit`. A widget only animates by hand what
   those can't say.
 - Text and background contrast at least 4.5 to 1, in both themes.
+- Modal dialogs and sheets cover what's behind them with `ui.theme.shade`.
+- `pad`, `gap`, `flow`, `align` and `fade_ends` in the style of `ui.scroll`, `ui.dialog` and `ui.sheet` are for what's inside, the rest is
+  for the box. A dialog all of its own is `bare: true` with `pad_x: 0.0, pad_y: 0.0` and its own `bg`, `border_color` and `shadow`.
 - With a see-through `panel` color in the theme, menus, popovers, dialogs and toasts blur what's behind them by `panel_blur`.
 - `fade_ends: 18.0` lets the ends of anything that scrolls fade out, only where there's more to see: `ui.scroll(fade_ends: 18.0)`.
 - In a row with `align: .Baseline` a field with a title stands on the line of what's typed, so a button is level with it.
