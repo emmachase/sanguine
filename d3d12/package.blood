@@ -11,6 +11,7 @@ Package {
             "D3D12CreateDevice", "D3D12GetDebugInterface", "CreateDXGIFactory2", "CreateEventW", "CloseHandle",
             "WaitForSingleObject", "RtlMoveMemory", "memmove", "@indirect",
             "sp_drag_helper", "LoadLibraryExW", "GetProcAddress", "VirtualAlloc", "VirtualFree", "CreateThread", "SetEvent",
+            "ResetEvent", "WaitForMultipleObjects",
             "GetTickCount64", "ShowWindow", "DwmFlush", "DwmSetWindowAttribute", "CreateCompatibleDC", "CreateDIBSection",
             "SelectObject", "DeleteObject", "DeleteDC",
         ]

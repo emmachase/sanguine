@@ -263,7 +263,13 @@ fn on_message(mem: u64, window: u64, msg: u32, a: u64, b: i64) -> i64 needs { Sy
             return 1
         },
         WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK | WM_NCLBUTTONUP => {
-            if msg == WM_NCLBUTTONDOWN && is_border(a) { expect_drag(mem, window) }
+            if msg == WM_NCLBUTTONDOWN && is_border(a) {
+                ask_drag(mem, window, a.to_u32() - 9)
+                // Comes back when the user has let go
+                let done = User.DefWindowProcW(window, msg, a, b)
+                on_drag_end(mem, window)
+                return done
+            }
             if !own(mem).own_bar || !is_bar_button(a) { return User.DefWindowProcW(window, msg, a, b) }
             on_bar_button(mem, window, a.to_i32(), msg != WM_NCLBUTTONUP, b)
         },
@@ -453,6 +459,7 @@ fn mods_now() -> u32 needs { User } {
 
 fn on_move(mem: u64, window: u64, p: Point32, bar: bool) needs { Sys, std.Unsafe } {
     let o = own(mem)
+    if !bar { warm_drag(mem) }
     let x = points(p.x, o.dpi)
     let y = points(p.y, o.dpi)
     with_own(mem) { mut o =>

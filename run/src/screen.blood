@@ -145,7 +145,10 @@ fn screen_follow_drag(mut s: Screen, h: Host, now: bool) -> bool needs { Basics,
             host_end_drag(h)
         },
         .Taken => {},
-        .None => s.gpu[0].forget_drag(),
+        .None => {
+            s.gpu[0].forget_drag()
+            if d.warm { s.gpu[0].warm_drag(d.dpi, d.dark) }
+        },
         .Refused => s.gpu[0].forget_drag(),
     }
     false

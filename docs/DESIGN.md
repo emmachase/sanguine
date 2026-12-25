@@ -69,12 +69,16 @@ The window has a thread of its own that only pumps messages, so the app's loop k
 resizes. It puts `Event`s into a queue and wakes the app's thread, which owns everything else: tree, fonts, GPU.
 
 Dragging a border on Windows goes to an overlay. A window's place and its pixels reach the screen on two ways that nothing
-keeps in step, so before the first step the app's window is cloaked, and a transparent window over the desktop shows it
+keeps in step, so when a border is pressed the app's window is cloaked, and a transparent window over the desktop shows it
 instead, with the shadow, line, corners and title bar that Windows would draw. Each frame is one present that has both. When
 the user lets go, the window gets the last frame and comes back. [drag.blood](../win/src/drag.blood) says when, and
-[overlay.blood](../d3d12/src/overlay.blood) draws. What Windows draws is taken from a capture of the window that a helper
-thread makes while the pointer rests on the border. If that doesn't explain the picture, on Windows 10, with Mica, and when
-the size changes in another way, `WM_SIZE` waits a moment for the frame in the new size instead.
+[overlay.blood](../d3d12/src/overlay.blood) draws. What Windows draws is taken from a capture of the window.
+
+The drag mustn't begin late, so a helper thread does what takes long before it: the shadow and the devices when the pointer
+first comes into the window, the capture while it rests on a border. The first step waits 60 ms at most for the app to have
+it all. Without it by then, which happens when the press also activates the window and the pointer moves at once, that drag
+goes on without the overlay. So it does if the capture doesn't explain the picture, on Windows 10 and with Mica, and other
+changes of the size never have one: there `WM_SIZE` waits a moment for the frame in the new size instead.
 
 ## Identity
 

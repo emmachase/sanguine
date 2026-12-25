@@ -2,8 +2,8 @@
 /// with everything Windows draws around it. The app's window is cloaked for as long, so every present is one whole
 /// picture and nothing can be out of step. win/src/drag.blood says when, and has the overlay's window.
 ///
-/// [[Gpu.expect_drag]] while the pointer rests on a border, [[Gpu.prepare_drag]] and [[Gpu.show_drag]] before the first
-/// step, [[Gpu.place_drag]] and [[Gpu.render]] for every frame, [[Gpu.end_drag]] when the user lets go,
+/// [[Gpu.warm_drag]] when the pointer comes into the window, [[Gpu.expect_drag]] while it rests on a border,
+/// [[Gpu.prepare_drag]] and [[Gpu.show_drag]] when that's pressed, so that all of it is over when the pointer moves, [[Gpu.place_drag]] and [[Gpu.render]] for every frame, [[Gpu.end_drag]] when the user lets go,
 /// [[Gpu.forget_drag]] when nothing came of it. When one of them fails the window is as it always was.
 ///
 /// Taking over and handing back are two steps a frame apart, so that the window is never missing and never there twice:
@@ -45,7 +45,10 @@ struct Overlay {
     window: u64 = 0
     /// Of the helper, 0 without one
     helper: u64 = 0
+    /// It has done what it does once
     ready: bool = false
+    /// It captures the window
+    expected: bool = false
     /// The last helper's
     thread: u64 = 0
     /// See [[HelperPart.item_at]]
@@ -105,21 +108,30 @@ struct Overlay {
 const NO_AREA: IntRect = IntRect { l: 0, t: 0, r: 0, b: 0 }
 /// How wide and high the overlay's buffers are while no drag is near
 const IDLE: u32 = 8
-/// How long the first step of a drag waits for a picture of the window
-const PICTURE_MS: u64 = 300
+/// How long the app waits for the helper to be ready, and then for a picture of the window. It draws nothing meanwhile.
+const PICTURE_MS: u64 = 120
 
 /// Frames go to the overlay at the moment.
 pub fn Gpu.is_dragged(gpu: Gpu) -> bool { gpu.overlay.on }
 
-/// Gets ready for a drag that may follow. Doesn't wait for anything.
-pub fn Gpu.expect_drag(mut gpu: Gpu, place: DragPlace) needs { Native, std.Unsafe } {
-    let o = gpu.overlay.never || gpu.overlay.on || gpu.device == 0 || gpu.hwnd == 0
-    if o || gpu.overlay.helper != 0 { return }
+/// Starts what takes long and only has to be done once. Doesn't wait for it.
+pub fn Gpu.warm_drag(mut gpu: Gpu, dpi: u32, dark: bool) needs { Native, std.Unsafe } {
+    let o = gpu.overlay.never || gpu.overlay.helper != 0 || gpu.device == 0 || gpu.hwnd == 0
+    if o { return }
     gpu.overlay.ready = false
     if gpu.overlay.item_at == 0 { gpu.overlay.item_at = Drag.VirtualAlloc(0, 8, 0x3000, 4) }
     if gpu.overlay.item_at == 0 { return }
     if gpu.overlay.thread != 0 { let _ = Sys.close_handle(gpu.overlay.thread) }
-    gpu.overlay.helper = start_helper(gpu.hwnd, gpu.overlay.item_at, TileKey { dpi: place.dpi, round: true, dark: place.dark }, mut gpu.overlay.thread)
+    gpu.overlay.helper = start_helper(gpu.hwnd, gpu.overlay.item_at, TileKey { dpi, round: true, dark },
+        mut gpu.overlay.thread)
+}
+
+/// Gets ready for a drag that's likely to follow.
+pub fn Gpu.expect_drag(mut gpu: Gpu, place: DragPlace) needs { Native, std.Unsafe } {
+    gpu.warm_drag(place.dpi, place.dark)
+    if gpu.overlay.helper == 0 || gpu.overlay.on || gpu.overlay.expected { return }
+    gpu.overlay.expected = true
+    helper_captures(gpu.overlay.helper, true)
     if (try gpu.span_overlay(place)) is .Err(_) {
         gpu.overlay.never = true
         gpu.drop_overlay()
@@ -129,8 +141,10 @@ pub fn Gpu.expect_drag(mut gpu: Gpu, place: DragPlace) needs { Native, std.Unsaf
 /// Nothing came of it, or it's over: lets go of what it takes.
 pub fn Gpu.forget_drag(mut gpu: Gpu) needs { Native, std.Unsafe } {
     if gpu.overlay.on { gpu.end_drag() }
-    if gpu.overlay.helper == 0 && gpu.overlay.w <= IDLE { return }
-    end_helper(mut gpu.overlay.helper)
+    gpu.drop_copy()
+    if !gpu.overlay.expected && gpu.overlay.w <= IDLE { return }
+    gpu.overlay.expected = false
+    helper_captures(gpu.overlay.helper, false)
     if gpu.overlay.chain != 0 && (try gpu.size_overlay(IDLE, IDLE)) is .Err(_) { gpu.drop_overlay() }
 }
 
@@ -139,12 +153,7 @@ pub fn Gpu.prepare_drag(mut gpu: Gpu, place: DragPlace, move title: Option<DragT
     gpu.expect_drag(place)
     if gpu.overlay.helper == 0 || gpu.targets.is_empty() || !gpu.has_size(place.inside) { return false }
     if !gpu.overlay.ready {
-        if Sys.wait(helper_part(gpu.overlay.helper).done, 500) != 0 { return false }
-        if !helper_part(gpu.overlay.helper).good {
-            gpu.overlay.never = true
-            end_helper(mut gpu.overlay.helper)
-            return false
-        }
+        if Sys.wait(helper_part(gpu.overlay.helper).done, PICTURE_MS.to_u32()) != 0 { return false }
         gpu.overlay.ready = true
     }
     gpu.overlay.title = move title
@@ -152,13 +161,21 @@ pub fn Gpu.prepare_drag(mut gpu: Gpu, place: DragPlace, move title: Option<DragT
     let done = try gpu.make_ready(place)
     let ok = done is .Ok(true)
     // The window is about to be cloaked, and pictures of that are no use
-    end_helper(mut gpu.overlay.helper)
-    if gpu.recording { let _ = try gpu.submit() }
-    if !ok && gpu.overlay.content.object != 0 {
-        gpu.retire(gpu.overlay.content)
-        gpu.overlay.content = .{}
+    helper_captures(gpu.overlay.helper, false)
+    if helper_part(gpu.overlay.helper).broken {
+        gpu.overlay.never = true
+        end_helper(mut gpu.overlay.helper)
     }
+    if gpu.recording { let _ = try gpu.submit() }
+    if !ok { gpu.drop_copy() }
     ok
+}
+
+/// Lets go of the copy of the last frame, which a drag that was over before it was shown leaves behind.
+priv fn Gpu.drop_copy(mut gpu: Gpu) {
+    if gpu.overlay.content.object == 0 { return }
+    gpu.retire(gpu.overlay.content)
+    gpu.overlay.content = .{}
 }
 
 priv fn Gpu.make_ready(mut gpu: Gpu, place: DragPlace) -> bool needs { Native, std.Unsafe } fails { sp.com.Failed } {
@@ -178,6 +195,7 @@ priv fn Gpu.make_ready(mut gpu: Gpu, place: DragPlace) -> bool needs { Native, s
     let low = IntRect { l: 0, t: std.num.max(gpu.h.to_i32() - (corner - i.b), 0), r: std.num.max(corner - i.l, 1), b: gpu.h.to_i32() }
     let high = IntRect { l: 0, t: 0, r: std.num.max(corner - i.l, 1), b: std.num.max(corner - i.t, 1) }
     let content = gpu.make_texture(gpu.w, gpu.h, 1, FMT_BGRA8, true)?
+    gpu.drop_copy()
     gpu.overlay.content = content
     gpu.begin_commands()?
     let from = gpu.targets[gpu.drawn]

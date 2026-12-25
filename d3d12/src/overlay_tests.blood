@@ -21,6 +21,11 @@ test "the shadow is the one Windows draws" {
             let a = shadow_at(tile, at, x, 659 - up, 1004, 660) * 255.0
             assert (a - seen.to_f32()).abs() < 1.5
         }
+        // Only one quarter of it is worked out
+        for (x, y) in [(0i32, 0i32), (5, 1), (40, 9), (1, 60)] {
+            let from_left = shadow_at(tile, at, x, y, 1004, 660)
+            assert from_left == shadow_at(tile, at, 1003 - x, y, 1004, 660)
+        }
         // It ends before the tile does
         assert shadow_at(tile, at, 0 - tile.l, 300, 1004, 660) < 0.01
         assert shadow_at(tile, at, 500, 0 - tile.t, 1004, 660) < 0.01

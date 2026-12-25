@@ -10,6 +10,33 @@ test "a drag without an overlay doesn't wait" {
     provide { std.Unsafe } { provide { TestAll } { assert (try drag_unseen()).is_ok() } }
 }
 
+test "letting go while the overlay goes up ends the drag" {
+    provide { std.Unsafe } { provide { TestAll } { assert (try let_go_early()).is_ok() } }
+}
+
+priv fn let_go_early() needs { TestAll, std.Unsafe } fails { NotOpened } {
+    let desktop = hidden_desktop()
+    let w = open_hidden(desktop, Options { title: "t", w: 200.0, h: 100.0 })?
+    // A click that's over before the app looked
+    with_drag(w.mem) { mut d => d.phase = PHASE_ASKED }
+    let _ = TestSys.SendMessageW(w.handle(), WM_EXITSIZEMOVE, 0, 0)
+    assert w.drag().phase == .None
+    assert !w.take_drag()
+    // One that's over while the app puts the overlay up, which then works or doesn't
+    for works in [true, false] {
+        with_drag(w.mem) { mut d => d.phase = PHASE_ASKED }
+        assert w.take_drag()
+        let _ = TestSys.SendMessageW(w.handle(), WM_EXITSIZEMOVE, 0, 0)
+        assert w.drag().phase == .Taken
+        w.answer_drag(works)
+        assert w.drag().phase == (if works { DragPhase.Over } else { DragPhase.None })
+        if works { w.end_drag() }
+        assert w.drag().phase == .None
+    }
+    w.close()
+    let _ = TestSys.CloseDesktop(desktop)
+}
+
 priv fn drag_unseen() needs { TestAll, std.Unsafe } fails { NotOpened } {
     let desktop = hidden_desktop()
     let w = open_hidden(desktop, Options { title: "t", w: 200.0, h: 100.0 })?

@@ -1,5 +1,6 @@
-/// A thread that gets ready for a drag while the pointer rests on a border, because that takes some 100 ms: it captures
-/// the window as Windows shows it, frame and all, makes the shadow's tile and wakes Direct2D. It uses no heap of Blood's.
+/// A thread that does what takes long before a drag. It begins when the pointer comes into the window: makes the shadow's
+/// tile and wakes Direct2D and Windows' capturing, and keeps them. While the pointer rests on a border it captures the
+/// window as Windows shows it, frame and all. It uses no heap of Blood's.
 namespace sp.d3d12
 
 /// At the beginning of the memory both threads use. The helper sets `done` when it's ready. From then on the app's thread
@@ -14,9 +15,13 @@ struct HelperPart {
     ask: u64 = 0
     done: u64 = 0
     end: u64 = 0
+    /// Set while the window is to be captured
+    on: u64 = 0
     wish: u32 = 0
-    /// It worked. Before the first wish: windows can be captured here.
+    /// It worked
     good: bool = false
+    /// Windows can't be captured here
+    broken: bool = false
     /// [[WISH_PICTURE]]: a picture of this size that is newer than `after`, at most `ms` from now
     w: i32 = 0
     h: i32 = 0
@@ -37,6 +42,7 @@ struct HelperPart {
     dwrite: u64 = 0
 }
 
+const INFINITE: u32 = 0xffff_ffff
 const WISH_PICTURE: u32 = 1
 const WISH_TILE: u32 = 2
 
@@ -59,7 +65,8 @@ fn start_helper(window: u64, item_at: u64, key: TileKey, mut thread: u64) -> u64
     let mem = Drag.VirtualAlloc(0, 4096, 0x3000, 4)
     if mem == 0 { return 0 }
     set_helper(mem, HelperPart {
-        window, item_at, key, ask: Sys.create_event(0, 0, 0, 0), done: Sys.create_event(0, 0, 0, 0), end: Sys.create_event(0, 1, 0, 0),
+        window, item_at, key, ask: Sys.create_event(0, 0, 0, 0), done: Sys.create_event(0, 0, 0, 0),
+        end: Sys.create_event(0, 1, 0, 0), on: Sys.create_event(0, 1, 0, 0),
     })
     let id: u32 = 0
     thread = Drag.CreateThread(0, 0, Drag.helper_address().raw(), mem, 0, mut id)
@@ -85,6 +92,12 @@ fn ask_helper(mem: u64, part: HelperPart) -> bool needs { Native, std.Unsafe } {
     Sys.wait(part.done, 2000) == 0 && helper_part(mem).good
 }
 
+/// The window is to be captured from now on, or not any more.
+fn helper_captures(mem: u64, on: bool) needs { Native, std.Unsafe } {
+    if mem == 0 { return }
+    let _ = if on { Drag.SetEvent(helper_part(mem).on) } else { Drag.ResetEvent(helper_part(mem).on) }
+}
+
 fn end_helper(mut mem: u64) needs { Native, std.Unsafe } {
     if mem != 0 { let _ = Drag.SetEvent(helper_part(mem).end) }
     mem = 0
@@ -96,7 +109,7 @@ fn free_helper(part: HelperPart, mem: u64) needs { Native, std.Unsafe } {
     sp.com.release(mut d2d)
     sp.com.release(mut dwrite)
     for at in [part.tile, part.picture, mem] { if at != 0 { let _ = Drag.VirtualFree(at, 0, 0x8000) } }
-    for h in [part.ask, part.done, part.end] { let _ = Sys.close_handle(h) }
+    for h in [part.ask, part.done, part.end, part.on] { let _ = Sys.close_handle(h) }
 }
 
 /// The capture of a window.
@@ -132,23 +145,38 @@ pub fn sp_drag_helper(mem: u64) -> u32 {
             item = capture_item(part.window)
             kept.write(item)
         }
-        let grabbed = item != 0 && grab.start(item, 0)
-        part.good = grabbed
-        // The first picture takes a while anyway
+        part.broken = item == 0
         make_tile(mut part)
         warm_text(mut part)
+        // Failing here doesn't matter, it's tried again when it's needed
+        if !grab.open_device() { grab.close() }
         set_helper(mem, part)
         let _ = Drag.SetEvent(part.done)
+        let grabbed = false
         while Sys.wait(part.end, 0) != 0 {
+            let wanted = !part.broken && Sys.wait(part.on, 0) == 0
+            if wanted && !grabbed {
+                grabbed = grab.start(item, 0)
+                part.broken = !grabbed
+            } else if !wanted && grabbed {
+                grab.stop()
+                grabbed = false
+            }
             // Pictures wait in the pool, and it has room for two, so they're taken out all the time
-            if Sys.wait(part.ask, 8) != 0 {
-                if grabbed { grab.take_newest() }
+            if grabbed && Sys.wait(part.ask, 8) != 0 {
+                grab.take_newest()
                 continue
             }
+            // With nothing to capture it sleeps until there's something to do
+            if !grabbed && Drag.wait_any(if part.broken { 2 } else { 3 }, [part.end, part.ask, part.on], 0, INFINITE) != 1 { continue }
             let now = helper_part(mem)
+            now.broken = part.broken
             now.good = false
             match now.wish {
-                WISH_PICTURE => if grabbed { now.good = grab.picture(item, mut now) },
+                WISH_PICTURE => if grabbed {
+                    now.good = grab.picture(item, mut now)
+                    grabbed = grab.pool != 0
+                },
                 WISH_TILE => {
                     make_tile(mut now)
                     now.good = now.tile != 0
@@ -158,7 +186,7 @@ pub fn sp_drag_helper(mem: u64) -> u32 {
             set_helper(mem, now)
             let _ = Drag.SetEvent(now.done)
         }
-        grab.stop()
+        grab.close()
         if inside {
             let end = Drag.GetProcAddress(combase, b"RoUninitialize\0")
             if end != 0 { DragCalls.ro_end(end) }
@@ -197,21 +225,24 @@ fn warm_text(mut part: HelperPart) needs { Native, std.Unsafe } {
 
 /// Pictures can be as large as `size`, or as the window was when nothing is known yet.
 fn Grab.start(mut g: Grab, item: u64, size: u64) -> bool needs { Native, std.Unsafe } {
-    if g.open(item, size) { return true }
-    g.stop()
+    let had = g.device != 0
+    if (had || g.open_device()) && g.open(item, size) { return true }
+    g.close()
+    // The device may have been lost since the last time
+    if had && g.open_device() && g.open(item, size) { return true }
+    g.close()
     false
 }
 
-/// Begins to capture. Fails where Windows would draw a yellow border around the window for it, before Windows 11.
-fn Grab.open(mut g: Grab, item: u64, size: u64) -> bool needs { Native, std.Unsafe } {
-    let combase = system_library(LIB_COMBASE)
+/// The device Windows puts pictures into the pool with. Making it takes most of a start, so it stays.
+fn Grab.open_device(mut g: Grab) -> bool needs { Native, std.Unsafe } {
     let d3d11 = system_library(LIB_D3D11)
     let create = Drag.GetProcAddress(d3d11, b"D3D11CreateDevice\0")
     let wrap = Drag.GetProcAddress(d3d11, b"CreateDirect3D11DeviceFromDXGIDevice\0")
     if create == 0 || wrap == 0 { return false }
     // A hardware device that can do BGRA
     if DragCalls.device11(create, 0, 1, 0, 0x20, 0, 0, 7, mut g.device, 0, mut g.context) < 0 { return false }
-    // Windows puts the pictures into the pool with this device, on another thread
+    // Windows uses it on another thread
     let guard: u64 = 0
     if sp.com.Unknown.call_query(sp.com.slot(g.device, 0), g.device, IID_MULTITHREAD, mut guard) < 0 { return false }
     let _ = DragCalls.set_bool(sp.com.slot(guard, 5), guard, 1)
@@ -224,7 +255,12 @@ fn Grab.open(mut g: Grab, item: u64, size: u64) -> bool needs { Native, std.Unsa
     if inspectable == 0 { return false }
     let _ = sp.com.Unknown.call_query(sp.com.slot(inspectable, 0), inspectable, IID_RT_DEVICE, mut g.rt_device)
     sp.com.release(mut inspectable)
+    g.rt_device != 0
+}
 
+/// Begins to capture. Fails where Windows would draw a yellow border around the window for it, before Windows 11.
+fn Grab.open(mut g: Grab, item: u64, size: u64) -> bool needs { Native, std.Unsafe } {
+    let combase = system_library(LIB_COMBASE)
     g.size = size
     if size == 0 && DragCalls.get_size(sp.com.slot(item, 7), item, mut g.size) < 0 { return false }
     let pools = factory_of(combase, CLASS_POOL, IID_POOLS)
@@ -354,10 +390,14 @@ fn Grab.stop(mut g: Grab) needs { Native, std.Unsafe } {
     close_object(g.pool)
     sp.com.release(mut g.session)
     sp.com.release(mut g.pool)
+    g = Grab { device: g.device, context: g.context, rt_device: g.rt_device }
+}
+
+fn Grab.close(mut g: Grab) needs { Native, std.Unsafe } {
+    g.stop()
     sp.com.release(mut g.rt_device)
     sp.com.release(mut g.context)
     sp.com.release(mut g.device)
-    g = .{}
 }
 
 /// Ends what a Windows Runtime object does, which releasing it alone doesn't.

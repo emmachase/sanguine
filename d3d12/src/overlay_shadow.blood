@@ -67,11 +67,9 @@ fn fill_tile(key: TileKey, at: u64) needs { std.Unsafe } {
     let kernel = at + area * 4
     let to = std.ffi.MutPtr.from_raw<f32>(shape)
     for y in 0..n { for x in 0..n { to.write_at((y * n + x).to_u64(), square_part(x, y, a, a + inner, r)) } }
-    // The wide one stays in `out`, the close one in `shape`
-    blur_tile(shape, one, kernel, n, a / 3.0, true)
-    blur_tile(one, at, kernel, n, a / 3.0, false)
-    blur_tile(shape, one, kernel, n, b / 3.0, true)
-    blur_tile(one, two, kernel, n, b / 3.0, false)
+    let from = a.floor().to_i64()
+    blur_tile(shape, one, at, kernel, n, a / 3.0, from)
+    blur_tile(shape, one, two, kernel, n, b / 3.0, from)
     let close = std.ffi.Ptr.from_raw<f32>(two)
     let wide = std.ffi.Ptr.from_raw<f32>(at)
     let wide_part: f32 = if key.dark { 0.56 } else { 0.28 }
@@ -107,9 +105,10 @@ fn square_part(x: i64, y: i64, lo: f32, hi: f32, r: f32) -> f32 {
     n / 16.0
 }
 
-/// A Gaussian along one axis, out to three sigmas. All quarters are the same mirrored, so one is worked out.
+/// A Gaussian out to three sigmas, first along the rows of `shape` into `between` and then along its columns. All quarters
+/// are the same mirrored, so one is worked out. There's nothing in `shape` outside of its middle, which begins at `first`.
 @overflow(wrap)
-fn blur_tile(from: u64, to: u64, kernel: u64, n: i64, sigma: f32, sideways: bool) needs { std.Unsafe } {
+fn blur_tile(shape: u64, between: u64, to: u64, kernel: u64, n: i64, sigma: f32, first: i64) needs { std.Unsafe } {
     let reach = (sigma * 3.0).ceil().to_i64() + 1
     let k = std.ffi.MutPtr.from_raw<f32>(kernel)
     let sum: f32 = 0.0
@@ -120,19 +119,30 @@ fn blur_tile(from: u64, to: u64, kernel: u64, n: i64, sigma: f32, sideways: bool
         sum += v
     }
     let weights = std.ffi.Ptr.from_raw<f32>(kernel)
-    let src = std.ffi.Ptr.from_raw<f32>(from)
-    let out = std.ffi.MutPtr.from_raw<f32>(to)
     let half = (n + 1) / 2
-    let step: i64 = if sideways { 1 } else { n }
-    for y in 0..half { for x in 0..half {
-        let at = if sideways { x } else { y }
-        let base = y * n + x - at * step
-        let first = std.num.max(at - reach, 0)
-        let last = std.num.min(at + reach, n - 1)
+    let end = n - first
+    let src = std.ffi.Ptr.from_raw<f32>(shape)
+    let mid = std.ffi.MutPtr.from_raw<f32>(between)
+    for y in first..half { for x in 0..half {
         let v: f32 = 0.0
-        let p = first
+        let p = std.num.max(x - reach, first)
+        let last = std.num.min(x + reach, end - 1)
         while p <= last {
-            v += weights.read_at((p - at + reach).to_u64()) * src.read_at((base + p * step).to_u64())
+            v += weights.read_at((p - x + reach).to_u64()) * src.read_at((y * n + p).to_u64())
+            p += 1
+        }
+        mid.write_at((y * n + x).to_u64(), v / sum)
+    } }
+    let rows = std.ffi.Ptr.from_raw<f32>(between)
+    let out = std.ffi.MutPtr.from_raw<f32>(to)
+    for y in 0..half { for x in 0..half {
+        let v: f32 = 0.0
+        let p = std.num.max(y - reach, first)
+        let last = std.num.min(y + reach, end - 1)
+        while p <= last {
+            // The lower half is the upper one mirrored
+            let row = if p < half { p } else { n - 1 - p }
+            v += weights.read_at((p - y + reach).to_u64()) * rows.read_at((row * n + x).to_u64())
             p += 1
         }
         v = v / sum

@@ -106,6 +106,8 @@ pub shareable extern service Drag {
     fn VirtualFree(at: u64, size: u64, kind: u32) -> i32 = "VirtualFree"
     fn CreateThread(sec: u64, stack: u64, entry: u64, arg: u64, flags: u32, mut id: u32) -> u64 = "CreateThread"
     fn SetEvent(h: u64) -> i32 = "SetEvent"
+    fn ResetEvent(h: u64) -> i32 = "ResetEvent"
+    fn wait_any(n: u32, @ptr of: [u64], all: i32, ms: u32) -> u32 = "WaitForMultipleObjects"
     fn GetTickCount64() -> u64 = "GetTickCount64"
     fn copy(to: u64, from: u64, bytes: u64) = "RtlMoveMemory"
     fn ShowWindow(w: u64, how: i32) -> i32 = "ShowWindow"

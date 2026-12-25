@@ -12,9 +12,9 @@ namespace sp.win
 pub enum DragPhase {
     /// 0
     None
-    /// 1: the pointer rests on a border, or was just pressed there
+    /// 1: the pointer rests on a border
     Near
-    /// 2: it begins, and the window waits until the app has the overlay
+    /// 2: that was pressed, and the app gets the overlay
     Asked
     /// 3: the app is putting it on the screen
     Taken
@@ -54,12 +54,18 @@ struct DragPart {
     dark: bool = false
     /// It has a title bar of the system's
     titled: bool = false
+    /// The pointer has been in the window, so a drag may come at some time
+    warm: bool = false
+    /// The user let go while the phase was `Taken`
+    let_go: bool = false
 }
 
 /// The renderer's half of a drag.
 @derive(Copy)
 pub struct Drag {
     pub phase: DragPhase = .None
+    /// The app may do what takes long, for later
+    pub warm: bool = false
     pub overlay: u64 = 0
     pub desktop: Box32 = .{}
     pub inside: Box32 = .{}
@@ -114,13 +120,14 @@ fn pass_phase(mem: u64, from: u32, to: u32) -> bool needs { Kernel, std.Unsafe }
 // ---- The window's thread ----
 
 /// How long the pointer rests on a border before the overlay gets ready. One that only crosses it starts nothing.
-const DWELL_MS: u32 = 80
+const DWELL_MS: u32 = 40
 const DWELL_TIMER: u64 = 0x7370_01
 /// The app didn't hand back in time
 const OVER_TIMER: u64 = 0x7370_02
 const OVER_MS: u32 = 2000
-/// How long the first step of a drag waits for the app to take it, and then for the overlay to be there
-const ASK_MS: f64 = 600.0
+/// How long the first step of a drag waits when the app hasn't taken it by then, and for one that has. A drag that begins
+/// late is worse than one that goes on without the overlay.
+const ASK_MS: f64 = 60.0
 const TAKE_MS: f64 = 1500.0
 
 fn is_border(hit: u64) -> bool { hit >= 10 && hit <= 17 }
@@ -149,6 +156,20 @@ fn leave_border(mem: u64, window: u64) needs { Sys, std.Unsafe } {
     let _ = User.KillTimer(window, DWELL_TIMER)
     if pass_phase(mem, PHASE_NEAR, PHASE_NONE) { send_event(mem, Rec { kind: E_DRAG }) }
 }
+
+/// The pointer came into the window.
+fn warm_drag(mem: u64) needs { Sys, std.Unsafe } {
+    let o = own(mem)
+    if drag_part(mem).warm || !may_overlay(o) { return }
+    with_drag(mem) { mut d =>
+        d.warm = true
+        d.dpi = o.dpi
+        d.dark = is_dark(o)
+    }
+    send_event(mem, Rec { kind: E_DRAG })
+}
+
+fn is_dark(o: Own) -> bool { o.theme == 1 || (o.theme == 2 && o.dark) }
 
 /// A drag is likely: the renderer can get ready.
 fn expect_drag(mem: u64, window: u64) needs { Sys, std.Unsafe } {
@@ -189,7 +210,7 @@ fn note_frame(mem: u64, window: u64) -> bool needs { Sys, std.Unsafe } {
     let x = User.GetSystemMetrics(76)
     let y = User.GetSystemMetrics(77)
     let desktop = Box32 { l: x, t: y, r: x + User.GetSystemMetrics(78), b: y + User.GetSystemMetrics(79) }
-    let dark = o.theme == 1 || (o.theme == 2 && o.dark)
+    let dark = is_dark(o)
     with_drag(mem) { mut d =>
         d.overlay = overlay
         d.desktop = desktop
@@ -249,19 +270,28 @@ fn place_overlay(window: u64, d: DragPart) needs { User } {
 
 fn is_topmost(window: u64) -> bool needs { User } { User.GetWindowLongPtrW(window, -20) & 8 != 0 }
 
-/// Before each step of a drag, and before the first one the window is still as it was: that's when the overlay takes over.
-fn on_sizing(mem: u64, window: u64, edge: u32) needs { Sys, std.Unsafe } {
+/// A border was pressed. The window is still as it was, so now the overlay takes over, before the pointer moves.
+fn ask_drag(mem: u64, window: u64, edge: u32) needs { Sys, std.Unsafe } {
     let s = shared(mem)
     let phase = drag_part(mem).phase
     with_drag(mem) { mut d => d.edge = edge }
     if phase != PHASE_NONE && phase != PHASE_NEAR { return }
+    let _ = User.KillTimer(window, DWELL_TIMER)
     if !may_overlay(own(mem)) || !s.visible || s.closing || s.late || !note_frame(mem, window) {
         with_drag(mem) { mut d => d.phase = PHASE_REFUSED }
         return
     }
     place_overlay(window, drag_part(mem))
-    with_drag(mem) { mut d => d.phase = PHASE_ASKED }
+    with_drag(mem) { mut d =>
+        d.phase = PHASE_ASKED
+        d.let_go = false
+    }
     send_event(mem, Rec { kind: E_DRAG })
+}
+
+/// Before each step of a drag. Only the first may have to wait. One that the keyboard began wasn't asked for yet.
+fn on_sizing(mem: u64, window: u64, edge: u32) needs { Sys, std.Unsafe } {
+    ask_drag(mem, window, edge)
     let begun = seconds()
     loop {
         let now = drag_part(mem).phase
@@ -290,8 +320,13 @@ fn end_drag(mem: u64, window: u64) needs { Sys, std.Unsafe } {
 }
 
 fn on_drag_end(mem: u64, window: u64) needs { Sys, std.Unsafe } {
+    // When the app is putting the overlay up at this moment, it takes it down right after. This comes before the look at
+    // `On`, so that one the app reaches in between isn't missed.
+    with_drag(mem) { mut d => d.let_go = d.phase == PHASE_TAKEN }
     end_drag(mem, window)
-    if pass_phase(mem, PHASE_NEAR, PHASE_NONE) || pass_phase(mem, PHASE_REFUSED, PHASE_NONE) {
+    if drag_part(mem).let_go { let _ = User.SetTimer(window, OVER_TIMER, OVER_MS, 0) }
+    let none = pass_phase(mem, PHASE_NEAR, PHASE_NONE) || pass_phase(mem, PHASE_ASKED, PHASE_NONE)
+    if none || pass_phase(mem, PHASE_REFUSED, PHASE_NONE) {
         send_event(mem, Rec { kind: E_DRAG })
     }
     let _ = User.KillTimer(window, DWELL_TIMER)
@@ -312,7 +347,7 @@ pub fn Window.drag(w: Window) -> Drag needs { Kernel, std.Unsafe } {
             PHASE_NEAR => .Near, PHASE_ASKED => .Asked, PHASE_TAKEN => .Taken, PHASE_ON => .On, PHASE_OVER => .Over,
             PHASE_REFUSED => .Refused, _ => .None,
         },
-        overlay: d.overlay, desktop: d.desktop, inside: d.inside, insets: d.insets, dpi: d.dpi, dark: d.dark,
+        warm: d.warm, overlay: d.overlay, desktop: d.desktop, inside: d.inside, insets: d.insets, dpi: d.dpi, dark: d.dark,
         from_right: d.edge == 1 || d.edge == 4 || d.edge == 7, from_bottom: d.edge >= 3 && d.edge <= 5,
     }
 }
@@ -326,8 +361,8 @@ pub fn Window.take_drag(w: Window) -> bool needs { Kernel, std.Unsafe } {
 pub fn Window.answer_drag(w: Window, on: bool) needs { Kernel, std.Unsafe } {
     if w.mem == 0 { return }
     with_drag(w.mem) { mut d =>
-        if on { if d.phase == PHASE_TAKEN { d.phase = PHASE_ON } }
-        else if d.phase == PHASE_ASKED || d.phase == PHASE_TAKEN { d.phase = PHASE_REFUSED }
+        if on { if d.phase == PHASE_TAKEN { d.phase = if d.let_go { PHASE_OVER } else { PHASE_ON } } }
+        else if d.phase == PHASE_ASKED || d.phase == PHASE_TAKEN { d.phase = if d.let_go { PHASE_NONE } else { PHASE_REFUSED } }
     }
     let _ = Kernel.SetEvent(shared(w.mem).presented)
 }
