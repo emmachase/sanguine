@@ -60,6 +60,25 @@ fn shadow_of(mut s: sp.Scene, box: sp.Rect, radii: [f32; 4], dy: f32, sigma: f32
     sp.Quad { rect: grown(sp.rect(box.x, box.y + dy, box.w, box.h), sigma * 3.0 + 1.0), color, shape: .Shadow, a: ext }
 }
 
+/// The shape these operations make, for [[layered]].
+fn shape_of(mut s: sp.Scene, ops: [[f32; 4]]) -> u32 {
+    let first = put(mut s, ops)
+    put(mut s, [[0.0, first.to_f32(), (ops.len() / 3).to_f32(), 0.0], even(0.0), even(0.0)])
+}
+
+/// A layer: its kind (0 fill, 1 shadow, 2 shadow inside, 3 border), what it's moved by, sigma and spread, and its sides.
+@derive(Copy)
+struct Coat { kind: f32 = 0.0, color: sp.Color = sp.WHITE, gradient: u32 = 0, how: [f32; 4] = [0.0, 0.0, 0.0, 0.0], sides: [f32; 4] = [0.0, 0.0, 0.0, 0.0] }
+
+/// A shape in layers, the first at the bottom.
+fn layered(mut s: sp.Scene, r: sp.Rect, shape: u32, coats: [Coat], opacity: f32 = 1.0) -> sp.Quad {
+    let first = s.data.len().to_u32()
+    for c in coats {
+        let _ = put(mut s, [[c.kind, c.gradient.to_f32(), 0.0, 0.0], entry_of(c.color), c.how, c.sides])
+    }
+    sp.Quad { rect: r, color: hexa(0xffffff, opacity), shape: .Layers, a: shape, b: first, c: coats.len().to_u32() }
+}
+
 @derive(Copy)
 struct Stop { color: sp.Color, at: f32 }
 

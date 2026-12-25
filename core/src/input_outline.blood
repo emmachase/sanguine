@@ -64,6 +64,12 @@ priv fn sdf_distance(op: SdfOp, p: Vec2) -> f32 {
             (q - 1.0) * a[2].min(a[3])
         }
         4 => star_distance(d, a[2], a[3], b[0], b[1])
+        6 => {
+            // Turned so that its middle is to the right, then mirrored
+            let q = vec2(d.x * b[0] + d.y * b[1], (b[0] * d.y - b[1] * d.x).abs())
+            let end = vec2(a[2] * b[2], a[2] * b[3])
+            (if b[2] * q.y > b[3] * q.x { q.sub(end).length() } else { (q.length() - a[2]).abs() }) - a[3]
+        }
         _ => {
             let second = vec2(a[2], a[3])
             let third = vec2(b[0], b[1])

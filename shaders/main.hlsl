@@ -126,27 +126,58 @@ float path(Quad q, Space s) {
     return q.c == 1 ? 1 - abs(1 - 2 * frac(wind * 0.5)) : saturate(wind);
 }
 
-// ---- Boxes with a shape of their own ----
+// ---- Shapes painted in layers ----
 
-// The operations of `q` with a border, or as a shadow outside or inside, see Shape.Sdf in core/src/scene.blood
-float4 outlined(Quad q, Space s, float4 fill) {
-    uint more = q.flags >> 8;
-    float4 how = 0, line_color = 0, by = 0;
-    if (more != 0) { how = data[more]; line_color = premul(data[more + 1]); by = data[more + 2]; }
-    uint what = (uint)how.w;
-    float off = what == 0 ? how.x : what == 1 ? -how.z : how.z;
-    // The shape itself, then the moved one
-    float2 d[2] = { float2(0, 0), float2(0, 0) };
-    [loop] for (uint i = 0; i < (what != 0 ? 2 : 1); i++) d[i] = ops_at(s, q.a, q.b, s.p - i * by.xy, off);
-    float c = ops_cov(d[0], 0);
-    if (what == 0) {
-        if (how.x <= 0) return fill * c;
-        float4 edge = line_color * (1 - ops_cov(d[0], how.x));
-        return (edge + fill * (1 - edge.a)) * c;
+// The layers of `q` on each other, see Shape.Layers in core/src/scene.blood. What's inside the form is put together as
+// if it had no edge, and so is what's around it. Then the edge divides the pixel between the two, so any number of
+// layers has the same clean edge as one.
+float4 layered(Quad q, Space s, out bool noise) {
+    float4 form = data[q.a], rect = data[q.a + 1], radii = data[q.a + 2];
+    uint first = (uint)form.y, count = (uint)form.z;
+    float4 inside = 0, around = 0;
+    float c = 1;
+    noise = false;
+    // Derivatives need all pixels to go the same way, which only matters with uneven scaling
+    bool skips = s.lo == s.hi;
+    // The first round is for the form itself. One loop, so that the operations are in the compiled shader only once.
+    [loop] for (uint i = 0; i <= q.c; i++) {
+        uint kind = FORM, g = 0;
+        float4 color = 0, how = 0, sides = 0;
+        if (i > 0) {
+            uint at = q.b + 4 * (i - 1);
+            kind = (uint)data[at].x; g = (uint)data[at].y;
+            color = data[at + 1]; how = data[at + 2]; sides = data[at + 3];
+            if (skips && c == (kind == CAST ? 1 : 0)) continue;
+        }
+        // How much of the pixel is in the form, moved, grown and blurred as this layer has it
+        float part = 1;
+        if (kind != FILL) {
+            float grow = kind == CAST ? how.w : -how.w;
+            bool casts = kind == CAST || kind == CAST_INSIDE;
+            if (count != 0) {
+                grow -= max(max(sides.x, sides.y), max(sides.z, sides.w));
+                float2 d = ops_at(s, first, count, s.p - how.xy, -grow);
+                part = how.z * s.lo > 0.1 ? 0.5 - 0.5 * erf7((d.x - grow) / (how.z * 1.41421356)) : ops_cov(d, -grow);
+            } else if (casts) {
+                float4 r = max(radii - max(sides.xzzx, sides.yyww), 0);
+                // Sharp corners stay sharp when the shadow is larger
+                r = select(r > 0, max(r + grow, 0), 0);
+                part = blurred_box(s, float4(rect.xy + sides.xy + how.xy - grow, rect.zw - sides.xy - sides.zw + 2 * grow), r, how.z);
+            } else {
+                float2 k = box_cov(s, rect, radii, sides, form.x);
+                part = kind == FORM ? k.x : k.y;
+            }
+        }
+        if (kind == FORM) { c = part; continue; }
+        if (kind == CAST_INSIDE || kind == BORDER) part = 1 - part;
+        noise = noise || g != 0 || how.z > 0;
+        float4 paint = premul(color);
+        if (g != 0) paint = gradient(g, s);
+        paint *= part;
+        if (kind == CAST) around = paint + around * (1 - paint.a);
+        else inside = paint + inside * (1 - paint.a);
     }
-    float far = d[1].x + off;
-    float dark = how.y * s.lo > 0.1 ? 0.5 - 0.5 * erf7(far / (how.y * 1.41421356)) : ops_cov(d[1], off);
-    return fill * (what == 1 ? dark * (1 - c) : (1 - dark) * c);
+    return inside * c + around * (1 - c);
 }
 
 // ---- All of it ----
@@ -165,8 +196,10 @@ float4 ps(Varying v) : SV_Target {
     } else if (q.shape == SHADOW || q.shape == INNER_SHADOW) {
         c = paint * shadow(q, s);
         noise = true;
+    } else if (q.shape == LAYERS) {
+        c = layered(q, s, noise) * color.a;
     } else {
-        uint g = q.shape == SDF ? q.c : q.shape == IMAGE ? 0 : q.b;
+        uint g = q.shape == IMAGE ? 0 : q.b;
         if (g != 0) paint = gradient(g, s);
         noise = g != 0;
         if (q.shape == IMAGE) {
@@ -176,8 +209,7 @@ float4 ps(Varying v) : SV_Target {
         if (q.shape == BOX || q.shape == IMAGE) c = box(q, s, paint);
         else if (q.shape == SEGMENT) c = paint * segment(q, s);
         else if (q.shape == ARC) c = paint * arc(q, s);
-        else if (q.shape == PATH) c = paint * path(q, s);
-        else c = outlined(q, s, paint);
+        else c = paint * path(q, s);
     }
     if (q.clip != 0) c *= clip_cov(q.clip, at);
     if (noise && !(q.flags & NO_DITHER)) c = dithered(c, at);

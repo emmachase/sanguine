@@ -32,7 +32,9 @@ constant uint GRAY_PAGES = 1, COLOR_PAGES = 65, OWN = 129, IMAGES = 1024;
 constant float ATLAS = 2048;
 
 constant uint BOX = 0, SHADOW = 1, INNER_SHADOW = 2, IMAGE = 3, GLYPH = 4, COLOR_GLYPH = 5, SEGMENT = 6, ARC = 7,
-    PATH = 8, SDF = 9;
+    PATH = 8, LAYERS = 9;
+// The kinds of layers, and the round for the shape itself
+constant uint FILL = 0, CAST = 1, CAST_INSIDE = 2, BORDER = 3, FORM = 4;
 // Quad.flags. SCREEN is for the renderer: an Image whose texture lies on the screen, see screen_fill.
 constant uint NO_DITHER = 1, ONLY_ALPHA = 8, SCREEN = 0x80000000;
 // Clip.kind, and what's shown beyond the edge of an image, bits 1 and 2 of Quad.flags
@@ -289,6 +291,13 @@ float sd_op(uint shape, float2 p, float4 a, float4 b) {
         return length(pa - ba * saturate(dot(pa, ba) / max(dot(ba, ba), 1e-6))) - b.x;
     }
     if (shape == 3) return sd_ellipse(p - a.xy, a.zw);
+    if (shape == 6) {
+        // Turned so that its middle is to the right, then mirrored. Beyond its end only the round end counts.
+        float2 d = p - a.xy;
+        d = float2(dot(d, b.xy), abs(b.x * d.y - b.y * d.x));
+        bool beyond = b.z * d.y > b.w * d.x;
+        return (beyond ? length(d - a.z * b.zw) : abs(length(d) - a.z)) - a.w;
+    }
     if (shape == 4) {
         // Folded into half a point, then the distance to the edge from its tip to the notch beside it
         float2 d = p - a.xy;
@@ -428,19 +437,15 @@ float4 screen_fill(Quad q, float2 at) {
 
 // ---- Boxes ----
 
-// A box with everything in its ext, filled with `fill`
-float4 box(Quad q, Space s, float4 fill) {
-    float2 h = q.rect.zw * 0.5, lo = q.rect.xy, hi = lo + q.rect.zw;
+// How much of the pixel a box covers, and how much of it is inside of the border: widths on the left, top, right, bottom
+float2 box_cov(Space s, float4 rect, float4 radii, float4 border, float smoothing) {
+    float2 h = rect.zw * 0.5, lo = rect.xy, hi = lo + rect.zw;
     float outer = rect_cov(s, lo, hi);
-    if (q.a == 0) return fill * outer;
-
-    float4 radii = data[q.a], border = data[q.a + 1], line_color = premul(data[q.a + 2]);
-    float smoothing = data[q.a + 3].x;
     float inner = rect_cov(s, lo + border.xy, hi - border.zw);
-    if (any(border.xy + border.zw >= q.rect.zw)) inner = 0.0;
+    if (any(border.xy + border.zw >= rect.zw)) inner = 0.0;
 
     if (any(radii > float4(0.0))) {
-        Corner k = corner_of(s.p - lo - h, h, fit_radii(radii, q.rect.zw));
+        Corner k = corner_of(s.p - lo - h, h, fit_radii(radii, rect.zw));
         float n = 2.0;
         if (smoothing > 0) smooth_corner(k.r, h, smoothing, n);
         float2 b = float2(k.side.x < 0 ? border.x : border.z, k.side.y < 0 ? border.y : border.w);
@@ -454,9 +459,16 @@ float4 box(Quad q, Space s, float4 fill) {
             if (all(ri > float2(0.0))) inner = min(inner, c_in);
         }
     }
-    inner = min(inner, outer);
+    return float2(outer, min(inner, outer));
+}
+
+// A box with everything in its ext, filled with `fill`
+float4 box(Quad q, Space s, float4 fill) {
+    if (q.a == 0) return fill * rect_cov(s, q.rect.xy, q.rect.xy + q.rect.zw);
+    float2 c = box_cov(s, q.rect, data[q.a], data[q.a + 1], data[q.a + 3].x);
+    float4 line_color = premul(data[q.a + 2]);
     // The border lies on the fill, so a transparent one shows it
-    return fill * inner + (line_color + fill * (1.0 - line_color.a)) * (outer - inner);
+    return fill * c.y + (line_color + fill * (1.0 - line_color.a)) * (c.x - c.y);
 }
 
 // ---- Shadows ----

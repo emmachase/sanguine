@@ -72,8 +72,11 @@ priv fn check_neck() needs { sp.metal.Native, Pretend, std.Unsafe } fails { sp.m
     for apart in [30.0f32, 42.0, 45.0, 46.0, 47.0] {
         let s = page(96, 52, 0x000000)
         for e in [[0.0f32, 0.0, 0.0, 0.0], [26.0, 26.0, 20.0, 0.0], [0.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 24.0, 0.0], [26.0 + apart, 26.0, 14.0, 0.0], [0.0, 0.0, 0.0, 0.0]] { s.data.push(e) }
-        just(mut s, sp.Quad { rect: sp.rect(0.0, 0.0, 96.0, 52.0), color: 0xffffffff, shape: .Sdf, a: 1, b: 2 })
+            [0.0, 0.0, 24.0, 0.0], [26.0 + apart, 26.0, 14.0, 0.0], [0.0, 0.0, 0.0, 0.0],
+            // The shape is these two operations, with one white fill
+            [0.0, 1.0, 2.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]] { s.data.push(e) }
+        just(mut s, sp.Quad { rect: sp.rect(0.0, 0.0, 96.0, 52.0), color: 0xffffffff, shape: .Layers, a: 7, b: 10, c: 1 })
         let before = Pretend.living()
         let gpu = sp.metal.open_with(ways(), 0, 96, 52)?
         let _ = gpu.render(s)?

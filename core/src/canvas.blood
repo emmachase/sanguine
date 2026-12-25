@@ -104,8 +104,8 @@ pub enum Mark {
     Arc { center: Vec2, radius: f32, width: f32, start: f32, sweep: f32, round: bool, fill: Fill }
     Path { from: u32, to: u32, stroke: Stroke, even_odd: bool, fill: Fill }
     Icon { icon: u32, area: Rect, view: Rect, color: Color }
-    /// `area` has room for the melting, `swell` on every side
-    Sdf { from: u32, to: u32, area: Rect, swell: f32, fill: Fill }
+    /// Operations and what they're painted with. `area` has room for the melting, `swell` on every side.
+    Sdf { from: u32, to: u32, area: Rect, swell: f32, paints_from: u32, paints_to: u32 }
     Text { from: u32, to: u32, at: Vec2, ink: TextInk }
     Image { image: ImageId, area: Rect, ink: ImageInk }
     /// `rows` entries of numbers, and right after them `count` values
@@ -125,6 +125,7 @@ struct MarkPool {
     points: Vec<Vec2> = []
     ops: Vec<PathOp> = []
     sdf: Vec<SdfOp> = []
+    paints: Vec<Paint> = []
     numbers: Vec<[f32; 4]> = []
     text: str = ""
 }
@@ -134,6 +135,7 @@ fn MarkPool.clear(mut p: MarkPool) {
     p.points.clear()
     p.ops.clear()
     p.sdf.clear()
+    p.paints.clear()
     p.numbers.clear()
     if p.text.len() > 0 { p.text = "" }
 }
@@ -263,10 +265,12 @@ priv fn copied_mark(m: Mark, old: MarkPool, mut new: MarkPool) -> Mark {
             for i in from..to { new.ops.push(old.ops[i]) }
             .Path { from: at, to: at + to - from, stroke, even_odd, fill: copied_fill(fill, old, mut new) }
         }
-        .Sdf { from, to, area, swell, fill } => {
+        .Sdf { from, to, area, swell, paints_from, paints_to } => {
             let at = new.sdf.len().to_u32()
             for i in from..to { new.sdf.push(old.sdf[i]) }
-            .Sdf { from: at, to: at + to - from, area, swell, fill: copied_fill(fill, old, mut new) }
+            let first = new.paints.len().to_u32()
+            for i in paints_from..paints_to { new.paints.push(old.paints[i]) }
+            .Sdf { from: at, to: at + to - from, area, swell, paints_from: first, paints_to: first + paints_to - paints_from }
         }
         .Text { from, to, at, ink } => {
             let start = new.text.len().to_u32()
@@ -447,6 +451,16 @@ pub fn Painter.inner_shadow(mut p: Painter, area: Rect, radius: f32, shadow: Sha
 /// Shapes that melt into each other or cut each other, all in one color or gradient:
 /// `p.sdf(color: RED) { s => s.circle(a, 20.0) s.join_box(r, 4.0, smooth: 8.0) }`
 pub fn Painter.sdf(mut p: Painter, ink: Ink = .{}, body: (mut Sdf) -> ()) {
+    p.paint([if ink.gradient.kind == .None { Paint.Fill(ink.color) } else { Paint.Gradient(ink.gradient) }], body)
+}
+
+/// Shapes as in [[Painter.sdf]] in any number of layers, the first at the bottom, with shadows around and inside of them:
+/// ```
+/// p.paint([.Fill(t.accent), .InnerShadow(.{ color: sp.WHITE.alpha(0.4), y: 2.0, blur: 4.0 }), .Shadow(.{ color: t.accent, blur: 30.0 })]) { s =>
+///     s.arc(middle, 60.0, -0.25, app.part, 14.0)
+/// }
+/// ```
+pub fn Painter.paint(mut p: Painter, paints: [Paint], body: (mut Sdf) -> ()) {
     let s = Sdf {}
     body(mut s)
     if s.ops.is_empty() { return }
@@ -459,8 +473,9 @@ pub fn Painter.sdf(mut p: Painter, ink: Ink = .{}, body: (mut Sdf) -> ()) {
         p.pool.sdf.push(op)
     }
     if area.is_empty() { return }
-    let fill = p.fill(ink)
-    p.marks.push(.Sdf { from, to: p.pool.sdf.len().to_u32(), area, swell, fill })
+    let paints_from = p.pool.paints.len().to_u32()
+    for one in paints { p.pool.paints.push(one) }
+    p.marks.push(.Sdf { from, to: p.pool.sdf.len().to_u32(), area, swell, paints_from, paints_to: p.pool.paints.len().to_u32() })
 }
 
 /// Fills a rectangle with an app's own shader. `numbers` are those of its `struct Params`, the missing ones are 0. It reads

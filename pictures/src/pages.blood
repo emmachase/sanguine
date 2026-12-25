@@ -11,7 +11,7 @@ pub fn pages(rings: sp.ShaderId, pane: sp.ShaderId) -> Vec<Page> needs { sp.Font
         Page { name: "strokes", scene: strokes() }, Page { name: "paths", scene: paths() },
         Page { name: "gradients", scene: gradients() }, Page { name: "clips", scene: clips() },
         Page { name: "images", scene: images() }, Page { name: "text", scene: text() },
-        Page { name: "layers", scene: layers() }, Page { name: "growing", scene: growing() }, Page { name: "custom", scene: customs(rings) },
+        Page { name: "layers", scene: layers() }, Page { name: "stacked", scene: stacked() }, Page { name: "growing", scene: growing() }, Page { name: "custom", scene: customs(rings) },
         Page { name: "panes", scene: panes(pane) },
     ]
 }

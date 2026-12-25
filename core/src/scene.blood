@@ -10,10 +10,10 @@ namespace sp
 // What the core settled on where this file left room:
 // - Counts and indices in Scene.data are floats with whole values. Positions are absolute, not from the quad's corner.
 // - Every quad with a gradient has white as its color. Opacity is already in the colors of the stops, the same as in a
-//   box's border color.
+//   box's border color. Only Layers have it in the color of the quad, for all of them together.
 // - The start of a conic gradient is in turns clockwise from the right, like that of an Arc.
 // - The rect of a Box or Image is the box itself, so its soft edge reaches outside. For Shadow, Segment, Arc, Path
-//   and Sdf it already includes a pixel for that.
+//   and Layers it already includes a pixel for that.
 // - A dash is as long as the space after it, and the first one starts at distance 0. Caps are at both ends of a dash.
 // - The first index of a band counts from the first of the packed indices, and an index counts curves of the same path.
 //   A band also lists the curves up to 1 pixel outside it.
@@ -53,21 +53,25 @@ pub enum Shape {
     /// (first index, count, -, -) into the list of indices, which are packed 4 to an entry after the bands, then the
     /// curves, monotone in y, 2 entries each: [0] p0, p1, [1] p2, -, -
     Path
-    /// `a`: the first of `b` operations of 3 entries each, see [[SdfOp]]. `c`: gradient or 0
-    /// `flags >> 8`: 0 or an index to more, for boxes with an outline of their own:
-    /// [0] border width, sigma, spread, what (0 the shape, 1 its shadow, 2 a shadow inside it), [1] border color,
-    /// [2] how far the shadow is moved x y, -, -.
-    /// The border is inside the edge, over the fill, and follows it: from distance -width to 0. A shadow is the shape moved and
-    /// grown by the spread, as soft as a Gaussian of sigma makes a straight edge, erf of the distance, in `color`. 1 leaves
-    /// out where the shape itself is, 2 is what's left of the shape when the moved one, made smaller by the spread, is taken away.
-    Sdf
+    /// One shape in any number of layers. `a`: the shape, `b`: the first of `c` layers, from the bottom. The alpha of `color`
+    /// is the opacity of all together. Layers inside the shape are mixed as if it had no edge, and so are the ones around
+    /// it. Then the edge divides a pixel between the two.
+    /// Shape: [0] corner smoothing, the first operation, how many operations, -, [1] the box, [2] its radii. With operations,
+    /// see [[SdfOp]], they are the shape and not the box.
+    /// Layer, 4 entries: [0] kind, gradient or 0, -, -, [1] color, [2] moved by x y, sigma, spread, [3] sides l t r b.
+    /// Kinds: 0 a fill. 1 a shadow around the shape: the shape moved and grown by the spread, blurred. 2 a shadow inside it: what's
+    /// left of the shape when the moved one, made smaller by the spread and by `sides`, is taken away. 3 a border, as wide as `sides`.
+    /// Shadows of a box are exact. Those of operations are as soft as a Gaussian of sigma makes a straight edge, erf of
+    /// the distance, and take the largest of `sides` everywhere.
+    Layers
 }
 
 /// An operation on the distance so far, which starts far outside. 3 entries:
-/// [0] shape (0 circle, 1 rounded box, 2 segment, 3 ellipse, 4 polygon star, 5 triangle), how it's joined (0 union,
+/// [0] shape (0 circle, 1 rounded box, 2 segment, 3 ellipse, 4 polygon star, 5 triangle, 6 arc), how it's joined (0 union,
 ///     1 subtract, 2 intersect, 3 exclude), smoothness of the join in pixels, rounding,
 /// [1] and [2] its numbers. Circle: middle, radius. Box: middle, half size, radii from the top left clockwise. Segment: from, to, half width.
 ///     Ellipse: middle, radii. Star: middle, outer radius, inner radius, points, turn. Triangle: three points.
+///     Arc: middle, radius, half width, the direction of its middle x y, cosine and sine of half its sweep. Its ends are round.
 /// A star with turn 0 has a point on the right, and turns clockwise.
 @derive(Copy)
 pub struct SdfOp { pub head: [f32; 4], pub a: [f32; 4], pub b: [f32; 4] }

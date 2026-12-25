@@ -27,6 +27,7 @@ const SDF_LINE: f32 = 2.0
 const SDF_ELLIPSE: f32 = 3.0
 const SDF_STAR: f32 = 4.0
 const SDF_TRIANGLE: f32 = 5.0
+const SDF_ARC: f32 = 6.0
 
 /// Collects shapes, in points. `s.circle(..)` adds one. `s.join_circle(.., smooth: 8.0)` is the same and reads better for
 /// what melts into the rest, `s.cut_circle(..)` takes it away, and `how:` has the other ways to join.
@@ -183,6 +184,16 @@ pub fn Sdf.ellipse(mut s: Sdf, center: Vec2, radii: Vec2, join: SdfJoin = .{}) {
     s.add(SDF_ELLIPSE, join, [center.x, center.y, radii.x, radii.y], [0.0f32; 4], false)
 }
 
+/// A part of a circle as a line with round ends. `start` and `sweep` are in turns, clockwise from the right, as in
+/// [[Painter.arc]]. A gradient goes over the whole circle, so it stays where it is when the sweep changes.
+pub fn Sdf.arc(mut s: Sdf, center: Vec2, radius: f32, start: f32, sweep: f32, width: f32, join: SdfJoin = .{}) {
+    let sweep = sweep.clamp(-1.0, 1.0)
+    let (sin, cos) = ((start + sweep * 0.5) * FULL_TURN).sin_cos()
+    // Never quite nothing, so that the other side of the circle is beyond the end too
+    let (far_sin, far_cos) = (sweep.abs().max(0.0001) * 0.5 * FULL_TURN).sin_cos()
+    s.add(SDF_ARC, join, [center.x, center.y, radius, width * 0.5], [cos, sin, far_cos, far_sin.max(0.0)], false)
+}
+
 /// `turn` is in turns, clockwise. 0 has a point on the right, -0.25 one at the top.
 pub fn Sdf.star(mut s: Sdf, center: Vec2, outer: f32, inner: f32, points: u32, turn: f32, join: SdfJoin = .{}) {
     // The shader has its first point at the top
@@ -197,6 +208,9 @@ pub fn Sdf.join_circle(mut s: Sdf, center: Vec2, radius: f32, join: SdfJoin = .{
 pub fn Sdf.join_box(mut s: Sdf, r: Rect, radius: f32, join: SdfJoin = .{}) { s.box(r, radius, join) }
 pub fn Sdf.join_line(mut s: Sdf, from: Vec2, to: Vec2, width: f32, join: SdfJoin = .{}) { s.line(from, to, width, join) }
 pub fn Sdf.join_ellipse(mut s: Sdf, center: Vec2, radii: Vec2, join: SdfJoin = .{}) { s.ellipse(center, radii, join) }
+pub fn Sdf.join_arc(mut s: Sdf, center: Vec2, radius: f32, start: f32, sweep: f32, width: f32, join: SdfJoin = .{}) {
+    s.arc(center, radius, start, sweep, width, join)
+}
 pub fn Sdf.join_triangle(mut s: Sdf, a: Vec2, b: Vec2, c: Vec2, join: SdfJoin = .{}) { s.triangle(a, b, c, join) }
 
 priv fn SdfJoin.cutting(j: SdfJoin) -> SdfJoin { SdfJoin { how: .Subtract, ..j } }
@@ -208,6 +222,9 @@ pub fn Sdf.cut_circle(mut s: Sdf, center: Vec2, radius: f32, join: SdfJoin = .{}
 pub fn Sdf.cut_box(mut s: Sdf, r: Rect, radius: f32, join: SdfJoin = .{}) { s.box(r, radius, join.cutting()) }
 pub fn Sdf.cut_line(mut s: Sdf, from: Vec2, to: Vec2, width: f32, join: SdfJoin = .{}) { s.line(from, to, width, join.cutting()) }
 pub fn Sdf.cut_ellipse(mut s: Sdf, center: Vec2, radii: Vec2, join: SdfJoin = .{}) { s.ellipse(center, radii, join.cutting()) }
+pub fn Sdf.cut_arc(mut s: Sdf, center: Vec2, radius: f32, start: f32, sweep: f32, width: f32, join: SdfJoin = .{}) {
+    s.arc(center, radius, start, sweep, width, join.cutting())
+}
 pub fn Sdf.cut_triangle(mut s: Sdf, a: Vec2, b: Vec2, c: Vec2, join: SdfJoin = .{}) { s.triangle(a, b, c, join.cutting()) }
 
 fn around(c: Vec2, rx: f32, ry: f32) -> Rect { rect(c.x - rx, c.y - ry, rx * 2.0, ry * 2.0) }
@@ -240,7 +257,9 @@ fn sdf_reach(op: SdfOp, swell: f32) -> Rect {
         let x = ab.x.min(op.b[0])
         let y = ab.y.min(op.b[1])
         rect(x, y, ab.right().max(op.b[0]) - x, ab.bottom().max(op.b[1]) - y)
-    } else if shape == SDF_CIRCLE || shape == SDF_STAR { around(at, op.a[2], op.a[2]) } else { around(at, op.a[2], op.a[3]) }
+    } else if shape == SDF_CIRCLE || shape == SDF_STAR { around(at, op.a[2], op.a[2]) } else if shape == SDF_ARC {
+        around(at, op.a[2] + op.a[3], op.a[2] + op.a[3])
+    } else { around(at, op.a[2], op.a[3]) }
     if r.w <= 0.0 || r.h <= 0.0 { return Rect {} }
     r.inset(0.0 - op.head[3] - swell)
 }
@@ -261,6 +280,10 @@ fn Brush.put_sdf_op(mut b: Brush, op: SdfOp, s: Spot) {
     } else if shape == SDF_BOX {
         let c = fit_radii(times(Corners { tl: op.b[0], tr: op.b[1], br: op.b[2], bl: op.b[3] }, k), more.x * 2.0, more.y * 2.0)
         let _ = b.put([c.tl, c.tr, c.br, c.bl])
+        return
+    } else if shape == SDF_ARC {
+        // Directions
+        let _ = b.put(op.b)
         return
     } else { vec2(op.b[0] * k, op.b[1] * k) }
     let _ = b.put([last.x, last.y, 0.0f32, 0.0])
@@ -305,37 +328,6 @@ fn Brush.growth(mut b: Brush, ui: Ui, n: u32, s: Spot, r: Rect, radii: Corners) 
         (at, 1u32)
     }
     b.put([first.to_f32(), count.to_f32(), s.xform.to_f32(), by.reach * s.k])
-}
-
-/// Fill and border of a box with an outline.
-fn Brush.outlined(mut b: Brush, s: Spot, o: PlacedOutline, look: BoxLook) {
-    let e = look.border
-    let border = if look.border_color.a > 0.0 { e.l.max(e.t).max(e.r).max(e.b) } else { 0.0 }
-    let covers = o.reach.inset(-1.0)
-    if o.count == 0 || !touches(covers, s.cut) { return }
-    let more: u32 = 0
-    if border > 0.0 {
-        let c = look.border_color
-        more = b.put([border, 0.0f32, 0.0, 0.0])
-        let _ = b.put([c.r, c.g, c.b, c.a * s.opacity])
-        let _ = b.put([0.0f32; 4])
-    }
-    let color = if look.gradient != 0 { 0xffff_ffff } else { look.fill.alpha(s.opacity).pack() }
-    b.cover(s, Quad { rect: covers, color, shape: .Sdf, a: o.first, b: o.count, c: look.gradient, flags: more << 8 })
-}
-
-fn Brush.outline_shadow(mut b: Brush, s: Spot, o: PlacedOutline, shadow: Shadow) {
-    if o.count == 0 || !(shadow.color.a * s.opacity > 0.0) { return }
-    let sigma = (shadow.blur * 0.5 * s.k).max(0.0)
-    let by = vec2(shadow.x * s.k, shadow.y * s.k)
-    let covers = o.reach.offset(by).inset(0.0 - shadow.spread * s.k - 3.0 * sigma - 1.0)
-    if !touches(covers, s.cut) { return }
-    let more = b.put([0.0f32, sigma, shadow.spread * s.k, 1.0])
-    let _ = b.put([0.0f32; 4])
-    let _ = b.put([by.x, by.y, 0.0f32, 0.0])
-    b.cover(s, Quad {
-        rect: covers, color: shadow.color.alpha(s.opacity).pack(), shape: .Sdf, a: o.first, b: o.count, flags: more << 8,
-    })
 }
 
 /// Cuts everything after this to the outline, `inside` pixels in from its edge.

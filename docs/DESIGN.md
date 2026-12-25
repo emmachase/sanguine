@@ -104,13 +104,31 @@ popovers) have a required key. The same key twice gets a different id and is rep
 ## Painting
 
 One instance type (`Quad`, 48 bytes, with rarer numbers in a side buffer), one buffer and one shader for boxes, shadows, gradients, images, glyphs, lines
-and SDF shapes. Instances are drawn in declaration order, so there's nothing to sort and usually one draw call.
+and shapes in layers. Instances are drawn in declaration order, so there's nothing to sort and usually one draw call.
 Opacity groups, blurs and custom shaders are separate steps between. Colors blend as sRGB, like in browsers and design
 tools.
 
 A node doesn't have to be a rounded box. `outline` gives it a shape from SDF operations that follow its size, and fill,
 border, shadow, clip and pointer follow that. `fade` and `mask` let content run out softly. Cutting by any of them is a
 factor in the shader (`Clip`), so it costs no layer.
+
+Any shape can have any number of fills, gradients, borders and shadows, also shadows inside. A list of [[Paint]] says
+which, the first at the bottom: `paints: ui.paints([..])` for a node, on what its style says and under its border, and
+`p.paint([..]) { s => .. }` for shapes in a canvas.
+
+```blood
+let arc = ui.outline { s => s.from(.Center) { s => s.arc(.{}, 120.0, -0.25, part, 54.0) } }
+let glow = ui.paints([
+    .Gradient(sp.radial(sp.rgb(0xf91e50), sp.rgb(0xba0057))), .InnerShadow(.{ color: sp.WHITE.alpha(0.4), y: 5.0, blur: 25.0 }),
+    .Shadow(.{ color: sp.rgb(0xea1c5a), blur: 90.0 }), .Shadow(.{ color: sp.BLACK.alpha(0.3), y: 3.0, blur: 10.0 }),
+])
+ui.block(w: .Px(300.0), h: .Px(300.0), outline: arc, paints: glow)
+```
+
+All of a shape's layers are one quad (`Shape.Layers`). The shader puts together what's inside as if the shape had no
+edge, and what's around it, and then the edge divides each pixel between the two. So many layers have the same clean
+edge as one, and a node that fades does so as one, without a layer for the GPU. Outlined boxes and SDF shapes are always painted this
+way. Plain boxes without `paints` keep their own shorter path. The gallery's page Drawing has a slider made of this.
 
 `blur` and `backdrop` are the same everywhere, or grow with the distance from a shape with `blur_by`: sharp up to its
 edge, and at full strength `reach` points away. The shape follows its box, so it moves and grows along.

@@ -123,8 +123,11 @@ priv fn check_neck() needs { Native, std.Unsafe } fails { Failed } {
     for apart in [30.0f32, 42.0, 45.0, 46.0, 47.0] {
         let s = page(96, 52, 0x000000)
         for e in [[0.0f32, 0.0, 0.0, 0.0], [26.0, 26.0, 20.0, 0.0], [0.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 24.0, 0.0], [26.0 + apart, 26.0, 14.0, 0.0], [0.0, 0.0, 0.0, 0.0]] { s.data.push(e) }
-        just(mut s, sp.Quad { rect: sp.rect(0.0, 0.0, 96.0, 52.0), color: 0xffffffff, shape: .Sdf, a: 1, b: 2 })
+            [0.0, 0.0, 24.0, 0.0], [26.0 + apart, 26.0, 14.0, 0.0], [0.0, 0.0, 0.0, 0.0],
+            // The shape is these two operations, with one white fill
+            [0.0, 1.0, 2.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]] { s.data.push(e) }
+        just(mut s, sp.Quad { rect: sp.rect(0.0, 0.0, 96.0, 52.0), color: 0xffffffff, shape: .Layers, a: 7, b: 10, c: 1 })
         let got = drawn_by(TESTING, s)?
         let worst: f32 = 0.0
         for y in 0u32..52 { for x in 0u32..96 {
@@ -140,6 +143,87 @@ priv fn check_neck() needs { Native, std.Unsafe } fails { Failed } {
 
 test "shapes that melt have clean edges, also where they tear" {
     provide { std.Unsafe } { provide { Native } { assert why(try check_neck()) == "" } }
+}
+
+/// Whether a point is on a line `half` to each side of a part of a circle with round ends, in turns from the right
+priv fn on_arc(x: f32, y: f32, radius: f32, half: f32, start: f32, sweep: f32) -> bool {
+    let turn = std.f32.atan2(y, x) / 6.2831853 - start
+    if turn - turn.floor() <= sweep { return ((x * x + y * y).sqrt() - radius).abs() <= half }
+    for at in [start, start + sweep] {
+        let (ex, ey) = (x - radius * (at * 6.2831853).cos(), y - radius * (at * 6.2831853).sin())
+        if ex * ex + ey * ey <= half * half { return true }
+    }
+    false
+}
+
+/// Any number of layers has the same edge as one, and that's the exact one.
+priv fn check_arcs() needs { Native, std.Unsafe } fails { Failed } {
+    for (start, sweep) in [(-0.25f32, 0.0002f32), (-0.25, 0.1), (0.1, 0.5), (0.3, 0.83), (0.0, 1.0)] {
+        let first = Vec<u8>.new()
+        for count in [1u32, 4] {
+            let s = page(80, 80, 0x000000)
+            let middle = (start + sweep * 0.5) * 6.2831853
+            let far = sweep * 3.14159265
+            for e in [[6.0f32, 0.0, 0.0, 0.0], [40.0, 40.0, 26.0, 5.0], [middle.cos(), middle.sin(), far.cos(), far.sin().max(0.0)],
+                [0.0, 1.0, 1.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]] { s.data.push(e) }
+            for _ in 0..count {
+                for e in [[0.0f32, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]] { s.data.push(e) }
+            }
+            just(mut s, sp.Quad { rect: sp.rect(0.0, 0.0, 80.0, 80.0), color: 0xffffffff, shape: .Layers, a: 4, b: 7, c: count })
+            let got = drawn_by(TESTING, s)?
+            if count > 1 {
+                assert got == first
+                continue
+            }
+            let worst: f32 = 0.0
+            for y in 0u32..80 { for x in 0u32..80 {
+                let inside: u32 = 0
+                for i in 0u32..64 {
+                    let px = x.to_f32() + ((i % 8).to_f32() + 0.5) / 8.0 - 40.0
+                    let py = y.to_f32() + ((i / 8).to_f32() + 0.5) / 8.0 - 40.0
+                    if on_arc(px, py, 26.0, 5.0, start, sweep) { inside += 1 }
+                }
+                worst = worst.max((red_at(got, 80, x, y).to_f32() - inside.to_f32() * 255.0 / 64.0).abs())
+            } }
+            close_to("$sweep from $start", worst, 0.0, 22.0)?
+            first = move got
+        }
+    }
+}
+
+test "arcs are where they should be, and layers don't change their edge" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_arcs()) == "" } }
+}
+
+/// A shadow in layers is the one of a box, outside and inside.
+priv fn check_layered_shadows() needs { Native, std.Unsafe } fails { Failed } {
+    for inside in [false, true] {
+        let pictures: Vec<Vec<u8>> = []
+        for layers in [false, true] {
+            let s = page(140, 120, 0x808080)
+            let box = [40.0f32, 30.0, 60.0, 50.0]
+            let radii = [20.0f32, 6.0, 14.0, 0.0]
+            // Moved by 3 and 5, grown by 2, or for the hole made smaller by 2
+            let by: f32 = if inside { -2.0 } else { 2.0 }
+            let grown = [43.0 - by, 35.0 - by, 60.0 + 2.0 * by, 50.0 + 2.0 * by]
+            let round = [20.0 + by, 6.0 + by, 14.0 + by, 0.0f32]
+            for e in [grown, round, [6.0, 0.0, 0.0, 0.0], box, radii] { s.data.push(e) }
+            for e in [[0.0f32, 0.0, 0.0, 0.0], box, radii, [if inside { 2.0f32 } else { 1.0 }, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0],
+                [3.0, 5.0, 6.0, 2.0], [0.0, 0.0, 0.0, 0.0]] { s.data.push(e) }
+            let whole = sp.rect(0.0, 0.0, 140.0, 120.0)
+            just(mut s, if layers { sp.Quad { rect: whole, color: 0xffffffff, shape: .Layers, a: 6, b: 9, c: 1, flags: 1 } } else {
+                sp.Quad { rect: whole, color: 0xff000000, shape: if inside { .InnerShadow } else { .Shadow }, a: 1, flags: 1 }
+            })
+            pictures.push(drawn_by(TESTING, s)?)
+        }
+        let worst: i32 = 0
+        for i in 0..pictures[0].len() { worst = std.num.max(worst, (pictures[0][i].to_i32() - pictures[1][i].to_i32()).abs()) }
+        close_to(if inside { "inside" } else { "around" }, worst.to_f32(), 0.0, 1.0)?
+    }
+}
+
+test "shadows in layers are those of a box" {
+    provide { std.Unsafe } { provide { Native } { assert why(try check_layered_shadows()) == "" } }
 }
 
 priv fn check_shadow_match() needs { Native, std.Unsafe } fails { Failed } {

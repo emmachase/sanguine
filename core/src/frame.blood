@@ -26,6 +26,7 @@ pub fn Ui.begin(mut ui: Ui, move events: Vec<Event>, now: f64) {
         std.mem.swap(mut ui.marks, mut ui.old_marks)
         std.mem.swap(mut ui.spans, mut ui.old_spans)
         std.mem.swap(mut ui.outlines, mut ui.old_outlines)
+        std.mem.swap(mut ui.paint_list, mut ui.old_paint_list)
         std.mem.swap(mut ui.brush.pool, mut ui.brush.old_pool)
         ui.brush.old_frame = ui.frame - 1
     }
@@ -33,6 +34,7 @@ pub fn Ui.begin(mut ui: Ui, move events: Vec<Event>, now: f64) {
     ui.text_pool = ""
     ui.marks.clear()
     ui.outlines.clear()
+    ui.paint_list.clear()
     ui.brush.pool.clear()
     ui.brush.canvases.clear()
     ui.said.clear()

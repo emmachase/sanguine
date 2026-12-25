@@ -1,0 +1,204 @@
+/// Shapes painted in layers: any number of fills, gradients and shadows on one box, outline or drawing. The GPU puts them
+/// together inside of the shape before its edge cuts them, so the edge is as clean as with one layer, and a shape that
+/// fades does so as one.
+namespace sp
+
+/// One layer of a shape, see [[Ui.paints]] and [[Painter.paint]]. What's inside of the shape and what's around it never
+/// mix, so shadows can be anywhere among the others.
+@derive(Copy)
+pub enum Paint {
+    /// The text color when it isn't set
+    Fill(Color)
+    /// Over the box, or for a drawing over the shape itself
+    Gradient(Gradient)
+    /// Around the shape and never under it, so one that's see-through doesn't show it
+    Shadow(Shadow)
+    /// Falls into the shape from its edges
+    InnerShadow(Shadow)
+    /// Inside, along the edge
+    Border { width: f32, color: Color }
+}
+
+/// From [[Ui.paints]], valid until the end of the frame.
+@derive(Copy, Eq)
+pub struct PaintsId { from: u32 = 0, to: u32 = 0 }
+
+/// Makes layers for `paints:` in a style, for this frame. The first is at the bottom. They lie on `bg`, `gradient` and
+/// `image` and under `border`, and follow `radius`, `corners` or `outline`, whichever the box has:
+/// ```
+/// let glass = ui.paints([
+///     .Gradient(sp.linear(t.accent, t.accent.alpha(0.6))),
+///     .InnerShadow(.{ color: sp.WHITE.alpha(0.5), y: 1.0, blur: 2.0 }),
+///     .Shadow(.{ color: t.accent, blur: 40.0 }),
+///     .Shadow(.{ color: sp.BLACK.alpha(0.4), y: 2.0, blur: 4.0 }),
+/// ])
+/// ui.block(w: .Px(200.0), h: .Px(60.0), radius: 14.0, paints: glass)
+/// ```
+/// They have the values of this frame. For ones that move take these from [[Ui.animate]] or [[Ui.animate_color]].
+pub fn Ui.paints(mut ui: Ui, list: [Paint]) -> PaintsId {
+    let from = ui.paint_list.len().to_u32()
+    for p in list { ui.paint_list.push(p) }
+    PaintsId { from, to: ui.paint_list.len().to_u32() }
+}
+
+fn PaintsId.is_empty(p: PaintsId) -> bool { p.from >= p.to }
+
+fn Ui.paints_of(ui: Ui, p: PaintsId) -> [Paint] {
+    let end = std.num.min(p.to.to_u64(), ui.paint_list.len())
+    ui.paint_list[std.num.min(p.from.to_u64(), end)..end]
+}
+
+/// The layers of the last frame in this one.
+fn Ui.old_paints(mut ui: Ui, p: PaintsId) -> PaintsId {
+    let from = ui.paint_list.len().to_u32()
+    for i in p.from..std.num.min(p.to, ui.old_paint_list.len().to_u32()) { ui.paint_list.push(ui.old_paint_list[i]) }
+    PaintsId { from, to: ui.paint_list.len().to_u32() }
+}
+
+fn Paint.is_around(p: Paint) -> bool { p is .Shadow(_) }
+
+/// How far shadows go beyond the shape, in points. 0 without any.
+fn shadow_reach(paints: [Paint]) -> f32 {
+    let far: f32 = 0.0
+    for p in paints { if p is .Shadow(s) { far = far.max(s.reach()) } }
+    far
+}
+
+fn Shadow.reach(s: Shadow) -> f32 {
+    if !(s.color.a > 0.0) { return 0.0 }
+    (s.blur * 1.5 + s.spread + s.x.abs().max(s.y.abs())).max(0.0)
+}
+
+// How they're written
+
+/// The kinds of [[Shape.Layers]]
+@derive(Copy, Eq)
+enum LayerKind { Fill, Shadow, InnerShadow, Border }
+
+/// A layer in pixels, before it's written.
+@derive(Copy)
+struct Layer {
+    kind: LayerKind
+    color: Color = CLEAR
+    /// Instead of `color`, over `area`
+    gradient: Gradient = .{}
+    area: Rect = .{}
+    by: Vec2 = .{}
+    sigma: f32 = 0.0
+    spread: f32 = 0.0
+    /// Widths of a border. For a shadow inside, how far in the edge is that it falls from.
+    sides: Edges = .{}
+    /// Where the gradient was written, 0 without one
+    at: u32 = 0
+}
+
+/// The shape that layers are painted in, in pixels.
+@derive(Copy)
+struct Form {
+    /// Which operations it's made of. A rounded box when `count` is 0.
+    first: u32 = 0
+    count: u32 = 0
+    /// The box, or what covers all of the operations
+    reach: Rect
+    radii: Corners = .{}
+    smooth: f32 = 0.0
+}
+
+/// Operations that are written already. A single box or circle becomes a rounded box, whose shadows are exact.
+fn Brush.form_of(b: Brush, first: u32, count: u32, reach: Rect) -> Form {
+    if count == 1 {
+        let (head, at, more) = (b.scene.data[first], b.scene.data[first + 1], b.scene.data[first + 2])
+        if head[1] == 0.0 && head[3] == 0.0 {
+            if head[0] == SDF_BOX {
+                let radii = Corners { tl: more[0], tr: more[1], br: more[2], bl: more[3] }
+                return Form { reach: around(vec2(at[0], at[1]), at[2], at[3]), radii }
+            }
+            if head[0] == SDF_CIRCLE || (head[0] == SDF_ELLIPSE && at[2] == at[3]) {
+                return Form { reach: around(vec2(at[0], at[1]), at[2], at[2]), radii: corners(at[2]) }
+            }
+        }
+    }
+    Form { first, count, reach }
+}
+
+/// Puts a layer on [[Brush.stack]], which [[Brush.paint_stack]] paints. `k` is pixels per point.
+fn Brush.stack_shadow(mut b: Brush, k: f32, s: Shadow, inside: bool, sides: Edges) {
+    if !(s.color.a > 0.0) { return }
+    b.stack.push(Layer {
+        kind: if inside { .InnerShadow } else { .Shadow }, color: s.color, by: vec2(s.x * k, s.y * k),
+        sigma: (s.blur * 0.5 * k).max(0.0), spread: s.spread * k, sides,
+    })
+}
+
+fn Brush.stack_fill(mut b: Brush, color: Color) { if color.a > 0.0 { b.stack.push(Layer { kind: .Fill, color }) } }
+
+fn Brush.stack_gradient(mut b: Brush, gradient: Gradient, area: Rect) {
+    if gradient.kind != .None { b.stack.push(Layer { kind: .Fill, gradient, area }) }
+}
+
+fn Brush.stack_border(mut b: Brush, color: Color, sides: Edges) {
+    if color.a > 0.0 && sides != (Edges {}) { b.stack.push(Layer { kind: .Border, color, sides }) }
+}
+
+/// Those around the shape, or those inside of it. `area` is what gradients go over, `sides` a border that covers the edge.
+fn Brush.stack_paints(mut b: Brush, s: Spot, paints: [Paint], outside: bool, area: Rect, sides: Edges) {
+    for p in paints {
+        if p.is_around() != outside { continue }
+        match p {
+            .Fill(c) => b.stack_fill(c.or_else(s.fg))
+            .Gradient(g) => b.stack_gradient(g, area)
+            .Shadow(shadow) => b.stack_shadow(s.k, shadow, false, .{})
+            .InnerShadow(shadow) => b.stack_shadow(s.k, shadow, true, sides)
+            .Border { width, color } => {
+                let w = width.max(0.0) * s.k
+                b.stack_border(color.or_else(s.fg), Edges { l: w, t: w, r: w, b: w })
+            }
+        }
+    }
+}
+
+/// What the layers on the stack can color of a shape in `reach`.
+fn Brush.stack_covers(b: Brush, reach: Rect) -> Rect {
+    let covers = Rect {}
+    for l in b.stack {
+        let out = if l.kind == .Shadow { reach.offset(l.by).inset(0.0 - l.spread - 3.0 * l.sigma - 1.0) } else { reach.inset(-1.0) }
+        if out.w > 0.0 && out.h > 0.0 { covers = covers.union(out) }
+    }
+    covers
+}
+
+/// Paints what's on the stack as one quad, and empties it.
+fn Brush.paint_stack(mut b: Brush, s: Spot, form: Form) {
+    let covers = b.stack_covers(form.reach)
+    if s.opacity < SEEN || !touches(covers, s.cut) {
+        b.stack.clear()
+        return
+    }
+    // Gradients first, so that the layers are next to each other
+    for i in 0..b.stack.len() {
+        let l = b.stack[i]
+        b.stack[i].at = b.gradient(l.gradient, l.area, CLEAR, 1.0)
+    }
+    let r = form.reach
+    let c = form.radii
+    let at = b.put([form.smooth, form.first.to_f32(), form.count.to_f32(), 0.0])
+    let _ = b.put([r.x, r.y, r.w, r.h])
+    let _ = b.put([c.tl, c.tr, c.br, c.bl])
+    let first = b.data
+    for i in 0..b.stack.len() {
+        let l = b.stack[i]
+        let kind: f32 = match l.kind {
+            .Fill => 0.0
+            .Shadow => 1.0
+            .InnerShadow => 2.0
+            .Border => 3.0
+        }
+        let _ = b.put([kind, l.at.to_f32(), 0.0f32, 0.0])
+        let _ = b.put([l.color.r, l.color.g, l.color.b, l.color.a])
+        let _ = b.put([l.by.x, l.by.y, l.sigma, l.spread])
+        let _ = b.put([l.sides.l, l.sides.t, l.sides.r, l.sides.b])
+    }
+    let count = b.stack.len().to_u32()
+    b.stack.clear()
+    b.cover(s, Quad { rect: covers, color: WHITE.alpha(s.opacity).pack(), shape: .Layers, a: at, b: first, c: count })
+}

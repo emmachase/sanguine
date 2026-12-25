@@ -7,7 +7,7 @@ remembers and animates, and drawing straight on Direct3D 12, Vulkan and Metal.
 *Spectrin* is the protein under the skin of every red blood cell: pairs of strands twisted together, knotted into a
 six-sided mesh. It gives the cell its shape, and lets it bend and spring back.
 
-![The gallery's page about drawing: gradients, shadows, a shape made of distances, stars, glass over a picture and a shader](docs/pictures/drawing.png)
+![The gallery's page about drawing: gradients, shadows, a round slider made of layers, a shape made of distances, lines and a picture](docs/pictures/drawing.png)
 
 ```blood
 struct App { count: i64 = 0 }

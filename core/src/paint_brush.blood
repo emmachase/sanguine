@@ -102,6 +102,8 @@ pub struct Brush {
     points: Vec<Vec2> = []
     parts: Vec<PathPart> = []
     dashed: Vec<Vec2> = []
+    /// What [[Brush.paint_stack]] paints next, from the bottom
+    stack: Vec<Layer> = []
 
     // For canvas.blood
     pool: MarkPool = .{}

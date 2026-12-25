@@ -6,6 +6,7 @@ struct Drawing {
     melt: f32 = 14.0
     soft: f32 = 20.0
     reach: f32 = 180.0
+    months: Months = .{}
 }
 
 const PHOTO_W: u32 = 800
@@ -69,9 +70,12 @@ fn drawing_page(mut d: Drawing, mut ui: sp.Ui) {
         }
     }
     ui.grid(cols: 2, gap: 24.0) { ui =>
+        panel(mut ui, "A slider made of layers") { ui =>
+            ui.row(w: .Fill, justify: .Center) { ui => let _ = month_slider(mut d.months, mut ui) }
+        }
         panel(mut ui, "A shape from distances") { ui =>
             let now = ui.elapsed().to_f32()
-            ui.canvas(w: .Fill, h: .Px(150.0), label: "Two drops that melt together") { mut p =>
+            ui.canvas(w: .Fill, h: .Fill, min_h: 150.0, label: "Two drops that melt together") { mut p =>
                 let m = p.size.scale(0.5)
                 let a = now * 1.2
                 p.sdf(gradient: sp.linear(sp.rgb(0xff7a6b), t.accent)) { mut s =>

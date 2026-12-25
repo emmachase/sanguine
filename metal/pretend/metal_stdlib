@@ -49,7 +49,7 @@ struct float3 {
 struct float4 {
     union {
         struct { float x, y, z, w; }; struct { float r, g, b, a; }; float v[4];
-        Four<0, 1, 2, 3> xyzw; Two<0, 1> xy; Two<2, 3> zw; Two<0, 2> xz; Two<1, 3> yw; Three<0, 1, 2> xyz, rgb;
+        Four<0, 1, 2, 3> xyzw; Four<0, 2, 2, 0> xzzx; Four<1, 1, 3, 3> yyww; Two<0, 1> xy; Two<2, 3> zw; Two<0, 2> xz; Two<1, 3> yw; Three<0, 1, 2> xyz, rgb;
     };
     float4() : x(0), y(0), z(0), w(0) {}
     float4(float s) : x(s), y(s), z(s), w(s) {}

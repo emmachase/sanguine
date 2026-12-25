@@ -148,6 +148,7 @@ priv fn under_looks(base: Style, mut s: Style) {
     if s.blur_by == (BlurBy {}) { s.blur_by = base.blur_by }
     s.blur_inside = s.blur_inside || base.blur_inside
     if s.outline.n == 0 { s.outline = base.outline }
+    if s.paints.is_empty() { s.paints = base.paints }
     if s.fade == (Edges {}) { s.fade = base.fade }
     if s.fade_ends == 0.0 { s.fade_ends = base.fade_ends }
     if s.mask.kind == .None { s.mask = base.mask }

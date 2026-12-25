@@ -69,15 +69,20 @@ fn paint_marks(ui: Ui, mut b: Brush, first: u32, end: u32, base: Spot, inside: R
                     } else { b.outline(pool, s, part.ops, map, part.even_odd, ink) }
                 }
             }
-            .Sdf { from, to, area, swell, fill } => {
-                let covers = s.px_rect(area)
-                if !touches(covers.inset(-1.0), s.cut) { continue }
+            .Sdf { from, to, area, swell, paints_from, paints_to } => {
+                let reach = s.px_rect(area)
                 // A gradient goes over the shapes themselves
-                let (color, gradient) = b.ink(pool, s, fill, s.px_rect(area.inset(swell)), 1.0)
-                if color == 0 { continue }
-                let a = b.data
+                let over = s.px_rect(area.inset(swell))
+                for outside in [true, false] {
+                    b.stack_paints(s, pool.paints[paints_from.to_u64()..paints_to.to_u64()], outside, over, .{})
+                }
+                if !touches(b.stack_covers(reach), s.cut) {
+                    b.stack.clear()
+                    continue
+                }
+                let first = b.data
                 for j in from..to { b.put_sdf_op(pool.sdf[j], s) }
-                b.cover(s, Quad { rect: covers.inset(-1.0), color, shape: .Sdf, a, b: to - from, c: gradient })
+                b.paint_stack(s, b.form_of(first, to - from, reach))
             }
             .Text { from, to, at, ink } => paint_label(mut b, s, pool.text[from.to_u64()..to.to_u64()], at, ink)
             .Image { image, area, ink } => {

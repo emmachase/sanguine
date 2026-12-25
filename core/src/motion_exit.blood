@@ -77,6 +77,7 @@ priv fn copy_ghost(mut ui: Ui, i: u64, parent: u32) -> u32 {
     }
     style.outline = ui.old_outline(style.outline)
     style.blur_by.from = ui.old_outline(style.blur_by.from)
+    style.paints = ui.old_paints(style.paints)
     let marks_from = ui.marks.len().to_u32()
     let old_from = ui.old_nodes[i].marks_from
     let old_to = ui.old_nodes[i].marks_to

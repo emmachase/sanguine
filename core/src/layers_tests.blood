@@ -1,0 +1,148 @@
+namespace sp
+
+/// The kinds of the layers of quad `i`, from the bottom.
+priv fn kinds_of(ui: Ui, i: u64) -> Vec<u32> {
+    let q = ui.scene.quads[i]
+    Vec.from_fn(q.c.to_u64(), { k => entry(ui, q.b + 4 * k.to_u32())[0].to_u32() })
+}
+
+test "layers of a box are one quad, with what the style has below and its border on top" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        ui.scale = 2.0
+        paint_view(mut ui) { ui =>
+            let some = ui.paints([
+                .InnerShadow(.{ color: WHITE, x: 1.0, y: 2.0, blur: 4.0, spread: 0.5 }), .Gradient(linear(RED, BLUE)),
+                .Shadow(.{ color: BLACK, blur: 10.0 }), .Shadow(.{ color: RED, y: 3.0 }), .Fill(NO_COLOR), .Border { width: 2.0, color: RED },
+            ])
+            ui.block(
+                left: 10.0, top: 20.0, w: .Px(60.0), h: .Px(40.0), radius: 8.0, bg: RED, fg: BLUE, paints: some,
+                borders: .Some(Edges { l: 1.0, t: 2.0, r: 3.0, b: 0.0 }), border_color: BLUE, shadow: .{ color: BLACK, blur: 2.0 },
+            )
+        }
+        let q = ui.scene.quads
+        assert q.len() == 1 && q[0].shape == .Layers && q[0].color == 0xffffffff
+        // Its own shadow, the two others, its fill, then the rest in order and its border
+        assert kinds_of(ui, 0) == [1, 1, 1, 0, 2, 0, 0, 3, 3]
+        assert same_entry(entry(ui, q[0].a), [0.0; 4]) && same_entry(entry(ui, q[0].a + 1), [20.0, 40.0, 120.0, 80.0])
+        assert same_entry(entry(ui, q[0].a + 2), [16.0; 4])
+        // 10 of blur are a sigma of 5 points: 3 * 10 pixels and one more around
+        assert q[0].rect == rect(-11.0, 9.0, 182.0, 142.0)
+        let inner = q[0].b + 4 * 4
+        assert same_entry(entry(ui, inner + 2), [2.0, 4.0, 4.0, 1.0]) && same_entry(entry(ui, inner + 3), [2.0, 4.0, 6.0, 0.0])
+        assert entry(ui, inner + 4)[1] > 0.0 && same_entry(entry(ui, inner + 9), [0.0, 0.0, 1.0, 1.0])
+        assert same_entry(entry(ui, inner + 15), [4.0; 4]) && same_entry(entry(ui, inner + 19), [2.0, 4.0, 6.0, 0.0])
+    }
+}
+
+test "layers lie on a picture, and shadows stay outside when it's blurred" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let pic = ui.images.add(1, 1, Vec.zeroed_u8(4))
+        for blur in [0.0f32, 2.0] {
+            paint_view(mut ui) { ui =>
+                let some = ui.paints([.Shadow(.{ color: BLACK, blur: 4.0 }), .InnerShadow(.{ color: BLACK, blur: 4.0 })])
+                ui.block(left: 30.0, top: 30.0, w: .Px(20.0), h: .Px(20.0), image: pic, bg: RED, paints: some, blur: blur)
+            }
+            let q = ui.scene.quads
+            if blur == 0.0 {
+                assert q.len() == 3 && q[1].shape == .Image && kinds_of(ui, 0) == [1, 0] && kinds_of(ui, 2) == [2]
+            } else {
+                assert q.len() == 4 && q[2].shape == .Image && kinds_of(ui, 0) == [1] && kinds_of(ui, 1) == [0] && kinds_of(ui, 3) == [2]
+                assert ui.scene.steps[0] is .Quads { first: 0, count: 1 } && ui.scene.steps[1] is .Begin { .. }
+            }
+        }
+    }
+}
+
+test "a shape in layers fades as one, without a layer for the GPU" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            let some = ui.paints([.Fill(BLUE), .Gradient(linear(RED, RED.alpha(0.0))), .Shadow(.{ color: BLACK, blur: 4.0 })])
+            ui.block(w: .Px(20.0), h: .Px(20.0), bg: RED, paints: some, opacity: 0.5)
+        }
+        assert ui.scene.quads.len() == 1 && ui.scene.quads[0].color == 0x80ffffff
+        assert ui.scene.steps.len() == 1 && ui.scene.steps[0] is .Quads { .. }
+        // The colors are as they are without it
+        assert entry(ui, ui.scene.quads[0].b + 5)[3] == 1.0
+    }
+}
+
+test "layers are only painted where they can be seen" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        for (x, shadow, seen) in [(-40.0f32, false, 0u64), (-40.0f32, true, 1), (-400.0f32, true, 0)] {
+            paint_view(mut ui) { ui =>
+                let some = if shadow { ui.paints([.Fill(RED), .Shadow(.{ color: BLACK, blur: 20.0 })]) } else { ui.paints([.Fill(RED)]) }
+                ui.block(left: x, w: .Px(20.0), h: .Px(20.0), paints: some)
+                ui.block(left: 5.0, w: .Px(20.0), h: .Px(20.0), paints: ui.paints([]))
+                ui.block(left: 5.0, w: .Px(20.0), h: .Px(20.0), paints: ui.paints([.Shadow(.{ blur: 5.0 }), .Fill(CLEAR)]))
+            }
+            assert ui.scene.quads.len() == seen && ui.brush.stack.is_empty()
+        }
+    }
+}
+
+test "an outline has its layers too, and a circle has the shadow of a box with round corners" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        paint_view(mut ui) { ui =>
+            let some = ui.paints([.Shadow(.{ color: BLACK, blur: 4.0 }), .Fill(RED)])
+            let part = ui.outline { s => s.from(.Center) { s => s.arc(Vec2 {}, 10.0, -0.25, 0.5, 4.0) } }
+            ui.block(left: 20.0, top: 30.0, w: .Px(40.0), h: .Px(40.0), outline: part, paints: some)
+            let round = ui.outline { s => s.oval(edges(2.0)) }
+            ui.block(left: 100.0, top: 30.0, w: .Px(40.0), h: .Px(40.0), outline: round, paints: some)
+        }
+        let q = ui.scene.quads
+        assert q.len() == 2 && kinds_of(ui, 0) == [1, 0] && kinds_of(ui, 1) == [1, 0]
+        let form = entry(ui, q[0].a)
+        assert form[2] == 1.0 && entry(ui, form[1].to_u32())[0] == 6.0
+        // From the top to the bottom over the right, its middle is to the right and a quarter to either side
+        assert same_entry(entry(ui, form[1].to_u32() + 1), [40.0, 50.0, 10.0, 2.0])
+        let turned = entry(ui, form[1].to_u32() + 2)
+        for (a, b) in [(turned[0], 1.0f32), (turned[1], 0.0), (turned[2], 0.0), (turned[3], 1.0)] { assert (a - b).abs() < 0.00001 }
+        assert entry(ui, q[1].a)[2] == 0.0 && same_entry(entry(ui, q[1].a + 1), [102.0, 32.0, 36.0, 36.0])
+        assert same_entry(entry(ui, q[1].a + 2), [18.0; 4])
+    }
+}
+
+test "layers stay while a node leaves" {
+    provide { Fonts.Mono } {
+        let ui = play_window()
+        for i in 0u32..5 {
+            let _ = play_frame(mut ui, [], i.to_f64() * 0.04) { mut ui =>
+                let _ = ui.paints([.Fill(BLUE)])
+                if i == 0 {
+                    ui.block(paints: ui.paints([.Fill(RED), .Border { width: 1.0, color: BLUE }]), w: .Px(50.0), h: .Px(50.0), motion: TENTH, exit: .{ opacity: 0.0 })
+                }
+            }
+            assert ui.scene.quads.len() == (if i < 3 { 1 } else { 0 })
+            if i < 3 { assert ui.paint_list.len() == 3 && kinds_of(ui, 0) == [0, 3] && same_entry(entry(ui, ui.scene.quads[0].b + 1), [1.0, 0.0, 0.0, 1.0]) }
+        }
+    }
+}
+
+test "a drawing has layers too, and keeps them" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let drawn: u32 = 0
+        for _ in 0u32..3 {
+            paint_view(mut ui) { ui =>
+                ui.canvas(left: 10.0, top: 10.0, w: .Px(100.0), h: .Px(50.0), keep: 1) { p =>
+                    drawn += 1
+                    p.paint([.Shadow(.{ color: BLACK, y: 2.0 }), .Gradient(linear(RED, BLUE)), .InnerShadow(.{ color: WHITE, blur: 2.0 })]) { s =>
+                        s.arc(vec2(30.0, 25.0), 15.0, 0.0, 0.3, 6.0)
+                    }
+                }
+            }
+        }
+        assert drawn < 3 && ui.scene.quads.len() == 1 && kinds_of(ui, 0) == [1, 0, 2]
+        // All of the circle counts: 15 + 3 around 40, 35, and the shadow 2 lower
+        assert ui.scene.quads[0].rect == rect(21.0, 16.0, 38.0, 40.0)
+        // A gradient over it, from the top to the bottom
+        let g = entry(ui, ui.scene.quads[0].b + 4)[1].to_u32()
+        let along = entry(ui, g + 1)
+        assert (along[1] - 17.0).abs() < 0.001 && (along[3] - 53.0).abs() < 0.001
+    }
+}

@@ -146,7 +146,8 @@ test "sdf shapes keep their joins and one quad covers them" {
             s.cut_circle(vec2(20.0, 20.0), 4.0)
         } }
         let q = ui.scene.quads[0]
-        assert q.shape == .Sdf && q.a == 1 && q.b == 3 && q.c == 0 && q.flags == 0
+        assert q.shape == .Layers && q.c == 1 && q.flags == 0 && same_entry(entry(ui, q.a), [0.0, 1.0, 3.0, 0.0])
+        assert same_entry(entry(ui, q.b), [0.0; 4]) && same_entry(entry(ui, q.b + 1), [1.0, 0.0, 0.0, 1.0])
         // Both swell by 2 where they melt
         assert q.rect == rect(17.0, 17.0, 41.0, 26.0)
         assert same_entry(entry(ui, 2), [30.0, 30.0, 10.0, 0.0])

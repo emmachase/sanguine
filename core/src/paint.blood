@@ -135,7 +135,8 @@ priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
     }
     let real = s.px_rect(shown)
     let turn = or_else(now[NOW_ROTATE], 0.0)
-    let shadowed = now[NOW_SHADOW + 3] > 0.0
+    let paints = ui.paints_of(style.paints)
+    let shadowed = now[NOW_SHADOW + 3] > 0.0 || shadow_reach(paints) > 0.0
     let shape = style.outline.n
     let cuts = style.clip || style.scroll_x || style.scroll_y
     // Most of what's off screen ends here. A shadow, an outline or something turned can still reach in.
@@ -171,10 +172,11 @@ priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
         spread: now[NOW_SHADOW + 7],
     }
 
+    s.fg = color_now(now, NOW_FG).or_else(s.fg)
     let within = inner_rect(r, border)
     let picture = Shown {
         image: style.image, size: ui.images.size(style.image), fit: style.fit, at: style.image_at, beyond: style.beyond,
-        silhouette: style.silhouette, tint: if style.silhouette { color_now(now, NOW_FG).or_else(s.fg) } else { WHITE },
+        silhouette: style.silhouette, tint: if style.silhouette { s.fg } else { WHITE },
     }
     let blur = or_else(now[NOW_BLUR], 0.0).max(0.0) * s.k
     let kept_drawing = style.keep != 0 && node.marks_to - node.marks_from > KEPT_MARKS && !s.moving && !reads_behind(ui, node)
@@ -187,6 +189,8 @@ priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
     let layered = blur > 0.05 || kept_drawing || (thins && paints_twice(ui, mut b, n, faint))
     // A blurred picture keeps a sharp edge: it goes on outside, and the layer is cut
     let spill: f32 = 0.0
+    // Its shadows are still to be painted
+    let casts = true
     if layered {
         let frame = Option<Clip>.None
         let by = if blur > 0.05 { b.growth(ui, n, s, r, radii) } else { 0 }
@@ -195,55 +199,78 @@ priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
         if inside || (blur > 0.05 && picture.size.x > 0.0 && turn == 0.0) {
             if !inside { spill = 3.0 * blur + 1.0 }
             let s = Spot { opacity: s.opacity * opacity, ..s }
+            let form = Form { reach: r, radii, smooth: style.smooth }
             if shape != 0 && shape <= ui.outlines.len() {
                 let o = b.place_outline(ui, n, s, ui.outlines[shape - 1], r)
-                b.outline_shadow(s, o, shadow)
+                form = b.form_of(o.first, o.count, o.reach)
                 frame = .Some(Clip { rect: o.reach, radii: Corners { tl: o.count.to_f32() }, kind: .Sdf, data: o.first, xform: s.xform })
             } else {
-                b.shadow(s, r, radii, shadow, false)
                 let edge = if inside { r } else { picture.area(within, s.k) }
                 frame = .Some(Clip { rect: edge, radii: if inside { radii } else if edge == within { inner_radii(radii, border) } else { Corners {} }, xform: s.xform })
             }
+            b.stack_shadow(s.k, shadow, false, .{})
+            b.stack_paints(s, paints, true, r, .{})
+            b.paint_stack(s, form)
+            casts = false
         }
         s = b.begin_layer(s, s.opacity * opacity, blur, by)
         b.layers[b.layers.len() - 1].frame = frame
         if inside {
             b.layers[b.layers.len() - 1].within = .Some(r)
-            // The frame gives it its shape and has its shadow
+            // The frame gives it its shape
             shape = 0
             radii = Corners {}
             look.radii = radii
-            shadowed = false
         }
     } else { s.opacity *= opacity }
 
     let inner = s
     let inner_corners = inner_radii(radii, border)
-    if shape != 0 && shape <= ui.outlines.len() {
-        let o = b.place_outline(ui, n, s, ui.outlines[shape - 1], r)
-        if style.backdrop > 0.0 {
-            // The step takes a box, so the outline comes in as a clip
-            let q = b.boxed(b.clip_to_outline(s, o, 0.0), o.reach, .{})
-            b.backdrop(s, q, style.backdrop, b.growth(ui, n, s, r, radii))
-        }
-        if spill == 0.0 { b.outline_shadow(s, o, shadow) }
-        if style.gradient.kind != .None { look.gradient = b.gradient(style.gradient, r, look.fill, s.opacity) }
+    let outlined = shape != 0 && shape <= ui.outlines.len()
+    if outlined || !paints.is_empty() {
+        let form = Form { reach: r, radii, smooth: style.smooth }
+        let sides = border
         let line = border.l.max(border.t).max(border.r).max(border.b)
-        if look.fill.a > 0.0 || look.gradient != 0 || (line > 0.0 && border_color.a > 0.0) { b.outlined(s, o, look) }
-        // A blurred picture is cut with its layer
-        if spill > 0.0 { b.picture(s, r, Corners {}, picture, spill) }
-        let pictured = picture.size.x > 0.0 && spill == 0.0
-        if cuts || pictured {
-            let clipped = b.clip_to_outline(s, o, line)
-            if pictured { b.picture(clipped, r, Corners {}, picture, 0.0) }
-            if cuts { inner = clipped }
+        let o = PlacedOutline { first: 0, count: 0, reach: r }
+        if outlined {
+            o = b.place_outline(ui, n, s, ui.outlines[shape - 1], r)
+            form = b.form_of(o.first, o.count, o.reach)
+            // It has no left or right
+            sides = Edges { l: line, t: line, r: line, b: line }
         }
+        // Nothing is left of an outline that is all about nodes that aren't there
+        if !outlined || o.count > 0 {
+            if style.backdrop > 0.0 && (outlined || touches(r, s.cut)) {
+                // The step takes a box, so an outline comes in as a clip
+                let q = if outlined { b.boxed(b.clip_to_outline(s, o, 0.0), o.reach, .{}) } else {
+                    b.boxed(s, r, BoxLook { border: Edges {}, ..look })
+                }
+                b.backdrop(s, q, style.backdrop, b.growth(ui, n, s, r, radii))
+            }
+            if casts {
+                b.stack_shadow(s.k, shadow, false, .{})
+                b.stack_paints(s, paints, true, r, .{})
+            }
+            b.stack_fill(look.fill)
+            b.stack_gradient(style.gradient, r)
+            if picture.size.x > 0.0 {
+                b.paint_stack(s, form)
+                if !outlined { b.picture(s, within, inner_corners, picture, spill) } else if spill > 0.0 {
+                    // A blurred picture is cut with its layer
+                    b.picture(s, r, Corners {}, picture, spill)
+                } else { b.picture(b.clip_to_outline(s, o, line), r, Corners {}, picture, 0.0) }
+            }
+            b.stack_paints(s, paints, false, r, sides)
+            b.stack_border(border_color, sides)
+            b.paint_stack(s, form)
+        }
+        if cuts { inner = if outlined { b.clip_to_outline(s, o, line) } else { b.clip_to(s, within, inner_corners) } }
     } else {
         if style.backdrop > 0.0 && touches(r, s.cut) {
             let q = b.boxed(s, r, BoxLook { border: Edges {}, ..look })
             b.backdrop(s, q, style.backdrop, b.growth(ui, n, s, r, radii))
         }
-        if shadowed && spill == 0.0 { b.shadow(s, r, radii, shadow, false) }
+        if casts { b.shadow(s, r, radii, shadow, false) }
         if !out {
             if style.gradient.kind != .None { look.gradient = b.gradient(style.gradient, r, look.fill, s.opacity) }
             if look.fill.a > 0.0 || look.gradient != 0 || (border != (Edges {}) && border_color.a > 0.0) { b.box(s, r, look) }
@@ -253,7 +280,6 @@ priv fn paint_node(ui: Ui, mut b: Brush, n: u32, above: Spot) needs { Fonts } {
     }
 
     // What's inside
-    inner.fg = color_now(now, NOW_FG).or_else(s.fg)
     inner.text_size = or_else(style.size, s.text_size)
     let hidden = inner.cut.is_empty()
     if !hidden {
@@ -369,16 +395,18 @@ priv fn collect_painted(ui: Ui, mut b: Brush, n: u32, faint: Faint) -> bool {
     let now: [f32] = kept.channels.now
     let style = node.style
     let edge = now[NOW_BORDER] > 0.0 || style.borders is .Some(_)
-    let shadow = now[NOW_SHADOW + 3] > 0.0
-    // A picture over a background, and text over its own
+    let paints = ui.paints_of(style.paints)
+    let far = shadow_reach(paints)
+    if now[NOW_SHADOW + 3] > 0.0 {
+        far = far.max(now[NOW_SHADOW + 6] * 1.5 + now[NOW_SHADOW + 7].max(0.0) + now[NOW_SHADOW + 4].abs().max(now[NOW_SHADOW + 5].abs()))
+    }
+    // A picture over a background or under layers, and text over its own. Layers fade as one.
     let here = faint.has(kept.shown)
-    if here && style.image.n != 0 && now[NOW_BG + 3] > 0.0 { return true }
+    if here && style.image.n != 0 && (now[NOW_BG + 3] > 0.0 || !paints.is_empty()) { return true }
     if here && (node.spans_to > node.spans_from || !ui.selected_in(n).is_empty()) { return true }
-    if now[NOW_BG + 3] > 0.0 || edge || style.image.n != 0 || style.gradient.kind != .None || style.backdrop > 0.0 || shadow {
-        let more = if shadow {
-            now[NOW_SHADOW + 6] * 1.5 + now[NOW_SHADOW + 7].max(0.0) + now[NOW_SHADOW + 4].abs().max(now[NOW_SHADOW + 5].abs())
-        } else { 0.0 }
-        if b.covers_painted(kept.shown.inset(0.0 - more), faint) { return true }
+    if now[NOW_BG + 3] > 0.0 || edge || style.image.n != 0 || style.gradient.kind != .None || style.backdrop > 0.0 || far > 0.0
+        || !paints.is_empty() {
+        if b.covers_painted(kept.shown.inset(0.0 - far), faint) { return true }
     }
     if here && node.marks_to > node.marks_from + 1 { return true }
     if node.para != NIL || node.marks_to > node.marks_from { if b.covers_painted(kept.shown, faint) { return true } }

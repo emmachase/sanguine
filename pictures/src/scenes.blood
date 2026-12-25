@@ -122,9 +122,9 @@ fn strokes() -> sp.Scene {
 }
 
 fn operations(mut s: sp.Scene, x: f32, ops: [[f32; 4]]) {
-    let first = put(mut s, ops)
-    let r = sp.rect(x - 41.0, 159.0, 82.0, 82.0)
-    let _ = draw(mut s, sp.Quad { rect: r, color: hex(0x2277cc), shape: .Sdf, a: first, b: (ops.len() / 3).to_u32() })
+    let shape = shape_of(mut s, ops)
+    let q = layered(mut s, sp.rect(x - 41.0, 159.0, 82.0, 82.0), shape, [Coat { color: sp.rgb(0x2277cc) }])
+    let _ = draw(mut s, q)
 }
 
 fn paths() -> sp.Scene {
@@ -181,19 +181,69 @@ fn paths() -> sp.Scene {
     // As boxes with an outline: shadow, fill with a border, shadow inside
     for i in 0u32..2 {
         let x = 300.0 + i.to_f32() * 160.0
-        let ops = put(mut s, if i == 0 {
+        let shape = shape_of(mut s, if i == 0 {
             [[1.0, 0.0, 0.0, 0.0], [x, 300.0, 50.0, 25.0], [12.0, 20.0, 12.0, 0.0], [5.0, 0.0, 0.0, 0.0], [x - 10.0, 324.0, x + 10.0, 324.0], [x, 338.0, 0.0, 0.0]]
         } else {
             [[4.0, 0.0, 0.0, 4.0], [x, 305.0, 42.0, 20.0], [5.0, 0.0, 0.0, 0.0], [0.0, 0.0, 8.0, 0.0], [x, 305.0, 22.0, 0.0], even(0.0)]
         })
-        let q = sp.Quad { rect: sp.rect(x - 80.0, 245.0, 160.0, 120.0), shape: .Sdf, a: ops, b: 2 }
-        let shade = put(mut s, [[0.0, 6.0, 1.0, 1.0], even(0.0), [0.0, 4.0, 0.0, 0.0]])
-        let line = put(mut s, [[1.5, 0.0, 0.0, 0.0], entry_of(sp.rgb(0x223344)), even(0.0)])
-        let inside = put(mut s, [[0.0, 3.0, 0.0, 2.0], even(0.0), [0.0, 3.0, 0.0, 0.0]])
-        let _ = draw(mut s, sp.Quad { color: hexa(0x000000, 0.5), flags: shade << 8, ..q })
-        let _ = draw(mut s, sp.Quad { color: hex(0xffffff), flags: line << 8, ..q })
-        let _ = draw(mut s, sp.Quad { color: hexa(0x0044aa, 0.5), flags: inside << 8, ..q })
+        let q = layered(mut s, sp.rect(x - 80.0, 245.0, 160.0, 120.0), shape, [
+            Coat { kind: 1.0, color: sp.BLACK.alpha(0.5), how: [0.0, 4.0, 6.0, 1.0] },
+            Coat {}, Coat { kind: 2.0, color: sp.rgb(0x0044aa).alpha(0.5), how: [0.0, 3.0, 3.0, 0.0] },
+            Coat { kind: 3.0, color: sp.rgb(0x223344), sides: even(1.5) },
+        ])
+        let _ = draw(mut s, q)
     }
+    s
+}
+
+/// An arc as an operation: from `start`, `sweep` turns clockwise.
+fn arc_op(x: f32, y: f32, radius: f32, half: f32, start: f32, sweep: f32) -> [[f32; 4]; 3] {
+    let middle = (start + sweep * 0.5) * 6.2831853
+    let far = sweep * 3.14159265
+    [even(0.0), [x, y, radius, half], [middle.cos(), middle.sin(), far.cos(), far.sin().max(0.0)]]
+}
+
+fn arc_shape(mut s: sp.Scene, x: f32, y: f32, radius: f32, half: f32, start: f32, sweep: f32) -> u32 {
+    let ops = arc_op(x, y, radius, half, start, sweep)
+    ops[0][0] = 6.0
+    shape_of(mut s, ops)
+}
+
+fn stacked() -> sp.Scene {
+    let s = blank(640, 420, 0xe8e4e0)
+    // Arcs from nearly nothing to a whole circle, and one that is turned
+    for i in 0u32..6 {
+        let x = 50.0 + i.to_f32() * 82.0
+        let a = arc_shape(mut s, x, 50.0, 28.0, 6.0, -0.25, [0.0001f32, 0.1, 0.35, 0.5, 0.8, 1.0][i])
+        let q = layered(mut s, sp.rect(x - 40.0, 10.0, 80.0, 80.0), a, [Coat { color: sp.rgb(0x334455) }])
+        let _ = draw(mut s, q)
+    }
+    let a = arc_shape(mut s, 560.0, 50.0, 28.0, 3.0, 0.1, 0.6)
+    let q = layered(mut s, sp.rect(520.0, 10.0, 80.0, 80.0), a, [Coat { color: sp.rgb(0xaa3355) }])
+    let x = around(mut s, 560.0, 50.0, 0.13, 1.2, 1.2)
+    let _ = draw(mut s, sp.Quad { xform: x, ..q })
+    // The same layers on operations, a rounded box and a circle, all of it and half as strong
+    for i in 0u32..3 { for k in 0u32..2 {
+        let x = 110.0 + i.to_f32() * 210.0
+        let y = 180.0 + k.to_f32() * 160.0
+        let shape = if i == 0 { arc_shape(mut s, x, y, 42.0, 14.0, -0.25, 0.7) } else {
+            let r = if i == 1 { sp.rect(x - 70.0, y - 40.0, 140.0, 80.0) } else { sp.rect(x - 45.0, y - 45.0, 90.0, 90.0) }
+            put(mut s, [[if i == 1 { 0.8 } else { 0.0 }, 0.0, 0.0, 0.0], [r.x, r.y, r.w, r.h], if i == 1 { [24.0f32, 8.0, 24.0, 0.0] } else { even(45.0) }])
+        }
+        let g = gradient_of(mut s, 2.0, false, [x, y, 70.0, 70.0],
+            [Stop { color: sp.rgb(0xba0057), at: 0.3 }, Stop { color: sp.rgb(0xf91e50), at: 1.0 }])
+        let light = gradient_of(mut s, 2.0, false, [x, y + 25.0, 60.0, 60.0],
+            [Stop { color: sp.rgb(0xffd0a0), at: 0.0 }, Stop { color: sp.rgb(0xffd0a0).alpha(0.0), at: 1.0 }])
+        let sides = if i == 1 { [2.0f32, 1.0, 6.0, 3.0] } else { even(2.0) }
+        let q = layered(mut s, sp.rect(x - 105.0, y - 80.0, 210.0, 160.0), shape, [
+            Coat { kind: 1.0, color: sp.rgb(0xea1c5a).alpha(0.6), how: [0.0, 0.0, 14.0, 0.0] },
+            Coat { gradient: g }, Coat { gradient: light },
+            Coat { kind: 2.0, color: sp.WHITE, how: [0.0, 3.0, 3.0, 1.0], sides },
+            Coat { kind: 1.0, color: sp.BLACK.alpha(0.5), how: [3.0, 5.0, 2.0, 1.0] },
+            Coat { kind: 3.0, color: sp.rgb(0x2200aa).alpha(0.5), sides },
+        ], if k == 0 { 1.0 } else { 0.5 })
+        let _ = draw(mut s, q)
+    } }
     s
 }
 
