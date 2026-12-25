@@ -178,6 +178,23 @@ test "toasts at the top have the newest first, with an icon and a detail" {
     }
 }
 
+test "the text of a toast gives way to its action, also a word that's too long" {
+    provide { Fonts.Mono } {
+        for detail in ["", "notes-from-the-meeting-2026-11-07T21-14-03.json"] {
+            let ui = Ui.new()
+            let now: f64 = 0.0
+            float_go(mut ui, [], mut now) { ui => ui.block(h: .Px(9.0)) }
+            let text = if detail.is_empty() { "notes-from-the-meeting-2026-11-07T21-14-03.json" } else { "Saved" }
+            ui.toast(text, key: "saved", detail: detail.clone(), action: "Show in folder")
+            float_go(mut ui, [], mut now) { ui => ui.block(h: .Px(9.0)) }
+            let (all, action) = (float_box(ui, "saved"), float_box(ui, "Show in folder"))
+            // Wide enough for 14 letters and the padding around them
+            assert all.w == TOAST_WIDE && action.w >= 14.0 * ui.theme.size * 0.6
+            assert action.right() <= all.right() && float_box(ui, if detail.is_empty() { text } else { detail }).right() <= action.x
+        }
+    }
+}
+
 test "a see-through panel blurs what's behind a toast, a solid one doesn't" {
     provide { Fonts.Mono } {
         for a in [1.0f32, 0.6] {

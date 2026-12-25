@@ -169,14 +169,15 @@ priv fn Ui.toast_box(mut ui: Ui, item: Toast) -> (bool, bool) {
     } else if colored {
         ui.block(w: .Px(8.0), h: .Px(8.0), radius: 4.0, bg: t.of(item.tone))
     }
-    if item.detail.is_empty() { ui.text(item.text, w: .Fill, pad_y: 6.0) } else {
-        ui.col(w: .Fill, pad_y: 6.0, gap: 2.0) { ui =>
+    if item.detail.is_empty() { ui.text(item.text, w: .Fill, min_w: 0.0, pad_y: 6.0) } else {
+        ui.col(w: .Fill, min_w: 0.0, pad_y: 6.0, gap: 2.0) { ui =>
             ui.text(item.text, weight: .Medium)
             ui.text(item.detail, fg: t.muted, size: t.size * 0.9)
         }
     }
     let closes = false
-    if !item.action.is_empty() && ui.button(item.action, tone: .Quiet, fg: t.ink(.Accent)) {
+    // Its label is shown whole. The text gives way, as that can take more lines
+    if !item.action.is_empty() && (ui.button_with(tone: .Quiet, fg: t.ink(.Accent)) { ui => ui.text(item.action, nowrap: true) }) {
         ui.floats.toasts.pressed = item.key.clone()
         ui.floats.toasts.pressed_in = ui.frame
         closes = true
