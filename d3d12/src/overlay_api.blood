@@ -1,0 +1,183 @@
+/// What the overlay of a drag needs besides Direct3D 12: a picture of the window as Windows shows it, text as Windows
+/// draws it into title bars, and a window with transparent pixels. All of it is loaded when a drag is near, not when the
+/// program starts. Numbers of methods and ids are from the headers of Windows' SDK 10.0.26100.
+namespace sp.d3d12
+
+const IID_COMPOSITION: sp.com.Guid = sp.com.Guid { a: 0xc37ea93a, b: 0xe7aa, c: 0x450d, d: [0xb1, 0x6f, 0x97, 0x46, 0xcb, 0x04, 0x07, 0xf3] }
+const IID_DXGI_DEVICE: sp.com.Guid = sp.com.Guid { a: 0x54ec77fa, b: 0x1377, c: 0x44e6, d: [0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c] }
+const IID_TEXTURE11: sp.com.Guid = sp.com.Guid { a: 0x6f15aaf2, b: 0xd208, c: 0x4e89, d: [0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c] }
+const IID_MULTITHREAD: sp.com.Guid = sp.com.Guid { a: 0x9b7e4e00, b: 0x342c, c: 0x4106, d: [0xa1, 0x9f, 0x4f, 0x27, 0x04, 0xf6, 0x89, 0xf0] }
+const IID_RT_DEVICE: sp.com.Guid = sp.com.Guid { a: 0xa37624ab, b: 0x8d5f, c: 0x4650, d: [0x9d, 0x3e, 0x9e, 0xae, 0x3d, 0x9b, 0xc6, 0x70] }
+const IID_RT_ACCESS: sp.com.Guid = sp.com.Guid { a: 0xa9b3d012, b: 0x3df2, c: 0x4ee3, d: [0xb8, 0xd1, 0x86, 0x95, 0xf4, 0x57, 0xd3, 0xc1] }
+const IID_ITEM_FOR_WINDOW: sp.com.Guid = sp.com.Guid { a: 0x3628e81b, b: 0x3cac, c: 0x4c60, d: [0xb7, 0xf4, 0x23, 0xce, 0x0e, 0x0c, 0x33, 0x56] }
+const IID_ITEM: sp.com.Guid = sp.com.Guid { a: 0x79c3f95b, b: 0x31f7, c: 0x4ec2, d: [0xa4, 0x64, 0x63, 0x2e, 0xf5, 0xd3, 0x07, 0x60] }
+const IID_POOLS: sp.com.Guid = sp.com.Guid { a: 0x589b103f, b: 0x6bbc, c: 0x5df5, d: [0xa9, 0x91, 0x02, 0xe2, 0x8b, 0x3b, 0x66, 0xd5] }
+const IID_SESSION2: sp.com.Guid = sp.com.Guid { a: 0x2c39ae40, b: 0x7d2e, c: 0x5044, d: [0x80, 0x4e, 0x8b, 0x67, 0x99, 0xd4, 0xcf, 0x9e] }
+const IID_SESSION3: sp.com.Guid = sp.com.Guid { a: 0xf2cdd966, b: 0x22ae, c: 0x5ea1, d: [0x95, 0x96, 0x3a, 0x28, 0x93, 0x44, 0xc3, 0xbe] }
+const IID_CLOSABLE: sp.com.Guid = sp.com.Guid { a: 0x30d5a829, b: 0x7fa4, c: 0x4026, d: [0x83, 0xbb, 0xd7, 0x5b, 0xae, 0x4e, 0xa9, 0x9e] }
+const IID_D2D: sp.com.Guid = sp.com.Guid { a: 0x06152247, b: 0x6f50, c: 0x465a, d: [0x92, 0x45, 0x11, 0x8b, 0xfd, 0x3b, 0x60, 0x07] }
+const IID_DWRITE: sp.com.Guid = sp.com.Guid { a: 0xb859ee5a, b: 0xd838, c: 0x4b5b, d: [0xa2, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48] }
+
+const FMT_R32F: u32 = 41
+
+/// `D3D11_TEXTURE2D_DESC`
+@derive(Copy)
+@repr(C)
+pub struct Desc11 {
+    pub w: u32
+    pub h: u32
+    pub mips: u32 = 1
+    pub layers: u32 = 1
+    pub format: u32 = 87
+    pub samples: u32 = 1
+    pub quality: u32 = 0
+    /// Staging, which the CPU reads
+    pub usage: u32 = 3
+    pub bind: u32 = 0
+    pub cpu: u32 = 0x20000
+    pub misc: u32 = 0
+}
+
+@derive(Copy)
+@repr(C)
+pub struct Mapped11 { pub at: u64 = 0, pub pitch: u32 = 0, pub depth: u32 = 0 }
+
+/// `DXGI_PRESENT_PARAMETERS`
+@derive(Copy)
+@repr(C)
+pub struct PresentPart { pub count: u32 = 1, pub pad: u32 = 0, pub rects: u64, pub scroll: u64 = 0, pub offset: u64 = 0 }
+
+/// `BITMAPINFOHEADER` and one color
+@derive(Copy)
+@repr(C)
+pub struct BitmapInfo {
+    pub size: u32 = 40
+    pub w: i32
+    pub h: i32
+    pub planes: u16 = 1
+    pub bits: u16 = 32
+    pub rest: [u32; 7] = [0, 0, 0, 0, 0, 0, 0]
+}
+
+/// `D2D1_RENDER_TARGET_PROPERTIES`: BGRA without alpha at 96 dpi
+@derive(Copy)
+@repr(C)
+pub struct D2dTarget {
+    /// Software, because a target of the card takes 30 ms to make
+    pub kind: u32 = 1
+    pub format: u32 = 87
+    pub alpha: u32 = 3
+    pub dpi_x: f32 = 96.0
+    pub dpi_y: f32 = 96.0
+    pub usage: u32 = 0
+    pub level: u32 = 0
+}
+
+/// `DWRITE_TRIMMING`, by the letter
+@derive(Copy)
+@repr(C)
+pub struct Trimming { pub by: u32 = 1, pub delimiter: u32 = 0, pub count: u32 = 0 }
+
+/// `DWRITE_TEXT_METRICS`
+@derive(Copy)
+@repr(C)
+pub struct TextSize {
+    pub left: f32 = 0.0
+    pub top: f32 = 0.0
+    pub inner: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub box_w: f32 = 0.0
+    pub box_h: f32 = 0.0
+    pub depth: u32 = 0
+    pub lines: u32 = 0
+}
+
+/// `D2D1_RECT_F` and `DWRITE_OVERHANG_METRICS`
+@derive(Copy)
+@repr(C)
+pub struct FourF { pub l: f32 = 0.0, pub t: f32 = 0.0, pub r: f32 = 0.0, pub b: f32 = 0.0 }
+
+pub shareable extern service Drag {
+    @c_symbol("sp_drag_helper") fn helper_address() -> std.ffi.CFn<fn(u64) -> u32>
+    fn LoadLibraryExW(@ptr name: [u16], file: u64, flags: u32) -> u64 = "LoadLibraryExW"
+    fn GetProcAddress(module: u64, @ptr name: [u8]) -> u64 = "GetProcAddress"
+    fn VirtualAlloc(at: u64, size: u64, kind: u32, protect: u32) -> u64 = "VirtualAlloc"
+    fn VirtualFree(at: u64, size: u64, kind: u32) -> i32 = "VirtualFree"
+    fn CreateThread(sec: u64, stack: u64, entry: u64, arg: u64, flags: u32, mut id: u32) -> u64 = "CreateThread"
+    fn SetEvent(h: u64) -> i32 = "SetEvent"
+    fn GetTickCount64() -> u64 = "GetTickCount64"
+    fn copy(to: u64, from: u64, bytes: u64) = "RtlMoveMemory"
+    fn ShowWindow(w: u64, how: i32) -> i32 = "ShowWindow"
+    fn DwmFlush() -> i32 = "DwmFlush"
+    fn DwmSetWindowAttribute(w: u64, n: u32, mut value: i32, size: u32) -> i32 = "DwmSetWindowAttribute"
+    fn CreateCompatibleDC(dc: u64) -> u64 = "CreateCompatibleDC"
+    fn CreateDIBSection(dc: u64, info: BitmapInfo, usage: u32, mut bits: u64, section: u64, at: u32) -> u64 = "CreateDIBSection"
+    fn SelectObject(dc: u64, object: u64) -> u64 = "SelectObject"
+    fn DeleteObject(object: u64) -> i32 = "DeleteObject"
+    fn DeleteDC(dc: u64) -> i32 = "DeleteDC"
+}
+
+/// Functions by their address. The names say what they are.
+pub shareable extern service DragCalls {
+    // Functions of libraries
+    @indirect fn ro_init(f: u64, kind: u32) -> i32
+    @indirect fn ro_end(f: u64)
+    @indirect fn keep_com(f: u64, mut cookie: u64) -> i32
+    @indirect fn make_string(f: u64, @ptr text: [u16], len: u32, mut out: u64) -> i32
+    @indirect fn drop_string(f: u64, text: u64) -> i32
+    @indirect fn activation(f: u64, name: u64, iid: sp.com.Guid, mut out: u64) -> i32
+    @indirect fn device11(f: u64, adapter: u64, kind: u32, module: u64, flags: u32, levels: u64, n: u32, sdk: u32, mut out: u64, level: u64, mut context: u64) -> i32
+    @indirect fn rt_device(f: u64, device: u64, mut out: u64) -> i32
+    @indirect fn make_composition(f: u64, device: u64, iid: sp.com.Guid, mut out: u64) -> i32
+    @indirect fn make_d2d(f: u64, kind: u32, iid: sp.com.Guid, options: u64, mut out: u64) -> i32
+    @indirect fn make_dwrite(f: u64, kind: u32, iid: sp.com.Guid, mut out: u64) -> i32
+
+    // Capture
+    @indirect fn item_for(f: u64, this: u64, window: u64, iid: sp.com.Guid, mut out: u64) -> i32
+    /// Width in the low half, height in the high one
+    @indirect fn get_size(f: u64, this: u64, mut size: u64) -> i32
+    @indirect fn make_pool(f: u64, this: u64, device: u64, format: i32, n: i32, size: u64, mut out: u64) -> i32
+    @indirect fn make_from(f: u64, this: u64, object: u64, mut out: u64) -> i32
+    @indirect fn get_object(f: u64, this: u64, mut out: u64) -> i32
+    @indirect fn by_iid(f: u64, this: u64, iid: sp.com.Guid, mut out: u64) -> i32
+    @indirect fn set_bool(f: u64, this: u64, on: u32) -> i32
+    @indirect fn code(f: u64, this: u64) -> i32
+
+    // Direct3D 11
+    @indirect fn texture11(f: u64, this: u64, desc: Desc11, data: u64, mut out: u64) -> i32
+    @indirect fn copy11(f: u64, this: u64, to: u64, sub: u32, x: u32, y: u32, z: u32, from: u64, from_sub: u32, part: Box3)
+    @indirect fn map11(f: u64, this: u64, object: u64, sub: u32, kind: u32, flags: u32, mut out: Mapped11) -> i32
+    @indirect fn unmap11(f: u64, this: u64, object: u64, sub: u32)
+
+    // The swapchain of a composition
+    @indirect fn chain_for_composition(f: u64, this: u64, queue: u64, desc: SwapDesc, output: u64, mut out: u64) -> i32
+    @indirect fn present_part(f: u64, this: u64, interval: u32, flags: u32, part: PresentPart) -> i32
+    @indirect fn target_for(f: u64, this: u64, window: u64, on_top: i32, mut out: u64) -> i32
+    @indirect fn set_object(f: u64, this: u64, object: u64) -> i32
+    @indirect fn clear_part(f: u64, this: u64, view: u64, color: sp.Color, n: u32, part: IntRect)
+
+    // Text
+    @indirect fn text_format(f: u64, this: u64, @ptr face: [u16], fonts: u64, weight: i32, style: u32, stretch: u32, size: f32, @ptr locale: [u16], mut out: u64) -> i32
+    @indirect fn text_layout(f: u64, this: u64, @ptr text: [u16], len: u32, format: u64, w: f32, h: f32, mut out: u64) -> i32
+    @indirect fn set_u32(f: u64, this: u64, value: u32) -> i32
+    @indirect fn set_trimming(f: u64, this: u64, by: Trimming, sign: u64) -> i32
+    @indirect fn text_size(f: u64, this: u64, mut out: TextSize) -> i32
+    @indirect fn overhang(f: u64, this: u64, mut out: FourF) -> i32
+    @indirect fn dc_target(f: u64, this: u64, how: D2dTarget, mut out: u64) -> i32
+    @indirect fn bind_dc(f: u64, this: u64, dc: u64, area: IntRect) -> i32
+    @indirect fn brush(f: u64, this: u64, color: sp.Color, how: u64, mut out: u64) -> i32
+    @indirect fn draw_text(f: u64, this: u64, @ptr text: [u16], len: u32, format: u64, area: FourF, brush: u64, options: u32, measuring: u32)
+    @indirect fn clear(f: u64, this: u64, color: sp.Color)
+    @indirect fn call_plain(f: u64, this: u64)
+    @indirect fn end_draw(f: u64, this: u64, a: u64, b: u64) -> i32
+}
+
+/// A library of the system's, never one next to the program.
+fn system_library(name: [u16]) -> u64 needs { Drag } { Drag.LoadLibraryExW(name, 0, 0x800) }
+
+const LIB_COMBASE: [u16; 12] = ['c', 'o', 'm', 'b', 'a', 's', 'e', '.', 'd', 'l', 'l', 0]
+const LIB_D3D11: [u16; 10] = ['d', '3', 'd', '1', '1', '.', 'd', 'l', 'l', 0]
+const LIB_DCOMP: [u16; 10] = ['d', 'c', 'o', 'm', 'p', '.', 'd', 'l', 'l', 0]
+const LIB_D2D1: [u16; 9] = ['d', '2', 'd', '1', '.', 'd', 'l', 'l', 0]
+const LIB_DWRITE: [u16; 11] = ['d', 'w', 'r', 'i', 't', 'e', '.', 'd', 'l', 'l', 0]

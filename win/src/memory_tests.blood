@@ -33,7 +33,8 @@ test "records and the shared part fit where they are put" {
     assert AT_OWN + std.mem.size_of<Own>() <= AT_AREAS
     assert AT_AREAS + MAX_AREAS * std.mem.size_of<Area>() <= AT_SCRATCH
     assert AT_EVENTS + EVENTS.to_u64() * REC_SIZE == AT_COMMANDS
-    assert AT_COMMANDS + COMMANDS.to_u64() * REC_SIZE == BLOCK_SIZE
+    assert AT_COMMANDS + COMMANDS.to_u64() * REC_SIZE == AT_DRAG
+    assert AT_DRAG + std.mem.size_of<DragPart>() <= BLOCK_SIZE
     provide { std.Unsafe } { provide { Sys } {
         let mem = test_block()
         poke(mem + AT_SHARED, SharedPart { presented: 77 })

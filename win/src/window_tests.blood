@@ -22,11 +22,11 @@ shareable extern service TestSys {
 bundle TestAll = { Sys, TestSys }
 
 /// The desktop is made once and shared, the last window on it takes it along.
-priv fn hidden_desktop() -> u64 needs { TestSys } {
+fn hidden_desktop() -> u64 needs { TestSys } {
     TestSys.CreateDesktopW(wide("spectrin-tests"), 0, 0, 0, 0x1000_0000, 0)
 }
 
-priv fn open_hidden(desktop: u64, move options: Options) -> Window needs { Sys, std.Unsafe } fails { NotOpened } {
+fn open_hidden(desktop: u64, move options: Options) -> Window needs { Sys, std.Unsafe } fails { NotOpened } {
     options.desktop = desktop
     let w = open(options)?
     w.show(.Quiet)

@@ -13,16 +13,16 @@ needs { Native, std.Unsafe } fails { sp.com.Failed } {
 }
 
 /// What went wrong, for the message of a failed test
-priv fn why(r: Result<(), sp.com.Failed>) -> str { if r is .Err(e) { e.what.clone() } else { "" } }
+fn why(r: Result<(), sp.com.Failed>) -> str { if r is .Err(e) { e.what.clone() } else { "" } }
 
 /// Fails with the numbers when `a` isn't within `by` of `b`.
-priv fn close_to(what: str, a: f32, b: f32, by: f32) fails { sp.com.Failed } {
+fn close_to(what: str, a: f32, b: f32, by: f32) fails { sp.com.Failed } {
     if (a - b).abs() > by { fail sp.com.Failed { code: 0, what: "$what: $a, not $b" } }
 }
 
 const TESTING: Options = Options { card: .Warp, debug: true }
 
-priv fn page(w: u32, h: u32, clear: u32) -> sp.Scene {
+fn page(w: u32, h: u32, clear: u32) -> sp.Scene {
     let s = sp.Scene { w, h, clear: sp.rgb(clear) }
     s.data.push([0.0, 0.0, 0.0, 0.0])
     s.clips.push(sp.Clip { rect: sp.rect(0.0, 0.0, 0.0, 0.0) })

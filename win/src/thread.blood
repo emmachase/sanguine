@@ -56,6 +56,10 @@ struct Own {
     taskbar_made: u32 = 0
     /// The caret in pixels, for the input method
     caret: Box32 = .{}
+    /// The pointer is on a border that resizes
+    on_border: bool = false
+    /// The rest of this drag doesn't go to the overlay, see drag.blood
+    no_overlay: bool = false
 }
 
 fn own(mem: u64) -> Own needs { std.Unsafe } { peek<Own>(mem + AT_OWN) }
@@ -86,7 +90,9 @@ pub fn sp_win_proc(window: u64, msg: u32, a: u64, b: i64) -> i64 {
         // The address of the shared block comes with the first messages and stays with the window
         if msg == WM_NCCREATE { let _ = User.SetWindowLongPtrW(window, -21, peek<i64>(b.to_u64())) }
         let mem = User.GetWindowLongPtrW(window, -21).to_u64()
-        result = if mem == 0 { User.DefWindowProcW(window, msg, a, b) } else { on_message(mem, window, msg, a, b) }
+        // The overlay of a drag has none, and lets the pointer through
+        result = if mem != 0 { on_message(mem, window, msg, a, b) }
+            else if msg == WM_NCHITTEST { -1 } else { User.DefWindowProcW(window, msg, a, b) }
     } }
     result
 }
@@ -224,11 +230,24 @@ fn on_message(mem: u64, window: u64, msg: u32, a: u64, b: i64) -> i64 needs { Sy
 
         WM_MOUSEMOVE => on_move(mem, window, point_of(b), false),
         WM_NCMOUSEMOVE => {
+            on_border(mem, window, a)
             if a.to_i64() >= HTMINBUTTON && own(mem).own_bar { on_move(mem, window, on_screen(window, b), true) }
             return User.DefWindowProcW(window, msg, a, b)
         },
         WM_MOUSELEAVE => on_leave(mem, false),
-        WM_NCMOUSELEAVE => on_leave(mem, true),
+        WM_NCMOUSELEAVE => {
+            leave_border(mem, window)
+            if own(mem).own_bar { on_leave(mem, true) }
+        },
+        WM_TIMER => {
+            if a != DWELL_TIMER && a != OVER_TIMER { return User.DefWindowProcW(window, msg, a, b) }
+            on_drag_timer(mem, window, a)
+        },
+        WM_SIZING => {
+            on_sizing(mem, window, a.to_u32())
+            return User.DefWindowProcW(window, msg, a, b)
+        },
+        WM_EXITSIZEMOVE => on_drag_end(mem, window),
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => on_down(mem, window, 0, b),
         WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => on_down(mem, window, 1, b),
         WM_MBUTTONDOWN | WM_MBUTTONDBLCLK => on_down(mem, window, 2, b),
@@ -244,6 +263,7 @@ fn on_message(mem: u64, window: u64, msg: u32, a: u64, b: i64) -> i64 needs { Sy
             return 1
         },
         WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK | WM_NCLBUTTONUP => {
+            if msg == WM_NCLBUTTONDOWN && is_border(a) { expect_drag(mem, window) }
             if !own(mem).own_bar || !is_bar_button(a) { return User.DefWindowProcW(window, msg, a, b) }
             on_bar_button(mem, window, a.to_i32(), msg != WM_NCLBUTTONUP, b)
         },
@@ -283,6 +303,8 @@ fn on_message(mem: u64, window: u64, msg: u32, a: u64, b: i64) -> i64 needs { Sy
         WM_DESTROY => {
             call_tray(mem, window, TRAY_GONE)
             free_icons(window)
+            let overlay = drag_part(mem).overlay
+            if overlay != 0 { let _ = User.DestroyWindow(overlay) }
             User.PostQuitMessage(0)
         },
         WM_TRAY => call_tray(mem, window, b.to_u64()),
@@ -304,11 +326,15 @@ fn on_size(mem: u64, window: u64, a: u64, b: i64) needs { Sys, std.Unsafe } {
         s.maximized = a == 2
     }
     tell_visible(mem)
-    if minimized { return }
+    if minimized {
+        end_drag(mem, window)
+        return
+    }
     let w = b.to_u16().to_u32()
     let h = (b >> 16).to_u16().to_u32()
+    let drawn_there = dragged_to(mem, window)
     send_size(mem, w, h)
-    wait_for_frame(mem, w, h)
+    if !drawn_there { wait_for_frame(mem, w, h) }
 }
 
 /// Says when the window appears or goes, once each.
@@ -332,15 +358,19 @@ fn wait_for_frame(mem: u64, w: u32, h: u32) needs { Sys, std.Unsafe } {
         if !s.visible || s.closing || s.late || (s.shown_w == w && s.shown_h == h) { return }
         let left = until - seconds()
         if left <= 0.0 { break }
-        let ms = (left * 1000.0).ceil().to_u32()
-        // Other threads can be waiting for an answer from this window, DXGI among them, so those get through
-        if User.MsgWaitForMultipleObjectsEx(1, mem + AT_SHARED + PRESENTED, ms, 0x40, 0) == 1 {
-            let m = Message {}
-            let _ = User.PeekMessageW(mut m, 0, 0, 0, 0x40 << 16)
-        }
+        wait_presented(mem, (left * 1000.0).ceil().to_u32())
     }
     // It's busy with something else: no more waiting until it's back, or the window would stutter
     with(mem) { mut s => s.late = true }
+}
+
+/// Sleeps until the app has presented or answered. Other threads can be waiting for an answer from this window, DXGI among
+/// them, so those get through.
+fn wait_presented(mem: u64, ms: u32) needs { User, std.Unsafe } {
+    if User.MsgWaitForMultipleObjectsEx(1, mem + AT_SHARED + PRESENTED, ms, 0x40, 0) == 1 {
+        let m = Message {}
+        let _ = User.PeekMessageW(mut m, 0, 0, 0, 0x40 << 16)
+    }
 }
 
 /// Where [[SharedPart.presented]] is.
@@ -349,6 +379,11 @@ const PRESENTED: u64 = 24
 fn on_dpi(mem: u64, window: u64, a: u64, b: i64) needs { Sys, std.Unsafe } {
     let dpi = a.to_u16().to_u32()
     with_own(mem) { mut o => o.dpi = dpi }
+    // What's around the window is made for the old scale
+    if drag_part(mem).phase == PHASE_ON {
+        with_own(mem) { mut o => o.no_overlay = true }
+        end_drag(mem, window)
+    }
     let r = peek<Box32>(b.to_u64())
     let _ = User.SetWindowPos(window, 0, r.l, r.t, r.r - r.l, r.b - r.t, SWP_NOZORDER | SWP_NOACTIVATE)
     let c = Box32 {}

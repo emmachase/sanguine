@@ -329,7 +329,7 @@ pub shareable extern service Calls {
 }
 
 /// Everything a program has to provide around its use of the renderer, inside of `std.Unsafe`.
-pub bundle Native = { Sys, Calls, sp.com.Unknown }
+pub bundle Native = { Sys, Calls, Drag, DragCalls, sp.com.Unknown }
 
 /// Without [[sp.com.Unknown]], for a bundle that has it from elsewhere
-pub bundle Parts = { Sys, Calls }
+pub bundle Parts = { Sys, Calls, Drag, DragCalls }

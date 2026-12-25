@@ -67,7 +67,14 @@ old. When nothing moves and nothing arrives, the host sleeps in the system: 0% C
 
 The window has a thread of its own that only pumps messages, so the app's loop keeps running while the user drags or
 resizes. It puts `Event`s into a queue and wakes the app's thread, which owns everything else: tree, fonts, GPU.
-While resizing, `WM_SIZE` waits a moment for the frame in the new size, so window and content change together.
+
+Dragging a border on Windows goes to an overlay. A window's place and its pixels reach the screen on two ways that nothing
+keeps in step, so before the first step the app's window is cloaked, and a transparent window over the desktop shows it
+instead, with the shadow, line, corners and title bar that Windows would draw. Each frame is one present that has both. When
+the user lets go, the window gets the last frame and comes back. [drag.blood](../win/src/drag.blood) says when, and
+[overlay.blood](../d3d12/src/overlay.blood) draws. What Windows draws is taken from a capture of the window that a helper
+thread makes while the pointer rests on the border. If that doesn't explain the picture, on Windows 10, with Mica, and when
+the size changes in another way, `WM_SIZE` waits a moment for the frame in the new size instead.
 
 ## Identity
 

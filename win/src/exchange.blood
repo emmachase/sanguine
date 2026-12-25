@@ -13,6 +13,7 @@ fn run_command(mem: u64, window: u64, rec: Rec) needs { Sys, std.Unsafe } {
     match rec.kind {
         C_SHOW => {
             with(mem) { mut s => s.visible = rec.n != SHOW_NOT }
+            if rec.n == SHOW_NOT { end_drag(mem, window) }
             show_window(mem, window, rec.n)
             tell_visible(mem)
         },

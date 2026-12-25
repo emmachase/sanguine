@@ -1,0 +1,98 @@
+/// The text of a title bar as Windows draws it: in the title bar's font, gray, on one line, centered in the bar's height
+/// and cut with an ellipsis where it doesn't fit.
+namespace sp.d3d12
+
+/// A line of text and the box it's in.
+@derive(Copy)
+struct TitleFont { size: f32, weight: i32, w: f32, h: f32 }
+
+struct TitleText {
+    /// How wide `pixels` is, BGRA
+    w: i32 = 0
+    pixels: Vec<u8> = []
+    /// The text is whole, so it's the same in any wider box
+    whole: bool = false
+}
+
+const TITLE_LOCALE: [u16; 6] = ['e', 'n', '-', 'u', 's', 0]
+
+/// Draws `text` on `behind`. Windows doesn't begin at the edge of the box but two pixels in, less what the first letter
+/// keeps free at its left, so that every text begins at the same place. `.None` when Direct2D doesn't work.
+fn draw_title(d2d: u64, dwrite: u64, text: [u16], face: [u16], font: TitleFont, ink: sp.Color, behind: sp.Color)
+    -> Option<TitleText> needs { Native, std.Unsafe } {
+    if d2d == 0 || dwrite == 0 { return .None }
+    let format: u64 = 0
+    if DragCalls.text_format(sp.com.slot(dwrite, 15), dwrite, face, 0, font.weight, 0, 5, font.size, TITLE_LOCALE, mut format) < 0 {
+        return .None
+    }
+    // One line
+    let _ = DragCalls.set_u32(sp.com.slot(format, 5), format, 1)
+    let room = font.w.max(0.0)
+    let natural = room + 1.0
+    let origin: f32 = 0.0
+    let layout: u64 = 0
+    let make_layout = sp.com.slot(dwrite, 18)
+    if DragCalls.text_layout(make_layout, dwrite, text, text.len.to_u32(), format, 100000.0, font.h, mut layout) >= 0 {
+        let m: TextSize = .{}
+        if DragCalls.text_size(sp.com.slot(layout, 60), layout, mut m) >= 0 { natural = m.w }
+        sp.com.release(mut layout)
+    }
+    if DragCalls.text_layout(make_layout, dwrite, text, text.len.to_u32(), format, room, font.h, mut layout) >= 0 {
+        let over: FourF = .{}
+        if DragCalls.overhang(sp.com.slot(layout, 61), layout, mut over) >= 0 { origin = 2.0 + over.l.floor() }
+        sp.com.release(mut layout)
+    }
+    let whole = natural <= room
+    let w = if whole { std.num.min((natural.ceil() + origin.max(0.0) + 2.0).to_i32(), room.to_i32()) } else { room.to_i32() }
+    let out = TitleText { w, whole }
+    if w > 0 && text.len > 0 {
+        let _ = DragCalls.set_u32(sp.com.slot(format, 4), format, 2)
+        let sign: u64 = 0
+        if DragCalls.make_from(sp.com.slot(dwrite, 20), dwrite, format, mut sign) >= 0 {
+            let _ = DragCalls.set_trimming(sp.com.slot(format, 9), format, .{}, sign)
+            sp.com.release(mut sign)
+        }
+        let box = FourF { l: origin, t: 0.0, r: origin + room, b: font.h }
+        let drawn = paint_title(d2d, format, text, w, font.h.to_i32(), box, ink, behind)
+        sp.com.release(mut format)
+        out.pixels = drawn ?? return .None
+        return .Some(out)
+    }
+    sp.com.release(mut format)
+    out.w = 0
+    .Some(out)
+}
+
+fn paint_title(d2d: u64, format: u64, text: [u16], w: i32, h: i32, area: FourF, ink: sp.Color, behind: sp.Color)
+    -> Option<Vec<u8>> needs { Native, std.Unsafe } {
+    let dc = Drag.CreateCompatibleDC(0)
+    let bits: u64 = 0
+    let bitmap = Drag.CreateDIBSection(dc, BitmapInfo { w, h: 0 - h }, 0, mut bits, 0, 0)
+    if bitmap == 0 {
+        let _ = Drag.DeleteDC(dc)
+        return .None
+    }
+    let before = Drag.SelectObject(dc, bitmap)
+    let target: u64 = 0
+    let brush: u64 = 0
+    let done = false
+    if DragCalls.dc_target(sp.com.slot(d2d, 16), d2d, .{}, mut target) >= 0
+        && DragCalls.bind_dc(sp.com.slot(target, 57), target, dc, IntRect { l: 0, t: 0, r: w, b: h }) >= 0
+        && DragCalls.brush(sp.com.slot(target, 8), target, ink, 0, mut brush) >= 0 {
+        DragCalls.call_plain(sp.com.slot(target, 48), target)
+        DragCalls.clear(sp.com.slot(target, 47), target, behind)
+        // Gray
+        let _ = DragCalls.set_u32(sp.com.slot(target, 34), target, 2)
+        DragCalls.draw_text(sp.com.slot(target, 27), target, text, text.len.to_u32(), format, area, brush, 0, 0)
+        done = DragCalls.end_draw(sp.com.slot(target, 49), target, 0, 0) >= 0
+    }
+    sp.com.release(mut brush)
+    sp.com.release(mut target)
+    let bytes = w.to_u64() * h.to_u64() * 4
+    let out: Vec<u8> = Vec.filled(bytes, 0)
+    if done { Sys.copy_out(mut out, bits, bytes) }
+    let _ = Drag.SelectObject(dc, before)
+    let _ = Drag.DeleteObject(bitmap)
+    let _ = Drag.DeleteDC(dc)
+    if done { .Some(out) } else { .None }
+}

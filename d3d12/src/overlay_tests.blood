@@ -1,0 +1,161 @@
+/// The overlay of a drag against what Windows draws, as far as that goes without a window on the screen.
+namespace sp.d3d12
+
+priv const FRAME_W: i32 = 140
+priv const FRAME_H: i32 = 120
+
+/// A tile in memory of its own
+priv fn tile_in_memory(key: TileKey) -> (Tile, u64) needs { Native, std.Unsafe } {
+    let tile = tile_of(key)
+    let at = Drag.VirtualAlloc(0, tile_bytes(tile), 0x3000, 4)
+    fill_tile(key, at)
+    (tile, at)
+}
+
+test "the shadow is the one Windows draws" {
+    provide { std.Unsafe } { provide { Native } {
+        let (tile, at) = tile_in_memory(TileKey { dpi: 192, round: true, dark: true })
+        // Alpha at the bottom left of a frame of 1004 by 660, from Windows 11's own picture of it
+        for (x, up, seen) in [(0i32, 0i32, 92i32), (1, 0, 94), (2, 0, 96), (4, 0, 99), (8, 0, 106), (0, 1, 92), (1, 1, 95), (4, 1, 99),
+            (0, 2, 93), (4, 2, 100), (0, 5, 95), (1, 5, 97)] {
+            let a = shadow_at(tile, at, x, 659 - up, 1004, 660) * 255.0
+            assert (a - seen.to_f32()).abs() < 1.5
+        }
+        // It ends before the tile does
+        assert shadow_at(tile, at, 0 - tile.l, 300, 1004, 660) < 0.01
+        assert shadow_at(tile, at, 500, 0 - tile.t, 1004, 660) < 0.01
+        assert shadow_at(tile, at, 0 - tile.l - 1, 300, 1004, 660) == 0.0
+        let _ = Drag.VirtualFree(at, 0, 0x8000)
+    } }
+}
+
+test "a pixel tells how much of it is line and how much content" {
+    let line: [f32; 4] = [0.2, 0.2, 0.25, 0.6]
+    let under: [f32; 3] = [0.8, 0.1, 0.3]
+    for (b, q) in [(0.0f32, 1.0f32), (1.0, 0.0), (0.7, 0.3), (0.2, 0.0)] {
+        let f: [f32; 4] = [0.0; 4]
+        for i in 0..3 { f[i] = line[i] * b + under[i] * q }
+        f[3] = line[3] * b + q
+        let (w, rest) = solve_pixel(f, line, under)
+        assert (w[0] - b).abs() < 0.001 && (w[1] - q).abs() < 0.001
+        for r in rest { assert r.abs() < 0.001 }
+    }
+    // What neither explains is kept
+    let (_, rest) = solve_pixel([1.0, 1.0, 1.0, 1.0], line, [0.0, 0.0, 0.0])
+    assert rest[0] > 0.5
+}
+
+test "a bar's color is the one there's most of" {
+    let of: Vec<u32> = [3, 9, 9, 1, 9, 3]
+    assert commonest(mut of) == 9
+    let one: Vec<u32> = [7]
+    assert commonest(mut one) == 7
+}
+
+/// How much a square with round corners covers of a pixel, a made-up window's shape
+priv fn shape_at(x: i32, y: i32, from: f32, r: f32) -> f32 {
+    let w = FRAME_W.to_f32() - 2.0 * from
+    let h = FRAME_H.to_f32() - 2.0 * from
+    let px = (x.to_f32() + 0.5 - from - w / 2.0).abs() - (w / 2.0 - r)
+    let py = (y.to_f32() + 0.5 - from - h / 2.0).abs() - (h / 2.0 - r)
+    let d = (px.max(0.0) * px.max(0.0) + py.max(0.0) * py.max(0.0)).sqrt() + px.max(py).min(0.0) - r
+    unit(0.5 - d)
+}
+
+/// A pixel of it as Windows would show it, RGBA. The inside is `under`.
+priv fn window_at(tile: Tile, at: u64, x: i32, y: i32, under: [f32; 3]) -> [f32; 4] needs { std.Unsafe } {
+    let s = shadow_at(tile, at, x, y, FRAME_W, FRAME_H)
+    let outer = shape_at(x, y, 0.0, 16.0)
+    let q = shape_at(x, y, 2.0, 14.0).min(outer)
+    let b = outer - q
+    let out: [f32; 4] = [0.0; 4]
+    for i in 0..3 { out[i] = 0.2 * b + under[i] * q }
+    let a = 0.5 * b + q
+    out[3] = a + s * (1.0 - a)
+    out
+}
+
+priv fn as_bgra(c: [f32; 4]) -> u32 {
+    let part: [u32; 4] = [0; 4]
+    for i in 0..4 { part[i] = (c[i] * 255.0 + 0.5).to_u32() }
+    (part[3] << 24) | (part[0] << 16) | (part[1] << 8) | part[2]
+}
+
+/// Draws a made-up window from its own picture and compares, at the size it was seen in.
+test "the overlay looks like the window" {
+    provide { std.Unsafe } { provide { Native } { assert why(try same_as_window()) == "" } }
+}
+
+priv fn same_as_window() needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    let inset = IntRect { l: 2, t: 2, r: 2, b: 2 }
+    let gpu = open_headless(1, 1, TESTING)?
+    let _ = gpu.render(page((FRAME_W - 4).to_u32(), (FRAME_H - 4).to_u32(), 0xcc3344))?
+    let content = gpu.targets[0]
+    let under: [f32; 3] = [0.8, 0.2, 0.26666668]
+    let (tile, at) = tile_in_memory(TileKey { dpi: 192, round: true, dark: false })
+
+    // Its picture, rows as the helper gives them
+    let corner = corner_side(FRAME_W, FRAME_H, inset, 192)
+    let shown = Drag.VirtualAlloc(0, FRAME_W.to_u64() * 4 * (2 * corner + 1).to_u64(), 0x3000, 4)
+    let to = std.ffi.MutPtr.from_raw<u32>(shown)
+    for row in 0..2 * corner + 1 {
+        let y = if row < corner { row } else if row < 2 * corner { FRAME_H - 2 * corner + row } else { FRAME_H / 2 }
+        for x in 0..FRAME_W { to.write_at((row * FRAME_W + x).to_u64(), as_bgra(window_at(tile, at, x, y, under))) }
+    }
+    let seen = WindowPicture { at: shown, w: FRAME_W, h: FRAME_H, top: corner, bottom: corner, tile, tile_at: at }
+    let low = IntRect { l: 0, t: FRAME_H - 4 - (corner - 2), r: corner - 2, b: FRAME_H - 4 }
+    let high = IntRect { l: 0, t: 0, r: corner - 2, b: corner - 2 }
+    gpu.begin_commands()?
+    gpu.barrier(content.object, STATE_TARGET, STATE_COPY_SOURCE)
+    let low_buffer = gpu.ask_patch(content, low)?
+    let high_buffer = gpu.ask_patch(content, high)?
+    gpu.barrier(content.object, STATE_COPY_SOURCE, STATE_TARGET)
+    gpu.submit()?
+    gpu.wait_idle()?
+    gpu.overlay.decor = make_decor(seen, inset, corner, take_patch(low_buffer, low)?, take_patch(high_buffer, high)?, .None)
+        ?? fail sp.com.Failed { code: 0, what: "the picture wasn't understood" }
+
+    // A texture in place of the overlay's buffer
+    let w: u32 = 400
+    let h: u32 = 420
+    gpu.begin_commands()?
+    gpu.make_frame_pipeline()?
+    gpu.overlay.tile = gpu.make_texture(tile.side.to_u32(), tile.side.to_u32(), 1, FMT_R32F, false)?
+    gpu.overlay.tile_has = tile
+    gpu.fill_tile_texture(at)?
+    gpu.put_numbers(decor_numbers(gpu.overlay.decor, tile, BarPlace { icon: 0, icon_end: 0, buttons: 0 }, 0))?
+    gpu.overlay.w = w
+    gpu.overlay.h = h
+    let buffer = gpu.make_texture(w, h, 1, FMT_BGRA8, true)?
+    gpu.barrier(buffer.object, STATE_TARGET, STATE_PRESENT)
+    buffer.state = STATE_PRESENT
+    gpu.overlay.buffers.push(buffer)
+    gpu.overlay.place = DragPlace {
+        overlay: 0, desktop: IntRect { l: -50, t: 10, r: 350, b: 430 }, inside: IntRect { l: 90, t: 82, r: 226, b: 198 },
+        insets: inset, dpi: 192, dark: false,
+    }
+    gpu.draw_overlay(content, true)?
+    gpu.submit()?
+    gpu.wait_idle()?
+    let targets = std.mem.take(mut gpu.targets)
+    gpu.targets.push(buffer)
+    gpu.w = w
+    gpu.h = h
+    let pixels = gpu.read_back()?
+    assert gpu.messages().is_empty()
+    gpu.targets = move targets
+    gpu.close()
+
+    // The frame begins at 138, 70 in it
+    for y in 0..h.to_i32() { for x in 0..w.to_i32() {
+        let fx = x - 138
+        let fy = y - 70
+        let within = fx >= 0 && fy >= 0 && fx < FRAME_W && fy < FRAME_H
+        let c: [f32; 4] = if within { window_at(tile, at, fx, fy, under) }
+            else { [0.0, 0.0, 0.0, shadow_at(tile, at, fx, fy, FRAME_W, FRAME_H)] }
+        let i = ((y * w.to_i32() + x) * 4).to_u64()
+        for part in 0u64..4 { close_to("$fx,$fy part $part", pixels[i + part].to_f32(), c[part] * 255.0, 2.5)? }
+    } }
+    let _ = Drag.VirtualFree(at, 0, 0x8000)
+    let _ = Drag.VirtualFree(shown, 0, 0x8000)
+}

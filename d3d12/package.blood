@@ -10,7 +10,10 @@ Package {
         symbols: [
             "D3D12CreateDevice", "D3D12GetDebugInterface", "CreateDXGIFactory2", "CreateEventW", "CloseHandle",
             "WaitForSingleObject", "RtlMoveMemory", "memmove", "@indirect",
+            "sp_drag_helper", "LoadLibraryExW", "GetProcAddress", "VirtualAlloc", "VirtualFree", "CreateThread", "SetEvent",
+            "GetTickCount64", "ShowWindow", "DwmFlush", "DwmSetWindowAttribute", "CreateCompatibleDC", "CreateDIBSection",
+            "SelectObject", "DeleteObject", "DeleteDC",
         ]
-        windows: Link { libs: ["d3d12", "dxgi"] }
+        windows: Link { libs: ["d3d12", "dxgi", "user32", "gdi32", "dwmapi"] }
     }
 }

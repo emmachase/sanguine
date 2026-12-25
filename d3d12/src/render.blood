@@ -128,6 +128,7 @@ needs { Native, std.Unsafe } fails { sp.com.Failed } {
     let empty = scene.w == 0 || scene.h == 0
     if empty && scene.images.is_empty() && scene.atlas.is_empty() { return .{} }
     gpu.resize(scene.w, scene.h)?
+    gpu.overlay.blank = false
     gpu.begin_commands()?
     gpu.trim_pool()
     gpu.fill_buffer(scene)?
@@ -161,7 +162,13 @@ needs { Native, std.Unsafe } fails { sp.com.Failed } {
     let rest = if gpu.swapchain != 0 { STATE_PRESENT } else { STATE_TARGET }
     gpu.barrier(gpu.targets[target].object, STATE_TARGET, rest)
     gpu.targets[target].state = rest
+    if gpu.overlay.on { gpu.draw_overlay(gpu.targets[target], true)? }
     gpu.submit()?
+    if gpu.overlay.on {
+        gpu.overlay.due = gpu.presented
+        gpu.present_overlay()?
+        gpu.presented = true
+    }
     if gpu.swapchain != 0 {
         let shown = Calls.present(sp.com.slot(gpu.swapchain, 8), gpu.swapchain, 1, 0)
         sp.com.check(shown, "Present")?

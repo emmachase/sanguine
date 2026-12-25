@@ -1,0 +1,380 @@
+/// Resizing by dragging a border. The frames of such a drag don't go to the window but to an overlay: a transparent
+/// window over the whole desktop, which shows the app's window with everything Windows draws around it. The window itself
+/// is cloaked meanwhile. A window's place and its pixels reach the screen on two ways that nothing keeps in step, while
+/// a frame of the overlay has both.
+///
+/// The window's thread says how far the user is, and the app's thread, which has the renderer, answers. See
+/// d3d12/src/overlay.blood for what is drawn.
+namespace sp.win
+
+/// How far a drag is. `n` as it's stored.
+@derive(Copy, Eq)
+pub enum DragPhase {
+    /// 0
+    None
+    /// 1: the pointer rests on a border, or was just pressed there
+    Near
+    /// 2: it begins, and the window waits until the app has the overlay
+    Asked
+    /// 3: the app is putting it on the screen
+    Taken
+    /// 4: all frames go to the overlay
+    On
+    /// 5: the user let go, and the app hands back to the window
+    Over
+    /// 6: this drag goes on without
+    Refused
+}
+
+const PHASE_NONE: u32 = 0
+const PHASE_NEAR: u32 = 1
+const PHASE_ASKED: u32 = 2
+const PHASE_TAKEN: u32 = 3
+const PHASE_ON: u32 = 4
+const PHASE_OVER: u32 = 5
+const PHASE_REFUSED: u32 = 6
+
+/// What the app's thread has to know, in pixels of the desktop.
+@derive(Copy)
+@repr(C)
+struct DragPart {
+    phase: u32 = 0
+    /// Which border is held, a WMSZ number
+    edge: u32 = 0
+    overlay: u64 = 0
+    /// Of all monitors together
+    desktop: Box32 = .{}
+    /// The inside of the window
+    inside: Box32 = .{}
+    /// From what Windows draws of the frame to the inside
+    insets: Box32 = .{}
+    /// How much further out the window reaches than what can be seen of its frame
+    unseen: i32 = 0
+    dpi: u32 = 96
+    dark: bool = false
+    /// It has a title bar of the system's
+    titled: bool = false
+}
+
+/// The renderer's half of a drag.
+@derive(Copy)
+pub struct Drag {
+    pub phase: DragPhase = .None
+    pub overlay: u64 = 0
+    pub desktop: Box32 = .{}
+    pub inside: Box32 = .{}
+    pub insets: Box32 = .{}
+    pub dpi: u32 = 96
+    pub dark: bool = false
+    /// The held border is the left or the top one, so the others stay where they are
+    pub from_right: bool = false
+    pub from_bottom: bool = false
+}
+
+/// What Windows draws into a title bar and where, by the system's own numbers. Columns count from the left end of the
+/// frame, `buttons` from its right one. `face` ends with a 0.
+pub struct TitleBar {
+    pub text: Vec<u16> = []
+    pub face: Vec<u16> = []
+    pub size: f32 = 0.0
+    pub weight: i32 = 400
+    pub icon: i32 = 0
+    pub icon_end: i32 = 0
+    pub text_at: i32 = 0
+    pub buttons: i32 = 0
+}
+
+fn drag_part(mem: u64) -> DragPart needs { Kernel, std.Unsafe } {
+    Kernel.AcquireSRWLockExclusive(mem + AT_LOCK)
+    let d = peek<DragPart>(mem + AT_DRAG)
+    Kernel.ReleaseSRWLockExclusive(mem + AT_LOCK)
+    d
+}
+
+fn with_drag(mem: u64, f: (mut DragPart) -> ()) needs { Kernel, std.Unsafe } {
+    Kernel.AcquireSRWLockExclusive(mem + AT_LOCK)
+    let d = peek<DragPart>(mem + AT_DRAG)
+    f(mut d)
+    poke(mem + AT_DRAG, d)
+    Kernel.ReleaseSRWLockExclusive(mem + AT_LOCK)
+}
+
+/// Goes from one phase to another, if it's in that one.
+fn pass_phase(mem: u64, from: u32, to: u32) -> bool needs { Kernel, std.Unsafe } {
+    let done = false
+    with_drag(mem) { mut d =>
+        if d.phase == from {
+            d.phase = to
+            done = true
+        }
+    }
+    done
+}
+
+// ---- The window's thread ----
+
+/// How long the pointer rests on a border before the overlay gets ready. One that only crosses it starts nothing.
+const DWELL_MS: u32 = 80
+const DWELL_TIMER: u64 = 0x7370_01
+/// The app didn't hand back in time
+const OVER_TIMER: u64 = 0x7370_02
+const OVER_MS: u32 = 2000
+/// How long the first step of a drag waits for the app to take it, and then for the overlay to be there
+const ASK_MS: f64 = 600.0
+const TAKE_MS: f64 = 1500.0
+
+fn is_border(hit: u64) -> bool { hit >= 10 && hit <= 17 }
+
+/// Whether this window's drags may go to an overlay. What's behind a see-through window can't be drawn there, and a desktop
+/// that's never shown has no pictures of its windows.
+fn may_overlay(o: Own) -> bool { !o.fixed && o.backdrop == 0 && o.desktop == 0 && !o.no_overlay }
+
+/// The pointer moved over the frame.
+fn on_border(mem: u64, window: u64, hit: u64) needs { Sys, std.Unsafe } {
+    let o = own(mem)
+    let on = is_border(hit) && may_overlay(o)
+    if on == o.on_border { return }
+    if !on {
+        leave_border(mem, window)
+        return
+    }
+    with_own(mem) { mut o => o.on_border = true }
+    let _ = User.TrackMouseEvent(mut TrackMouse { flags: 0x12, window })
+    let _ = User.SetTimer(window, DWELL_TIMER, DWELL_MS, 0)
+}
+
+fn leave_border(mem: u64, window: u64) needs { Sys, std.Unsafe } {
+    if !own(mem).on_border { return }
+    with_own(mem) { mut o => o.on_border = false }
+    let _ = User.KillTimer(window, DWELL_TIMER)
+    if pass_phase(mem, PHASE_NEAR, PHASE_NONE) { send_event(mem, Rec { kind: E_DRAG }) }
+}
+
+/// A drag is likely: the renderer can get ready.
+fn expect_drag(mem: u64, window: u64) needs { Sys, std.Unsafe } {
+    let _ = User.KillTimer(window, DWELL_TIMER)
+    let s = shared(mem)
+    if !may_overlay(own(mem)) || !s.visible || drag_part(mem).phase != PHASE_NONE { return }
+    if !note_frame(mem, window) { return }
+    if pass_phase(mem, PHASE_NONE, PHASE_NEAR) { send_event(mem, Rec { kind: E_DRAG }) }
+}
+
+fn on_drag_timer(mem: u64, window: u64, id: u64) needs { Sys, std.Unsafe } {
+    let _ = User.KillTimer(window, id)
+    if id == DWELL_TIMER && own(mem).on_border { expect_drag(mem, window) }
+    // The app hangs. Its window has to come back all the same.
+    if id == OVER_TIMER && pass_phase(mem, PHASE_OVER, PHASE_NONE) {
+        let off: i32 = 0
+        let _ = Shell.DwmSetWindowAttribute(window, 13, mut off, 4)
+        let _ = User.ShowWindow(drag_part(mem).overlay, 0)
+    }
+}
+
+/// Writes down where the window is and what's around its inside. False when that can't be drawn.
+fn note_frame(mem: u64, window: u64) -> bool needs { Sys, std.Unsafe } {
+    let o = own(mem)
+    let seen = Box32 {}
+    // DWMWA_EXTENDED_FRAME_BOUNDS, always in pixels
+    if Shell.DwmGetWindowAttribute(window, 9, mut seen, 16) < 0 { return false }
+    // A frame that reads from right to left
+    if User.GetWindowLongPtrW(window, -20) & 0x40_0000 != 0 { return false }
+    let outer = Box32 {}
+    let _ = User.GetWindowRect(window, mut outer)
+    let inside = inside_of(window)
+    let insets = Box32 { l: inside.l - seen.l, t: inside.t - seen.t, r: seen.r - inside.r, b: seen.b - inside.b }
+    if insets.l < 0 || insets.t < 0 || insets.r < 0 || insets.b < 0 { return false }
+    let overlay = drag_part(mem).overlay
+    if overlay == 0 { overlay = make_overlay(mem) }
+    if overlay == 0 { return false }
+    let x = User.GetSystemMetrics(76)
+    let y = User.GetSystemMetrics(77)
+    let desktop = Box32 { l: x, t: y, r: x + User.GetSystemMetrics(78), b: y + User.GetSystemMetrics(79) }
+    let dark = o.theme == 1 || (o.theme == 2 && o.dark)
+    with_drag(mem) { mut d =>
+        d.overlay = overlay
+        d.desktop = desktop
+        d.inside = inside
+        d.insets = insets
+        d.unseen = seen.l - outer.l
+        d.dpi = o.dpi
+        d.dark = dark
+        d.titled = !o.own_bar
+    }
+    true
+}
+
+/// The inside of the window in pixels of the desktop.
+fn inside_of(window: u64) -> Box32 needs { User } {
+    let c = Box32 {}
+    let _ = User.GetClientRect(window, mut c)
+    let p = Point32 {}
+    let _ = User.ClientToScreen(window, mut p)
+    Box32 { l: p.x, t: p.y, r: p.x + c.r, b: p.y + c.b }
+}
+
+/// It can't belong to the app's window, because cloaking that would cloak it too.
+fn make_overlay(mem: u64) -> u64 needs { Sys, std.Unsafe } {
+    let name = mem + AT_SCRATCH
+    let class_name: [u16; 14] = ['s', 'p', 'e', 'c', 't', 'r', 'i', 'n', '-', 'd', 'r', 'a', 'g', 0]
+    write_units(name, class_name)
+    let module = Kernel.GetModuleHandleW(0)
+    let class = WindowClass { proc_at: User.proc_address().raw(), module, name }
+    if User.RegisterClassExW(class) == 0 && Kernel.GetLastError() != 1410 { return 0 }
+    let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT
+    let w = User.CreateWindowExW(ex, name, 0, WS_POPUP, 0, 0, 8, 8, 0, 0, module, 0)
+    if w == 0 { return 0 }
+    // To the shell a window that covers a monitor is an app in full screen, which silences notifications and puts the
+    // taskbar behind it. This says that it isn't one.
+    let said: [u16; 12] = ['N', 'o', 'n', 'R', 'u', 'd', 'e', 'H', 'W', 'N', 'D', 0]
+    write_units(name, said)
+    let _ = User.SetPropW(w, name, 1)
+    w
+}
+
+/// Over the desktop, and just above the app's window, so that whatever covers that covers its picture too.
+fn place_overlay(window: u64, d: DragPart) needs { User } {
+    let a = d.desktop
+    let above = User.GetWindow(window, 3)
+    if above == d.overlay { above = User.GetWindow(above, 3) }
+    if is_topmost(window) {
+        let _ = User.SetWindowPos(d.overlay, if above != 0 { above } else { HWND_TOPMOST }, a.l, a.t, a.r - a.l, a.b - a.t,
+            SWP_NOACTIVATE)
+        return
+    }
+    let _ = User.SetWindowPos(d.overlay, HWND_NOTOPMOST, a.l, a.t, a.r - a.l, a.b - a.t, SWP_NOACTIVATE)
+    if above != 0 && !is_topmost(above) {
+        let _ = User.SetWindowPos(d.overlay, above, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+    }
+}
+
+fn is_topmost(window: u64) -> bool needs { User } { User.GetWindowLongPtrW(window, -20) & 8 != 0 }
+
+/// Before each step of a drag, and before the first one the window is still as it was: that's when the overlay takes over.
+fn on_sizing(mem: u64, window: u64, edge: u32) needs { Sys, std.Unsafe } {
+    let s = shared(mem)
+    let phase = drag_part(mem).phase
+    with_drag(mem) { mut d => d.edge = edge }
+    if phase != PHASE_NONE && phase != PHASE_NEAR { return }
+    if !may_overlay(own(mem)) || !s.visible || s.closing || s.late || !note_frame(mem, window) {
+        with_drag(mem) { mut d => d.phase = PHASE_REFUSED }
+        return
+    }
+    place_overlay(window, drag_part(mem))
+    with_drag(mem) { mut d => d.phase = PHASE_ASKED }
+    send_event(mem, Rec { kind: E_DRAG })
+    let begun = seconds()
+    loop {
+        let now = drag_part(mem).phase
+        if (now != PHASE_ASKED && now != PHASE_TAKEN) || shared(mem).closing { return }
+        let left = (if now == PHASE_ASKED { ASK_MS } else { ASK_MS + TAKE_MS }) - (seconds() - begun) * 1000.0
+        if left <= 0.0 && (now == PHASE_TAKEN || pass_phase(mem, PHASE_ASKED, PHASE_REFUSED)) { return }
+        wait_presented(mem, left.max(1.0).ceil().to_u32())
+    }
+}
+
+/// The window has a new size. True when the overlay shows it, so there's no need to wait for the app.
+fn dragged_to(mem: u64, window: u64) -> bool needs { Sys, std.Unsafe } {
+    let phase = drag_part(mem).phase
+    if phase != PHASE_ON && phase != PHASE_OVER && phase != PHASE_TAKEN { return false }
+    let inside = inside_of(window)
+    with_drag(mem) { mut d => d.inside = inside }
+    true
+}
+
+/// The user let go, or the overlay can't show what comes next.
+fn end_drag(mem: u64, window: u64) needs { Sys, std.Unsafe } {
+    if pass_phase(mem, PHASE_ON, PHASE_OVER) {
+        let _ = User.SetTimer(window, OVER_TIMER, OVER_MS, 0)
+        send_event(mem, Rec { kind: E_DRAG })
+    }
+}
+
+fn on_drag_end(mem: u64, window: u64) needs { Sys, std.Unsafe } {
+    end_drag(mem, window)
+    if pass_phase(mem, PHASE_NEAR, PHASE_NONE) || pass_phase(mem, PHASE_REFUSED, PHASE_NONE) {
+        send_event(mem, Rec { kind: E_DRAG })
+    }
+    let _ = User.KillTimer(window, DWELL_TIMER)
+    with_own(mem) { mut o =>
+        o.on_border = false
+        o.no_overlay = false
+    }
+}
+
+// ---- The app's thread ----
+
+/// How far the user is with dragging a border.
+pub fn Window.drag(w: Window) -> Drag needs { Kernel, std.Unsafe } {
+    if w.mem == 0 { return .{} }
+    let d = drag_part(w.mem)
+    Drag {
+        phase: match d.phase {
+            PHASE_NEAR => .Near, PHASE_ASKED => .Asked, PHASE_TAKEN => .Taken, PHASE_ON => .On, PHASE_OVER => .Over,
+            PHASE_REFUSED => .Refused, _ => .None,
+        },
+        overlay: d.overlay, desktop: d.desktop, inside: d.inside, insets: d.insets, dpi: d.dpi, dark: d.dark,
+        from_right: d.edge == 1 || d.edge == 4 || d.edge == 7, from_bottom: d.edge >= 3 && d.edge <= 5,
+    }
+}
+
+/// The overlay is ready to be shown. False when the window has stopped waiting for it.
+pub fn Window.take_drag(w: Window) -> bool needs { Kernel, std.Unsafe } {
+    w.mem != 0 && pass_phase(w.mem, PHASE_ASKED, PHASE_TAKEN)
+}
+
+/// The overlay is on the screen, or this drag goes on without.
+pub fn Window.answer_drag(w: Window, on: bool) needs { Kernel, std.Unsafe } {
+    if w.mem == 0 { return }
+    with_drag(w.mem) { mut d =>
+        if on { if d.phase == PHASE_TAKEN { d.phase = PHASE_ON } }
+        else if d.phase == PHASE_ASKED || d.phase == PHASE_TAKEN { d.phase = PHASE_REFUSED }
+    }
+    let _ = Kernel.SetEvent(shared(w.mem).presented)
+}
+
+/// The window is back in its place.
+pub fn Window.end_drag(w: Window) needs { Kernel, std.Unsafe } {
+    if w.mem == 0 { return }
+    with_drag(w.mem) { mut d => d.phase = if d.phase == PHASE_ON { PHASE_REFUSED } else { PHASE_NONE } }
+}
+
+/// The window's title bar, or `.None` when the app draws that or it can't be told.
+pub fn Window.title_bar(w: Window) -> Option<TitleBar> needs { Kernel, User, std.Unsafe } {
+    if w.mem == 0 { return .None }
+    let d = drag_part(w.mem)
+    if !d.titled { return .None }
+    // NONCLIENTMETRICSW, whose LOGFONTW for title bars begins at byte 24
+    let m: [u32; 126] = [0; 126]
+    m[0] = 504
+    if User.SystemParametersInfoForDpi(0x29, 504, mut m, 0, d.dpi) == 0 { return .None }
+    let face: Vec<u16> = []
+    for i in 0..32 {
+        let pair = m[13 + i / 2]
+        let unit = if i % 2 == 0 { pair & 0xffff } else { pair >> 16 }
+        if unit == 0 { break }
+        face.push(unit.to_u16())
+    }
+    face.push(0)
+    let text: [u16; 512] = [0; 512]
+    let n = std.num.max(User.GetWindowTextW(w.handle(), mut text, 512), 0).to_u64()
+    let title: Vec<u16> = []
+    for i in 0..n { title.push(text[i]) }
+    let at = title_columns(d.dpi, d.unseen, User.GetSystemMetricsForDpi(32, d.dpi) + User.GetSystemMetricsForDpi(92, d.dpi),
+        User.GetSystemMetricsForDpi(92, d.dpi), User.GetSystemMetricsForDpi(49, d.dpi), User.GetSystemMetricsForDpi(31, d.dpi))
+    .Some(TitleBar {
+        text: move title, face: move face, size: 0.0 - m[6].to_i32().to_f32(), weight: m[10].to_i32(),
+        icon: at[0], icon_end: at[1], text_at: at[2], buttons: at[3],
+    })
+}
+
+/// Where Windows puts the icon, its end, the text, and how far the buttons reach in from the right. The icon is two sizing
+/// borders in, and the text begins a padded border and the frame's line after it. The buttons are 49, 48 and 49 parts of
+/// 22 of the height they're made for, and end a pixel before the frame's own margin.
+fn title_columns(dpi: u32, unseen: i32, sizing: i32, padded: i32, icon: i32, height: i32) -> [i32; 4] {
+    let line = std.num.max((dpi.to_i32() + 48) / 96, 1)
+    let base = (height.to_f32() * (21.0 / 22.0) + 0.5).floor()
+    let side = (base * 49.0 / 22.0 + 0.5).floor().to_i32()
+    let middle = (base * 48.0 / 22.0 + 0.5).floor().to_i32()
+    let at = 2 * sizing - unseen
+    [at, at + icon, at + icon + padded + line, line - 1 + 2 * side + middle]
+}

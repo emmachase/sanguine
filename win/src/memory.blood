@@ -18,7 +18,9 @@ const AT_EVENTS: u64 = 4096
 const EVENTS: u32 = 2048
 const AT_COMMANDS: u64 = 135168
 const COMMANDS: u32 = 256
-const BLOCK_SIZE: u64 = 151552
+/// See drag.blood
+const AT_DRAG: u64 = 151552
+const BLOCK_SIZE: u64 = 151808
 const REC_SIZE: u64 = 64
 /// Moves, wheels and keys leave this many places for what must not get lost, like releases and closing
 const KEPT_FREE: u32 = 256
@@ -45,6 +47,8 @@ const E_VISIBLE: u32 = 17
 const E_PINCH: u32 = 18
 /// `text` is the key, a 0 and the paths with a 0 behind each. `n`: 0 cancelled, 1 paths, 2 item `m` of a menu.
 const E_ANSWER: u32 = 19
+/// Nothing for the app itself: [[Window.drag]] has another phase
+const E_DRAG: u32 = 20
 
 /// Kinds of [[Rec]] to the window.
 const C_SHOW: u32 = 1
@@ -176,7 +180,7 @@ fn ring_pop(base: u64, mut r: Ring, cap: u32) -> Option<Rec> needs { std.Unsafe 
 /// Moves, sizes and wheels that the app hasn't seen yet become one, so a slow app doesn't fall behind.
 fn merged(last: Rec, next: Rec) -> Option<Rec> {
     if last.kind != next.kind { return .None }
-    if next.kind == E_MOVE || next.kind == E_RESIZE { return .Some(next) }
+    if next.kind == E_MOVE || next.kind == E_RESIZE || next.kind == E_DRAG { return .Some(next) }
     if next.kind == E_WHEEL && last.n == next.n && last.mods == next.mods {
         return .Some(Rec { w: last.w + next.w, h: last.h + next.h, ..next })
     }

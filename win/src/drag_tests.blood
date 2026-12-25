@@ -1,0 +1,36 @@
+/// Dragging a border, as far as it goes on a desktop that's never shown: an overlay has no picture to begin with there.
+namespace sp.win
+
+test "a title bar's icon, text and buttons are where Windows puts them" {
+    // At 200 %, where they were compared with Windows' own picture pixel by pixel
+    assert title_columns(192, 11, 13, 8, 32, 44) == [15, 47, 57, 281]
+}
+
+test "a drag without an overlay doesn't wait" {
+    provide { std.Unsafe } { provide { TestAll } { assert (try drag_unseen()).is_ok() } }
+}
+
+priv fn drag_unseen() needs { TestAll, std.Unsafe } fails { NotOpened } {
+    let desktop = hidden_desktop()
+    let w = open_hidden(desktop, Options { title: "t", w: 200.0, h: 100.0 })?
+    assert w.drag().phase == .None
+    assert !w.take_drag()
+    let at = Box32 {}
+    let _ = User.GetWindowRect(w.handle(), mut at)
+    let scratch = Kernel.HeapAlloc(Kernel.GetProcessHeap(), 8, 16)
+    poke(scratch, at)
+    // The pointer on the left border, pressed there, and the first step
+    let _ = TestSys.SendMessageW(w.handle(), WM_NCMOUSEMOVE, 10, 0)
+    let began = seconds()
+    let _ = TestSys.SendMessageW(w.handle(), WM_SIZING, 1, scratch.to_i64())
+    assert seconds() - began < 0.3
+    assert w.drag().phase == .Refused
+    // The app can still say something late
+    w.answer_drag(true)
+    assert w.drag().phase == .Refused
+    let _ = TestSys.SendMessageW(w.handle(), WM_EXITSIZEMOVE, 0, 0)
+    assert w.drag().phase == .None
+    let _ = Kernel.HeapFree(Kernel.GetProcessHeap(), 0, scratch)
+    w.close()
+    let _ = TestSys.CloseDesktop(desktop)
+}

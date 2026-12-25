@@ -111,6 +111,51 @@ fn screen_wait(mut s: Screen) needs { Basics, std.Unsafe } {
     if std.os.target() is .MacOs { for one in mut s.mac { one.wait() } }
 }
 
+/// Does the renderer's part of resizing by hand. True while the user has let go but the window isn't back yet, which is
+/// once a frame has its size, or at once if `now`.
+fn screen_follow_drag(mut s: Screen, h: Host, now: bool) -> bool needs { Basics, std.Unsafe } {
+    if !(std.os.target() is .Windows) || s.gpu.is_empty() { return false }
+    let d = host_drag(h)
+    let place = sp.d3d12.DragPlace {
+        overlay: d.overlay, desktop: drag_box(d.desktop), inside: drag_box(d.inside), insets: drag_box(d.insets),
+        dpi: d.dpi, dark: d.dark, from_right: d.from_right, from_bottom: d.from_bottom,
+    }
+    match d.phase {
+        .Near => s.gpu[0].expect_drag(place),
+        .Asked => {
+            let title = Option<sp.d3d12.DragTitle>.None
+            if host_title_bar(h) is .Some(t) {
+                title = .Some(sp.d3d12.DragTitle {
+                    text: t.text.clone(), face: t.face.clone(), size: t.size, weight: t.weight,
+                    icon: t.icon, icon_end: t.icon_end, text_at: t.text_at, buttons: t.buttons,
+                })
+            }
+            let ready = s.gpu[0].prepare_drag(place, move title)
+            host_answer_drag(h, ready && host_take_drag(h) && s.gpu[0].show_drag())
+        },
+        // The renderer lost it
+        .On => if s.gpu[0].is_dragged() { s.gpu[0].place_drag(place) } else { host_end_drag(h) },
+        .Over => {
+            if s.gpu[0].is_dragged() && !now && !s.gpu[0].has_size(place.inside) {
+                s.gpu[0].place_drag(place)
+                return true
+            }
+            s.gpu[0].place_drag(place)
+            s.gpu[0].end_drag()
+            host_end_drag(h)
+        },
+        .Taken => {},
+        .None => s.gpu[0].forget_drag(),
+        .Refused => s.gpu[0].forget_drag(),
+    }
+    false
+}
+
+/// The window has to be drawn again, whether or not something changed.
+fn screen_is_blank(s: Screen) -> bool { std.os.target() is .Windows && !s.gpu.is_empty() && s.gpu[0].is_blank() }
+
+fn drag_box(b: sp.win.Box32) -> sp.d3d12.IntRect { sp.d3d12.IntRect { l: b.l, t: b.t, r: b.r, b: b.b } }
+
 fn screen_shader(mut s: Screen, move code: Vec<u8>) -> ShaderId {
     if !s.gpu.is_empty() { return s.gpu[0].add_shader(move code) }
     if !s.vulkan.is_empty() { return s.vulkan[0].add_shader(move code) }

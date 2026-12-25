@@ -131,6 +131,8 @@ pub struct Gpu {
     priv gamma: [f32; 4]
     priv contrast: f32 = 1.0
     priv frame: Recording = .{}
+    /// For resizing by hand, see overlay.blood
+    overlay: Overlay = .{}
 }
 
 const NOTHING: SrvDesc = SrvDesc { format: FMT_RGBA8, mips: 1 }
@@ -464,12 +466,14 @@ fn Gpu.describe_target(gpu: Gpu, object: u64, view: u32, desc: RtvDesc) needs { 
 /// Releases everything. The window has to exist until then.
 pub fn Gpu.close(mut gpu: Gpu) needs { Native, std.Unsafe } {
     gpu.let_go()
+    gpu.free_item()
     if gpu.fence_event != 0 { let _ = Sys.close_handle(gpu.fence_event) }
     gpu.fence_event = 0
 }
 
 /// Releases all that belongs to the device, whether it still works or not.
 fn Gpu.let_go(mut gpu: Gpu) needs { Native, std.Unsafe } {
+    gpu.drop_overlay()
     if gpu.queue != 0 && gpu.fence != 0 { let _ = try gpu.wait_idle() }
     for t in gpu.targets { let o = t.object; sp.com.release(mut o) }
     for t in gpu.gray { let o = t.object; sp.com.release(mut o) }

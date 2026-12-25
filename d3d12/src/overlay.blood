@@ -1,0 +1,681 @@
+/// The frames of a resize drag, in an overlay: a transparent window as large as the desktop, which shows the app's window
+/// with everything Windows draws around it. The app's window is cloaked for as long, so every present is one whole
+/// picture and nothing can be out of step. win/src/drag.blood says when, and has the overlay's window.
+///
+/// [[Gpu.expect_drag]] while the pointer rests on a border, [[Gpu.prepare_drag]] and [[Gpu.show_drag]] before the first
+/// step, [[Gpu.place_drag]] and [[Gpu.render]] for every frame, [[Gpu.end_drag]] when the user lets go,
+/// [[Gpu.forget_drag]] when nothing came of it. When one of them fails the window is as it always was.
+///
+/// Taking over and handing back are two steps a frame apart, so that the window is never missing and never there twice:
+/// first the overlay shows the same picture above the window without its shadow, then it takes the shadow as the window
+/// is cloaked. At the end the window has the last frame before it comes back, and the overlay goes a little later.
+namespace sp.d3d12
+
+/// Where the window is, in pixels of the desktop.
+@derive(Copy)
+pub struct DragPlace {
+    pub overlay: u64
+    /// All monitors together
+    pub desktop: IntRect
+    /// The inside of the window
+    pub inside: IntRect
+    /// From the frame Windows draws to the inside
+    pub insets: IntRect
+    pub dpi: u32
+    pub dark: bool
+    /// The right or the bottom edge stays where it is, instead of the left or the top one
+    pub from_right: bool = false
+    pub from_bottom: bool = false
+}
+
+/// The window's title bar when Windows draws it, see `sp.win.TitleBar`. `face` ends with a 0.
+pub struct DragTitle {
+    pub text: Vec<u16>
+    pub face: Vec<u16>
+    pub size: f32
+    pub weight: i32
+    pub icon: i32
+    pub icon_end: i32
+    pub text_at: i32
+    pub buttons: i32
+}
+
+struct Overlay {
+    /// The window whose composition this is
+    window: u64 = 0
+    /// Of the helper, 0 without one
+    helper: u64 = 0
+    ready: bool = false
+    /// The last helper's
+    thread: u64 = 0
+    /// See [[HelperPart.item_at]]
+    item_at: u64 = 0
+    /// It can't work here
+    never: bool = false
+    /// See [[Gpu.is_blank]]
+    blank: bool = false
+
+    composition: u64 = 0
+    target: u64 = 0
+    visual: u64 = 0
+    chain: u64 = 0
+    waitable: u64 = 0
+    w: u32 = 0
+    h: u32 = 0
+    buffers: Vec<Texture> = []
+    /// What each buffer has in it, and whether that's known. Only this part is cleared and only what changes is presented,
+    /// so an overlay as large as the desktop costs no more than the window.
+    painted: [IntRect; 2] = [NO_AREA, NO_AREA]
+    known: [bool; 2] = [false, false]
+    turn: u64 = 0
+    /// The next present has to wait for the last one. The first wait succeeds at once.
+    due: bool = true
+
+    pipeline: u64 = 0
+    /// For frame.hlsl, and one rectangle behind that
+    numbers: u64 = 0
+    numbers_at: u64 = 0
+    numbers_size: u64 = 0
+    tile: Texture = .{}
+    tile_has: Tile = .{}
+    bar: Texture = .{}
+    /// The room for the text [[bar]] was made for, or -1 when the text fits
+    bar_room: i32 = 0
+    bar_text: i32 = 0
+    decor: Decor = .{}
+    title: Option<DragTitle> = .None
+    d2d: u64 = 0
+    dwrite: u64 = 0
+    /// The app's frame, before it's drawn into its place. While the overlay is on it's what [[Gpu.targets]] has.
+    content: Texture = .{}
+    place: DragPlace = .{ overlay: 0, desktop: NO_AREA, inside: NO_AREA, insets: NO_AREA, dpi: 96, dark: false }
+
+    shown: bool = false
+    /// The window is cloaked and frames go here
+    on: bool = false
+    /// What belongs to the window meanwhile
+    kept_chain: u64 = 0
+    kept_waitable: u64 = 0
+    kept_presented: bool = false
+    kept_targets: Vec<Texture> = []
+    kept_w: u32 = 0
+    kept_h: u32 = 0
+}
+
+const NO_AREA: IntRect = IntRect { l: 0, t: 0, r: 0, b: 0 }
+/// How wide and high the overlay's buffers are while no drag is near
+const IDLE: u32 = 8
+/// How long the first step of a drag waits for a picture of the window
+const PICTURE_MS: u64 = 300
+
+/// Frames go to the overlay at the moment.
+pub fn Gpu.is_dragged(gpu: Gpu) -> bool { gpu.overlay.on }
+
+/// Gets ready for a drag that may follow. Doesn't wait for anything.
+pub fn Gpu.expect_drag(mut gpu: Gpu, place: DragPlace) needs { Native, std.Unsafe } {
+    let o = gpu.overlay.never || gpu.overlay.on || gpu.device == 0 || gpu.hwnd == 0
+    if o || gpu.overlay.helper != 0 { return }
+    gpu.overlay.ready = false
+    if gpu.overlay.item_at == 0 { gpu.overlay.item_at = Drag.VirtualAlloc(0, 8, 0x3000, 4) }
+    if gpu.overlay.item_at == 0 { return }
+    if gpu.overlay.thread != 0 { let _ = Sys.close_handle(gpu.overlay.thread) }
+    gpu.overlay.helper = start_helper(gpu.hwnd, gpu.overlay.item_at, TileKey { dpi: place.dpi, round: true, dark: place.dark }, mut gpu.overlay.thread)
+    if (try gpu.span_overlay(place)) is .Err(_) {
+        gpu.overlay.never = true
+        gpu.drop_overlay()
+    }
+}
+
+/// Nothing came of it, or it's over: lets go of what it takes.
+pub fn Gpu.forget_drag(mut gpu: Gpu) needs { Native, std.Unsafe } {
+    if gpu.overlay.on { gpu.end_drag() }
+    if gpu.overlay.helper == 0 && gpu.overlay.w <= IDLE { return }
+    end_helper(mut gpu.overlay.helper)
+    if gpu.overlay.chain != 0 && (try gpu.size_overlay(IDLE, IDLE)) is .Err(_) { gpu.drop_overlay() }
+}
+
+/// Makes all that's needed to show the window as it is now. False when it can't be, then this drag goes on without.
+pub fn Gpu.prepare_drag(mut gpu: Gpu, place: DragPlace, move title: Option<DragTitle>) -> bool needs { Native, std.Unsafe } {
+    gpu.expect_drag(place)
+    if gpu.overlay.helper == 0 || gpu.targets.is_empty() || !gpu.has_size(place.inside) { return false }
+    if !gpu.overlay.ready {
+        if Sys.wait(helper_part(gpu.overlay.helper).done, 500) != 0 { return false }
+        if !helper_part(gpu.overlay.helper).good {
+            gpu.overlay.never = true
+            end_helper(mut gpu.overlay.helper)
+            return false
+        }
+        gpu.overlay.ready = true
+    }
+    gpu.overlay.title = move title
+    gpu.overlay.place = place
+    let done = try gpu.make_ready(place)
+    let ok = done is .Ok(true)
+    // The window is about to be cloaked, and pictures of that are no use
+    end_helper(mut gpu.overlay.helper)
+    if gpu.recording { let _ = try gpu.submit() }
+    if !ok && gpu.overlay.content.object != 0 {
+        gpu.retire(gpu.overlay.content)
+        gpu.overlay.content = .{}
+    }
+    ok
+}
+
+priv fn Gpu.make_ready(mut gpu: Gpu, place: DragPlace) -> bool needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    gpu.span_overlay(place)?
+    let i = place.insets
+    let fw = gpu.w.to_i32() + i.l + i.r
+    let fh = gpu.h.to_i32() + i.t + i.b
+    let corner = corner_side(fw, fh, i, place.dpi)
+    let bar = Option<BarPlace>.None
+    if gpu.overlay.title is .Some(t) { bar = .Some(BarPlace { icon: t.icon, icon_end: t.icon_end, buttons: t.buttons }) }
+    // Too narrow for its title bar, or a frame unlike any other
+    if bar is .Some(b) && (i.t <= i.l || fw < b.icon_end + b.buttons + 2 * corner) { return false }
+    if bar is .None && i.t > i.l { return false }
+    if corner < 2 { return false }
+
+    // The last frame, which the window shows now, and its corners
+    let low = IntRect { l: 0, t: std.num.max(gpu.h.to_i32() - (corner - i.b), 0), r: std.num.max(corner - i.l, 1), b: gpu.h.to_i32() }
+    let high = IntRect { l: 0, t: 0, r: std.num.max(corner - i.l, 1), b: std.num.max(corner - i.t, 1) }
+    let content = gpu.make_texture(gpu.w, gpu.h, 1, FMT_BGRA8, true)?
+    gpu.overlay.content = content
+    gpu.begin_commands()?
+    let from = gpu.targets[gpu.drawn]
+    gpu.barrier(from.object, from.state, STATE_COPY_SOURCE)
+    gpu.barrier(content.object, STATE_TARGET, STATE_COPY_DEST)
+    gpu.copy_all(from, content)
+    gpu.barrier(content.object, STATE_COPY_DEST, STATE_TARGET)
+    let low_buffer = gpu.ask_patch(from, low)?
+    let high_buffer = gpu.ask_patch(from, high)?
+    gpu.barrier(from.object, STATE_COPY_SOURCE, from.state)
+    gpu.submit()?
+    gpu.wait_for(gpu.fence_value)?
+    let low_patch = take_patch(low_buffer, low)?
+    let high_patch = take_patch(high_buffer, high)?
+
+    let began = Drag.GetTickCount64()
+    let after: u32 = 0
+    loop {
+        let spent = Drag.GetTickCount64() - began
+        if spent >= PICTURE_MS { return false }
+        let wish = HelperPart {
+            wish: WISH_PICTURE, w: fw, h: fh, top: std.num.max(i.t, corner), bottom: corner, after, ms: (PICTURE_MS - spent).to_u32(),
+            ..helper_part(gpu.overlay.helper)
+        }
+        if !ask_helper(gpu.overlay.helper, wish) { return false }
+        let got = gpu.right_tile(fw, fh)
+        if got.tile == 0 { return false }
+        after = got.number
+        let tile = tile_of(got.key)
+        let picture = WindowPicture {
+            at: got.picture, w: fw, h: fh, top: got.top, bottom: got.bottom, tile, tile_at: got.tile,
+        }
+        // It may be of the frame before the last one
+        let made = make_decor(picture, i, corner, low_patch, high_patch, bar)
+        if made is .None { continue }
+        gpu.overlay.decor = move made ?? return false
+        gpu.keep_texts(got)
+        gpu.begin_commands()?
+        gpu.retire(gpu.overlay.tile)
+        gpu.overlay.tile = gpu.make_texture(tile.side.to_u32(), tile.side.to_u32(), 1, FMT_R32F, false)?
+        gpu.overlay.tile_has = tile
+        gpu.fill_tile_texture(got.tile)?
+        let at = if gpu.overlay.title is .Some(t) { t.text_at } else { 0 }
+        gpu.put_numbers(decor_numbers(gpu.overlay.decor, tile, bar ?? BarPlace { icon: 0, icon_end: 0, buttons: 0 }, at))?
+        gpu.overlay.bar_room = std.i32.MIN
+        gpu.fit_title(fw)?
+        gpu.submit()?
+        return true
+    }
+}
+
+/// The helper's part with the right shadow in it. A window at the edge of the screen has no round corners, and which of
+/// the two shadows it has shows where a corner is cut off.
+priv fn Gpu.right_tile(gpu: Gpu, w: i32, h: i32) -> HelperPart needs { Native, std.Unsafe } {
+    let got = helper_part(gpu.overlay.helper)
+    let p = WindowPicture { at: got.picture, w, h, top: got.top, bottom: got.bottom, tile: tile_of(got.key), tile_at: got.tile }
+    let corner = p.alpha(0, h - 1)
+    if corner >= 0.98 {
+        if !got.key.round { return got }
+        let _ = ask_helper(gpu.overlay.helper, HelperPart { wish: WISH_TILE, key: TileKey { round: false, ..got.key }, ..got })
+        return helper_part(gpu.overlay.helper)
+    }
+    let off = if got.tile == 0 { 1.0 } else { (shadow_at(p.tile, p.tile_at, 0, h - 1, w, h) - corner).abs() }
+    if off <= 0.04 { return got }
+    let turned = TileKey { round: true, dark: !got.key.dark, ..got.key }
+    let _ = ask_helper(gpu.overlay.helper, HelperPart { wish: WISH_TILE, key: turned, ..got })
+    let other = helper_part(gpu.overlay.helper)
+    if other.tile != 0 && (shadow_at(tile_of(other.key), other.tile, 0, h - 1, w, h) - corner).abs() < off { return other }
+    let _ = ask_helper(gpu.overlay.helper, HelperPart { wish: WISH_TILE, key: TileKey { round: true, ..got.key }, ..other })
+    helper_part(gpu.overlay.helper)
+}
+
+/// The factories for text outlive the helper.
+priv fn Gpu.keep_texts(mut gpu: Gpu, part: HelperPart) needs { Native, std.Unsafe } {
+    if gpu.overlay.d2d != 0 || part.d2d == 0 || part.dwrite == 0 { return }
+    for f in [part.d2d, part.dwrite] { let _ = sp.com.Unknown.call_add_ref(sp.com.slot(f, 1), f) }
+    gpu.overlay.d2d = part.d2d
+    gpu.overlay.dwrite = part.dwrite
+}
+
+/// Puts the overlay on the screen in the window's place. The first step of the drag waits for it. False when it failed.
+pub fn Gpu.show_drag(mut gpu: Gpu) -> bool needs { Native, std.Unsafe } {
+    let done = try gpu.take_over()
+    if done is .Ok(_) { return true }
+    if gpu.recording { let _ = try gpu.submit() }
+    gpu.drop_overlay()
+    false
+}
+
+priv fn Gpu.take_over(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    let window = gpu.overlay.place.overlay
+    // Its first frame is there before it's shown. It leaves out what the window's own shadow shows through.
+    gpu.begin_commands()?
+    gpu.draw_overlay(gpu.overlay.content, false)?
+    gpu.submit()?
+    gpu.present_overlay()?
+    flush_screen()
+    let _ = Drag.ShowWindow(window, 8)
+    gpu.overlay.shown = true
+    flush_screen()
+    // The overlay's shadow comes as the window's goes, both at the beginning of one frame of the screen
+    gpu.begin_commands()?
+    gpu.draw_overlay(gpu.overlay.content, true)?
+    gpu.submit()?
+    gpu.wait_for(gpu.fence_value)?
+    flush_screen()
+    gpu.present_overlay()?
+    gpu.cloak(true)
+    gpu.overlay.on = true
+    gpu.overlay.kept_chain = gpu.swapchain
+    gpu.overlay.kept_waitable = gpu.waitable
+    gpu.overlay.kept_presented = gpu.presented
+    gpu.overlay.kept_targets = std.mem.take(mut gpu.targets)
+    gpu.overlay.kept_w = gpu.w
+    gpu.overlay.kept_h = gpu.h
+    // Without a swapchain a frame is drawn into one texture
+    gpu.swapchain = 0
+    gpu.waitable = gpu.overlay.waitable
+    gpu.presented = true
+    gpu.targets.push(gpu.overlay.content)
+    gpu.overlay.content = .{}
+    gpu.drawn = 0
+}
+
+/// Where the window is by now. The frames that follow keep to its edge that doesn't move, whatever size they have.
+pub fn Gpu.place_drag(mut gpu: Gpu, place: DragPlace) { gpu.overlay.place = place }
+
+/// The window lost its last frame and needs another one, although nothing changed.
+pub fn Gpu.is_blank(gpu: Gpu) -> bool { gpu.overlay.blank }
+
+/// The size of the last frame
+pub fn Gpu.has_size(gpu: Gpu, inside: IntRect) -> bool {
+    gpu.w.to_i32() == inside.r - inside.l && gpu.h.to_i32() == inside.b - inside.t
+}
+
+/// Gives the last frame back to the window and hides the overlay.
+pub fn Gpu.end_drag(mut gpu: Gpu) needs { Native, std.Unsafe } {
+    if !gpu.overlay.on { return }
+    gpu.overlay.due = gpu.presented
+    let done = try gpu.hand_back()
+    if done is .Err(_) && gpu.recording { let _ = try gpu.submit() }
+    if done is .Err(_) { gpu.drop_overlay() } else { gpu.forget_drag() }
+}
+
+priv fn Gpu.hand_back(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    let content = gpu.return_window()
+    gpu.overlay.content = content
+    let w = content.w
+    let h = content.h
+    if gpu.overlay.kept_presented { let _ = Sys.wait(gpu.waitable, 50) }
+    gpu.resize(w, h)?
+    gpu.present_copy(content)?
+    // The shadow goes back first, as the window comes
+    gpu.begin_commands()?
+    gpu.draw_overlay(content, false)?
+    gpu.submit()?
+    gpu.wait_for(gpu.fence_value)?
+    flush_screen()
+    gpu.present_overlay()?
+    gpu.cloak(false)
+    // Windows doesn't have to take frames of a window that nobody sees, so it gets this one again
+    let _ = Sys.wait(gpu.waitable, 50)
+    gpu.present_copy(content)?
+    gpu.presented = true
+    for _ in 0..3 { flush_screen() }
+    let _ = Drag.ShowWindow(gpu.overlay.place.overlay, 0)
+    gpu.overlay.shown = false
+    gpu.retire(content)
+    gpu.overlay.content = .{}
+    // Or the next drag would begin with this one's last picture
+    for _ in 0..2 {
+        gpu.begin_commands()?
+        let i = gpu.overlay.turn
+        let b = gpu.overlay.buffers[i]
+        gpu.barrier(b.object, STATE_PRESENT, STATE_TARGET)
+        gpu.clear_overlay()
+        gpu.barrier(b.object, STATE_TARGET, STATE_PRESENT)
+        gpu.submit()?
+        gpu.overlay.painted[i] = NO_AREA
+        gpu.overlay.known = [i == 0, i == 1]
+        gpu.present_overlay()?
+    }
+}
+
+/// The window's own swapchain is the renderer's again. Returns the texture the frames went to.
+priv fn Gpu.return_window(mut gpu: Gpu) -> Texture {
+    let content = if gpu.targets.is_empty() { Texture {} } else { gpu.targets[0] }
+    gpu.overlay.on = false
+    gpu.swapchain = gpu.overlay.kept_chain
+    gpu.waitable = gpu.overlay.kept_waitable
+    gpu.targets = std.mem.take(mut gpu.overlay.kept_targets)
+    gpu.w = gpu.overlay.kept_w
+    gpu.h = gpu.overlay.kept_h
+    gpu.overlay.kept_chain = 0
+    gpu.overlay.kept_waitable = 0
+    // What it was isn't known here. This draws it again.
+    gpu.background = sp.NO_COLOR
+    content
+}
+
+/// Lets go of everything at once, also after the device was lost. The window never stays cloaked without the overlay.
+fn Gpu.drop_overlay(mut gpu: Gpu) needs { Native, std.Unsafe } {
+    let on = gpu.overlay.on
+    if on {
+        gpu.overlay.content = gpu.return_window()
+        gpu.presented = false
+        // The frame that follows has another size than these
+        gpu.w = 1
+        gpu.h = 1
+    }
+    if on || gpu.overlay.shown { gpu.cloak(false) }
+    if gpu.overlay.shown { let _ = Drag.ShowWindow(gpu.overlay.place.overlay, 0) }
+    end_helper(mut gpu.overlay.helper)
+    if gpu.queue != 0 && gpu.fence != 0 { let _ = try gpu.wait_idle() }
+    let o = std.mem.replace(mut gpu.overlay, .{})
+    for t in o.buffers { gpu.free_now(t) }
+    for t in [o.tile, o.bar, o.content] { gpu.free_now(t) }
+    if o.waitable != 0 { let _ = Sys.close_handle(o.waitable) }
+    for x in [o.visual, o.target, o.composition, o.chain, o.pipeline, o.numbers, o.d2d, o.dwrite] {
+        let x = x
+        sp.com.release(mut x)
+    }
+    gpu.overlay.never = o.never
+    gpu.overlay.thread = o.thread
+    gpu.overlay.item_at = o.item_at
+    gpu.overlay.blank = on
+    if gpu.fence != 0 { gpu.collect() }
+}
+
+/// When the window goes. A helper that still runs keeps the memory it writes into.
+fn Gpu.free_item(mut gpu: Gpu) needs { Native, std.Unsafe } {
+    let o = (gpu.overlay.thread, gpu.overlay.item_at)
+    if o.0 != 0 && Sys.wait(o.0, 0) == 0 {
+        let item = std.ffi.Ptr.from_raw<u64>(o.1).read()
+        sp.com.release(mut item)
+        let _ = Drag.VirtualFree(o.1, 0, 0x8000)
+    }
+    if o.0 != 0 { let _ = Sys.close_handle(o.0) }
+    gpu.overlay.thread = 0
+    gpu.overlay.item_at = 0
+}
+
+/// Of a texture the card doesn't use any more
+priv fn Gpu.free_now(mut gpu: Gpu, t: Texture) needs { Native, std.Unsafe } {
+    if t.object != 0 { gpu.retired.push(Retired { texture: t, fence: 0 }) }
+}
+
+priv fn Gpu.cloak(gpu: Gpu, on: bool) needs { Drag } {
+    let value: i32 = if on { 1 } else { 0 }
+    let _ = Drag.DwmSetWindowAttribute(gpu.hwnd, 13, mut value, 4)
+}
+
+/// Waits until Windows has put its next frame together.
+fn flush_screen() needs { Drag } { let _ = Drag.DwmFlush() }
+
+// ---- The overlay's buffers ----
+
+/// Makes them as large as the desktop.
+priv fn Gpu.span_overlay(mut gpu: Gpu, place: DragPlace) needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    if gpu.overlay.chain == 0 || gpu.overlay.window != place.overlay { gpu.make_overlay(place.overlay)? }
+    let w = std.num.min(std.num.max(place.desktop.r - place.desktop.l, 1), MOST_PIXELS.to_i32())
+    let h = std.num.min(std.num.max(place.desktop.b - place.desktop.t, 1), MOST_PIXELS.to_i32())
+    gpu.size_overlay(w.to_u32(), h.to_u32())?
+}
+
+priv fn Gpu.make_overlay(mut gpu: Gpu, window: u64) needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    let make = Drag.GetProcAddress(system_library(LIB_DCOMP), b"DCompositionCreateDevice\0")
+    if make == 0 || window == 0 { fail sp.com.Failed { code: 0x8000_4001, what: "DirectComposition" } }
+    gpu.overlay.window = window
+    let desc = SwapDesc {
+        w: IDLE, h: IDLE, format: FMT_BGRA8, usage: 0x20, buffers: 2, scaling: 0, effect: 3, alpha: 1, flags: SWAP_FLAGS,
+    }
+    let first: u64 = 0
+    sp.com.check(DragCalls.chain_for_composition(sp.com.slot(gpu.factory, 24), gpu.factory, gpu.queue, desc, 0, mut first),
+        "CreateSwapChainForComposition")?
+    gpu.overlay.chain = sp.com.query(first, IID_SWAPCHAIN3, "IDXGISwapChain3")?
+    sp.com.release(mut first)
+    let chain = gpu.overlay.chain
+    sp.com.check(Calls.set_latency(sp.com.slot(chain, 31), chain, 1), "SetMaximumFrameLatency")?
+    gpu.overlay.waitable = Calls.get_u64(sp.com.slot(chain, 33), chain)
+    gpu.overlay.w = IDLE
+    gpu.overlay.h = IDLE
+    gpu.take_buffers()?
+    sp.com.check(DragCalls.make_composition(make, 0, IID_COMPOSITION, mut gpu.overlay.composition), "DCompositionCreateDevice")?
+    let c = gpu.overlay.composition
+    sp.com.check(DragCalls.target_for(sp.com.slot(c, 6), c, window, 1, mut gpu.overlay.target), "CreateTargetForHwnd")?
+    sp.com.check(DragCalls.get_object(sp.com.slot(c, 7), c, mut gpu.overlay.visual), "CreateVisual")?
+    let v = gpu.overlay.visual
+    sp.com.check(DragCalls.set_object(sp.com.slot(v, 15), v, chain), "SetContent")?
+    sp.com.check(DragCalls.set_object(sp.com.slot(gpu.overlay.target, 3), gpu.overlay.target, v), "SetRoot")?
+    sp.com.check(DragCalls.code(sp.com.slot(c, 3), c), "Commit")?
+    gpu.make_frame_pipeline()?
+}
+
+fn Gpu.make_frame_pipeline(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    if gpu.pass_vs.is_empty() { gpu.pass_vs.push_bytes(BLUR_VS) }
+    gpu.overlay.pipeline = gpu.make_pipeline(gpu.pass_vs, FRAME_PS, FMT_BGRA8, REPLACE)?
+}
+
+priv fn Gpu.size_overlay(mut gpu: Gpu, w: u32, h: u32) needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    if gpu.overlay.w == w && gpu.overlay.h == h && gpu.overlay.buffers.len() == 2 { return }
+    gpu.wait_idle()?
+    while (try gpu.overlay.buffers.pop()).ok() is .Some(t) { gpu.free_now(t) }
+    gpu.collect()
+    let chain = gpu.overlay.chain
+    sp.com.check(Calls.resize_buffers(sp.com.slot(chain, 13), chain, 2, w, h, FMT_BGRA8, SWAP_FLAGS), "ResizeBuffers")?
+    gpu.overlay.w = w
+    gpu.overlay.h = h
+    gpu.take_buffers()?
+}
+
+priv fn Gpu.take_buffers(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    let chain = gpu.overlay.chain
+    gpu.overlay.turn = Calls.get_u32(sp.com.slot(chain, 36), chain).to_u64()
+    gpu.overlay.known = [false, false]
+    for i in 0u32..2 {
+        let t = Texture { w: gpu.overlay.w, h: gpu.overlay.h, format: FMT_BGRA8, state: STATE_PRESENT }
+        sp.com.check(Calls.get_buffer(sp.com.slot(chain, 9), chain, i, IID_RESOURCE, mut t.object), "GetBuffer")?
+        gpu.view_texture(mut t, true)?
+        gpu.overlay.buffers.push(t)
+    }
+}
+
+// ---- Drawing ----
+
+/// Clears what the next buffer has in it.
+priv fn Gpu.clear_overlay(gpu: Gpu) needs { Native, std.Unsafe } {
+    let i = gpu.overlay.turn
+    let old = gpu.overlay.painted[i]
+    let all = IntRect { l: 0, t: 0, r: gpu.overlay.w.to_i32(), b: gpu.overlay.h.to_i32() }
+    if gpu.overlay.known[i] && old.r <= old.l { return }
+    Calls.clear_target(sp.com.slot(gpu.list, 48), gpu.list, gpu.view_at(gpu.overlay.buffers[i].view), sp.CLEAR, 1,
+        if gpu.overlay.known[i] { old } else { all })
+}
+
+/// Records the picture of the window with `content` in it. Call [[Gpu.present_overlay]] once that's sent.
+fn Gpu.draw_overlay(mut gpu: Gpu, content: Texture, shadow: bool) needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    let place = gpu.overlay.place
+    let i = place.insets
+    let w = content.w.to_i32()
+    let h = content.h.to_i32()
+    let fw = w + i.l + i.r
+    let fh = h + i.t + i.b
+    let x = (if place.from_right { place.inside.r - w } else { place.inside.l }) - i.l - place.desktop.l
+    let y = (if place.from_bottom { place.inside.b - h } else { place.inside.t }) - i.t - place.desktop.t
+    gpu.fit_title(fw)?
+    let t = gpu.overlay.tile_has
+    let area = IntRect {
+        l: std.num.max(x - t.l, 0), t: std.num.max(y - t.t, 0),
+        r: std.num.min(x + fw + t.r, gpu.overlay.w.to_i32()), b: std.num.min(y + fh + t.b, gpu.overlay.h.to_i32()),
+    }
+    let b = gpu.overlay.buffers[gpu.overlay.turn]
+    gpu.barrier(b.object, STATE_PRESENT, STATE_TARGET)
+    gpu.barrier(content.object, STATE_TARGET, STATE_READ)
+    gpu.clear_overlay()
+    if area.r > area.l && area.b > area.t {
+        gpu.set_target(b.view, gpu.overlay.w, gpu.overlay.h)
+        Calls.set_scissor(sp.com.slot(gpu.list, 22), gpu.list, 1, area)
+        gpu.set_pipeline(gpu.overlay.pipeline)
+        Calls.set_u32(sp.com.slot(gpu.list, 20), gpu.list, 4)
+        let card = Calls.get_u64(sp.com.slot(gpu.overlay.numbers, 11), gpu.overlay.numbers)
+        Calls.set_root_u64(sp.com.slot(gpu.list, 40), gpu.list, 2, card)
+        gpu.set_constants(Constants {
+            origin_x: x.to_f32(), origin_y: y.to_f32(), first: content.slot, numbers: gpu.overlay.tile.slot,
+            px: if shadow { 1.0 } else { 0.0 },
+            gamma: [fw.to_f32(), fh.to_f32(), gpu.overlay.bar.slot.to_f32(), gpu.overlay.bar_text.to_f32()],
+        })
+        Calls.draw(sp.com.slot(gpu.list, 12), gpu.list, 3, 1, 0, 0)
+    } else { area = NO_AREA }
+    gpu.barrier(b.object, STATE_TARGET, STATE_PRESENT)
+    gpu.barrier(content.object, STATE_READ, STATE_TARGET)
+    gpu.overlay.painted[gpu.overlay.turn] = area
+    gpu.overlay.known[gpu.overlay.turn] = true
+}
+
+/// Shows what was drawn. Only the part that has changed since the frame before is presented.
+fn Gpu.present_overlay(mut gpu: Gpu) needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    let chain = gpu.overlay.chain
+    if gpu.overlay.due { let _ = Sys.wait(gpu.overlay.waitable, 50) }
+    gpu.overlay.due = true
+    let i = gpu.overlay.turn
+    let a = gpu.overlay.painted[i]
+    let b = gpu.overlay.painted[1 - i]
+    let part = if b.r <= b.l { a } else if a.r <= a.l { b } else { IntRect {
+        l: std.num.min(a.l, b.l), t: std.num.min(a.t, b.t), r: std.num.max(a.r, b.r), b: std.num.max(a.b, b.b),
+    } }
+    let code: i32 = 0
+    if gpu.overlay.known[1 - i] && part.r > part.l && gpu.overlay.numbers_at != 0 {
+        let at = gpu.overlay.numbers_at + gpu.overlay.numbers_size
+        std.ffi.MutPtr.from_raw<IntRect>(at).write(part)
+        code = DragCalls.present_part(sp.com.slot(chain, 22), chain, 1, 0, PresentPart { rects: at })
+    } else { code = Calls.present(sp.com.slot(chain, 8), chain, 1, 0) }
+    sp.com.check(code, "Present")?
+    gpu.overlay.turn = 1 - i
+}
+
+/// Draws the title for a frame of this width, unless the last one still fits.
+priv fn Gpu.fit_title(mut gpu: Gpu, fw: i32) needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    let room: i32 = 0
+    let text = TitleText {}
+    if gpu.overlay.title is .Some(t) {
+        room = std.num.max(fw - t.buttons - t.text_at, 0)
+        let had = gpu.overlay.bar_room
+        if had == room || (had < 0 && had != std.i32.MIN && 0 - had <= room) { return }
+        let rows = gpu.overlay.decor.bar.rows
+        let m = gpu.overlay.decor.bar.behind[(rows / 2).to_u64()]
+        let font = TitleFont { size: t.size, weight: t.weight, w: room.to_f32(), h: rows.to_f32() }
+        text = draw_title(gpu.overlay.d2d, gpu.overlay.dwrite, t.text, t.face, font, gpu.overlay.decor.bar.ink,
+            sp.Color { r: m[0], g: m[1], b: m[2], a: 1.0 }) ?? fail sp.com.Failed { code: 0x8000_4005, what: "the title" }
+    } else {
+        gpu.overlay.bar_text = 0
+        return
+    }
+    let (w, pixels) = bar_pixels(gpu.overlay.decor.bar, text)
+    gpu.retire(gpu.overlay.bar)
+    gpu.overlay.bar = gpu.make_texture(w.to_u32(), gpu.overlay.decor.bar.rows.to_u32(), 1, FMT_RGBA8, false)?
+    let up = gpu.fill_later(gpu.overlay.bar)?
+    let row = w.to_u64() * 4
+    for y in 0..up.rows { Sys.copy_bytes(up.at + y * up.pitch, pixels[y * row..(y + 1) * row], row) }
+    gpu.overlay.bar_text = text.w
+    // It's the same in every room it fits into, down to its own width
+    gpu.overlay.bar_room = if text.whole { 0 - std.num.max(text.w, 1) } else { room }
+}
+
+/// Where the pixels go that will be in a texture, before the commands are sent.
+@derive(Copy)
+priv struct Upload { at: u64, pitch: u64, rows: u64 }
+
+/// Fills a texture of 4 bytes a pixel that was just made with what the caller writes into the result.
+priv fn Gpu.fill_later(mut gpu: Gpu, t: Texture) -> Upload needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    let pitch = round_up(t.w.to_u64() * 4, 256)
+    let buffer = gpu.make_buffer(pitch * t.h.to_u64(), HEAP_UPLOAD, STATE_GENERIC_READ)?
+    gpu.retire(Texture { object: buffer })
+    let at = map_buffer(buffer)?
+    let place = CopyPlace { resource: buffer, kind: 1, format: t.format, w: t.w, h: t.h, depth: 1, pitch: pitch.to_u32() }
+    Calls.copy_texture(sp.com.slot(gpu.list, 16), gpu.list, CopyPlace { resource: t.object, kind: 0 }, 0, 0, 0, place,
+        Box3 { l: 0, t: 0, r: t.w, b: t.h })
+    gpu.barrier(t.object, STATE_COPY_DEST, STATE_READ)
+    Upload { at, pitch, rows: t.h.to_u64() }
+}
+
+fn Gpu.fill_tile_texture(mut gpu: Gpu, from: u64) needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    let up = gpu.fill_later(gpu.overlay.tile)?
+    let row = gpu.overlay.tile.w.to_u64() * 4
+    for y in 0..up.rows { Drag.copy(up.at + y * up.pitch, from + y * row, row) }
+}
+
+fn Gpu.put_numbers(mut gpu: Gpu, numbers: Vec<[f32; 4]>) needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    if gpu.overlay.numbers != 0 { gpu.retire(Texture { object: gpu.overlay.numbers }) }
+    gpu.overlay.numbers = 0
+    gpu.overlay.numbers_at = 0
+    let bytes = numbers.len() * 16
+    gpu.overlay.numbers = gpu.make_buffer(bytes + 16, HEAP_UPLOAD, STATE_GENERIC_READ)?
+    gpu.overlay.numbers_at = map_buffer(gpu.overlay.numbers)?
+    gpu.overlay.numbers_size = bytes
+    Sys.copy_data(gpu.overlay.numbers_at, numbers, bytes)
+}
+
+priv fn Gpu.copy_all(gpu: Gpu, from: Texture, to: Texture) needs { Native, std.Unsafe } {
+    Calls.copy_texture(sp.com.slot(gpu.list, 16), gpu.list, CopyPlace { resource: to.object, kind: 0 }, 0, 0, 0,
+        CopyPlace { resource: from.object, kind: 0 }, Box3 { l: 0, t: 0, r: to.w, b: to.h })
+}
+
+/// Puts a texture of its size into the window.
+priv fn Gpu.present_copy(mut gpu: Gpu, from: Texture) needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    gpu.begin_commands()?
+    gpu.drawn = Calls.get_u32(sp.com.slot(gpu.swapchain, 36), gpu.swapchain).to_u64()
+    let to = gpu.targets[gpu.drawn]
+    gpu.barrier(from.object, STATE_TARGET, STATE_COPY_SOURCE)
+    gpu.barrier(to.object, to.state, STATE_COPY_DEST)
+    gpu.copy_all(from, to)
+    gpu.barrier(to.object, STATE_COPY_DEST, STATE_PRESENT)
+    gpu.barrier(from.object, STATE_COPY_SOURCE, STATE_TARGET)
+    gpu.targets[gpu.drawn].state = STATE_PRESENT
+    gpu.submit()?
+    sp.com.check(Calls.present(sp.com.slot(gpu.swapchain, 8), gpu.swapchain, 1, 0), "Present")?
+}
+
+/// Copies a part of a texture to where [[take_patch]] can read it.
+fn Gpu.ask_patch(gpu: Gpu, from: Texture, part: IntRect) -> u64 needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    let w = (part.r - part.l).to_u32()
+    let h = (part.b - part.t).to_u32()
+    let pitch = round_up(w.to_u64() * 4, 256)
+    let buffer = gpu.make_buffer(pitch * h.to_u64(), HEAP_READBACK, STATE_COPY_DEST)?
+    let to = CopyPlace { resource: buffer, kind: 1, format: from.format, w, h, depth: 1, pitch: pitch.to_u32() }
+    Calls.copy_texture(sp.com.slot(gpu.list, 16), gpu.list, to, 0, 0, 0, CopyPlace { resource: from.object, kind: 0 },
+        Box3 { l: part.l.to_u32(), t: part.t.to_u32(), r: part.r.to_u32(), b: part.b.to_u32() })
+    buffer
+}
+
+fn take_patch(buffer: u64, part: IntRect) -> Patch needs { Native, std.Unsafe } fails { sp.com.Failed } {
+    let w = part.r - part.l
+    let h = part.b - part.t
+    let row = w.to_u64() * 4
+    let out = Patch { x: part.l, y: part.t, w, h, pixels: Vec.filled(row * h.to_u64(), 0) }
+    let at = map_buffer(buffer)?
+    for y in 0..h.to_u64() { Sys.copy_out(mut out.pixels.slice_mut(y * row, (y + 1) * row), at + y * round_up(row, 256), row) }
+    let buffer = buffer
+    sp.com.release(mut buffer)
+    out
+}

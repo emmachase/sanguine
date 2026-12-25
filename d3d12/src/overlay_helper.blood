@@ -1,0 +1,369 @@
+/// A thread that gets ready for a drag while the pointer rests on a border, because that takes some 100 ms: it captures
+/// the window as Windows shows it, frame and all, makes the shadow's tile and wakes Direct2D. It uses no heap of Blood's.
+namespace sp.d3d12
+
+/// At the beginning of the memory both threads use. The helper sets `done` when it's ready. From then on the app's thread
+/// writes a wish and sets `ask`, and the helper does it and sets `done`, so neither touches it while the other does.
+/// After `end` everything belongs to the helper, which cleans up, so the app never waits for that.
+@derive(Copy)
+@repr(C)
+struct HelperPart {
+    window: u64 = 0
+    /// Where [[capture_item]] is once there is one, in memory that outlives the helper
+    item_at: u64 = 0
+    ask: u64 = 0
+    done: u64 = 0
+    end: u64 = 0
+    wish: u32 = 0
+    /// It worked. Before the first wish: windows can be captured here.
+    good: bool = false
+    /// [[WISH_PICTURE]]: a picture of this size that is newer than `after`, at most `ms` from now
+    w: i32 = 0
+    h: i32 = 0
+    /// The rows at the top and at the bottom that are wanted. One from the middle comes after them.
+    top: i32 = 0
+    bottom: i32 = 0
+    after: u32 = 0
+    ms: u32 = 0
+    /// The picture's rows, BGRA, `w` wide without gaps, and its number
+    picture: u64 = 0
+    picture_size: u64 = 0
+    number: u32 = 0
+    key: TileKey = .{}
+    /// [[tile_of]] `key`
+    tile: u64 = 0
+    /// Factories, which only the app's thread uses
+    d2d: u64 = 0
+    dwrite: u64 = 0
+}
+
+const WISH_PICTURE: u32 = 1
+const WISH_TILE: u32 = 2
+
+fn helper_part(mem: u64) -> HelperPart needs { std.Unsafe } { std.ffi.Ptr.from_raw<HelperPart>(mem).read() }
+fn set_helper(mem: u64, part: HelperPart) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<HelperPart>(mem).write(part) }
+
+/// The window as something to capture. Windows opens a connection for each of these that stays open until the program
+/// ends, so there's one for a window and all its drags. 0 when it can't be captured.
+fn capture_item(window: u64) -> u64 needs { Native, std.Unsafe } {
+    let items = factory_of(system_library(LIB_COMBASE), CLASS_ITEM, IID_ITEM_FOR_WINDOW)
+    if items == 0 { return 0 }
+    let item: u64 = 0
+    if DragCalls.item_for(sp.com.slot(items, 3), items, window, IID_ITEM, mut item) < 0 { item = 0 }
+    sp.com.release(mut items)
+    item
+}
+
+/// Starts one for a window, and says which thread it is. 0 when that fails.
+fn start_helper(window: u64, item_at: u64, key: TileKey, mut thread: u64) -> u64 needs { Native, std.Unsafe } {
+    let mem = Drag.VirtualAlloc(0, 4096, 0x3000, 4)
+    if mem == 0 { return 0 }
+    set_helper(mem, HelperPart {
+        window, item_at, key, ask: Sys.create_event(0, 0, 0, 0), done: Sys.create_event(0, 0, 0, 0), end: Sys.create_event(0, 1, 0, 0),
+    })
+    let id: u32 = 0
+    thread = Drag.CreateThread(0, 0, Drag.helper_address().raw(), mem, 0, mut id)
+    if thread == 0 {
+        free_helper(helper_part(mem), mem)
+        return 0
+    }
+    mem
+}
+
+/// COM ends with the last thread that uses it, and what Windows still does for a capture at that time would crash. So it
+/// stays, from the first helper on.
+fn keep_com() needs { Native, std.Unsafe } {
+    let keep = Drag.GetProcAddress(system_library(LIB_COMBASE), b"CoIncrementMTAUsage\0")
+    let cookie: u64 = 0
+    if keep != 0 { let _ = DragCalls.keep_com(keep, mut cookie) }
+}
+
+/// Asks the helper, which has to be ready, and waits for its answer. False when it couldn't do it.
+fn ask_helper(mem: u64, part: HelperPart) -> bool needs { Native, std.Unsafe } {
+    set_helper(mem, part)
+    let _ = Drag.SetEvent(part.ask)
+    Sys.wait(part.done, 2000) == 0 && helper_part(mem).good
+}
+
+fn end_helper(mut mem: u64) needs { Native, std.Unsafe } {
+    if mem != 0 { let _ = Drag.SetEvent(helper_part(mem).end) }
+    mem = 0
+}
+
+fn free_helper(part: HelperPart, mem: u64) needs { Native, std.Unsafe } {
+    let d2d = part.d2d
+    let dwrite = part.dwrite
+    sp.com.release(mut d2d)
+    sp.com.release(mut dwrite)
+    for at in [part.tile, part.picture, mem] { if at != 0 { let _ = Drag.VirtualFree(at, 0, 0x8000) } }
+    for h in [part.ask, part.done, part.end] { let _ = Sys.close_handle(h) }
+}
+
+/// The capture of a window.
+@derive(Copy)
+struct Grab {
+    device: u64 = 0
+    context: u64 = 0
+    rt_device: u64 = 0
+    pool: u64 = 0
+    session: u64 = 0
+    /// The size its pictures can have
+    size: u64 = 0
+    /// The newest picture, its size and number
+    frame: u64 = 0
+    frame_size: u64 = 0
+    number: u32 = 0
+}
+
+@target(os: "windows")
+@c_fn("sp_drag_helper")
+pub fn sp_drag_helper(mem: u64) -> u32 {
+    provide { std.Unsafe } { provide { Native } {
+        let part = helper_part(mem)
+        let combase = system_library(LIB_COMBASE)
+        let init = Drag.GetProcAddress(combase, b"RoInitialize\0")
+        // Any thread may use what this one makes
+        let inside = init != 0 && DragCalls.ro_init(init, 1) >= 0
+        let grab: Grab = .{}
+        let kept = std.ffi.MutPtr.from_raw<u64>(part.item_at)
+        let item = std.ffi.Ptr.from_raw<u64>(part.item_at).read()
+        if item == 0 {
+            keep_com()
+            item = capture_item(part.window)
+            kept.write(item)
+        }
+        let grabbed = item != 0 && grab.start(item, 0)
+        part.good = grabbed
+        // The first picture takes a while anyway
+        make_tile(mut part)
+        warm_text(mut part)
+        set_helper(mem, part)
+        let _ = Drag.SetEvent(part.done)
+        while Sys.wait(part.end, 0) != 0 {
+            // Pictures wait in the pool, and it has room for two, so they're taken out all the time
+            if Sys.wait(part.ask, 8) != 0 {
+                if grabbed { grab.take_newest() }
+                continue
+            }
+            let now = helper_part(mem)
+            now.good = false
+            match now.wish {
+                WISH_PICTURE => if grabbed { now.good = grab.picture(item, mut now) },
+                WISH_TILE => {
+                    make_tile(mut now)
+                    now.good = now.tile != 0
+                },
+                _ => {},
+            }
+            set_helper(mem, now)
+            let _ = Drag.SetEvent(now.done)
+        }
+        grab.stop()
+        if inside {
+            let end = Drag.GetProcAddress(combase, b"RoUninitialize\0")
+            if end != 0 { DragCalls.ro_end(end) }
+        }
+        free_helper(helper_part(mem), mem)
+    } }
+    0
+}
+
+fn make_tile(mut part: HelperPart) needs { Native, std.Unsafe } {
+    if part.tile != 0 { let _ = Drag.VirtualFree(part.tile, 0, 0x8000) }
+    part.tile = Drag.VirtualAlloc(0, tile_bytes(tile_of(part.key)), 0x3000, 4)
+    if part.tile != 0 { fill_tile(part.key, part.tile) }
+}
+
+/// Loads Direct2D and DirectWrite, which stay loaded.
+fn warm_text(mut part: HelperPart) needs { Native, std.Unsafe } {
+    let d2d = Drag.GetProcAddress(system_library(LIB_D2D1), b"D2D1CreateFactory\0")
+    let dwrite = Drag.GetProcAddress(system_library(LIB_DWRITE), b"DWriteCreateFactory\0")
+    if d2d == 0 || dwrite == 0 { return }
+    if DragCalls.make_d2d(d2d, 0, IID_D2D, 0, mut part.d2d) < 0 { part.d2d = 0 }
+    if DragCalls.make_dwrite(dwrite, 0, IID_DWRITE, mut part.dwrite) < 0 { part.dwrite = 0 }
+    if part.dwrite == 0 { return }
+    // The first text of a program looks for the font, which takes long
+    let face: [u16; 9] = ['S', 'e', 'g', 'o', 'e', ' ', 'U', 'I', 0]
+    let format: u64 = 0
+    let layout: u64 = 0
+    let size: TextSize = .{}
+    if DragCalls.text_format(sp.com.slot(part.dwrite, 15), part.dwrite, face, 0, 400, 0, 5, 12.0, TITLE_LOCALE, mut format) >= 0
+        && DragCalls.text_layout(sp.com.slot(part.dwrite, 18), part.dwrite, face, 8, format, 1000.0, 20.0, mut layout) >= 0 {
+        let _ = DragCalls.text_size(sp.com.slot(layout, 60), layout, mut size)
+    }
+    sp.com.release(mut layout)
+    sp.com.release(mut format)
+}
+
+/// Pictures can be as large as `size`, or as the window was when nothing is known yet.
+fn Grab.start(mut g: Grab, item: u64, size: u64) -> bool needs { Native, std.Unsafe } {
+    if g.open(item, size) { return true }
+    g.stop()
+    false
+}
+
+/// Begins to capture. Fails where Windows would draw a yellow border around the window for it, before Windows 11.
+fn Grab.open(mut g: Grab, item: u64, size: u64) -> bool needs { Native, std.Unsafe } {
+    let combase = system_library(LIB_COMBASE)
+    let d3d11 = system_library(LIB_D3D11)
+    let create = Drag.GetProcAddress(d3d11, b"D3D11CreateDevice\0")
+    let wrap = Drag.GetProcAddress(d3d11, b"CreateDirect3D11DeviceFromDXGIDevice\0")
+    if create == 0 || wrap == 0 { return false }
+    // A hardware device that can do BGRA
+    if DragCalls.device11(create, 0, 1, 0, 0x20, 0, 0, 7, mut g.device, 0, mut g.context) < 0 { return false }
+    // Windows puts the pictures into the pool with this device, on another thread
+    let guard: u64 = 0
+    if sp.com.Unknown.call_query(sp.com.slot(g.device, 0), g.device, IID_MULTITHREAD, mut guard) < 0 { return false }
+    let _ = DragCalls.set_bool(sp.com.slot(guard, 5), guard, 1)
+    sp.com.release(mut guard)
+    let dxgi: u64 = 0
+    let inspectable: u64 = 0
+    if sp.com.Unknown.call_query(sp.com.slot(g.device, 0), g.device, IID_DXGI_DEVICE, mut dxgi) < 0 { return false }
+    let _ = DragCalls.rt_device(wrap, dxgi, mut inspectable)
+    sp.com.release(mut dxgi)
+    if inspectable == 0 { return false }
+    let _ = sp.com.Unknown.call_query(sp.com.slot(inspectable, 0), inspectable, IID_RT_DEVICE, mut g.rt_device)
+    sp.com.release(mut inspectable)
+
+    g.size = size
+    if size == 0 && DragCalls.get_size(sp.com.slot(item, 7), item, mut g.size) < 0 { return false }
+    let pools = factory_of(combase, CLASS_POOL, IID_POOLS)
+    if pools == 0 { return false }
+    let _ = DragCalls.make_pool(sp.com.slot(pools, 6), pools, g.rt_device, 87, 2, g.size, mut g.pool)
+    sp.com.release(mut pools)
+    if g.pool == 0 { return false }
+    if DragCalls.make_from(sp.com.slot(g.pool, 10), g.pool, item, mut g.session) < 0 { return false }
+    if !set_session(g.session, IID_SESSION3, 0) { return false }
+    let _ = set_session(g.session, IID_SESSION2, 0)
+    DragCalls.code(sp.com.slot(g.session, 6), g.session) >= 0
+}
+
+/// `IsBorderRequired` or `IsCursorCaptureEnabled`, by the interface.
+fn set_session(session: u64, iid: sp.com.Guid, on: u32) -> bool needs { Native, std.Unsafe } {
+    let more: u64 = 0
+    if sp.com.Unknown.call_query(sp.com.slot(session, 0), session, iid, mut more) < 0 { return false }
+    let done = DragCalls.set_bool(sp.com.slot(more, 7), more, on)
+    sp.com.release(mut more)
+    done >= 0
+}
+
+/// `Windows.Graphics.Capture.GraphicsCaptureItem`
+const CLASS_ITEM: [u16; 44] = ['W', 'i', 'n', 'd', 'o', 'w', 's', '.', 'G', 'r', 'a', 'p', 'h', 'i', 'c', 's', '.', 'C', 'a', 'p',
+    't', 'u', 'r', 'e', '.', 'G', 'r', 'a', 'p', 'h', 'i', 'c', 's', 'C', 'a', 'p', 't', 'u', 'r', 'e', 'I', 't', 'e', 'm']
+/// `Windows.Graphics.Capture.Direct3D11CaptureFramePool`
+const CLASS_POOL: [u16; 51] = ['W', 'i', 'n', 'd', 'o', 'w', 's', '.', 'G', 'r', 'a', 'p', 'h', 'i', 'c', 's', '.', 'C', 'a', 'p',
+    't', 'u', 'r', 'e', '.', 'D', 'i', 'r', 'e', 'c', 't', '3', 'D', '1', '1', 'C', 'a', 'p', 't', 'u', 'r', 'e', 'F', 'r', 'a', 'm',
+    'e', 'P', 'o', 'o', 'l']
+
+fn factory_of(combase: u64, name: [u16], iid: sp.com.Guid) -> u64 needs { Native, std.Unsafe } {
+    let make = Drag.GetProcAddress(combase, b"WindowsCreateString\0")
+    let drop_it = Drag.GetProcAddress(combase, b"WindowsDeleteString\0")
+    let get = Drag.GetProcAddress(combase, b"RoGetActivationFactory\0")
+    if make == 0 || drop_it == 0 || get == 0 { return 0 }
+    let text: u64 = 0
+    if DragCalls.make_string(make, name, name.len.to_u32(), mut text) < 0 { return 0 }
+    let out: u64 = 0
+    if DragCalls.activation(get, text, iid, mut out) < 0 { out = 0 }
+    let _ = DragCalls.drop_string(drop_it, text)
+    out
+}
+
+fn Grab.take_newest(mut g: Grab) needs { Native, std.Unsafe } {
+    loop {
+        let next: u64 = 0
+        if DragCalls.get_object(sp.com.slot(g.pool, 7), g.pool, mut next) < 0 || next == 0 { return }
+        sp.com.release(mut g.frame)
+        g.frame = next
+        g.number += 1
+        let _ = DragCalls.get_size(sp.com.slot(next, 8), next, mut g.frame_size)
+    }
+}
+
+/// Waits for a picture as `part` wants it and copies its rows.
+fn Grab.picture(mut g: Grab, item: u64, mut part: HelperPart) -> bool needs { Native, std.Unsafe } {
+    let size = part.w.to_u32().to_u64() | (part.h.to_u32().to_u64() << 32)
+    let until = Drag.GetTickCount64() + part.ms.to_u64()
+    loop {
+        g.take_newest()
+        if g.frame != 0 && g.number > part.after {
+            if g.frame_size == size && fits(size, g.size) {
+                part.number = g.number
+                return g.copy_rows(mut part)
+            }
+            // It has another size than when this began, and Windows only makes pictures when something changes
+            if !fits(g.frame_size, g.size) {
+                let number = g.number
+                let now = g.frame_size
+                g.stop()
+                if !g.start(item, now) { return false }
+                g.number = number
+            }
+        }
+        if Drag.GetTickCount64() >= until { return false }
+        let _ = Sys.wait(part.done, 1)
+    }
+}
+
+fn fits(size: u64, within: u64) -> bool {
+    (size & 0xffff_ffff) <= (within & 0xffff_ffff) && (size >> 32) <= (within >> 32)
+}
+
+fn Grab.copy_rows(mut g: Grab, mut part: HelperPart) -> bool needs { Native, std.Unsafe } {
+    let w = part.w.to_u32()
+    let h = part.h.to_u32()
+    let rows = (part.top + part.bottom + 1).to_u32()
+    let bytes = w.to_u64() * 4 * rows.to_u64()
+    if part.picture_size < bytes {
+        if part.picture != 0 { let _ = Drag.VirtualFree(part.picture, 0, 0x8000) }
+        part.picture = Drag.VirtualAlloc(0, bytes, 0x3000, 4)
+        part.picture_size = if part.picture != 0 { bytes } else { 0 }
+        if part.picture == 0 { return false }
+    }
+    let surface: u64 = 0
+    let access: u64 = 0
+    let from: u64 = 0
+    let staging: u64 = 0
+    let _ = DragCalls.get_object(sp.com.slot(g.frame, 6), g.frame, mut surface)
+    if surface != 0 { let _ = sp.com.Unknown.call_query(sp.com.slot(surface, 0), surface, IID_RT_ACCESS, mut access) }
+    if access != 0 { let _ = DragCalls.by_iid(sp.com.slot(access, 3), access, IID_TEXTURE11, mut from) }
+    let done = false
+    if from != 0 && DragCalls.texture11(sp.com.slot(g.device, 5), g.device, Desc11 { w, h: rows }, 0, mut staging) >= 0 {
+        let to_top = part.top.to_u32()
+        let low = part.bottom.to_u32()
+        let copy = sp.com.slot(g.context, 46)
+        DragCalls.copy11(copy, g.context, staging, 0, 0, 0, 0, from, 0, Box3 { l: 0, t: 0, r: w, b: to_top })
+        DragCalls.copy11(copy, g.context, staging, 0, 0, to_top, 0, from, 0, Box3 { l: 0, t: h - low, r: w, b: h })
+        DragCalls.copy11(copy, g.context, staging, 0, 0, to_top + low, 0, from, 0, Box3 { l: 0, t: h / 2, r: w, b: h / 2 + 1 })
+        let m: Mapped11 = .{}
+        if DragCalls.map11(sp.com.slot(g.context, 14), g.context, staging, 0, 1, 0, mut m) >= 0 {
+            for y in 0..rows.to_u64() { Drag.copy(part.picture + y * w.to_u64() * 4, m.at + y * m.pitch.to_u64(), w.to_u64() * 4) }
+            DragCalls.unmap11(sp.com.slot(g.context, 15), g.context, staging, 0)
+            done = true
+        }
+    }
+    sp.com.release(mut staging)
+    sp.com.release(mut from)
+    sp.com.release(mut access)
+    sp.com.release(mut surface)
+    done
+}
+
+fn Grab.stop(mut g: Grab) needs { Native, std.Unsafe } {
+    sp.com.release(mut g.frame)
+    close_object(g.session)
+    close_object(g.pool)
+    sp.com.release(mut g.session)
+    sp.com.release(mut g.pool)
+    sp.com.release(mut g.rt_device)
+    sp.com.release(mut g.context)
+    sp.com.release(mut g.device)
+    g = .{}
+}
+
+/// Ends what a Windows Runtime object does, which releasing it alone doesn't.
+fn close_object(object: u64) needs { Native, std.Unsafe } {
+    let closable: u64 = 0
+    if object == 0 || sp.com.Unknown.call_query(sp.com.slot(object, 0), object, IID_CLOSABLE, mut closable) < 0 { return }
+    let _ = DragCalls.code(sp.com.slot(closable, 6), closable)
+    sp.com.release(mut closable)
+}

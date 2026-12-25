@@ -1,0 +1,171 @@
+/// The shadow Windows draws around a window, made the way it makes it. Windows doesn't blur every window: it draws a small
+/// black square into a tile, blurs its alpha twice, wide and close, and stretches the tile around each window like a frame
+/// of nine pieces. The numbers are those of an active window, a dark one's shadow is stronger.
+///
+/// The tile is `2 * reach + inner` wide with the square in its middle. The window's place in it is the square moved up by
+/// half the reach. This runs on a thread without Blood's heap, so it works on plain memory.
+namespace sp.d3d12
+
+/// How far the wide shadow reaches at 96 dpi, three times its sigma, and the same of the close one
+const WIDE_REACH: f32 = 64.0
+const CLOSE_REACH: f32 = 42.666668
+/// The radius of a window's corners at 96 dpi
+const CORNER_RADIUS: f32 = 8.0
+
+@derive(Copy, Eq)
+@repr(C)
+struct TileKey { dpi: u32 = 0, round: bool = false, dark: bool = false }
+
+/// The numbers of a tile, whose alphas are `side * side` floats elsewhere.
+@derive(Copy)
+@repr(C)
+struct Tile {
+    side: i32 = 0
+    inner: i32 = 0
+    /// How far into the window the corner pieces reach
+    corner: i32 = 0
+    /// The reach past the window
+    l: i32 = 0
+    t: i32 = 0
+    r: i32 = 0
+    b: i32 = 0
+}
+
+fn tile_of(key: TileKey) -> Tile {
+    let scale = key.dpi.to_f32() / 96.0
+    let a = WIDE_REACH * scale
+    let inner = std.num.max((scale + 2.0) * 2.0, a)
+    let radius = if key.round { CORNER_RADIUS } else { 0.0 }
+    let side = (a + 0.5).to_i32()
+    Tile {
+        side: (2.0 * a + inner).round().to_i32(), inner: inner.round().to_i32(),
+        corner: (key.dpi.to_i32() + 48) / 96 + 2 + (radius * scale).round().to_i32(),
+        l: side, t: (a * 0.5 + 0.5).to_i32(), r: side, b: (a * 1.5 + 0.5).to_i32(),
+    }
+}
+
+/// How much memory [[fill_tile]] takes: the tile and three of the same size to work with, and a kernel.
+fn tile_bytes(t: Tile) -> u64 {
+    let side = t.side.to_u64()
+    side * side * 4 * 4 + 4096 * 4
+}
+
+/// Makes the tile at `at`.
+fn fill_tile(key: TileKey, at: u64) needs { std.Unsafe } {
+    let t = tile_of(key)
+    let n = t.side.to_i64()
+    let scale = key.dpi.to_f32() / 96.0
+    let a = WIDE_REACH * scale
+    let b = CLOSE_REACH * scale
+    let inner = std.num.max((scale + 2.0) * 2.0, a)
+    let r = std.num.min((if key.round { CORNER_RADIUS } else { 0.0 }) * scale, inner / 2.0)
+    let area = (n * n).to_u64() * 4
+    let out = std.ffi.MutPtr.from_raw<f32>(at)
+    let shape = at + area
+    let one = at + area * 2
+    let two = at + area * 3
+    let kernel = at + area * 4
+    let to = std.ffi.MutPtr.from_raw<f32>(shape)
+    for y in 0..n { for x in 0..n { to.write_at((y * n + x).to_u64(), square_part(x, y, a, a + inner, r)) } }
+    // The wide one stays in `out`, the close one in `shape`
+    blur_tile(shape, one, kernel, n, a / 3.0, true)
+    blur_tile(one, at, kernel, n, a / 3.0, false)
+    blur_tile(shape, one, kernel, n, b / 3.0, true)
+    blur_tile(one, two, kernel, n, b / 3.0, false)
+    let close = std.ffi.Ptr.from_raw<f32>(two)
+    let wide = std.ffi.Ptr.from_raw<f32>(at)
+    let wide_part: f32 = if key.dark { 0.56 } else { 0.28 }
+    let close_part: f32 = if key.dark { 0.55 } else { 0.22 }
+    // The close one is drawn this much higher than the wide one
+    let rise = a / 2.0 - 2.0 * scale
+    let whole = rise.floor().to_i64()
+    let part = rise - rise.floor()
+    for y in 0..n { for x in 0..n {
+        let r0 = y + whole
+        let v0: f32 = if r0 < n { close.read_at((r0 * n + x).to_u64()) } else { 0.0 }
+        let v1: f32 = if r0 + 1 < n { close.read_at(((r0 + 1) * n + x).to_u64()) } else { 0.0 }
+        let c = close_part * (v0 * (1.0 - part) + v1 * part)
+        let i = (y * n + x).to_u64()
+        out.write_at(i, c + wide_part * wide.read_at(i) * (1.0 - c))
+    } }
+}
+
+/// How much of a pixel the square with rounded corners covers, from 16 samples.
+fn square_part(x: i64, y: i64, lo: f32, hi: f32, r: f32) -> f32 {
+    let px = x.to_f32()
+    let py = y.to_f32()
+    if px + 1.0 <= lo || px >= hi || py + 1.0 <= lo || py >= hi { return 0.0 }
+    let n: f32 = 0.0
+    for j in 0..4 { for i in 0..4 {
+        let sx = px + (i.to_f32() + 0.5) / 4.0
+        let sy = py + (j.to_f32() + 0.5) / 4.0
+        if sx < lo || sx >= hi || sy < lo || sy >= hi { continue }
+        let dx = sx - std.num.min(std.num.max(sx, lo + r), hi - r)
+        let dy = sy - std.num.min(std.num.max(sy, lo + r), hi - r)
+        if dx * dx + dy * dy <= r * r { n += 1.0 }
+    } }
+    n / 16.0
+}
+
+/// A Gaussian along one axis, out to three sigmas. All quarters are the same mirrored, so one is worked out.
+@overflow(wrap)
+fn blur_tile(from: u64, to: u64, kernel: u64, n: i64, sigma: f32, sideways: bool) needs { std.Unsafe } {
+    let reach = (sigma * 3.0).ceil().to_i64() + 1
+    let k = std.ffi.MutPtr.from_raw<f32>(kernel)
+    let sum: f32 = 0.0
+    for i in 0..2 * reach + 1 {
+        let d = (i - reach).to_f32()
+        let v = std.f32.exp(0.0 - d * d / (2.0 * sigma * sigma))
+        k.write_at(i.to_u64(), v)
+        sum += v
+    }
+    let weights = std.ffi.Ptr.from_raw<f32>(kernel)
+    let src = std.ffi.Ptr.from_raw<f32>(from)
+    let out = std.ffi.MutPtr.from_raw<f32>(to)
+    let half = (n + 1) / 2
+    let step: i64 = if sideways { 1 } else { n }
+    for y in 0..half { for x in 0..half {
+        let at = if sideways { x } else { y }
+        let base = y * n + x - at * step
+        let first = std.num.max(at - reach, 0)
+        let last = std.num.min(at + reach, n - 1)
+        let v: f32 = 0.0
+        let p = first
+        while p <= last {
+            v += weights.read_at((p - at + reach).to_u64()) * src.read_at((base + p * step).to_u64())
+            p += 1
+        }
+        v = v / sum
+        out.write_at((y * n + x).to_u64(), v)
+        out.write_at((y * n + n - 1 - x).to_u64(), v)
+        out.write_at(((n - 1 - y) * n + x).to_u64(), v)
+        out.write_at(((n - 1 - y) * n + n - 1 - x).to_u64(), v)
+    } }
+}
+
+/// Where a point `p` pixels from the window's near edge is along the tile. The shader does the same.
+fn along_tile(t: Tile, p: i32, len: i32, margin: i32) -> f32 {
+    let k = std.num.min(t.corner, std.num.min(len / 2, t.inner / 2))
+    if p < k { return (p + margin).to_f32() }
+    if p >= len - k { return (margin + t.inner + p - len).to_f32() }
+    (margin + k).to_f32() + ((p - k).to_f32() + 0.5) * (t.inner - 2 * k).to_f32() / (len - 2 * k).to_f32() - 0.5
+}
+
+/// How dark the shadow is at a pixel of a frame of `w` by `h`.
+fn shadow_at(t: Tile, at: u64, x: i32, y: i32, w: i32, h: i32) -> f32 needs { std.Unsafe } {
+    let u = along_tile(t, x, w, t.l)
+    let v = along_tile(t, y, h, t.t)
+    let end = (t.side - 1).to_f32()
+    if u < 0.0 || v < 0.0 || u > end || v > end { return 0.0 }
+    let from = std.ffi.Ptr.from_raw<f32>(at)
+    let n = t.side.to_u64()
+    let x0 = u.floor().to_u64()
+    let y0 = v.floor().to_u64()
+    let x1 = std.num.min(x0 + 1, n - 1)
+    let y1 = std.num.min(y0 + 1, n - 1)
+    let fu = u - u.floor()
+    let fv = v - v.floor()
+    let top = from.read_at(y0 * n + x0) * (1.0 - fu) + from.read_at(y0 * n + x1) * fu
+    let low = from.read_at(y1 * n + x0) * (1.0 - fu) + from.read_at(y1 * n + x1) * fu
+    top * (1.0 - fv) + low * fv
+}

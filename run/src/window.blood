@@ -70,6 +70,8 @@ pub struct Window {
     priv rested: bool = false
     priv options: WindowOptions
     priv areas: Vec<BarArea> = []
+    /// Turns since the user let go of a border, see [[Window.follow_drag]]
+    priv letting_go: u32 = 0
     /// Not open without a window on the screen
     priv host: Host = .{}
     priv screen: Screen = .{}
@@ -203,7 +205,7 @@ fn Window.rest_for(win: Window) -> f64 needs { Native } {
 /// Nothing moves, or nobody can see it.
 fn Window.may_rest(win: Window) -> bool needs { Native, std.Unsafe } {
     if !win.host.is_open() { return false }
-    win.begun && win.queue.len() == 0 && !win.showing && (!win.seen() || !(win.ui.awake || win.owed))
+    win.letting_go == 0 && win.begun && win.queue.len() == 0 && !win.showing && (!win.seen() || !(win.ui.awake || win.owed))
 }
 
 /// The most passes of one frame before it's painted as it is.
@@ -223,6 +225,7 @@ fn Window.end_frame(mut win: Window) -> bool needs { Native, std.Unsafe } {
     win.ui.again = false
     win.owed = outcome == .Again
     if !win.owed { win.show_frame() }
+    win.follow_drag()
     if win.closing {
         if win.kept && !win.sure {
             win.closing = false
@@ -247,6 +250,7 @@ fn Window.show_frame(mut win: Window) needs { Native, std.Unsafe } {
     }
     let w = (win.ui.size.x * win.ui.scale).round().to_u32()
     let h = (win.ui.size.y * win.ui.scale).round().to_u32()
+    win.follow_drag()
     match screen_draw(mut win.screen, win.ui.scene) {
         .Shown => {
             win.ui.sent()
@@ -294,6 +298,17 @@ fn Window.show_frame(mut win: Window) needs { Native, std.Unsafe } {
     }
 }
 
+/// While the user drags a border the frames go to an overlay, on Windows. It goes once it has shown the last size, or
+/// something keeps the app from drawing that.
+fn Window.follow_drag(mut win: Window) needs { Native, std.Unsafe } {
+    if !win.host.is_open() { return }
+    win.letting_go = if screen_follow_drag(mut win.screen, win.host, win.letting_go > 10) { win.letting_go + 1 } else { 0 }
+    if screen_is_blank(win.screen) {
+        win.ui.scene.same = false
+        win.owed = true
+    }
+}
+
 /// Collects what happened and moves the clock.
 fn Window.next_turn(mut win: Window) needs { Native, std.Unsafe } {
     if !win.host.is_open() {
@@ -315,6 +330,7 @@ fn Window.next_turn(mut win: Window) needs { Native, std.Unsafe } {
     if host_gone(win.host) { win.close() }
     if win.covered { win.covered = screen_covered(win.screen) }
     if host_covered(mut win.host) { win.covered = true }
+    win.follow_drag()
     win.settle_queue()
     let now = host_now()
     win.clock += now - win.last

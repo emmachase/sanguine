@@ -72,6 +72,14 @@ pub shareable extern service User {
     fn SetWindowPos(w: u64, after: u64, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32 = "SetWindowPos"
     fn GetWindowRect(w: u64, mut r: Box32) -> i32 = "GetWindowRect"
     fn GetClientRect(w: u64, mut r: Box32) -> i32 = "GetClientRect"
+    fn ClientToScreen(w: u64, mut p: Point32) -> i32 = "ClientToScreen"
+    fn GetWindow(w: u64, which: u32) -> u64 = "GetWindow"
+    fn GetWindowTextW(w: u64, @ptr mut out: [u16], len: i32) -> i32 = "GetWindowTextW"
+    fn SetPropW(w: u64, name: u64, value: u64) -> i32 = "SetPropW"
+    fn GetSystemMetrics(n: i32) -> i32 = "GetSystemMetrics"
+    fn SystemParametersInfoForDpi(what: u32, n: u32, @ptr mut out: [u32], flags: u32, dpi: u32) -> i32 = "SystemParametersInfoForDpi"
+    fn SetTimer(w: u64, id: u64, ms: u32, call: u64) -> u64 = "SetTimer"
+    fn KillTimer(w: u64, id: u64) -> i32 = "KillTimer"
     fn ScreenToClient(w: u64, mut p: Point32) -> i32 = "ScreenToClient"
     fn GetWindowPlacement(w: u64, mut p: Placed) -> i32 = "GetWindowPlacement"
     fn SetForegroundWindow(w: u64) -> i32 = "SetForegroundWindow"
@@ -102,6 +110,7 @@ pub shareable extern service User {
 
 pub shareable extern service Shell {
     fn DwmSetWindowAttribute(w: u64, n: u32, mut value: i32, size: u32) -> i32 = "DwmSetWindowAttribute"
+    fn DwmGetWindowAttribute(w: u64, n: u32, mut out: Box32, size: u32) -> i32 = "DwmGetWindowAttribute"
     fn DwmExtendFrameIntoClientArea(w: u64, margins: Box32) -> i32 = "DwmExtendFrameIntoClientArea"
     fn DragQueryFileW(drop: u64, n: u32, out: u64, len: u32) -> u32 = "DragQueryFileW"
     fn DragQueryPoint(drop: u64, mut p: Point32) -> i32 = "DragQueryPoint"
@@ -228,6 +237,7 @@ const WM_IME_STARTCOMPOSITION: u32 = 0x10d
 const WM_IME_ENDCOMPOSITION: u32 = 0x10e
 const WM_IME_COMPOSITION: u32 = 0x10f
 const WM_SYSCOMMAND: u32 = 0x112
+const WM_TIMER: u32 = 0x113
 const WM_MOUSEMOVE: u32 = 0x200
 const WM_LBUTTONDOWN: u32 = 0x201
 const WM_LBUTTONUP: u32 = 0x202
@@ -243,7 +253,9 @@ const WM_XBUTTONDOWN: u32 = 0x20b
 const WM_XBUTTONUP: u32 = 0x20c
 const WM_XBUTTONDBLCLK: u32 = 0x20d
 const WM_MOUSEHWHEEL: u32 = 0x20e
+const WM_SIZING: u32 = 0x214
 const WM_CAPTURECHANGED: u32 = 0x215
+const WM_EXITSIZEMOVE: u32 = 0x232
 const WM_DROPFILES: u32 = 0x233
 const WM_COPYDATA: u32 = 0x4a
 const WM_IME_SETCONTEXT: u32 = 0x281
@@ -267,7 +279,12 @@ const HTCLOSE: i64 = 20
 const WS_OVERLAPPEDWINDOW: u32 = 0x00cf_0000
 /// Without `WS_THICKFRAME` and `WS_MAXIMIZEBOX`
 const WS_FIXED: u32 = 0x00ca_0000
+const WS_POPUP: u32 = 0x8000_0000
 const WS_EX_ACCEPTFILES: u32 = 0x10
+const WS_EX_TRANSPARENT: u32 = 0x20
+const WS_EX_TOOLWINDOW: u32 = 0x80
+const HWND_TOPMOST: u64 = 0xffff_ffff_ffff_ffff
+const HWND_NOTOPMOST: u64 = 0xffff_ffff_ffff_fffe
 const WS_EX_NOACTIVATE: u32 = 0x0800_0000
 const WS_EX_NOREDIRECTIONBITMAP: u32 = 0x0020_0000
 

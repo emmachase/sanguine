@@ -138,6 +138,25 @@ fn host_events(mut h: Host) -> Vec<Event> needs { Native, std.Unsafe } {
 /// Whether a frame may be painted now. On Wayland the compositor asks for each, on Windows the renderer waits.
 fn host_ready(h: Host) -> bool { !(std.os.target() is .Linux) || h.way.is_empty() || h.way[0].win.frame_due }
 
+/// See win/src/drag.blood.
+fn host_drag(h: Host) -> sp.win.Drag needs { Systems, std.Unsafe } {
+    if std.os.target() is .Windows { h.win.drag() } else { .{} }
+}
+
+fn host_title_bar(h: Host) -> Option<sp.win.TitleBar> needs { Systems, std.Unsafe } {
+    if std.os.target() is .Windows { h.win.title_bar() } else { .None }
+}
+
+fn host_take_drag(h: Host) -> bool needs { Systems, std.Unsafe } {
+    if std.os.target() is .Windows { h.win.take_drag() } else { false }
+}
+
+fn host_answer_drag(h: Host, on: bool) needs { Systems, std.Unsafe } {
+    if std.os.target() is .Windows { h.win.answer_drag(on) }
+}
+
+fn host_end_drag(h: Host) needs { Systems, std.Unsafe } { if std.os.target() is .Windows { h.win.end_drag() } }
+
 /// Sleeps until [[host_ready]], but not for long.
 fn host_pace(mut h: Host) needs { Native, std.Unsafe } {
     if std.os.target() is .Linux { for w in mut h.way { w.pace() } }
