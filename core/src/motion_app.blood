@@ -96,10 +96,23 @@ pub fn Ui.animate(mut ui: Ui, key: str, to: f32, motion: Motion = .Default) -> f
 
 /// Like [[Ui.animate]], but starts at `from` when it's first asked for.
 pub fn Ui.animate_from(mut ui: Ui, key: str, from: f32, to: f32, motion: Motion = .Default) -> f32 {
+    ui.animate_to(key, from, to, motion, 0.001)
+}
+
+/// [[Ui.animate_from]] that ends when it's `rest` away, for numbers of which a thousandth can be seen.
+fn Ui.animate_to(mut ui: Ui, key: str, from: f32, to: f32, motion: Motion, rest: f32) -> f32 {
     let i = ui.number(ui.number_id(0x21, key), [from, 0.0, 0.0, 0.0], [to, 0.0, 0.0, 0.0], true)
     let how = if ui.reduced_motion || ui.hidden { Motion.None } else { ui.motion_here(motion) }
-    if ui.motions.numbers[i].driven != ui.frame { ui.move_number(i, [to, 0.0, 0.0, 0.0], how, 0.001) }
+    if ui.motions.numbers[i].driven != ui.frame { ui.move_number(i, [to, 0.0, 0.0, 0.0], how, rest) }
     ui.motions.numbers[i].at[0]
+}
+
+/// Counts number `key` from somewhere else: where it is and where it goes are `by` more, and it moves on as before.
+fn Ui.shift_number(mut ui: Ui, key: str, by: f32) {
+    let i = ui.motions.by_key.lookup(ui.number_id(0x21, key)) ?? return
+    ui.motions.numbers[i].at[0] += by
+    ui.motions.numbers[i].goal[0] += by
+    ui.motions.numbers[i].from[0] += by
 }
 
 /// A color that goes to `to` by itself, the way [[Ui.animate]] does for numbers.

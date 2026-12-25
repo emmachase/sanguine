@@ -1,12 +1,12 @@
 namespace sp
 
-struct PagerApp { page: u64 = 0, count: u64 = 3, across: bool = false, keep: bool = false, called: Vec<u64> = [], at: f32 = -1.0 }
+struct PagerApp { page: u64 = 0, count: u64 = 3, across: bool = false, keep: bool = false, called: Vec<u64> = [], at: f32 = -1.0, h: f32 = 100.0 }
 
 /// Pages of 200 x 100 in a page of 150 that scrolls when it's `inside`, and the second one scrolls itself.
 priv fn pager_view(mut ui: Ui, mut app: PagerApp, inside: bool) {
-    let _ = ui.start(.{ key: "around", w: .Px(200.0), h: .Px(100.0), scroll_y: inside })
+    let _ = ui.start(.{ key: "around", w: .Px(200.0), h: .Px(app.h), scroll_y: inside })
     let called: Vec<u64> = []
-    app.page = ui.pager("p", app.page, app.count, across: app.across, keep: app.keep, style: .{ w: .Px(200.0), h: .Px(100.0) }) { ui, i =>
+    app.page = ui.pager("p", app.page, app.count, across: app.across, keep: app.keep, style: .{ w: .Px(200.0), h: .Px(app.h) }) { ui, i =>
         called.push(i)
         ui.col(w: .Fill, h: .Fill, scroll_y: true) { ui => ui.block(h: .Px(if i == 1 { 150.0 } else { 40.0 }), label: "page $i") }
     }
@@ -171,6 +171,111 @@ test "a page that's turned while the last one still slides follows right behind 
     }
 }
 
+/// The pages lie one after the other without a gap, and nothing of them is missing. Gives where the first one is.
+priv fn is_one_sheet(ui: Ui, app: PagerApp) -> f32 {
+    let size = if app.across { 200.0f32 } else { app.h }
+    let start: Option<f32> = .None
+    let filled: f32 = 0.0
+    for i in app.called {
+        let at = pager_at(ui, i)
+        let along = if app.across { at.x } else { at.y }
+        // One that's kept and out of sight
+        if at.x.abs() > 1000.0 || along.abs() >= size { continue }
+        let first = along - i.to_f32() * size
+        if start is .Some(s) { assert (s - first).abs() < 0.1 } else { start = .Some(first) }
+        filled += size - along.abs()
+    }
+    assert (filled - size).abs() < 1.1
+    start ?? 0.0
+}
+
+test "over several pages it's one sheet, also back halfway and when the size changes" {
+    provide { Fonts.Mono } {
+        for (across, keep, seen) in [(false, true, true), (true, true, false), (true, false, false)] {
+            let ui = pager_ui()
+            let app = PagerApp { across, keep }
+            pager_rest(mut ui, mut app)
+            if seen { for i in [1u64, 2, 0] {
+                app.page = i
+                pager_rest(mut ui, mut app)
+            } }
+            let last: f32 = 0.0
+            let passed = false
+            app.page = 2
+            for i in 0u32..150 {
+                pager_run(mut ui, mut app, [], 0.01)
+                let at = is_one_sheet(ui, app)
+                assert at <= last + 0.01
+                last = at
+                if app.at > 0.7 && app.at < 1.3 { passed = passed || app.called.contains(1) }
+            }
+            assert passed && app.at == 2.0
+
+            // Back, and the other way before it's there
+            app.page = 0
+            for i in 0u32..12 {
+                pager_run(mut ui, mut app, [], 0.01)
+                let _ = is_one_sheet(ui, app)
+            }
+            assert app.at > 0.1 && app.at < 1.9
+            app.page = 2
+            for i in 0u32..150 {
+                pager_run(mut ui, mut app, [], 0.01)
+                let _ = is_one_sheet(ui, app)
+            }
+            assert app.at == 2.0
+
+            // A bigger one shows the same place
+            app.page = 0
+            for i in 0u32..10 { pager_run(mut ui, mut app, [], 0.01) }
+            let before = app.at
+            app.h = 160.0
+            pager_run(mut ui, mut app, [], 0.001)
+            let _ = is_one_sheet(ui, app)
+            assert (app.at - before).abs() < 0.05
+        }
+    }
+}
+
+test "pages that come before it leave the page where it is" {
+    provide { Fonts.Mono } {
+        let ui = pager_ui()
+        let ids: Vec<u64> = [7, 8]
+        let page = 1u64
+        for i in 0u32..30 {
+            if i == 10 {
+                ids = [5, 6, 7, 8]
+                page = 3
+            }
+            let _ = kit_frame(mut ui, [], ui.now + 0.01) { mut ui =>
+                let _ = ui.pager("p", page, ids.len(), ids: ids.clone(), style: .{ w: .Px(200.0), h: .Px(100.0) }) { ui, i =>
+                    assert i == page
+                    ui.block(label: "page $i")
+                }
+                assert ui.pager_at("p") == page.to_f32()
+            }
+        }
+    }
+}
+
+test "a second swipe takes the pages where they are" {
+    provide { Fonts.Mono } {
+        let ui = pager_ui()
+        let app = PagerApp { page: 1, count: 4 }
+        pager_rest(mut ui, mut app)
+        app.page = 2
+        // The third one is under the pointer by then, and the second one would scroll itself
+        for i in 0u32..15 { pager_run(mut ui, mut app, [], 0.01) }
+        let before = app.at
+        assert before > 1.5 && before < 1.95
+        pager_run(mut ui, mut app, [pager_turn(0.0, 5.0, .Moving)], 0.01)
+        assert (app.at - before - 0.05).abs() < 0.01
+        pager_run(mut ui, mut app, [pager_turn(0.0, 0.0, .Ended)], 0.01)
+        pager_rest(mut ui, mut app)
+        assert app.at == 2.0
+    }
+}
+
 test "what's inside of a page moves as the theme says, not like the page" {
     provide { Fonts.Mono } {
         let ui = pager_ui()
@@ -202,15 +307,15 @@ test "a change by the app slides from the side the page is on" {
             app.page = 2
             pager_run(mut ui, mut app, [], 0.01)
             pager_run(mut ui, mut app, [], 0.03)
-            // The one between them isn't there
-            assert app.called == [0u64, 2] && pager_at(ui, 0).x < 0.0 && pager_at(ui, 2).x > 0.0
-            assert (pager_at(ui, 2).x - pager_at(ui, 0).x - 200.0).abs() < 1.0
+            // The one between them comes first
+            assert pager_at(ui, 0).x < 0.0 && pager_at(ui, 1).x > 0.0 && pager_at(ui, 1).x < 200.0
+            assert (pager_at(ui, 1).x - pager_at(ui, 0).x - 200.0).abs() < 0.1
             pager_rest(mut ui, mut app)
-            assert app.called == (if keep { [0u64, 2] } else { [2u64] }) && pager_at(ui, 2).x == 0.0
+            assert app.called == (if keep { [0u64, 1, 2] } else { [2u64] }) && pager_at(ui, 2).x == 0.0
             app.page = 0
             pager_run(mut ui, mut app, [], 0.01)
             pager_run(mut ui, mut app, [], 0.03)
-            assert pager_at(ui, 0).x < 0.0 && pager_at(ui, 0).x > -200.0 && pager_at(ui, 2).x > 0.0
+            assert pager_at(ui, 1).x < 0.0 && pager_at(ui, 1).x > -200.0 && pager_at(ui, 2).x > 0.0
             pager_rest(mut ui, mut app)
             assert pager_at(ui, 0).x == 0.0
         }
