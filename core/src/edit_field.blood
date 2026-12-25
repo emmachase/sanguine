@@ -23,7 +23,7 @@ pub struct Editing {
     /// Lines of an area wrap to its width, also within a word that's longer than a line. Without it they go on and the
     /// area scrolls sideways too.
     pub wrap: bool = true
-    /// Tab into a line selects all of it
+    /// Tab into a line selects all of it, and so does `autofocus`
     pub select: bool = true
     pub text_align: Align = .Start
     /// Of the caret, the theme's text color when it isn't set
@@ -36,6 +36,8 @@ struct EditField {
     editor: Editor = .{}
     /// It had the focus in the last pass
     focused: bool = false
+    /// It was given the focus because it's new, nobody pressed in it
+    given: bool = false
     /// When the caret last had something to do. It doesn't blink right after.
     woke: f64 = 0.0
     /// The pointer went down in it and selects
@@ -102,7 +104,8 @@ pub fn Ui.edit_line(mut ui: Ui, mut text: str, move how: Editing = .{}) -> EditR
     f.editor.max = how.limit
     let _ = f.editor.sync(text)
     let focused = f.take_focus(mut ui, off)
-    if focused == .Gained && how.select && ui.focus_shown { f.editor.select_all(text) }
+    if focused == .Gained && how.select && (ui.focus_shown || f.given) { f.editor.select_all(text) }
+    if focused != .Away { f.given = false }
 
     // Where things were before this pass
     let seen = f.editor.view(text)

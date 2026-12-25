@@ -53,6 +53,41 @@ test "a dialog keeps the focus in it and gives it back" {
     }
 }
 
+priv struct AutoApp { kind: u64 = 0, text: str = "12", n: f32 = 1.0 }
+
+priv fn auto_view(mut app: AutoApp, mut ui: Ui) {
+    let _ = ui.dialog("Rename", true) { ui =>
+        let _ = ui.button("First")
+        // What asks where it is declares again
+        ui.block(h: .Px(ui.laid().w * 0.1))
+        let _ = match app.kind {
+            0 => ui.text_field("Name", mut app.text, limit: 2, autofocus: true)
+            1 => ui.text_area("Name", mut app.text, autofocus: true)
+            _ => ui.number_field("Name", mut app.n, range(0.0, 9.0), autofocus: true)
+        }
+    }
+}
+
+test "a field with autofocus has the focus when its dialog opens, and is typed over" {
+    provide { Fonts.Mono } {
+        for kind in 0u64..3 {
+            let ui = Ui.new()
+            let app = AutoApp { kind }
+            let now: f64 = 0.0
+            float_go(mut ui, [], mut now) { ui => ui.block(h: .Px(9.0)) }
+            float_go(mut ui, [], mut now) { ui => auto_view(mut app, mut ui) }
+            assert float_focus(ui) == "Name" && !ui.focus_shown
+            float_go(mut ui, [.Text("7")], mut now) { ui => auto_view(mut app, mut ui) }
+            match kind {
+                0 => assert app.text == "7"
+                // An area is long, so only the caret goes into it
+                1 => assert app.text.len() == 3
+                _ => assert app.n == 7.0
+            }
+        }
+    }
+}
+
 test "Enter saves from a field, and presses the button it's on" {
     provide { Fonts.Mono } {
         let ui = Ui.new()

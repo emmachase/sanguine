@@ -14,7 +14,7 @@ pub struct NumberOptions {
     pub buttons: bool = true
     pub read_only: bool = false
     pub required: bool = false
-    /// Takes the focus when it appears
+    /// Takes the focus when it appears, with all of it selected
     pub autofocus: bool = false
     /// What the buttons are called
     pub less: str = "Less"

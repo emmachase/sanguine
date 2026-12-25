@@ -21,7 +21,7 @@ pub struct FieldOptions {
     pub counter: bool = false
     pub read_only: bool = false
     pub required: bool = false
-    /// Takes the focus when it appears
+    /// Takes the focus when it appears, with all of it selected
     pub autofocus: bool = false
     /// What the buttons say
     pub words: FieldWords = .{}
@@ -182,10 +182,14 @@ fn Ui.open_field(mut ui: Ui, name: str, move style: Style, how: FieldFrame) -> u
     n
 }
 
-/// Gives the open node the focus when it's new.
+/// Gives the open node the focus when it's new. In every pass until it's seen, as a dialog around it does so for itself.
 fn Ui.focus_new(mut ui: Ui) {
-    let k = ui.nodes[ui.here()].kept
-    if ui.kept[k].born == ui.frame { ui.set_focus(ui.id()) }
+    if !ui.appears() { return }
+    let id = ui.id()
+    ui.set_focus(id)
+    let f = ui.take_field(id)
+    f.given = true
+    ui.keep_field(move f)
 }
 
 /// Short text at an end of the open field.
