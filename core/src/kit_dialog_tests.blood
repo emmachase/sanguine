@@ -6,7 +6,7 @@ priv fn dialog_view(mut app: DialogApp, mut ui: Ui) {
     ui.col(pad: 20.0, gap: 10.0, align: .Start, w: .Fill, h: .Fill) { ui =>
         if float_button(mut ui, "Edit") { app.open = true }
         if float_button(mut ui, "Delete") { app.asking = true }
-        app.open = ui.dialog("Edit name", app.open) { ui =>
+        if (ui.dialog("Edit name", app.open) { ui =>
             let _ = ui.start(Style { label: "Name", role: .TextField, w: .Fill, h: .Px(30.0), focusable: true })
             if ui.focused() { for e in ui.take_keys() { if e is .Text(t) { app.name.push(t) } } }
             ui.shut()
@@ -20,7 +20,7 @@ priv fn dialog_view(mut app: DialogApp, mut ui: Ui) {
                     ui.close()
                 }
             }
-        }
+        }) is .Some(_) { app.open = false }
         let tone: Tone = if app.danger { .Danger } else { .Accent }
         match ui.confirm("Delete it?", "It can't be brought back.", mut app.asking, yes: "Yes", no: "No", tone: tone) {
             .Some(yes) => app.log.push(if yes { "yes " } else { "no " })
@@ -119,12 +119,12 @@ test "a press next to a dialog closes it if that's wanted, and Escape doesn't if
         let ui = Ui.new()
         let now: f64 = 0.0
         let open = true
-        float_go(mut ui, [], mut now) { ui => open = ui.dialog("A", open, outside: true, escape: false) { ui => ui.text("Hi") } }
-        float_go(mut ui, [float_key(.Escape)], mut now) { ui => open = ui.dialog("A", open, outside: true, escape: false) { ui => ui.text("Hi") } }
+        float_go(mut ui, [], mut now) { ui => if (ui.dialog("A", open, outside: true, escape: false) { ui => ui.text("Hi") }) is .Some(_) { open = false } }
+        float_go(mut ui, [float_key(.Escape)], mut now) { ui => if (ui.dialog("A", open, outside: true, escape: false) { ui => ui.text("Hi") }) is .Some(_) { open = false } }
         assert open
-        float_go(mut ui, float_click(float_mid(ui, "Hi")), mut now) { ui => open = ui.dialog("A", open, outside: true, escape: false) { ui => ui.text("Hi") } }
+        float_go(mut ui, float_click(float_mid(ui, "Hi")), mut now) { ui => if (ui.dialog("A", open, outside: true, escape: false) { ui => ui.text("Hi") }) is .Some(_) { open = false } }
         assert open
-        float_go(mut ui, float_click(vec2(10.0, 10.0)), mut now) { ui => open = ui.dialog("A", open, outside: true, escape: false) { ui => ui.text("Hi") } }
+        float_go(mut ui, float_click(vec2(10.0, 10.0)), mut now) { ui => if (ui.dialog("A", open, outside: true, escape: false) { ui => ui.text("Hi") }) is .Some(_) { open = false } }
         assert !open
     }
 }
@@ -140,11 +140,11 @@ test "a question in a dialog, and a menu in it, close one after the other" {
         let seen: str = ""
         for i in 0..events.len() {
             float_go(mut ui, events[i].clone(), mut now) { ui =>
-                open = ui.dialog("Outer", open) { ui =>
+                if (ui.dialog("Outer", open) { ui =>
                     if ui.button("Ask") { asking = true }
                     if ui.confirm("Sure?", "", mut asking) is .Some(a) { answer = .Some(a) }
                     ui.menu_button("Menu") { ui => let _ = ui.menu_item("One") }
-                }
+                }) is .Some(_) { open = false }
             }
             seen.push("${float_focus(ui)}, ")
         }
@@ -154,10 +154,10 @@ test "a question in a dialog, and a menu in it, close one after the other" {
 
 priv fn sheet_view(mut open: bool, from: Edge, modal: bool, mut ui: Ui) {
     let _ = float_button(mut ui, "behind")
-    open = ui.sheet("Side", open, from: from, modal: modal) { ui =>
+    if (ui.sheet("Side", open, from: from, modal: modal) { ui =>
         let _ = float_button(mut ui, "in it")
         ui.block(h: .Px(100.0))
-    }
+    }) is .Some(_) { open = false }
 }
 
 test "sheets come in from any side and can be pushed back" {
@@ -334,6 +334,92 @@ test "room and gap in the style of a dialog or sheet are for what's in it" {
             let head: view Style = ui.nodes[ui.nodes[float_node(ui, "body")].parent + 1].style
             assert head.role == .Heading && head.pad_l == 10.0 && head.pad_r == 10.0
             if !sheet { assert r.bottom() == b.bottom() }
+        }
+    }
+}
+
+struct EndApp { kind: u64 = 0, open: bool = true, how: Vec<Closed> = [] }
+
+/// One of everything that's open until the app says otherwise, with ways to close it from inside.
+priv fn end_view(mut app: EndApp, mut ui: Ui) {
+    if float_button(mut ui, "opener") { app.open = true }
+    let style = Style { key: "it", w: .Px(200.0) }
+    let closed = match app.kind {
+        0 => ui.popover(app.open, anchor: ui.last_id(), style: move style) { ui => end_body(mut app, mut ui) }
+        1 => ui.dialog("It", app.open, outside: true, style: move style) { ui => end_body(mut app, mut ui) }
+        2 => ui.sheet("It", app.open, style: move style) { ui => end_body(mut app, mut ui) }
+        _ => ui.menu(app.open, .{ anchor: ui.last_id(), style: move style }) { ui =>
+            if ui.menu_item("close") { app.how.push(.Called) }
+            if float_button(mut ui, "set") { app.open = false }
+        }
+    }
+    if closed is .Some(how) {
+        app.how.push(how)
+        app.open = false
+    }
+}
+
+priv fn end_body(mut app: EndApp, mut ui: Ui) {
+    if float_button(mut ui, "close") { ui.close() }
+    if float_button(mut ui, "set") { app.open = false }
+}
+
+test "what floats says once how it was closed, and stays closed when its own body says so" {
+    provide { Fonts.Mono } {
+        for kind in 0u64..4 {
+            let ui = Ui.new()
+            let app = EndApp { kind, open: false }
+            let now: f64 = 0.0
+            float_go(mut ui, [], mut now) { ui => end_view(mut app, mut ui) }
+            for step in 0u64..4 {
+                float_go(mut ui, if step == 0 { [float_key(.Tab), float_key(.Enter)] } else { [float_key(.Enter)] }, mut now) { ui => end_view(mut app, mut ui) }
+                assert app.open && float_there(ui, "it")
+                let events: Vec<Event> = match step {
+                    0 => [float_key(.Escape)]
+                    1 => float_click(vec2(300.0, 500.0))
+                    2 => float_click(float_mid(ui, "close"))
+                    _ => float_click(float_mid(ui, "set"))
+                }
+                app.how.clear()
+                float_go(mut ui, move events, mut now) { ui => end_view(mut app, mut ui) }
+                assert !app.open && !float_there(ui, "it") && float_focus(ui) == "opener"
+                let menu = kind == 3
+                assert match step {
+                    0 => app.how == [Closed.Escape]
+                    1 => app.how == [Closed.Outside]
+                    // An item of a menu hears of it too
+                    2 => app.how == (if menu { [Closed.Called, Closed.Called] } else { [Closed.Called] })
+                    _ => app.how.is_empty()
+                }
+            }
+        }
+    }
+}
+
+test "a sheet that's pushed back says so" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let app = EndApp { kind: 2 }
+        let now: f64 = 0.0
+        float_go(mut ui, [], mut now) { ui => end_view(mut app, mut ui) }
+        let at = float_box(ui, "it").center().add(vec2(0.0, 200.0))
+        float_go(mut ui, [.Move(at), float_press(at)], mut now) { ui => end_view(mut app, mut ui) }
+        float_step(mut ui, [.Move(at.add(vec2(150.0, 0.0)))], 0.5, mut now) { ui => end_view(mut app, mut ui) }
+        float_go(mut ui, [float_release(at.add(vec2(150.0, 0.0)))], mut now) { ui => end_view(mut app, mut ui) }
+        assert !app.open && app.how == [Closed.Pushed]
+    }
+}
+
+test "an app that doesn't close a dialog yet keeps it, and hears of the next try" {
+    provide { Fonts.Mono } {
+        let ui = Ui.new()
+        let tries: u64 = 0
+        let now: f64 = 0.0
+        for i in 0u64..3 {
+            float_go(mut ui, if i == 0 { [] } else { [float_key(.Escape)] }, mut now) { ui =>
+                if (ui.dialog("Draft", true) { ui => let _ = float_button(mut ui, "in it") }) is .Some(_) { tries += 1 }
+            }
+            assert tries == i && float_there(ui, "Draft") && float_focus(ui) == "in it"
         }
     }
 }

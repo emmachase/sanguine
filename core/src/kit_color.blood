@@ -126,7 +126,9 @@ pub fn Ui.color_field(mut ui: Ui, label: str, mut color: Color, move how: Colori
     let changed = false
     let anchor = ui.last_id()
     let inside = std.mem.replace(mut how, Coloring {})
-    open = ui.popover(open, anchor: anchor) { ui => changed = ui.color_picker(label, mut color, std.mem.replace(mut inside, Coloring {})) }
+    if (ui.popover(open, anchor: anchor) { ui =>
+        changed = ui.color_picker(label, mut color, std.mem.replace(mut inside, Coloring {}))
+    }) is .Some(_) { open = false }
     if open != was { ui.state(ColorOpen {}) { mut s => s.open = open } }
     ui.shut()
     changed

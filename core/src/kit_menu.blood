@@ -87,17 +87,23 @@ pub struct MenuItem {
 @derive(Copy, Eq)
 enum MenuEnd { Stays, Back, Outside, Chosen }
 
-/// A menu next to the open node or `anchor`, for when the app keeps whether it's open. Returns whether it stays open.
+/// A menu next to the open node or `anchor`, for when the app keeps whether it's open. `.Some` when it should close, which
+/// is `.Called` after something in it was chosen.
 /// Mostly [[Ui.menu_button]], [[Ui.context_menu]] or [[Ui.menu_bar]] is simpler.
-pub fn Ui.menu(mut ui: Ui, open: bool, move how: Popover = .{}, body: (mut Ui) -> ()) -> bool {
+pub fn Ui.menu(mut ui: Ui, open: bool, move how: Popover = .{}, body: (mut Ui) -> ()) -> Option<Closed> {
     let owner = ui.id()
     if !open {
         if ui.focus_within() { ui.listen_for_keys(owner, body) }
-        return false
+        return .None
     }
     let by_keyboard = ui.input.by_keyboard
     how.style.modal = true
-    ui.menu_panel(move how, true, by_keyboard, body) == .Stays
+    match ui.menu_panel(move how, true, by_keyboard, body) {
+        .Stays => .None
+        .Back => .Some(.Escape)
+        .Outside => .Some(.Outside)
+        .Chosen => .Some(.Called)
+    }
 }
 
 /// A button that opens a menu.

@@ -33,13 +33,13 @@ fn overlays_page(mut f: Floating, mut ui: sp.Ui) {
             }
             let _ = ui.combo("Blood type", mut f.kind, KINDS)
             if ui.button("Popover") { f.popover = !f.popover }
-            f.popover = ui.popover(f.popover, anchor: ui.last_id(), arrow: true) { ui =>
+            if (ui.popover(f.popover, anchor: ui.last_id(), arrow: true) { ui =>
                 ui.col(pad: 6.0, gap: 8.0, w: .Px(220.0)) { ui =>
                     ui.text("A popover", weight: .Semibold)
                     ui.text("It stays by its button, flips when there's no room, and goes when you press outside.", fg: t.muted, size: 13.0)
                     if ui.button("Close") { ui.close() }
                 }
-            }
+            }) is .Some(_) { f.popover = false }
             let _ = ui.button("Point at me")
             ui.tip("A tip, after a moment", anchor: ui.last_id())
         }
@@ -66,7 +66,7 @@ fn overlays_page(mut f: Floating, mut ui: sp.Ui) {
         let _ = ui.text_field("City", mut f.city, hint: "Type a city, like B", titled: true)
         let _ = ui.suggest(ui.field_id("City"), mut f.city, CITIES)
     }
-    f.dialog = ui.dialog("New donor", f.dialog) { ui =>
+    if (ui.dialog("New donor", f.dialog) { ui =>
         let _ = ui.text_field("Name", mut f.name, titled: true, autofocus: true, style: .{ w: .Fill })
         ui.dialog_buttons { ui =>
             if ui.button("Cancel") { ui.close() }
@@ -75,8 +75,8 @@ fn overlays_page(mut f: Floating, mut ui: sp.Ui) {
                 ui.close()
             }
         }
-    }
-    f.sheet = ui.sheet("Details", f.sheet) { ui => ui.text("Slides in from the side, and can be dragged away.", fg: t.muted) }
+    }) is .Some(_) { f.dialog = false }
+    if (ui.sheet("Details", f.sheet) { ui => ui.text("Slides in from the side, and can be dragged away.", fg: t.muted) }) is .Some(_) { f.sheet = false }
     if ui.confirm("Delete the donor?", "This can't be undone.", mut f.asking, yes: "Delete", tone: .Danger) is .Some(yes) {
         f.said = if yes { "Deleted" } else { "Kept" }
     }

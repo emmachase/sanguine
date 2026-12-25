@@ -9,10 +9,10 @@
 ///
 /// With more than a text in them, here a picture above its name:
 /// ```
-/// app.room = ui.tabs_of("rooms", app.room, app.rooms.len(), tab: .{ flow: .Column, gap: 4.0 }) { ui, i, on =>
+/// if (ui.tabs_of("rooms", app.room, app.rooms.len(), tab: .{ flow: .Column, gap: 4.0 }) { ui, i, on =>
 ///     ui.image(app.rooms[i].picture, w: .Px(64.0), h: .Px(40.0))
 ///     ui.text(app.rooms[i].name)
-/// }
+/// }) is .Some(i) { app.room = i }
 /// ```
 ///
 /// `style: .{ flow: .Column }` stacks them, with Up and Down for keys. `gap` and `pad` of the style are inside of what
@@ -65,17 +65,17 @@ pub fn Ui.tabs(mut ui: Ui, key: str, mut current: u64, labels: [str], move how: 
     ui.tab_strip(key, mut current, labels, marks, move how) { ui, i, _ => ui.text(labels[i], nowrap: true) }
 }
 
-/// `count` tabs with anything in them. Takes the chosen one and returns the one that is now, so that the body can use the
-/// app too. It's called with the number of a tab and whether that's the chosen one. The text inside is its name, or the
-/// `label` of a picture. They need `ids` when they can move or close.
+/// `count` tabs with anything in them. `.Some` with the one the user chose instead of `current`, so that the body can use
+/// and change the app too. It's called with the number of a tab and whether that's the chosen one. The text inside is its
+/// name, or the `label` of a picture. They need `ids` when they can move or close.
 pub fn Ui.tabs_of(
     mut ui: Ui, key: str, current: u64, count: u64, move how: TabsLook = .{}, body: (mut Ui, u64, bool) -> (),
-) -> u64 {
+) -> Option<u64> {
     let now = current
     let marks: Vec<u64> = []
     for i in 0..count { marks.push(if i < how.ids.len() { how.ids[i] } else { id_nth(0x18, 0x15, i) }) }
-    let _ = ui.tab_strip(key, mut now, [], marks, move how) { ui, i, on => body(mut ui, i, on) }
-    now
+    let chosen = ui.tab_strip(key, mut now, [], marks, move how) { ui, i, on => body(mut ui, i, on) }
+    if chosen { .Some(now) } else { .None }
 }
 
 /// Tabs known by `marks`, as high as controls when they have `labels` and as what's inside otherwise.

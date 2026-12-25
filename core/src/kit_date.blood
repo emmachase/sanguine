@@ -173,13 +173,13 @@ pub fn Ui.date_field(mut ui: Ui, label: str, mut chosen: Day, move how: Calendar
     let anchor = ui.last_id()
     let changed = false
     let inside = std.mem.replace(mut how, Calendar {})
-    open = ui.popover(open, anchor: anchor) { ui =>
+    if (ui.popover(open, anchor: anchor) { ui =>
         let before = chosen.number()
         if ui.pick_day(label, mut chosen, std.mem.replace(mut inside, Calendar {})) {
             changed = chosen.number() != before
             ui.close()
         }
-    }
+    }) is .Some(_) { open = false }
     if open != was { ui.state(DateOpen {}) { mut s => s.open = open } }
     ui.shut()
     changed

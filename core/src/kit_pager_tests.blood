@@ -6,10 +6,10 @@ struct PagerApp { page: u64 = 0, count: u64 = 3, across: bool = false, keep: boo
 priv fn pager_view(mut ui: Ui, mut app: PagerApp, inside: bool) {
     let _ = ui.start(.{ key: "around", w: .Px(200.0), h: .Px(app.h), scroll_y: inside })
     let called: Vec<u64> = []
-    app.page = ui.pager("p", app.page, app.count, across: app.across, keep: app.keep, style: .{ w: .Px(200.0), h: .Px(app.h) }) { ui, i =>
+    if (ui.pager("p", app.page, app.count, across: app.across, keep: app.keep, style: .{ w: .Px(200.0), h: .Px(app.h) }) { ui, i =>
         called.push(i)
         ui.col(w: .Fill, h: .Fill, scroll_y: true) { ui => ui.block(h: .Px(if i == 1 { 150.0 } else { 40.0 }), label: "page $i") }
-    }
+    }) is .Some(to) { app.page = to }
     app.called = move called
     app.at = ui.pager_at("p")
     if inside { ui.block(h: .Px(50.0)) }
@@ -341,5 +341,31 @@ test "at its ends, and the other way, the wheel is for what's around the pages" 
         assert ui.scroll_now(around).at.y == 48.0
         pager_run(mut ui, mut app, [pager_turn(70.0, 0.0, .Moving)], 0.01, true)
         assert app.page == 1
+    }
+}
+
+test "a page that's picked by something in a page is the one that's shown" {
+    provide { Fonts.Mono } {
+        let ui = pager_ui()
+        let page: u64 = 0
+        let at: f32 = -1.0
+        let turned: Vec<u64> = []
+        let events: [Vec<Event>; 3] = [[], [kit_press(20.0, 10.0), kit_let_go(20.0, 10.0)], [pager_turn(0.0, 100.0, .Notch)]]
+        for i in 0..events.len() {
+            for j in 0u32..150 {
+                let _ = kit_frame(mut ui, if j == 0 { events[i].clone() } else { [] }, ui.now + 0.01) { mut ui =>
+                    if (ui.pager("p", page, 4, style: .{ w: .Px(200.0), h: .Px(100.0) }) { ui, i =>
+                        if ui.button("Skip one", h: .Px(30.0)) { page = i + 2 }
+                    }) is .Some(to) {
+                        turned.push(to)
+                        page = to
+                    }
+                    at = ui.pager_at("p")
+                }
+            }
+            assert page == [0u64, 2, 3][i] && at == page.to_f32()
+        }
+        // Only of what the user turned
+        assert turned == [3]
     }
 }

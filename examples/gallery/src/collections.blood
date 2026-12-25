@@ -79,12 +79,12 @@ priv fn donors(mut s: Shelf, mut ui: sp.Ui) {
 
 priv fn places(mut s: Shelf, mut ui: sp.Ui) {
     ui.tree("places", lines: true, style: .{ w: .Fill, label: "Places" }) { ui =>
-        s.ward = ui.branch("Ward", s.ward) { ui =>
+        if (ui.branch("Ward", s.ward) { ui =>
             for name in ["Room 1", "Room 2", "Room 3"] { if ui.leaf(name, picked: s.place == name) { s.place = name.clone() } }
-        }
-        s.cold = ui.branch("Cold store", s.cold, detail: "4 °C") { ui =>
+        }) is .Some(open) { s.ward = open }
+        if (ui.branch("Cold store", s.cold, detail: "4 °C") { ui =>
             for name in ["Plasma", "Whole blood"] { if ui.leaf(name, picked: s.place == name) { s.place = name.clone() } }
-        }
+        }) is .Some(open) { s.cold = open }
         if ui.leaf("Garden", picked: s.place == "Garden") { s.place = "Garden" }
     }
 }
@@ -97,13 +97,13 @@ priv const STEPS: [(str, str); 3] = [
 
 /// Turned with the wheel or two fingers over them, or by the dots.
 priv fn steps(mut s: Shelf, mut ui: sp.Ui) {
-    s.step = ui.pager("steps", s.step, STEPS.len, across: true, style: .{ w: .Fill, h: .Px(96.0), radius: 10.0, bg: ui.theme.raised }) { ui, i =>
+    if (ui.pager("steps", s.step, STEPS.len, across: true, style: .{ w: .Fill, h: .Px(96.0), radius: 10.0, bg: ui.theme.raised }) { ui, i =>
         let (title, text) = STEPS[i]
         ui.col(w: .Fill, h: .Fill, justify: .Center, align: .Center, gap: 6.0, pad: 16.0) { ui =>
             ui.text(title, weight: .Semibold, size: 18.0)
             ui.text(text, fg: ui.theme.muted, text_align: .Center)
         }
-    }
+    }) is .Some(to) { s.step = to }
     let _ = ui.segmented("Step", mut s.step, [STEPS[0].0, STEPS[1].0, STEPS[2].0], self_align: .Some(.Center))
 }
 
@@ -111,11 +111,11 @@ priv const VIEWS: [str; 4] = ["Dusk", "Night", "Dawn", "Day"]
 
 priv fn views(mut s: Shelf, mut ui: sp.Ui) {
     let muted = ui.theme.muted
-    s.view = ui.tabs_of("views", s.view, VIEWS.len, tab: .{ flow: .Column, align: .Start, gap: 4.0 }) { ui, i, on =>
+    if (ui.tabs_of("views", s.view, VIEWS.len, tab: .{ flow: .Column, align: .Start, gap: 4.0 }) { ui, i, on =>
         ui.block(w: .Px(96.0), h: .Px(54.0), radius: 6.0, gradient: sky(i), opacity: if on { 1.0 } else { 0.6 })
         ui.text(VIEWS[i])
         ui.text("${i * 6 + 18 - (if i > 0 { 24 } else { 0 })}:00", size: 12.0, weight: .Regular, fg: muted)
-    }
+    }) is .Some(i) { s.view = i }
     ui.pages("view", s.view, VIEWS.len) { ui, i =>
         ui.block(w: .Fill, h: .Px(90.0), radius: 10.0, gradient: sky(i), label: "The sky at ${VIEWS[i]}", role: .Image)
     }

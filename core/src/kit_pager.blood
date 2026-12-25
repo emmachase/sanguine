@@ -1,4 +1,7 @@
-/// Pages the user turns with the wheel or a touchpad: `app.page = ui.pager("welcome", app.page, 3) { ui, i => .. }`.
+/// Pages the user turns with the wheel or a touchpad:
+/// ```
+/// if (ui.pager("welcome", app.page, 3) { ui, i => .. }) is .Some(to) { app.page = to }
+/// ```
 namespace sp
 
 /// How a [[Ui.pager]] works.
@@ -56,15 +59,16 @@ pub fn Ui.pager_at(ui: Ui, key: str) -> f32 {
     unpack_or(ui.kept[k].state, PagerPlace {}).spot
 }
 
-/// Shows page `current` of `count` and returns the one that is now, after the user turned it with the wheel or a touchpad.
-/// One scroll turns one page, however long it is. The page follows the fingers and goes back when they stop too early. A
+/// Shows page `current` of `count`. `.Some` with another one when the user turned to it with the wheel or a touchpad. One
+/// scroll turns one page, however long it is. The page follows the fingers and goes back when they stop too early. A
 /// change by the app slides too. The pages are one sheet: on the way to one further off those between them pass. What
 /// scrolls inside of a page goes first, and at its first and last page the scroll is for what's around it.
 ///
-/// The body is called with the number of the page to declare, and for each that's seen while they slide.
+/// The body is called with the number of the page to declare, and for each that's seen while they slide. It can change the
+/// page too, with a button on it: `if ui.button("Next") { app.page = i + 1 }`.
 pub fn Ui.pager(
     mut ui: Ui, key: str, current: u64, count: u64, move how: PagerLook = .{}, body: (mut Ui, u64) -> (),
-) -> u64 {
+) -> Option<u64> {
     let style = std.mem.replace(mut how.style, Style {})
     let motion = or_motion(std.mem.replace(mut style.motion, .Default), SNAPPY)
     if style.key.is_empty() { style.key = key.clone() }
@@ -150,5 +154,5 @@ pub fn Ui.pager(
     ui.scope = around
     ui.state(PagerPlace {}) { mut s => s = p }
     ui.shut()
-    page
+    if page != current { .Some(page) } else { .None }
 }

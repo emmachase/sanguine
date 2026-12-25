@@ -159,13 +159,13 @@ struct CardApp { tab: u64 = 0, ids: Vec<u64> = [7, 8, 9], closable: bool = false
 /// Tabs of a block 40 wide and 30 high above a letter.
 priv fn cards_view(mut ui: Ui, mut app: CardApp) {
     let on: str = ""
-    app.tab = ui.tabs_of(
+    if (ui.tabs_of(
         "c", app.tab, app.ids.len(), ids: app.ids.clone(), closable: app.closable, reorder: true, tab: .{ flow: .Column, gap: 2.0 },
     ) { ui, i, is_on =>
         if is_on { on.push("${app.ids[i]}") }
         ui.block(w: .Px(40.0), h: .Px(30.0))
         ui.text("n${app.ids[i]}")
-    }
+    }) is .Some(i) { app.tab = i }
     app.on = move on
     if ui.closed("c", mut app.tab) is .Some(i) { let _ = app.ids.try_remove(i) }
     if ui.reordered("c") is .Some(m) {
@@ -215,10 +215,10 @@ test "tabs with anything in them are chosen, moved and closed like others" {
 priv fn dots_view(mut ui: Ui, mut tab: u64, h: f32, bare: bool, mut order: Vec<u64>) {
     let names: Vec<str> = []
     for i in order { names.push("Page $i") }
-    tab = ui.tabs_of(
+    if (ui.tabs_of(
         "dots", tab, order.len(), ids: order.clone(), names: names.clone(), bare: bare, reorder: true, marker: .{ w: .Fill, z: -1, pad_y: 0.0 },
         tab: .{ min_h: 20.0, pad_y: 0.0 }, style: .{ flow: .Column, gap: 6.0, pad_t: 10.0, h: .Px(h), w: .Px(60.0), label: "Pages" },
-    ) { ui, i, on => ui.block(w: .Px(8.0), h: .Px(8.0), scale: if on { 1.5 } else { 1.0 }) }
+    ) { ui, i, on => ui.block(w: .Px(8.0), h: .Px(8.0), scale: if on { 1.5 } else { 1.0 }) }) is .Some(i) { tab = i }
     if ui.reordered("dots") is .Some(m) {
         m.apply(mut order)
         tab = m.follow(tab)
@@ -271,5 +271,29 @@ test "bare tabs have no marker, and stacked ones scroll to the chosen one" {
         assert tab_seen(ui, "marker").w == -1.0
         let last = ui.kept[ui.nodes[named(ui, "Page 4").node].kept].shown
         assert last.y >= 0.0 && last.bottom() <= 60.5
+    }
+}
+
+test "a tab that's picked by something in one is the chosen one" {
+    provide { Fonts.Mono } {
+        let ui = kit_ui()
+        let tab: u64 = 0
+        let told: Vec<u64> = []
+        // The button in the first one, then the second tab itself
+        for (x, y, now) in [(-1.0f32, -1.0f32, 0u64), (20.0, 10.0, 2), (130.0, 40.0, 1)] {
+            for e in [Event.Move(vec2(x, y)), kit_press(x, y), kit_let_go(x, y), .Move(vec2(x, y))] {
+                let _ = kit_frame(mut ui, [e.clone()], ui.now + 0.5) { mut ui =>
+                    if (ui.tabs_of("t", tab, 3, tab: .{ flow: .Column, gap: 0.01, pad_x: 0.0, pad_y: 0.0 }) { ui, i, _ =>
+                        if ui.button("Last", key: "last $i", w: .Px(100.0), h: .Px(20.0)) { tab = 2 }
+                        ui.block(w: .Px(100.0), h: .Px(40.0), label: "tab $i")
+                    }) is .Some(i) {
+                        told.push(i)
+                        tab = i
+                    }
+                }
+            }
+            assert tab == now
+        }
+        assert told == [1]
     }
 }

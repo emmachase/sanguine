@@ -5,12 +5,12 @@ struct TreeApp { src: bool = false, core: bool = true, pressed: str = "", part: 
 /// src > core > (a, b), then README
 priv fn tree_view(mut ui: Ui, mut app: TreeApp) {
     ui.tree("files", lines: true, style: .{ w: .Px(200.0) }) { ui =>
-        app.src = ui.branch("src", app.src) { ui =>
-            app.core = ui.branch("core", app.core) { ui =>
+        if (ui.branch("src", app.src) { ui =>
+            if (ui.branch("core", app.core) { ui =>
                 if ui.leaf("a") { app.pressed = "a" }
                 if ui.leaf("b", picked: true) { app.pressed = "b" }
-            }
-        }
+            }) is .Some(open) { app.core = open }
+        }) is .Some(open) { app.src = open }
         if ui.leaf("README") { app.pressed = "README" }
     }
 }
@@ -64,11 +64,11 @@ test "arrow keys open, close and go through a tree" {
 /// Two sections of which one is open, with 100 points each, and something below.
 priv fn part_view(mut ui: Ui, mut app: TreeApp) {
     ui.col(key: "parts", w: .Px(200.0)) { ui =>
-        app.part = ui.section_of("One", app.part, 0) { ui =>
+        if (ui.section_of("One", app.part, 0) { ui =>
             app.called += 1
             ui.block(key: "in one", h: .Px(84.0), focusable: true)
-        }
-        app.part = ui.section_of("Two", app.part, 1) { ui => ui.block(key: "in two", h: .Px(84.0)) }
+        }) is .Some(part) { app.part = part }
+        if (ui.section_of("Two", app.part, 1) { ui => ui.block(key: "in two", h: .Px(84.0)) }) is .Some(part) { app.part = part }
         ui.block(key: "below", h: .Px(10.0))
     }
 }
@@ -121,5 +121,37 @@ test "a fold remembers itself" {
             let _ = kit_frame(mut ui, move e, ui.now + 0.1) { mut ui => ui.fold("More", w: .Px(200.0)) { ui => ui.text("inside"); seen += 1 } }
         }
         assert seen == 1
+    }
+}
+
+priv fn done_view(mut ui: Ui, kind: u64, mut open: bool) {
+    match kind {
+        0 => if (ui.section("More", open) { ui => if ui.button("Done") { open = false } }) is .Some(now) { open = now }
+        1 => {
+            let part = if open { 7u64 } else { NO_PART }
+            if (ui.section_of("More", part, 7) { ui => if ui.button("Done") { open = false } }) is .Some(now) { open = now == 7 }
+        }
+        _ => ui.tree("t") { ui =>
+            if (ui.branch("More", open) { ui => if ui.button("Done") { open = false } }) is .Some(now) { open = now }
+        }
+    }
+}
+
+test "sections and branches that are closed from inside stay closed" {
+    provide { Fonts.Mono } {
+        for kind in 0u64..3 {
+            let ui = kit_ui()
+            let open = true
+            let _ = kit_frame(mut ui, [], 0.5) { mut ui => done_view(mut ui, kind, mut open) }
+            for name in ["Done", "More", "More"] {
+                let at = named(ui, name).bounds.center()
+                for e in [Event.Move(at), kit_press(at.x, at.y), kit_let_go(at.x, at.y), .Move(at)] {
+                    let _ = kit_frame(mut ui, [e.clone()], ui.now + 0.5) { mut ui => done_view(mut ui, kind, mut open) }
+                }
+                // Closed by the button, opened by its own line, and closed by that
+                assert open == (named(ui, "Done").id != 0) && !(open && name == "Done")
+            }
+            assert !open
+        }
     }
 }

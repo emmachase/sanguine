@@ -6,13 +6,13 @@ priv fn pop_view(mut app: PopApp, mut ui: Ui) {
     ui.col(pad_t: app.top, pad_l: 100.0, align: .Start, w: .Fill, h: .Fill) { ui =>
         if float_button(mut ui, "before") { app.log.push("before ") }
         if float_button(mut ui, "opener") { app.open = !app.open }
-        app.open = ui.popover(app.open, anchor: ui.last_id(), place: app.place) { ui =>
+        if (ui.popover(app.open, anchor: ui.last_id(), place: app.place) { ui =>
             if float_button(mut ui, "one") { app.log.push("one ") }
             if float_button(mut ui, "two") { app.inner = true }
-            app.inner = ui.popover(app.inner, anchor: ui.last_id(), place: .RightOf, style: .{ label: "inner" }) { ui =>
+            if (ui.popover(app.inner, anchor: ui.last_id(), place: .RightOf, style: .{ label: "inner" }) { ui =>
                 if float_button(mut ui, "deep") { ui.close() }
-            }
-        }
+            }) is .Some(_) { app.inner = false }
+        }) is .Some(_) { app.open = false }
         if float_button(mut ui, "after") { app.log.push("after ") }
     }
 }
@@ -112,8 +112,8 @@ test "a popover hides when its anchor scrolls away and comes back with it" {
             float_go(mut ui, move events, mut now) { ui =>
                 ui.col(key: "area", w: .Px(300.0), h: .Px(100.0), scroll_y: true) { ui =>
                     let _ = float_button(mut ui, "anchor")
-                    let stays = ui.popover(true, anchor: ui.last_id()) { ui => let _ = float_button(mut ui, "inside") }
-                    assert stays
+                    let closed = ui.popover(true, anchor: ui.last_id()) { ui => let _ = float_button(mut ui, "inside") }
+                    assert closed is .None
                     ui.block(h: .Px(600.0))
                 }
             }

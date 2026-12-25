@@ -333,12 +333,12 @@ test "menus in a small window scroll, and very long labels are cut" {
         let now: f64 = 0.0
         let long = "A very long label that goes on and on until it can't fit into any window like this one"
         float_go(mut ui, [], mut now) { ui =>
-            let stays = ui.menu(true) { ui =>
+            let closed = ui.menu(true) { ui =>
                 let _ = ui.menu_item(long, keys: "Ctrl+Shift+L")
                 for i in 0u64..20 { let _ = ui.menu_item("Item $i") }
                 let _ = ui.menu_item("")
             }
-            assert stays
+            assert closed is .None
         }
         let r = float_box(ui, "menu")
         assert r.x >= 8.0 && r.y >= 8.0 && r.right() <= 192.0 && r.bottom() <= 112.0

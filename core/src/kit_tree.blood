@@ -1,11 +1,13 @@
-/// Things that open to show more: sections and trees. The app says whether one is open and gets back whether it is now,
-/// like for a popover:
+/// Things that open to show more: sections and trees. The app says whether one is open and hears when the user opens or
+/// closes it:
 ///
 /// ```
-/// app.more = ui.section("Advanced", app.more) { ui => .. }
+/// if (ui.section("Advanced", app.more) { ui => .. }) is .Some(open) { app.more = open }
 ///
 /// fn show(mut ui: sp.Ui, mut d: Folder) {
-///     d.open = ui.branch(d.name, d.open) { ui => for i in 0..d.folders.len() { show(mut ui, mut d.folders[i]) } }
+///     if (ui.branch(d.name, d.open) { ui => for i in 0..d.folders.len() { show(mut ui, mut d.folders[i]) } }) is .Some(open) {
+///         d.open = open
+///     }
 /// }
 /// ui.tree("files", lines: true) { ui => show(mut ui, mut app.root) }
 /// ```
@@ -40,8 +42,8 @@ pub fn Ui.reveal(mut ui: Ui, open: bool, move style: Style = .{}, body: (mut Ui)
     ui.shut()
 }
 
-/// A heading that's pressed to show or hide what's under it. Returns whether it's open now.
-pub fn Ui.section(mut ui: Ui, label: str, open: bool, move style: Style = .{}, body: (mut Ui) -> ()) -> bool {
+/// A heading that's pressed to show or hide what's under it. `.Some` with whether it's open now when it was.
+pub fn Ui.section(mut ui: Ui, label: str, open: bool, move style: Style = .{}, body: (mut Ui) -> ()) -> Option<bool> {
     if style.key.is_empty() { style.key = label.clone() }
     let gap = if style.gap == 0.0 { ui.theme.gap } else { style.gap }
     style.gap = 0.0
@@ -50,18 +52,17 @@ pub fn Ui.section(mut ui: Ui, label: str, open: bool, move style: Style = .{}, b
     let now = open != hit
     ui.reveal(now, gap: gap, pad: ui.theme.gap) { ui => body(mut ui) }
     ui.shut()
-    now
+    if hit { .Some(now) } else { .None }
 }
 
 /// No part of an accordion is open, see [[Ui.section_of]].
 pub const NO_PART: u64 = 0xffff_ffff_ffff_ffff
 
-/// One of several sections of which one is open at a time: `app.part = ui.section_of("Colors", app.part, 0) { ui => .. }`.
-/// Returns which one is open now.
-pub fn Ui.section_of(mut ui: Ui, label: str, part: u64, i: u64, move style: Style = .{}, body: (mut Ui) -> ()) -> u64 {
-    let was = part == i
-    let now = ui.section(label, was, move style) { ui => body(mut ui) }
-    if now == was { part } else if now { i } else { NO_PART }
+/// One of several sections of which one is open at a time. `.Some` with the one that's open now when this was pressed:
+/// `if (ui.section_of("Colors", app.part, 0) { ui => .. }) is .Some(part) { app.part = part }`.
+pub fn Ui.section_of(mut ui: Ui, label: str, part: u64, i: u64, move style: Style = .{}, body: (mut Ui) -> ()) -> Option<u64> {
+    let open = (ui.section(label, part == i, move style) { ui => body(mut ui) }) ?? return .None
+    .Some(if open { i } else { NO_PART })
 }
 
 @derive(Copy, bind.Pack)
@@ -73,8 +74,7 @@ pub fn Ui.fold(mut ui: Ui, label: str, move style: Style = .{}, body: (mut Ui) -
     let _ = ui.start(.{ key: "fold ${style.key}" })
     let open = false
     ui.state(Folded {}) { mut f => open = f.open }
-    let now = ui.section(label, open, move style) { ui => body(mut ui) }
-    if now != open { ui.state(Folded {}) { mut f => f.open = now } }
+    if (ui.section(label, open, move style) { ui => body(mut ui) }) is .Some(now) { ui.state(Folded {}) { mut f => f.open = now } }
     ui.shut()
 }
 
@@ -149,9 +149,9 @@ pub fn Ui.tree(mut ui: Ui, key: str, move how: TreeLook = .{}, body: (mut Ui) ->
     ui.shut()
 }
 
-/// An item with others inside. Returns whether it's open now. Items with the same label in one branch need a `key` in
-/// their style.
-pub fn Ui.branch(mut ui: Ui, label: str, open: bool, move how: Twig = .{}, body: (mut Ui) -> ()) -> bool {
+/// An item with others inside. `.Some` with whether it's open now when the user opened or closed it. Items with the same
+/// label in one branch need a `key` in their style.
+pub fn Ui.branch(mut ui: Ui, label: str, open: bool, move how: Twig = .{}, body: (mut Ui) -> ()) -> Option<bool> {
     let row = start_twig(mut ui, label, .Some(open), move how)
     let now = open != row.hit
     let depth = twig_depth(ui)
@@ -165,7 +165,7 @@ pub fn Ui.branch(mut ui: Ui, label: str, open: bool, move how: Twig = .{}, body:
     }
     let _ = ui.rolls.trees[last].above.try_pop()
     if ui.rolls.trees[last].enter == row.id { ui.rolls.trees[last].enter = 0 }
-    now
+    if row.hit { .Some(now) } else { .None }
 }
 
 /// An item with nothing inside. True when it was pressed.

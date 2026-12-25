@@ -1,9 +1,9 @@
 /// Dialogs, questions and sheets. While a modal one is open nothing else can be used, Tab stays in it, and the focus
 /// goes back to where it was afterwards.
 ///
-/// The app says whether it's open and gets back whether it still is, like with [[Ui.popover]]:
+/// The app says whether it's open and hears when the user closes it, like with [[Ui.popover]]:
 /// ```
-/// app.editing = ui.dialog("Edit name", app.editing) { ui =>
+/// if (ui.dialog("Edit name", app.editing) { ui =>
 ///     let _ = ui.text_field("Name", mut app.name)
 ///     ui.dialog_buttons { ui =>
 ///         if ui.button("Cancel") { ui.close() }
@@ -12,7 +12,7 @@
 ///             ui.close()
 ///         }
 ///     }
-/// }
+/// }) is .Some(_) { app.editing = false }
 /// if ui.confirm("Delete it?", "It can't be brought back.", mut app.asking, yes: "Delete", tone: .Danger) is .Some(true) { .. }
 /// ```
 namespace sp
@@ -66,10 +66,10 @@ const SHEET_PART: f32 = 0.35
 /// Or this fast, in points per second
 const SHEET_FAST: f32 = 700.0
 
-/// A box in the middle of the window, while `open`. Returns whether it stays open: Escape and [[Ui.close]] in it close
-/// it. What doesn't fit scrolls, unless `scroll` is false.
-pub fn Ui.dialog(mut ui: Ui, title: str, open: bool, move options: DialogOptions = .{}, body: (mut Ui) -> ()) -> bool {
-    if !open { return false }
+/// A box in the middle of the window, while `open`. `.Some` when it should close: by Escape or [[Ui.close]] in it. What
+/// doesn't fit scrolls, unless `scroll` is false.
+pub fn Ui.dialog(mut ui: Ui, title: str, open: bool, move options: DialogOptions = .{}, body: (mut Ui) -> ()) -> Option<Closed> {
+    if !open { return .None }
     let DialogOptions { escape, outside, scroll, bare, style } = move options
     let inside = take_area_style(mut style)
     ui.shade(title)
@@ -80,9 +80,9 @@ pub fn Ui.dialog(mut ui: Ui, title: str, open: bool, move options: DialogOptions
     }
     let most = vec2(base.max_w, base.max_h)
     let _ = ui.start(held_in(ui.dress(move base, move style), most))
-    let stays = ui.dialog_inside(title, InDialog { bare, scroll, escape, outside }, move inside, body)
+    let closed = ui.dialog_inside(title, InDialog { bare, scroll, escape, outside }, move inside, body)
     ui.shut()
-    stays
+    closed
 }
 
 /// Also with a size of the app's own it isn't larger than the window.
@@ -96,8 +96,8 @@ priv fn held_in(move s: Style, most: Vec2) -> Style {
 @derive(Copy)
 priv struct InDialog { bare: bool, scroll: bool, escape: bool, outside: bool }
 
-/// What's in a dialog or sheet, `inside` being what its style said about that. Returns whether it stays open.
-priv fn Ui.dialog_inside(mut ui: Ui, title: str, how: InDialog, move inside: Style, body: (mut Ui) -> ()) -> bool {
+/// What's in a dialog or sheet, `inside` being what its style said about that. Returns how it was closed.
+priv fn Ui.dialog_inside(mut ui: Ui, title: str, how: InDialog, move inside: Style, body: (mut Ui) -> ()) -> Option<Closed> {
     let t = ui.theme
     if ui.appears() { ui.set_focus(ui.id()) }
     inside.key = "body"
@@ -119,11 +119,7 @@ priv fn Ui.dialog_inside(mut ui: Ui, title: str, how: InDialog, move inside: Sty
     if std.mem.replace(mut ui.floats.enter, around) { ui.listen_for_enter() }
     if how.escape { ui.wants_input(ASK_ESCAPE) }
     if how.outside { ui.wants_input(ASK_OUTSIDE) }
-    let s = ui.signals()
-    let _ = ui.used(s.outside || s.escaped)
-    let stays = !(s.escaped || s.outside)
-    if ui.take_close() { stays = false }
-    stays
+    ui.take_closed()
 }
 
 /// Covers what's behind a modal box with the theme's `shade`.
@@ -173,7 +169,7 @@ pub fn Ui.confirm(mut ui: Ui, title: str, text: str, mut open: bool, move option
     let ConfirmOptions { yes, no, tone, style } = move options
     let answer: Option<bool> = .None
     if !open { return answer }
-    let stays = ui.dialog(title, true, style: move style) { ui =>
+    let closed = ui.dialog(title, true, style: move style) { ui =>
         let new = ui.appears()
         if !text.is_empty() { ui.text(text, w: .Fill) }
         ui.dialog_buttons { ui =>
@@ -185,7 +181,7 @@ pub fn Ui.confirm(mut ui: Ui, title: str, text: str, mut open: bool, move option
             if new && (tone != .Danger || no.is_empty()) { ui.set_focus(ui.last_id()) }
         }
     }
-    if !stays && answer is .None { answer = .Some(false) }
+    if closed is .Some(_) && answer is .None { answer = .Some(false) }
     if answer is .Some(_) {
         open = false
         ui.declare_again()
@@ -193,13 +189,13 @@ pub fn Ui.confirm(mut ui: Ui, title: str, text: str, mut open: bool, move option
     answer
 }
 
-/// A panel along an edge of the window, while `open`. Returns whether it stays open: Escape, a press next to it,
-/// pushing it back and [[Ui.close]] close it. One that isn't `modal` is only closed by the last two.
+/// A panel along an edge of the window, while `open`. `.Some` when it should close: by Escape, a press next to it, pushing
+/// it back or [[Ui.close]] in it. One that isn't `modal` is only closed by the last two.
 /// ```
-/// app.settings = ui.sheet("Settings", app.settings, from: .Bottom) { ui => .. }
+/// if (ui.sheet("Settings", app.settings, from: .Bottom) { ui => .. }) is .Some(_) { app.settings = false }
 /// ```
-pub fn Ui.sheet(mut ui: Ui, title: str, open: bool, move options: SheetOptions = .{}, body: (mut Ui) -> ()) -> bool {
-    if !open { return false }
+pub fn Ui.sheet(mut ui: Ui, title: str, open: bool, move options: SheetOptions = .{}, body: (mut Ui) -> ()) -> Option<Closed> {
+    if !open { return .None }
     let SheetOptions { from, modal, bare, drag, scroll, style } = move options
     let inside = take_area_style(mut style)
     if modal { ui.shade(title) }
@@ -219,10 +215,10 @@ pub fn Ui.sheet(mut ui: Ui, title: str, open: bool, move options: SheetOptions =
     let out = match from { .Left => vec2(-r.w, 0.0), .Right => vec2(r.w, 0.0), .Top => vec2(0.0, -r.h), .Bottom => vec2(0.0, r.h) }
     ui.nodes[n].style.enter = Look { x: out.x, y: out.y }
     ui.nodes[n].style.exit = Look { x: out.x, y: out.y }
-    let stays = ui.dialog_inside(title, InDialog { bare, scroll, escape: modal, outside: modal }, move inside, body)
-    if drag && ui.pushed_out(from, if side { r.w } else { r.h }) { stays = false }
+    let closed = ui.dialog_inside(title, InDialog { bare, scroll, escape: modal, outside: modal }, move inside, body)
+    if drag && ui.pushed_out(from, if side { r.w } else { r.h }) && closed is .None { closed = .Some(.Pushed) }
     ui.shut()
-    stays
+    closed
 }
 
 /// Moves the open node with the pointer toward the edge it came from, and says whether it's far or fast enough to go.

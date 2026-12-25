@@ -1,17 +1,18 @@
 /// Panels that float next to something, and what all things that float share: growing out of the side they're on, hiding
 /// with what they belong to, and what's open.
 ///
-/// The app says whether one is open and gets back whether it still is. It isn't changed in place because a body that
-/// uses `app` can't be in the same call as `mut app.open`:
+/// The app says whether one is open and hears when the user closes it, see [[Closed]]. It isn't changed in place because a
+/// body that uses `app` can't be in the same call as `mut app.open`:
 /// ```
 /// ui.row { ui =>
 ///     if ui.button("Filter") { app.filtering = !app.filtering }
-///     app.filtering = ui.popover(app.filtering, anchor: ui.last_id()) { ui =>
+///     if (ui.popover(app.filtering, anchor: ui.last_id()) { ui =>
 ///         let _ = ui.checkbox("Only unread", mut app.unread)
 ///         if ui.button("Done") { ui.close() }
-///     }
+///     }) is .Some(_) { app.filtering = false }
 /// }
 /// ```
+/// The body can also just say `app.filtering = false`.
 namespace sp
 
 /// What menus, combos, toasts and tooltips remember between frames. One menu or list is open at a time, so none of them
@@ -45,6 +46,21 @@ struct Opened {
     bar: u64 = 0
 }
 
+/// How something that was open got closed. It's told once, by [[Ui.popover]], [[Ui.menu]], [[Ui.dialog]] and [[Ui.sheet]],
+/// and the app then doesn't declare it as open any more. Without that it stays, for one that asks first:
+/// `.Some(_) => if app.changed { app.asking = true } else { app.editing = false }`.
+@derive(Copy, Eq)
+pub enum Closed {
+    /// [[Ui.close]] was called in it. Choosing something in a menu does that too.
+    Called,
+    /// Escape was pressed
+    Escape,
+    /// A press somewhere else
+    Outside,
+    /// A sheet was pushed back to where it came from
+    Pushed,
+}
+
 /// How a popover is placed and looks.
 pub struct Popover {
     pub place: Place = .Below
@@ -57,12 +73,12 @@ pub struct Popover {
     pub style: Style = .{}
 }
 
-/// A panel next to the open node or `anchor`, while `open`. Returns whether it stays open: Escape, a press anywhere else
-/// and [[Ui.close]] in it close it. The focus goes to the first thing in it, and back afterwards.
+/// A panel next to the open node or `anchor`, while `open`. `.Some` when it should close: by Escape, a press anywhere else
+/// or [[Ui.close]] in it. The focus goes to the first thing in it, and back afterwards.
 ///
 /// Give it a `label` or `key` in its style when there are two in one node.
-pub fn Ui.popover(mut ui: Ui, open: bool, move how: Popover = .{}, body: (mut Ui) -> ()) -> bool {
-    if !open { return false }
+pub fn Ui.popover(mut ui: Ui, open: bool, move how: Popover = .{}, body: (mut Ui) -> ()) -> Option<Closed> {
+    if !open { return .None }
     let Popover { place, align, anchor, arrow, style } = move how
     let t = ui.theme
     let base = Style {
@@ -73,10 +89,10 @@ pub fn Ui.popover(mut ui: Ui, open: bool, move how: Popover = .{}, body: (mut Ui
     let appears = ui.start_float(move s, arrow)
     if appears { ui.set_focus(ui.id()) }
     body(mut ui)
-    let stays = !ui.dismissed()
-    if ui.take_close() { stays = false }
+    ui.wants_input(ASK_OUTSIDE | ASK_ESCAPE)
+    let closed = ui.take_closed()
     ui.shut()
-    stays
+    closed
 }
 
 /// Closes the popover, menu or dialog around the open node.
@@ -87,6 +103,13 @@ pub fn Ui.close(mut ui: Ui) {
 
 /// Whether [[Ui.close]] was called in what's just been declared.
 fn Ui.take_close(mut ui: Ui) -> bool { std.mem.replace(mut ui.floats.closing, false) }
+
+/// How the open node was closed, after its body. It has asked for the presses outside and the Escape it goes by.
+fn Ui.take_closed(mut ui: Ui) -> Option<Closed> {
+    let s = ui.signals_here()
+    let _ = ui.used(s.outside || s.escaped)
+    if ui.take_close() { .Some(.Called) } else if s.escaped { .Some(.Escape) } else if s.outside { .Some(.Outside) } else { .None }
+}
 
 /// The id of the node declared last in the open one, to put something next to it: `let b = ui.last_id()`. 0 for none.
 pub fn Ui.last_id(ui: Ui) -> u64 {

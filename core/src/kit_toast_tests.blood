@@ -7,7 +7,7 @@ priv fn toast_view(mut app: ToastApp, mut ui: Ui) {
         if float_button(mut ui, "Archive") { ui.toast("Archived", key: "arch", action: "Undo") }
         if float_button(mut ui, "Save") { ui.toast("Saved") }
         if ui.toast_pressed("arch") { app.log.push("undo ") }
-        app.open = ui.dialog("Box", app.open) { ui => ui.text("Hi") }
+        if (ui.dialog("Box", app.open) { ui => ui.text("Hi") }) is .Some(_) { app.open = false }
     }
 }
 

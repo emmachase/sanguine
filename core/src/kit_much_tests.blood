@@ -10,9 +10,9 @@ struct MuchApp {
 priv fn much_view(mut ui: Ui, mut app: MuchApp, name: str, w: f32, off: bool) {
     let _ = ui.start(.{ key: "all", w: .Px(w), disabled: off })
     let _ = ui.tabs("tabs", mut app.tab, [name.clone(), "Two"], closable: true, reorder: true)
-    app.open = ui.section(name, app.open) { ui => ui.text(name) }
+    if (ui.section(name, app.open) { ui => ui.text(name) }) is .Some(open) { app.open = open }
     ui.tree("tree") { ui =>
-        app.branch = ui.branch(name, app.branch) { ui => ui.text(name) }
+        if (ui.branch(name, app.branch) { ui => ui.text(name) }) is .Some(open) { app.branch = open }
         if ui.leaf("leaf", detail: name.clone()) { app.leaf = true }
     }
     ui.list("list", 100, 20.0, reorder: true, style: .{ h: .Px(50.0) }) { ui, i =>

@@ -17,8 +17,8 @@ if ui.checkbox("Remember me", mut app.remember) { .. }       // true when it cha
 if ui.slider("Volume", mut app.volume, range(0.0, 100.0)) { .. }
 if ui.combo("Language", mut app.language, ["Deutsch", "English"]) { .. }
 if ui.text_field("Search", mut app.query, hint: "Search..") { .. }
-app.open = ui.popover(app.open, place: .Below) { ui => .. }  // false when Escape or a click outside closed it
-app.asking = ui.dialog("Delete it?", app.asking) { ui => .. }
+if (ui.popover(app.open, place: .Below) { ui => .. }) is .Some(_) { app.open = false }   // Escape, a click outside, ui.close()
+if (ui.pager("steps", app.page, 3) { ui, i => .. }) is .Some(to) { app.page = to }       // when the user turned it
 ui.list("log", app.lines.len(), 20.0) { ui, i => .. }         // only declares rows that can be seen
 ```
 
@@ -29,17 +29,21 @@ ui.list("log", app.lines.len(), 20.0) { ui, i => .. }         // only declares r
   first in it says what it is: `ui.choose(mut app.plan, p.id)`, `ui.flip(mut app.wifi)` or `ui.check(mut app.news)`.
   `ui.choice_mark()` draws the circle, switch or box where it's wanted. `ui.choices("Plan") { ui => .. }` around those with
   `choose` makes them a group with arrow keys, however they are laid out in it.
-- Tabs with more than a text in them are `app.room = ui.tabs_of("rooms", app.room, count) { ui, i, on => .. }`, with the style
-  of each in `tab`. Keys, dragging, closing and the marker are those of `ui.tabs`.
+- Tabs with more than a text in them are `ui.tabs_of("rooms", app.room, count) { ui, i, on => .. }`, `.Some(i)` when the user
+  chose another, with the style of each in `tab`. Keys, dragging, closing and the marker are those of `ui.tabs`.
 - Tabs of both kinds are stacked by `style: .{ flow: .Column }`. `marker` is the style of what slides to the chosen one,
   `bare: true` leaves it out for tabs that show it themselves, and `names` says what tabs without a text are called.
 - `ui.suggest(ui.field_id("City"), mut app.city, CITIES)` after a text field offers how its text could go on. That opens while
   typing, `opens: .Pressed` also shows all of them when the field is pressed. The text can still be anything, unlike in a
   combo box.
-- `app.page = ui.pager("steps", app.page, count) { ui, i => .. }` are pages turned by the wheel or two fingers, one with each
-  scroll, `across: true` beside each other. `ui.pages` only shows the one it's told.
+- `ui.pager("steps", app.page, count) { ui, i => .. }` are pages turned by the wheel or two fingers, one with each scroll,
+  `.Some(to)` when they were, `across: true` beside each other. `ui.pages` only shows the one it's told.
   `ui.pager_at("steps")` is where it is, 0.5 halfway to the second page, for something behind it that moves along.
-- What opens takes whether it's open and returns whether it stays open, so that its block can change the app too.
+- What has a block with the app's own things in it can't take a value as `mut`, as the block may use and change all of the
+  app. It takes the value as it is and returns `.Some` only when the user changed it, and what the block did to the app
+  stays: `ui.pager`, `ui.tabs_of`, `ui.section` and `ui.branch` give the new value, what floats says how it was closed
+  (`sp.Closed`). It never returns the value itself. `app.page = ui.pager(..)` would write the old page over the one a button
+  in the block has just picked.
 - Choices from a list of `str` are indices (`mut u64`). `ui.choose` takes any value, also an enum.
 - Nothing is stored that the app has to clean up, and no closure is kept.
 
@@ -87,10 +91,10 @@ What's in the block of a widget, its body, gets room in one of two ways:
   fit and doesn't scroll is cut off.
 
 ```blood
-app.log_open = ui.sheet("Log", app.log_open, scroll: false) { ui =>
+if (ui.sheet("Log", app.log_open, scroll: false) { ui =>
     let _ = ui.text_field("Find", mut app.find)
     ui.list("log", app.lines.len(), 20.0, style: .{ h: .Fill }) { ui, i => ui.text(app.lines[i]) }
-}
+}) is .Some(_) { app.log_open = false }
 ```
 
 A list, table or grid of tiles needs a height: `h: .Px(..)`, or `h: .Fill` in something that has one and doesn't scroll. Without, it's
